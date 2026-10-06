@@ -12,3 +12,6 @@ projects/
 # Outils (Ghidra, extensions, MCP)
 tools/
 *.zip
+
+# Build output
+build/

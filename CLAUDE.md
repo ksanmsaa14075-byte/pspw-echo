@@ -91,9 +91,20 @@ Ne jamais lancer de ré-analyse complète du programme dans Ghidra. Pour une fon
 
 ## Build
 
+**Compilation de référence : la CI Forgejo** (`.forgejo/workflows/build.yml`, runner label `ubuntu-24.04`,
+image `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
+Étapes : `apt-get install clang-18 lld-18`, `scripts/ci/setup-toolchain.sh`, puis `make CC=clang-18 LD_LLD=ld.lld-18`.
+Artefact : **`reskate_ps4`** (contient `reskate_ps4.prx`), à télécharger depuis la page du run :
+`https://git.lbxmb.fr/interverti/reskate-ps4/actions` → run → *Artifacts*.
+Rien n'est installé sur ma machine : ne pas proposer d'installation système.
+
+Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scripts/ci/setup-toolchain.sh`) :
+- OpenOrbis PS4 Toolchain `v0.5.4` (`toolchain-llvm-18.tar.gz`, SHA-256 `3c7cd5bb593ca74fa1c13fd59f3938dc0fc07985167f7275063019e63abe4526`) ;
+- GoldHEN Plugins SDK, commit `bcea3c7` (MIT).
+
 ```bash
-export OO_PS4_TOOLCHAIN=/opt/OpenOrbis/PS4Toolchain   # à adapter
-make                 # produit build/reskate_ps4.prx
+bash scripts/ci/setup-toolchain.sh   # idempotent, même script en CI et en local
+make                                 # produit build/reskate_ps4.prx (CC=clang-18 par défaut, LD_LLD=ld.lld)
 make clean
 ```
 

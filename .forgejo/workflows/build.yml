@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ReSkate PS4 - reference build of build/reskate_ps4.prx.
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  prx:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install clang-18 and lld
+        run: |
+          SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates
+          clang-18 --version
+          ld.lld-18 --version
+
+      - name: Setup toolchain
+        run: bash scripts/ci/setup-toolchain.sh
+
+      - name: Build
+        run: make CC=clang-18 LD_LLD=ld.lld-18
+
+      - name: Upload plugin
+        uses: actions/upload-artifact@v3
+        with:
+          name: reskate_ps4
+          path: build/reskate_ps4.prx
+          if-no-files-found: error
