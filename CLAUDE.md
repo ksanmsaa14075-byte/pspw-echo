@@ -8,11 +8,11 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 
 Échanges avec moi en français. Code, noms de symboles et commentaires en anglais.
 
-### Infos du jeu (à remplir)
+### Infos du jeu
 
-- Title ID : `CUSA37423`
-- Version du jeu : `1.25`
-- Firmware console : `11.50` + GoldHEN
+- Title ID : `CUSA37423` (région US, éditeur `UP0006`)
+- Version du jeu : `01.25` (patch PSN daté du 2026-07-07)
+- Firmware console : `11.50` actuellement + GoldHEN
 
 ### Objectifs, dans l'ordre
 
@@ -20,7 +20,7 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 
 1. **Hors ligne** : le jeu démarre et se joue sans les serveurs EA ; profil, skater et progression sauvegardés en local (`/data/ReSkate/`).
 2. **Serveur custom** : connexion à ReSkateServer (réimplémentation de la couche réseau client de ReSkate, sockets classiques au lieu de Steam).
-3. **Mods** : chargement de fichiers modifiés par redirection de fichiers. La fusion des mods se fait sur PC (`tools/modmerge/`), la console ne charge que le résultat.
+3. **Mods** : chargement de fichiers modifiés par redirection de fichiers. La fusion des mods se fait sur PC (`pc/modmerge/`), la console ne charge que le résultat.
 4. **Maps custom.**
 
 ## Git
@@ -37,9 +37,22 @@ reference/ReSkate/     # sous-module git du projet PC — LECTURE SEULE
 src/plugin/            # point d'entrée du plugin GoldHEN, init, hooks
 src/features/          # une fonctionnalité par dossier : offline/, profile/, net/, vfs/
 src/build/ps4-<ver>/   # TOUTES les adresses, signatures et patchs liés à un eboot
-tools/modmerge/        # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
+pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
 notes/re/              # notes de reverse : une fiche par fonction identifiée
+
+# Dossiers locaux, ignorés par git — ne jamais les commiter ni les modifier sans demande :
+input/                 # eboot.bin déchiffré et fichiers du jeu
+projects/              # projet Ghidra analysé (SkatePS4.gpr + SkatePS4.rep)
+tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 ```
+
+## Environnement Ghidra
+
+- Ghidra **11.3.2**, Java 21 (Temurin), projet `projects/SkatePS4.gpr`.
+- Extensions : GhidraOrbis (commit `040eba0`, loader `Orbis ELF`) et GhidraMCP **1.4**. Ghidra-Cpp-Class-Analyzer n'est **pas** installé (ne compile pas sur 11.x).
+- Le projet est **déjà entièrement analysé** (environ 4 h 45). Ne jamais relancer d'auto-analyse complète.
+- Accès via le MCP `ghidra` (bridge `tools/mcp/GhidraMCP-release-1-4/bridge_mcp_ghidra.py`, `mcp<2`). Ghidra doit être ouvert sur le projet avec GhidraMCPPlugin actif. Si le MCP ne répond pas, demande-moi de vérifier Ghidra au lieu de contourner.
+- L'analyse a produit des erreurs `VarnodeContext` sur les registres XMM/ZMM : le décompilé de certaines fonctions SIMD peut être faux, à vérifier dans le désassemblage.
 
 ## Règles absolues
 
@@ -68,7 +81,7 @@ Pour chaque fonction à porter :
 5. Créer la fiche `notes/re/<zone>_<nom>.md` : adresse, 16 premiers octets attendus, preuve, niveau de confiance (`sûr` / `probable` / `à vérifier`).
 6. Seulement ensuite, l'ajouter dans `src/build/ps4-<ver>/`. Une adresse `à vérifier` n'est jamais patchée sans test validé.
 
-Ne jamais lancer de ré-analyse complète du programme dans Ghidra : le projet est déjà analysé.
+Ne jamais lancer de ré-analyse complète du programme dans Ghidra. Pour une fonction mal analysée, une ré-analyse locale (désassembler ou créer la fonction à l'adresse) est acceptable, en me le signalant.
 
 ## Build
 
@@ -86,7 +99,7 @@ Variable d'environnement : `PS4_IP` (IP de la console).
 - Plugin copié dans `/data/GoldHEN/plugins/reskate_ps4.prx`.
 - Déclaré dans `/data/GoldHEN/plugins.ini` sous la section du Title ID :
   ```ini
-  [CUSAxxxxx]
+  [CUSA37423]
   /data/GoldHEN/plugins/reskate_ps4.prx
   ```
 - Logs : klog GoldHEN, `nc $PS4_IP 3232` (port à confirmer).
