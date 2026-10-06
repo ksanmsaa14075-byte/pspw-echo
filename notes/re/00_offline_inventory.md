@@ -60,6 +60,8 @@ Async prepare character: success value inlined at `0x02ef04d4`; patch = retarget
 
 Entry 4 (play events): `rs_play_event_load` `0x02f91350`, `rs_play_event_on_load` `0x02fa2950` (complete_load+cache inlined), `ready` inlined 7× on `mgr+0xb8`, setting cache `0x0d136db0` (`sûr`, see `profile_play_events.md`).
 
+Entry 7 (onboarding/starter): `rs_register_onboarding` `0x02f28990`, `rs_apply_onboarding` `0x02f2c410` (signature changed), `rs_init_starter_loadout` `0x04121630`. Expression-VM hook not mapped (see `profile_onboarding_starter.md`).
+
 Key PS4 globals: `engine::backend_services` = `0x0d1a41e8`, client game manager = `0x0d1b2348`,
-entitlement-manager system offset = `0x0d168dd0`, onboarding system offset = `0x0d1702b0`,
+entitlement-manager system offset = `0x0d168dd0`, onboarding system offset = `0x0d1702b0`, loadout manager = `0x0d1afa40`, play-event system offset = `0x0d184828`, play-event setting cache = `0x0d136db0`,
 context map root = `0x0d10d4f8` (hash `0xbf0f9789` lookups inlined).

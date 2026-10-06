@@ -14,7 +14,11 @@
 
 PC disassembly at `0x1403b8830`: `mov al,1; ret; int3`. No global, no config object, no setting.
 It is even a COMDAT/ICF-folded `return true`: the same address is referenced **8 537 times** from
-`.rodata` (vtables), plus 5 direct `call`s and 1 `jmp` thunk (`0x140797050`).
+`.rodata` (vtables), and receives **1 123 direct `call`s** plus `jmp` thunks (e.g. `0x140797050`).
+(Correction: an earlier version of this note said "5 direct calls".) Consequence: a `call 0x1403b8830` on PC
+does **not** prove a call to OnlineEnabled. It can be any source-level `return true` predicate merged by the linker.
+ReSkate only identifies 5 return addresses as OnlineEnabled (from its own analysis) and leaves all other calls untouched.
+Example: `apply_onboarding` (PC `0x140828750`) starts with `call 0x1403b8830; je exit`. ReSkate does not treat it as OnlineEnabled.
 
 **Consequence:** there is no data to patch. On PS4 (Clang + inlining) every caller sees a constant
 `true`. Every `!OnlineEnabled()` branch was **constant-folded and removed**. Patching therefore means
