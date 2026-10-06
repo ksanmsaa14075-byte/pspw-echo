@@ -34,7 +34,7 @@ These records are data. The hash and GUID are **identical on PC and PS4** (searc
 On PC both records share one native fn (`0x140797050` → `jmp` leaf) and one adapter `0x1458e2ab0`
 (`call thunk; mov [rbx],al`). The ReSkate return address `flow_adapter_return 0x58e2abe` is in that adapter.
 
-PS4 bytes (raw file, the Ghidra listing has **no function** at these addresses: disassembly comments only):
+PS4 bytes (functions created in Ghidra 2026-10-06 by `scripts/ghidra/RsCreateFlowFunctions.java`, headless, `-noanalysis`):
 
 | PS4 address | Bytes (first 16) | Unique from | Meaning |
 |---|---|---|---|
@@ -121,7 +121,7 @@ Note: ReSkate only intercepts the `+0x68` adapter on PC. The `+0x50` form (`0x14
   `ctx=lookup(0xbf0f9789); p=0x140526a00(ctx); if (p && p[0x99]) return 1; return !OnlineEnabled();`
   With ReSkate forcing false, it **always returns true**.
 - PS4 record `0x0cd75f98`:
-  - native `0x02ef11d0` (no Ghidra function): `rdi=[0x0d1a41e8]; if(!rdi) return 0; p=0x02ef0930(rdi); return p && p[0x99]`.
+  - native `0x02ef11d0`: `rdi=[0x0d1a41e8]; if(!rdi) return 0; p=0x02ef0930(rdi); return p && p[0x99]`.
     Bytes `48 8b 3d 11 30 2b 0a 48 85 ff 74 1a 55 48 89 e5` (unique at 16).
   - adapter_args `0x035a2bc0` `rs_flow_character_readiness_adapter_args`: same code inlined. Bytes `55 48 89 e5 53 50 48 8b 3d 1b 16 c0 09 48 89 f3` (unique).
   - adapter `0x035a2c00` `rs_flow_character_readiness_adapter_out`: same code inlined. Bytes `55 48 89 e5 53 50 48 89 fb 48 8b 3d d8 15 c0 09` (unique).
