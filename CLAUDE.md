@@ -55,6 +55,7 @@ tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 - Accès via le MCP `ghidra` (bridge `tools/mcp/GhidraMCP-release-1-4/bridge_mcp_ghidra.py`, `mcp<2`). Ghidra doit être ouvert sur le projet avec GhidraMCPPlugin actif. Si le MCP ne répond pas, demande-moi de vérifier Ghidra au lieu de contourner.
 - L'analyse a produit des erreurs `VarnodeContext` sur les registres XMM/ZMM : le décompilé de certaines fonctions SIMD peut être faux, à vérifier dans le désassemblage.
 - GhidraMCP 1.4 ne sait pas créer de fonction : pour une ré-analyse locale, écrire un script Ghidra (Java) dans `scripts/ghidra/` et me demander de le lancer depuis le Script Manager.
+- Avant de lancer un script Ghidra en headless (`tools/ghidra_11.3.2_PUBLIC/support/analyzeHeadless … -noanalysis`) sur `projects/`, demande-moi de fermer Ghidra et attends ma confirmation. Après exécution, montre-moi la sortie du script.
 - Binaire PC de référence (**lecture seule, jamais copié dans le dépôt**) : `/run/media/riwen/zizicaca/bottles-data/data/bottles/bottles/ReSkate/ReSkate/Skate.exe`, SHA-256 `fbce74d5e28ef525dbba2cb4adbebc13405bdbd88f31bc940bca45e4ae88b8f9`, identique au build `20260929` (`supported_build::game_sha256`). Désassemblage avec `objdump` autorisé (image base `0x140000000`).
 
 ## Règles absolues
