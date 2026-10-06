@@ -91,8 +91,8 @@ Ne jamais lancer de ré-analyse complète du programme dans Ghidra. Pour une fon
 
 ## Build
 
-**Compilation de référence : la CI Forgejo** (`.forgejo/workflows/build.yml`, runner label `ubuntu-24.04`,
-image `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
+**Compilation de référence : la CI Forgejo** (`.forgejo/workflows/build.yml`, `runs-on: docker`,
+conteneur `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
 Étapes : `apt-get install clang-18 lld-18`, `scripts/ci/setup-toolchain.sh`, puis `make CC=clang-18 LD_LLD=ld.lld-18`.
 Artefact : **`reskate_ps4`** (contient `reskate_ps4.prx`), à télécharger depuis la page du run :
 `https://git.lbxmb.fr/interverti/reskate-ps4/actions` → run → *Artifacts*.
