@@ -22,9 +22,14 @@ Source: `reference/ReSkate` v1.1.3. Files: `Extension/Profile/local_profile.cpp`
 - Journal: creation and backups use `journal_mode=DELETE`, `synchronous=EXTRA`. A live session uses `journal_mode=WAL`, `synchronous=FULL`,
   `foreign_keys=ON`, `wal_autocheckpoint=256`, `journal_size_limit=1048576`, `max_page_count=16384`.
   Before reuse, ReSkate treats leftover `-wal/-shm/-journal` files as recovery state.
-- PS4 caution: WAL needs shared memory (`-shm`, mmap). Whether it works on the PS4 file system with OpenOrbis is unknown.
-  Fallback: open in `journal_mode=DELETE` on PS4. The file stays compatible, because the PC re-enables WAL itself.
-  Always checkpoint before closing, so the `.sqlite3` alone is complete when copied.
+- **PS4 plan (decided):** open with `PRAGMA locking_mode=EXCLUSIVE` **before** `PRAGMA journal_mode=WAL`.
+  In exclusive locking mode SQLite keeps the WAL index in heap memory and creates **no `-shm` file** (no mmap needed).
+  The plugin is the only writer, so exclusivity costs nothing. Fallback if WAL cannot be enabled (the pragma returns another
+  mode, or an I/O error): `journal_mode=DELETE`, `synchronous=EXTRA`, like ReSkate's own creation/backup path.
+  Log which mode is active.
+- Compatibility: the `.sqlite3` file stays the same format in both modes. Before closing (and before any copy to/from PC),
+  run `PRAGMA wal_checkpoint(TRUNCATE)` so the main file is complete and the `-wal` file is empty. The PC re-enables WAL itself.
+  Leftover `-wal` files are recovery state on both sides (same rule as ReSkate).
 
 ## Schema "profile" (`database_schema.cpp`, `document_schema = 1`)
 
@@ -58,5 +63,5 @@ The table order and the per-table `key_columns` (the number after the column lis
 
 Port `save_database.cpp` (SQLite access, schema creation, validation, atomic patch/commit) and `database_codec.cpp`
 (document ↔ tables) to the plugin, minus Win32 (`std::filesystem`/wide paths → POSIX paths under `/data/ReSkate/`).
-Do **not** invent a PS4-specific format. Open points, for when the plugin is written: WAL on PS4, file locking
+Do **not** invent a PS4-specific format. Open points, for when the plugin is written: confirm on console that WAL + `EXCLUSIVE` works on `/data`, file locking
 (ReSkate assumes a single writer), and `revision` handling when a PC-edited file is copied in.
