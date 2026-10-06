@@ -1,0 +1,57 @@
+# Offline mode inventory (phase 1)
+
+Source: `reference/ReSkate` at `v1.1.3` (commit `2cdc5ee`).
+
+**Note on the address folder:** CLAUDE.md names `Engine/Game/Build/25414733/`. That folder does not
+exist. Steam build `25414733` is the *Steam build id* (`supported_build.h`). The address headers live
+in `Engine/Game/Build/20260929/` and are aliased as `addr = game::build::v20260929`
+(`Engine/Game/Build/addresses.h`). All `addr::` entries below refer to that folder. PC values are RVAs
+in `Skate.exe` (Windows x64, MSVC). They are **not** valid on PS4.
+
+PS4 eboot facts used below: Ghidra image base `0x1000000` = ELF text vaddr 0 (file offset `0x4000`).
+Clang, System V. Typical prologue `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec` appears
+**25 470 times** in text, so a 16-byte prefix is never a unique signature on PS4. Use ≥ 32 bytes.
+
+## Activation order on PC (`Runtime/runtime_init.cpp`, lines 223–290)
+
+1. `prepare_progression_service_guard` (forwarding only)
+2. `start_offline_boot` (OnlineEnabled hook; refuses if `engine::backend_services` is already non-null)
+3. `arm_progression_service_guard`
+4. `initialize_local_profile` (≈ 60 hooks + contracts, JSON store)
+5. `start_menu_entry` (session-failure menu)
+6. fixed-stop entitlement provider + entitlement request trace (CheckUsersEntitlements)
+7. neighborhood unlock, named/gameplay settings, skater slots, main mission override, etc.
+
+## Inventory, by priority
+
+P0 = blocks boot or entering the world. P1 = needed for the profile/progression to be saved locally.
+P2 = comfort/content. N/A = PC only, nothing to port.
+
+| # | Prio | Feature | ReSkate file / function | `addr::` entries (PC RVA) | What the hook does | Stable clues for PS4 |
+|---|---|---|---|---|---|---|
+| 1 | P0 | Global offline: "online enabled" predicate | `Extension/Boot/offline_boot.cpp` — `start_offline_boot`, `online_enabled_function_hook` | `global_offline::online_enabled` (0x3b8830, body `b0 01 c3` + int3), `backend_predicate_return` (0x2830c4), `async_prepare_character_return` (0x7fe2f2), `character_readiness_return` (0x8070d5), `flow_adapter_return` (0x58e2abe), `post_spawn_progression_return` (0x82ab99); `engine::backend_services` (0x71e17e0) | Detour on the shared leaf. Forces **false** only for 5 exact caller return addresses (the Flow one only until the local object browser is ready; post-spawn only until local profile events are active). Must be installed before the backend singleton exists. | Leaf is a constant `return true`. Character-readiness caller is the function right after `entitlements_ready` (`movzx eax, byte [rcx+0x220]; ret`) and starts with a system lookup by hash `0xbf0f9789`. Flow callable `getIsOnlineEnabled` is selected by GUID: **no string on PS4**. See `global_offline_online_enabled.md`. |
+| 2 | P0 | Progression service null guard | `Extension/Progression/progression_service_guard.cpp` — `prepare_/arm_progression_service_guard`, `progression_dispatch_hook` | `progression_service_guard::dispatch` (0x329f30), `progression_call` (0x85858f), `progression_caller_return` (0x8585a0) | Skips the progression event dispatch when the looked-up service is null **and** the caller is the play-event send path (inside `profile::send_contract`). Everything else forwards. | `"Failed to get progression service"`, `"sendImmediatePlayEvent called with empty eventId"`, `dingo.services.progression.game.v1.SendPlayEvent(s)Request`. See `progression_service_guard.md`. |
+| 3 | P0 | Entitlement check (CheckUsersEntitlements) | `Extension/Progression/entitlement_request_hook.cpp` (trace, owns the detour) + `fixed_stop_entitlement_provider.cpp` | `engine::check_entitlements` = `entitlement_trace::check_entitlements` (0x774340), `entitlement_trace::request_builder` (0x3912d0), `result_reducer` (0x76d900), `continuation_callback` (0x76f7f0), `entry_builder_call/return`, `callback_reducer_call/return`; `fixed_stop_entitlement::*` (group enumeration 0x77458f, promise completion, result vector…) | Detour on the entry. When every requested ID is a locally owned fixed stop, it completes the promise locally with "owned" and writes a null future. Otherwise it forwards (would hit the server). | `"No Client Game Manager"`, `"No current game group"`, `"No DingoAmpProgression"`, `dingo.services.progression.game.v1.CheckUsersEntitlementsRequest`, `"Missing entitlements in request"`, `"Error occurred checking users entitlements. Response is null."`. See `progression_check_entitlements.md`. |
+| 4 | P0 | Local profile: play-event history (load / ready / send) | `Extension/Profile/local_profile_runtime.cpp` — `initialize_local_profile`, `load_events_hook`, `ready_hook`, `send_event_hook` | `profile::load_contract` (0x855140), `ready_contract` (0x856af0), `send_contract` (0x858250), `cache_contract` (0x857310), `complete_load_contract` (0x84ec40), `success_contract` (0x84cf30), `refresh_graph_contract`, `play_event_manager_vtable` | `load`: hydrates the native manager from the JSON profile. `ready`: returns true once hydrated (`manager+0xb8 == 1`). `send`: stores the event locally instead of sending it. | Play-event strings: `"getPlayEvents response missing for eventId: "`, `"Error occurred getting PlayEvent data. Response is null."`, `"PlayEventSendDelayMs"` (EBX field), `/dingo.services.progression.game.v1.Progression/getPlayEvents`. |
+| 5 | P0 | Local entitlement ownership | `local_profile_runtime.cpp` — `has_entitlement_hook`, `entitlements_ready_hook` | `profile::has_entitlement_contract` (0x806f10), `entitlements_ready_contract` (0x807090) | `entitlements_ready` → true once the local profile is active. `has_entitlement` → answers from the saved profile, otherwise native lookup. | PC `entitlements_ready` = byte getter at `manager+0x220` (offset to re-check on PS4). The next function uses hash `0xbf0f9789`. |
+| 6 | P0 | Session-join failure on the splash menu | `Runtime/menu_entry_hook.cpp` — `menu_expression`; `Engine/Game/UI/menu_entry.h` | `runtime::menu_expression` (0x2d39900) | Hooks the menu expression evaluator. When the graph is `Flow_Splash/…_OnBegin` that shows `ID_SESSION_JOIN_FAIL` (matched by bytecode header), queues the local menu instead of the error. | Bytecode header bytes in `menu_entry.h` (`47 88 a0 59 ff ff ff ff 08 00 00 00 …`): data, platform-neutral if the RES format is the same. String `ID_SESSION_JOIN_FAIL` **not found** in PS4 eboot (it lives in game data). |
+| 7 | P0 | Starter profile and onboarding | `local_profile_runtime.cpp` (`register_onboarding_hook`), `Extension/Profile/profile_defaults.cpp` | `profile::register_onboarding_contract` (0x82a0c0), `apply_onboarding_contract`, `onboarding_accessor_contract`, `onboarding_system_offset`, `starter_profile_contract` (0x5306b0) | Registers/applies onboarding state from the local profile and builds the starter skater. | Onboarding IDs in `local_profile.h` (`Ent_Intro_Q01_Set`, `GoToCity`…), EBX names `OnboardingSets`, `OnboardingSetId`, `EnableOnboardingPersistence`, `"Active OnboardingSet"`. |
+| 8 | P1 | Online / session trigger readiness | `Extension/Progression/local_entitlement_trigger_runtime.cpp` — `trigger_online_hook`, `trigger_session_hook` | `profile::trigger_online_contract` (0x849e70), `trigger_session_contract` (0x86cd60) | Returns true when a local trigger (or a native throwdown) is ready, else native. | To find via callers of the entitlement manager. |
+| 9 | P1 | User values / gameplay settings / native settings | `local_profile_runtime.cpp`, `Extension/Settings/*` | `profile::user_get_*/user_set_*` (0x3f1e80…), `gameplay_get_*/set_*` (0x804f60…), `native_setting_get/set`, `get_bool/set_bool` (0x86b1c0 / 0x875890) | Reads/writes go to the local profile instead of the backend user-value service. | Typed getter/setter families. Success/error callbacks. |
+| 10 | P1 | Cosmetics, loadout, catalog | `Extension/Customization/*`, `local_profile_runtime.cpp` (`load_cosmetic_hook`, `save_cosmetic_hook`) | `profile::load_cosmetic_contract`, `save_cosmetic_contract`, `cosmetic_*`; `native_cosmetics.h`, `local_cosmetic_catalog.h` | Loadout saved locally. Catalog built from the content cache. | EBX type names, cosmetic slot type. |
+| 11 | P1 | Progression: missions, neighborhoods, challenges, rip score, bus stops | `Extension/Progression/*` (`mission_progression_override`, `neighborhood_unlock_override`, `local_challenge_runtime`, `local_rip_score_runtime`, `fast_travel_unlock`) | `mission_progression.h`, `neighborhood_unlock.h`, `local_challenge.h`, `local_rip_score.h`, `local_neighborhood.h`, `profile::challenge_*` | Local evaluation and storage of progress normally computed by the server. | `neighbourhood_rank_*` IDs, challenge strings. |
+| 12 | P2 | News (MOTD) | `local_profile_runtime.cpp` (`news_first_hook`, `news_list_hook`, `news_subscribe_hook`) | `profile::news_*` | Local/empty news instead of server MOTD. | `MotdMessage`, `MotdData`. |
+| 13 | P2 | Player card | `local_profile_runtime.cpp` (`local_player_info_hook`) | `profile::card_*`, `local_player_card.h` | Local player card info. | — |
+| 14 | P2 | Objects / placements, location travel | `Extension/Objects/*`, `Extension/Travel/*` | `profile::object_*`, `placement_*`, `location_travel.h`, `local_location_travel.h` | Local object categories and teleports. | — |
+| 15 | P2 | Content cache (catalogue chunks, CDN images) | `Extension/Profile/local_profile.cpp` (`content_cache::catalogs()`) | — (no address: a file cache installed by the launcher, `ReSkateCache` release `25414733.zip`) | Provides item names, challenges, default entitlements offline. | Data, not code. Must be produced for the **PS4** build: format and contents not checked. |
+| — | N/A | Anti-tamper startup frame | `Extension/Boot/startup_interventions.cpp` | `startup_interventions::*` | PC protection VM workaround. | PC only. |
+| — | N/A | Steam offline / restart guard, EA app block, user-data redirect | `Extension/Boot/offline_steam.cpp`, `steam_restart_guard.cpp`, `ea_app_block.cpp`, `user_data_redirect.cpp` | — (Win32 / Steam imports) | Stand-in Steam interfaces, blocks EA app, moves `%LOCALAPPDATA%\Skate`. | PC only. PS4 equivalents (PSN/NP sign-in, save data) to study separately if needed. |
+| — | later | TLS CA injection (phase 2), InitFS key (phase 3) | `protossl.h`, `initfs.h` | `protossl::set_ca_cert`, `initfs::key` | — | Out of phase 1. |
+
+## Status of the first 3 entries on PS4 (CUSA37423 01.25)
+
+| # | Result | Confidence |
+|---|---|---|
+| 1 | Not found. No hookable shared leaf: strong signs that Clang inlined it. | `à vérifier` |
+| 2 | PC dispatch not identified. The related PS4 send function already handles a null service natively. | `à vérifier` |
+| 3 | Entry found: `rs_check_entitlements` @ `0x02dcf2c0`. RPC client and response callback renamed as candidates. | `probable` (entry), `à vérifier` (others) |
