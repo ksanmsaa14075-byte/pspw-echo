@@ -1,0 +1,47 @@
+# Session-join failure on the splash menu (#6)
+
+- Reference: `addr::runtime::menu_expression` (PC RVA `0x2d39900`) and its prefix in `runtime.h`. Level request
+  machinery: `runtime::client_tick` `0x2e77190`, `local_level_request` `0x2e72bb0` (client vtable `+0x70`),
+  `level_description_init/destroy` `0x5c6dcd0`/`0x50ddf0`, `hosted_level_selector` `0x2f60fe0`.
+- ReSkate: `Runtime/menu_entry_hook.cpp`, `Engine/Game/UI/menu_entry.h`, `Runtime/level_requests.cpp` (`queue_menu_bam`),
+  `Runtime/client_tick.cpp`.
+- Status: **not found on PS4**. Confidence `à vérifier` for everything below the "PC" section.
+
+## What ReSkate does (PC)
+
+1. The client tick watches the current level. When the local splash level
+   `levels/Game/DingoLevel_Splash/DingoLevel_Splash` is loaded, it sets `menu_splash_ready` and queues, once,
+   a local load of `Levels/Game/DingoLevel_Root/DingoLevel_Root` + `levels/game/BAM_LevelRoot/BAM_LevelRoot`
+   (San Vansterdam) through its request scheduler (`local_level_request`).
+2. `menu_expression` (`0x142d39900`) is the generic executor of `void` expression graphs:
+   reset if `[this+0x28]`, notify observer `[r9+0x28]`, `vtable[+0x10]` of `[this+0x10]`, execute (`0x142d39b60`),
+   publish (`0x142d394d0`), `byte [this+0x28]=1`. 10 direct callers (`0x142d59658` … `0x142d6b235`).
+   ReSkate hooks it. If the graph's compiled bytecode (`[graph+0x38]`) starts with the 40-byte header of
+   `Flow_Splash/BC04A07_AG_CommandActionData_0_OnBegin` (the action that shows `ID_SESSION_JOIN_FAIL`):
+   `47 88 a0 59 ff ff ff ff 08 00 00 00 ff ff ff ff 30 00 00 00 40 03 00 00 c9 05 00 00 d9 02 00 00 04 00 00 00 00 00 00 00`,
+   it queues the BAM load instead of running the graph. Otherwise it forwards.
+
+## What was tried on PS4 (1.25)
+
+| Attempt | Result |
+|---|---|
+| Byte-shape search: function with `cmp byte [rdi+0x28],0` … `call [rax+0x10]` … `call [r+0x28]` … `mov byte [r+0x28],1` within 0xa0 B | 0 hits (different code shape or inlining) |
+| PC callers of `menu_expression` (`0x142d594f0`, `0x142d5ace0`, `0x142d686e0`, `0x142d6adf0`) | internal UI-graph runtime: no Flow record, no vtable, no string |
+| String anchors near PC `execute` `0x142d39b60` (`"NoExpressionInfoAvailable"`, `"NoExpressionRetailDebug"`) | present on PS4 (`0x0af6122a`, `0x0af61212`) but used in `FUN_064e8b40` (called from AMP code `0x02dae…`) and `FUN_064e4ea0` (debug callback). These do not match the PC executor shape. Not the target. |
+| Level names (`DingoLevel_Splash`, `DingoLevel_Root`, `BAM_LevelRoot`) | game data, not in the eboot |
+
+Why it is missing: probably inlining (the executor is small and hot), but a version difference in the UI runtime is
+possible too. No evidence either way.
+
+## Notes for later
+
+- The detection itself is **data-driven** (bytecode header of a game asset), so it ports as is once a PS4 executor is
+  found. The header must still be checked against the PS4 data (same RES expected, not verified).
+- It is also unknown whether PS4 1.25 shows this dialog offline at all. Services are always registered on PS4
+  (see `global_offline_online_enabled.md`), so the failure path may differ. **A console log at the splash screen is the
+  cheapest next step** before spending more time here.
+- Next leads, if needed:
+  - map the client vtable (PC `engine::client_vtable` `0x60842c0`, tick `0x2e77190`, `+0x70` local level request)
+    through a constructor that writes it;
+  - or find the expression VM entry used by ReSkate's `execute_expression_contract` (also needed by the starter loadout, #7)
+    and hook graphs there.
