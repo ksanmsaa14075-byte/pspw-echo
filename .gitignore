@@ -1,0 +1,5 @@
+*.gpr
+*.rep/
+*.pkg
+eboot.bin
+dumps/
