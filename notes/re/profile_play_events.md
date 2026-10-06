@@ -21,7 +21,35 @@ Play-event system of the level context. PS4: `sys = [onboarding+0x18] + [0x0d184
 | `+0x58` | map (via `cache`) | map, djb2 key (`0x1505`, `*33 ^ c`) | loaded events by ID |
 | `+0xb8` | `loaded` byte, set by `complete_load`, read by `ready` | same | **ready flag** |
 
-PS4 vtable (`play_event_manager_vtable`): not located yet. Needed for ReSkate's `valid_manager` check.
+### Constructor and vtable — confidence `sûr`
+
+`rs_play_event_manager_ctor` `0x02f91cc0` (bytes `55 48 89 e5 53 50 48 8b 47 08 8b 0d 58 2b 1f 0a`, unique at 16) = PC `0x140857430`.
+Both build the manager **in place** in the context system slot and write the same fields:
+
+| Field | PC `0x140857430` | PS4 `0x02f91cc0` |
+|---|---|---|
+| `+0x00` vtable | `0x1460df898` (`addr::profile::play_event_manager_vtable`) | **`0x0c5fc5c8`** |
+| `+0x20` secondary vtable | `0x1460df8b0` | `0x0c5fc600` |
+| `+0x58` / `+0x80` hash sentinel | `0x147139f98` | `0x0cdf4860` |
+| `+0x68/+0x6c`, `+0x90/+0x94` | `1.0f`, `2.0f` | `1.0f`, `2.0f` (`vmovsd` from `0x0ae5fe40`) |
+| `+0x60`, `+0x88` | 1 | 1 |
+| `word +0xb8` | 0 | 0 |
+| `+0xc0` present | 1 | 1 |
+| then, if setting `[+0x28]` | `0x140856be0`, `0x140857060` | `0x02f900c0`, `jmp 0x02f903e0` |
+
+The PS4 also links the object into an intrusive list and checks the context hash `0xbf0f9789` (`[ctx+[0x0d10e100]]`).
+PS4 vtable layout (Itanium, read through the R_X86_64_RELATIVE relocations): 5 primary slots
+`0x037d62c0, 0x02f8fcd0, 0x02f900a0, 0x01187480, 0x02f90b10`, then `offset-to-top = -0x20`, typeinfo `0`
+(no RTTI), then the secondary vtable at `0x0c5fc600`. PC (MSVC) has 11 slots: no 1:1 slot mapping.
+ReSkate `valid_manager` (`[mgr] == vtable`) → compare with **`0x0c5fc5c8`** on PS4.
+
+`+0xb8` is reset to 0 by the constructor (each new level context), and set to 1 only by `rs_play_event_on_load`.
+
+## Caller: rs_flow_play_events_load — `0x02f2ad00` — confidence `sûr`
+
+Only caller of `rs_play_event_load` (`0x02f2adb5`). It is a Flow native: GUID `df3d047a 93a6e548 8de69eda a8212878`
+= PC native `0x140824350`, the only caller of PC `load` (`0x14082450d`). It also reads `ready` inline (`0x02f2ad68`),
+like PC (calls `ready` at `0x14082438f`/`0x1408243f3`). Bytes `55 48 89 e5 41 57 41 56 53 50 66 66 66 64 48 8b`, unique at 32.
 
 ## rs_play_event_load — `0x02f91350` — confidence `sûr`
 
@@ -73,6 +101,34 @@ Proposal for the plugin (later, not now):
   `/data/ReSkate/` using the game's own insert path (`0x02fa2fc0`), then set `mgr+0xb8 = 1`. Do not send the RPC.
   This replaces `load_events_hook` and makes the 7 inlined `ready` reads true, with no per-site patch.
 - `send`: hook `rs_play_event_send` (`0x02f90cb0`) to record locally (ReSkate `send_event_hook`).
-- Before hooking: list callers of `0x02f91350`, decode the event record layout in `0x02fa2950`, and find the PS4 vtable.
+- Done: caller (`0x02f2ad00`), record layout (below), vtable (`0x0c5fc5c8`).
+
+## Native event record — identical to PC — confidence `sûr`
+
+ReSkate `NativeEvent` (`Extension/Profile/runtime_internal.h`, static_assert size 0x40) vs PS4 reads in
+`rs_play_event_on_load` (list node = `[next][prev]` then the event at node `+0x10`):
+
+| Event offset | ReSkate field | PS4 read (node offset) |
+|---|---|---|
+| `+0x00` | `id` (`NativeStringView`, 0x18) | `[r15+0x10]` ptr, `[r15+0x18]` size, flag byte `[r15+0x1f]` |
+| `+0x18` | `context` (0x18) | `[r15+0x28]`, `[r15+0x30]`, flag `[r15+0x37]` |
+| `+0x30` | `timestamp` u64 | `[r15+0x40]` |
+| `+0x38` | `count` i32 (+4 padding) | `[r15+0x48]` |
+
+String layout (`Engine/Game/Abi/native_string.h`): 16 bytes storage, then an allocator pointer.
+SSO if size < 16: chars in place and `storage[15] = 15 - size`. Otherwise `{ptr, u32 size, u32 cap|0x80000000}`.
+The PS4 code tests the sign of byte 15 and reads `ptr/size` exactly this way. The same encoding is seen in every
+PS4 string build (`strlen` → `< 0x10` → `(len) ^ 0x0f`, else `| 0x80000000`).
+
+## Hydration recipe (ReSkate PC) and PS4 equivalents
+
+ReSkate `hydrate(manager)`: for each saved event, `cache(manager, &NativeEvent)`. Then `success(error)` and
+`complete_load(&manager, error, empty_list)`, which sets `+0xb8 = 1` and refreshes the graph.
+On PS4 `cache` and `success` are inlined, so there is no function to call. Two options, to choose when writing the plugin:
+- call `rs_play_event_on_load` `0x02fa2950` directly with a success error (code 0, empty-string sentinel `0x0d0aee48`)
+  and a **non-empty** list built with the native layout above. It runs the game's own insertion for each event and sets `+0xb8`.
+  Argument order differs from PC: PS4 `(rdi=&err, rsi=&list, rdx=&mgr)` vs PC `complete_load(&mgr, err, list)`.
+- or insert via `rs_play_event_map_insert` `0x02fa2fc0` (signature to decode) and then call `0x02fa2950` with an empty list.
+The first option is the closest to ReSkate. Its list node allocation must use the game allocator: `à vérifier`.
 
 Version notes 0.32.2 → 1.25: no difference found. `ready` and `cache` are inlined (compiler). Offsets `+0x28/+0x30/+0xb8` are unchanged.
