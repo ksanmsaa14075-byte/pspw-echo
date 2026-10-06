@@ -8,3 +8,7 @@ dumps/
 input/
 projects/
 *.tar.gz
+
+# Outils (Ghidra, extensions, MCP)
+tools/
+*.zip
