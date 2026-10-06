@@ -52,9 +52,11 @@ P2 = comfort/content. N/A = PC only, nothing to port.
 | # | Result | Confidence | Note |
 |---|---|---|---|
 | 1 | OnlineEnabled is `return true` with no data. All 5 sites found on PS4 with the branch constant-folded. Leaf + Flow adapters located via the `getIsOnlineEnabled` GUID. | `sûr` (4 sites), `probable` (backend) | `global_offline_online_enabled.md` |
-| 2 | PC dispatch not identified. The PS4 AMP send already guards a null service. | `à vérifier` | `progression_service_guard.md` (unchanged this session) |
+| 2 | `dispatch` `0x03ca4730`, `send` `0x02f90cb0`, call site `0x02f91152`. Needed only if the backend_predicate patch is applied. | `probable` | `progression_service_guard.md` |
 | 3 | `rs_check_entitlements` `0x02dcf2c0`, `request_builder` `0x03e25230`. The response handler is not `continuation_callback`. | `sûr` / `sûr` / `probable` | `progression_check_entitlements.md` |
-| 5 | `has_entitlement` = `0x02ef52c0`. `entitlements_ready` inlined at 5 places, all reading `mgr+0x220`. | `sûr` | `profile_entitlements.md` |
+| 5 | `has_entitlement` = `0x02ef52c0`. `entitlements_ready` inlined at 5 places, all reading `mgr+0x220`. Only writer after construction: `rs_entitlements_on_response` `0x02f13680` (sets 1). Proposed: hook `rs_entitlements_request` `0x02ef4530`. | `sûr` / `probable` (writer completeness) | `profile_entitlements.md` |
+
+Async prepare character: success value inlined at `0x02ef04d4`; patch = retarget 2 `je`. Backend predicate: needs a trampoline (recreate `this+0x588`, R13=this, jmp `0x03adb840`).
 
 Key PS4 globals: `engine::backend_services` = `0x0d1a41e8`, client game manager = `0x0d1b2348`,
 entitlement-manager system offset = `0x0d168dd0`, onboarding system offset = `0x0d1702b0`,

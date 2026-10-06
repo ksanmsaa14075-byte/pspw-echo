@@ -53,6 +53,8 @@ tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 - Le projet est **déjà entièrement analysé** (environ 4 h 45). Ne jamais relancer d'auto-analyse complète.
 - Accès via le MCP `ghidra` (bridge `tools/mcp/GhidraMCP-release-1-4/bridge_mcp_ghidra.py`, `mcp<2`). Ghidra doit être ouvert sur le projet avec GhidraMCPPlugin actif. Si le MCP ne répond pas, demande-moi de vérifier Ghidra au lieu de contourner.
 - L'analyse a produit des erreurs `VarnodeContext` sur les registres XMM/ZMM : le décompilé de certaines fonctions SIMD peut être faux, à vérifier dans le désassemblage.
+- GhidraMCP 1.4 ne sait pas créer de fonction : pour une ré-analyse locale, écrire un script Ghidra (Java) et me demander de le lancer depuis le Script Manager.
+- Binaire PC de référence (**lecture seule, jamais copié dans le dépôt**) : `/run/media/riwen/zizicaca/bottles-data/data/bottles/bottles/ReSkate/ReSkate/Skate.exe`, SHA-256 `fbce74d5e28ef525dbba2cb4adbebc13405bdbd88f31bc940bca45e4ae88b8f9`, identique au build `20260929` (`supported_build::game_sha256`). Désassemblage avec `objdump` autorisé (image base `0x140000000`).
 
 ## Règles absolues
 
@@ -60,6 +62,7 @@ tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 - **Aucune adresse dans le code des fonctionnalités.** Uniquement via `addr::<zone>::<nom>`, comme dans ReSkate.
 - **Vérifier les octets avant chaque hook ou patch.** Si les octets lus ne correspondent pas à ceux attendus : ne rien patcher, logger une erreur claire, continuer sans la fonctionnalité.
 - **Ne jamais modifier `reference/`.**
+- Demander avant de lire tout fichier en dehors du dépôt (seule exception : le `Skate.exe` de référence ci-dessus).
 - Une fonctionnalité à la fois, petits commits avec des messages explicites.
 - **Tu ne peux pas lancer le jeu.** Après un build, demande-moi de tester et de te coller le log ou le crash. N'affirme jamais qu'une chose fonctionne sans mon retour de test.
 - Les tests se font console déconnectée du PSN. Le plugin ne doit jamais contacter les serveurs EA ou PSN.
@@ -79,7 +82,7 @@ Pour chaque fonction à porter :
 2. Repérer ce qui est stable entre plateformes : strings, noms de types Frostbite (EBX), constantes, hashes, ordre des appels.
 3. Retrouver la fonction équivalente dans l'eboot via le MCP Ghidra (strings, xrefs, décompilé).
 4. La renommer dans Ghidra avec le préfixe `rs_` et ajouter en commentaire l'entrée `addr::` de référence.
-5. Créer la fiche `notes/re/<zone>_<nom>.md` : adresse, 16 premiers octets attendus, preuve, niveau de confiance (`sûr` / `probable` / `à vérifier`).
+5. Créer la fiche `notes/re/<zone>_<nom>.md` : adresse, 16 premiers octets attendus, preuve, niveau de confiance (`à vérifier` / `probable` / `sûr` / `validé console`). `validé console` est réservé aux adresses testées sur la PS4 : rien ne peut l'obtenir sans mon retour de test.
 6. Seulement ensuite, l'ajouter dans `src/build/ps4-<ver>/`. Une adresse `à vérifier` n'est jamais patchée sans test validé.
 
 Ne jamais lancer de ré-analyse complète du programme dans Ghidra. Pour une fonction mal analysée, une ré-analyse locale (désassembler ou créer la fonction à l'adresse) est acceptable, en me le signalant.

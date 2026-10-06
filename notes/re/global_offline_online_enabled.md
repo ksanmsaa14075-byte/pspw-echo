@@ -67,10 +67,28 @@ Note: ReSkate only intercepts the `+0x68` adapter on PC. The `+0x50` form (`0x14
 - **PS4 `engine::backend_services` = `0x0d1a41e8`** (`sûr`: same "No Client Prototype" test in
   `rs_check_entitlements`, see `progression_check_entitlements.md`).
 - Function: 32 unique bytes `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec …` (prologue alone = 25 470 hits).
-- To reproduce ReSkate: jump from `0x03acc0d3` to the tail, skipping the ~60 KB inline block. **Not
-  ready**: the register/stack state the tail expects (RBX, R13, R15, `[rbp-0xd8]`) and the PS4 equivalent of
-  the `+0x5c0` alloc are not analyzed. Status `à vérifier`. Without a console test it is also unknown whether
-  creating these services offline is harmful on PS4.
+- **Register/stack analysis for a jump `0x03acc0d3` → `0x03adb840`:**
+  - Tail entry `0x03adb840` (reached by fall-through after the online block's local cleanups) needs:
+    **R13 = this** (`mov rax,[r13]; mov rdi,r13; call [rax+0x10]`, `lea r14,[r13+0x528]`) and
+    **RBX = `[0x0ca1b000]`** (stack-guard pointer, read at `0x03adb90d` `mov rax,[rbx]; cmp rax,[rbp-0x30]`).
+    RCX/RDX/RSI/RDI/RAX/R14 are rewritten. R12/R15 and `[rbp-0xd8]`, `[rbp-0x108]`, `[rbp-0x110]`, `[rbp-0x120]` are not
+    read by the tail. Epilogue `0x03adb916` restores callee-saved registers from the frame built in the prologue.
+  - At `0x03acc0d3`: RBX = `[0x0ca1b000]` (loaded at `0x03acbfd4`, untouched until `0x03acc0f9`), R14 = this, R13 =
+    caller's value (**not** this). The frame is complete (`sub rsp,0x108` done).
+  - So the minimal jump is `mov r13,r14; jmp 0x03adb840` = `4d 89 f5 e9 65 f7 00 00` (8 bytes). It fits exactly over
+    `e8 b8 91 2a ff 4c 89 f7` (`call 0x02d75290; mov rdi,r14`) at `0x03acc0d3`.
+  - **But this alone is not safe:** the online block also creates a member the rest of the game may use.
+    `0x03acde17..0x03acde57`: `alloc(8)` via `0x02241e30([0x0d107790], 8, 8, [0x0d0a90a4])`, vtable `0x0c66dda8`,
+    stored in **`this+0x588`** (old value released through vtable `+0x8`). On PC the same 8-byte object
+    (ctor `0x140225b20`, vtable `0x14606fa50`) goes to `this+0x5c0` **only on the offline path** (`0x1402835ba`; the
+    online path jumps to `0x1402835fd`, after it). PS4 1.25 creates it unconditionally inside the block:
+    version or compiler difference. Skipping the block would leave `this+0x588 = 0` (zeroed by `0x03acc0a7`).
+  - **Safe patch spec:** a plugin trampoline replacing the call at `0x03acc0d3`. It allocates and constructs the
+    8-byte object exactly as above, stores it in `[this+0x588]`, sets R13 = this, then jumps to `0x03adb840`.
+    It does not fit in an in-place byte patch. Status `à vérifier`.
+  - Open risk: the ~40 services registered by the block may be required even offline on PS4 (e.g. the progression
+    service, see `progression_service_guard.md`). Skipping them may move crashes elsewhere. Console test needed before
+    deciding whether this site must be patched at all.
 
 ### Site "async prepare character": `rs_flow_async_prepare_character` @ `0x02ef0480`, confidence `sûr` (function), `à vérifier` (patch)
 
@@ -81,8 +99,21 @@ Note: ReSkate only intercepts the `+0x68` adapter on PC. The `+0x50` form (`0x14
   String `0x0ae5ed34` xref `0x02ef066d` (`48 8d 35 c0 e6 f6 07 48 8d 7d 90 ba 20 00 00 00`): error built, then
   `call 0x02ef0330` directly. **The success branch was removed.**
 - Function: 32 unique bytes, prologue `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec`.
-- Missing: the PS4 equivalent of `profile::success_contract` (PC `0x84cf30`) to complete with success.
-  A single hook point exists (all paths go through `0x02ef0480`).
+- **PS4 `success_contract`: inlined, no function.** PC `0x14084cf30` builds an error value meaning "success":
+  `+0x00` text = `""`, `+0x08` timestamp `0x140745550(0)`, `+0x10` 16 bytes from global `0x1472ff160`, `+0x20` code `0`.
+  PS4 builds the same value inline at `0x02ef04d4..0x02ef0525` (normal path of this very function, frame `[rbp-0xa0]`):
+  `+0x00` = empty-string sentinel `0x0d0aee48`, `+0x20` = 0, `+0x08` = `FUN_02d743a0(0)` (same timestamp helper as the
+  error path), `+0x10` = zeros. It is then completed with `0x08cd7790(&tmp, 0x0d17cc80, &err)`, equivalent of
+  PC `0x144669600(&tmp, 0x14723bf60, &err)` on PC's own success path (`0x1407fe241`). Confidence: `probable`.
+  A global scan for a standalone builder (`[reg+0x20]=0` + `call 0x02d743a0` in a short function) found nothing.
+- **Patch** (reproduces ReSkate "missing loadout → success"): only two jumps reach the error path `0x02ef066d`:
+  - `0x02ef04b0` `0f 84 b7 01 00 00` (`je`, backend_services null) → `0f 84 1e 00 00 00` (→ `0x02ef04d4`)
+  - `0x02ef04c1` `0f 84 a6 01 00 00` (`je`, loadout null) → `0f 84 0d 00 00 00` (→ `0x02ef04d4`)
+
+  Registers at `0x02ef04d4`: RBX = arg (set `0x02ef049b`), R12 = `&__stack_chk_guard` (`0x02ef0494`), both set before
+  the jumps. R14 and RAX are rewritten before use. Same promise object as the error path.
+  Semantics: PC's ReSkate path completes with `0x1407e9490(&err, args)` while the redirected PS4 path uses the game's own
+  "already ready" success completion. Same result type, different completion helper. Status `à vérifier` (console).
 
 ### Site "character readiness": 3 PS4 copies, confidence `sûr`
 
@@ -121,8 +152,8 @@ Note: ReSkate only intercepts the `+0x68` adapter on PC. The `+0x50` form (`0x14
 | flow_adapter | `0x03301bd0`, `0x037964f0` (+ `0x03301bc0`, `0x037964e0` args form) | dynamic in ReSkate (false until local object browser ready): hook the adapters, or static byte `01`→`00` | `sûr` |
 | character_readiness | `0x02ef11d0`, `0x035a2bc0`, `0x035a2c00` | return 1 in all 3 | `sûr` |
 | post_spawn_progression | `0x02f2a900` entry | single hook, condition on `edx==2` | `sûr` (site), `à vérifier` (signature) |
-| async_prepare_character | `0x02ef0480` | needs PS4 `success_contract` | `sûr` (site), `à vérifier` (patch) |
-| backend_predicate | `0x03acbfc0` @ `0x03acc0d3` | jump over the inline block. State not analyzed | `probable` |
+| async_prepare_character | `0x02ef0480` | retarget 2 `je` to inlined success `0x02ef04d4` | `sûr` (site), `à vérifier` (patch) |
+| backend_predicate | `0x03acbfc0` @ `0x03acc0d3` | trampoline: create `this+0x588` object, R13=this, jmp `0x03adb840` | `probable` |
 
 Not found / why: nothing is missing among the 5 sites. Every difference observed is **inlining/constant
 folding** (OnlineEnabled always true). Small **version differences** 0.32.2 vs 1.25 exist in the

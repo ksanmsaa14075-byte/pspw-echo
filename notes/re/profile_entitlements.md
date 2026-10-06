@@ -41,11 +41,31 @@ PS4 entitlement-manager system offset global: **`0x0d168dd0`** (66 users in text
 | near `0x036ef579` | Flow adapter | read `+0x220` |
 | near `0x041c0c49` | not identified | read `+0x220` |
 
-- **Every copy reads the same field `mgr+0x220`.** Proposal: patch the **data** (set the byte to 1 once the manager
-  exists and the local profile is loaded) instead of 5 sites. ReSkate returns true exactly when the local
-  profile is active. Risk: native code may write the field back to 0. Its writers are not identified yet:
-  a generic scan finds 96 byte stores at `+0x220`, too broad. Find the manager's own methods first.
-  Fallback: patch the 5 reads.
+- **Every copy reads the same field `mgr+0x220`.** Patching the data is the right approach (see writers below).
+
+### Writers of `mgr+0x220`
+
+| Where | Writes | Evidence |
+|---|---|---|
+| Manager constructor | `0` | PC `0x1407eaf10`: `mov byte [rbx+0x220],r8b` (r8=0) at `0x1407eb132`, with the zeroing of `+0x1d0..+0x218`. PS4 constructor **not located** (probably vector-zeroed, no byte store). |
+| `rs_entitlements_on_response` `0x02f13680` (PC `0x1407f32d0`) | `1` | PS4 `0x02f136b5`: `41 80 bd 20 02 00 00 00 75 08 41 c6 85 20 02 00 00 01` = `cmp byte [r13+0x220],0; jne; mov byte [r13+0x220],1`. Then `[+0x1e8]=[+0x1e0]` (clears the vector) and refills it from the response. Prologue unique at 24 B. |
+
+`rs_entitlements_on_response` is referenced once, by `lea` at `0x02ef4586` in **`rs_entitlements_request` `0x02ef4530`**
+(`mgr` in `rdi`). It sends the request only if `[0x0d1a41e8]` (backend_services) and `FUN_02ef4800()` (the service)
+are non-null, with `FUN_02f13680` as callback. Callers of the request: `FUN_02f33ec0` (`0x02f33f74`) and two
+Flow adapters (`0x036ee2e4`, `0x036ee3c4`). Prologue unique at 32 B.
+
+Scope of the writer search: byte stores at `+0x220` were scanned in the manager code regions (PC `0x1407c0000..0x140840000`:
+2 hits, the two above. PS4 `0x02ec0000..0x02f40000`: 1 hit, the on-response one). A whole-text scan filtered on nearby
+`+0x1e0/+0x1e8` accesses gives 18 PC / 28 PS4 hits that were **not reviewed one by one**. They use generic registers,
+so the base object type is unknown (most are probably other structures with the same offset). To close this: check those
+28 PS4 hits for an entitlement-manager base (system offset `0x0d168dd0`, or `this` inside a manager method).
+
+**Conclusion:** forcing `mgr+0x220 = 1` holds, provided it is written **after** the manager is constructed.
+Neutralizing the writer is not needed (it only writes 1). Offline, a late response cannot arrive.
+Recommended single point: hook `rs_entitlements_request` (`0x02ef4530`). Offline: set `[rdi+0x220]=1` and do not
+send. This is equivalent to the server answering with an empty list. `has_entitlement` stays hooked to answer
+from the saved profile. Confidence: `probable` (the 28 unreviewed hits remain). Console test needed.
 
 ## rs_setting_gated_has_entitlement — `0x02ac9180` — confidence `sûr`
 
