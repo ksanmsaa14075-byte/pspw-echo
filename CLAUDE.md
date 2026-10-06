@@ -68,13 +68,14 @@ tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 
 - L'eboot est en x86-64 mais compilé avec Clang, convention **System V** (arguments dans `rdi, rsi, rdx, rcx, r8, r9`), pas Windows x64 (`rcx, rdx, r8, r9`) comme le `Skate.exe` de référence. Le décompilé de référence et celui de la console ne se lisent pas pareil.
 - La disposition des structures et des vtables peut différer : ne jamais recopier un offset de champ depuis la référence sans le vérifier dans le décompilé console.
+- Versions différentes : les adresses de référence (`Build/20260929/`) correspondent probablement au patch PC **0.32.2** (29 septembre 2026), alors que la PS4 est en **1.25** (patch de juillet 2026). Des fonctions ont pu changer, apparaître ou disparaître entre les deux : une correspondance introuvable peut venir de l'inlining Clang **ou** d'une différence de version, le préciser dans la fiche.
 - Pas de Detours, pas de Win32, pas de Steam, pas de D3D12 : utiliser les hooks du SDK de plugins GoldHEN et les API Orbis.
 
 ## Méthode de reverse (MCP Ghidra)
 
 Pour chaque fonction à porter :
 
-1. Lire l'implémentation dans `reference/ReSkate/Extension/` et `Engine/Game/`, et l'entrée `addr::` correspondante dans `reference/ReSkate/Engine/Game/Build/25414733/`.
+1. Lire l'implémentation dans `reference/ReSkate/Extension/` et `Engine/Game/`, et l'entrée `addr::` correspondante dans `reference/ReSkate/Engine/Game/Build/20260929/` (namespace `addr = game::build::v20260929`, build Steam `25414733`).
 2. Repérer ce qui est stable entre plateformes : strings, noms de types Frostbite (EBX), constantes, hashes, ordre des appels.
 3. Retrouver la fonction équivalente dans l'eboot via le MCP Ghidra (strings, xrefs, décompilé).
 4. La renommer dans Ghidra avec le préfixe `rs_` et ajouter en commentaire l'entrée `addr::` de référence.

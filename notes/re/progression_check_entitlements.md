@@ -7,7 +7,7 @@
 - ReSkate: `Extension/Progression/entitlement_request_hook.cpp` (owns the detour),
   `Extension/Progression/fixed_stop_entitlement_provider.cpp` (local answer).
 
-## rs_check_entitlements — `0x02dcf2c0` — confidence `probable`
+## rs_check_entitlements — `0x02dcf2c0` — confidence `sûr`
 
 Renamed from `FUN_02dcf2c0` in Ghidra, with a comment.
 
@@ -27,10 +27,27 @@ Proof:
   a future, consistent with PC "Promise capture inside check_entitlements".
 - Callers seen in PS4: none checked yet (to do before hooking).
 
-Missing for `sûr`: map the PC promise-capture / builder-call / group-enumeration offsets onto this body,
-and check the struct offsets (group `+0x88/+0x90` on PC) in the PS4 decompile.
+### Upgrade to `sûr` (PC binary `Skate.exe` sha256 = supported build, disassembled with objdump)
 
-## rs_progression_check_users_entitlements_rpc — `0x03e25230` — confidence `à vérifier` (as `request_builder`)
+Side by side, PC `0x140774340` vs PS4 `0x02dcf2c0`:
+
+| Step | PC | PS4 |
+|---|---|---|
+| client game manager global | `[0x1471ef898]` (`engine::client_game_manager`) | `[0x0d1b2348]` |
+| null → error | `"No Client Game Manager"`, code `0xc5365a61` | same string, same code `0xc5365a61` |
+| current group | `[mgr+0x70]` | `[mgr+0x68]` (**offset differs**) |
+| null → error | `"No current game group"`, code `0xd5e8a544` | same string, same code `0xd5e8a544` |
+| backend services | `[0x1471e17e0]` (`engine::backend_services`) null → `"No Client Prototype"` | `[0x0d1a41e8]` null → `"No Client Prototype"` |
+| progression | lookup `"progression_manager"` in backend `+0x470..+0x490`, else `"No DingoAmpProgression"` | `FUN_02dcfed0()`, else `"No DingoAmpProgression"` (**different lookup**) |
+| eID loop (`fixed_stop_entitlement::group_enumeration` PC `0x77458f`) | `[group+0x88]..[group+0x90]`, stride 0x10, member `[+8]`, null skipped | identical: `+0x88/+0x90`, stride 0x10, member `[+8]`, null skipped |
+| request builder | `call 0x1403912d0` (`entitlement_trace::request_builder`) | `call 0x03e25230` |
+
+Version differences 0.32.2 vs 1.25: group offset `+0x70`→`+0x68` and the progression-manager lookup.
+Any port of `fixed_stop_entitlement` must re-derive these offsets and not reuse PC values.
+
+By-product: **PS4 `engine::backend_services` = `0x0d1a41e8`** (`sûr`), used in `global_offline_online_enabled.md`.
+
+## rs_progression_check_users_entitlements_rpc — `0x03e25230` — confidence `sûr` (as `entitlement_trace::request_builder`)
 
 - First 16 bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec`
 - First 32 bytes (unique): `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec f8 01 00 00 4c 8b 35 b5 5d bf 08 48 89 f3 49 89`
@@ -38,13 +55,19 @@ and check the struct offsets (group `+0x88/+0x90` on PC) in the PS4 decompile.
   `"Missing eIds in request"`, `"Missing entitlements in request"` (string `0x0ae9656e`, xref `0x03e25608`).
   It builds `dingo.services.progression.game.v1.CheckUsersEntitlementsRequest` and calls the service vtable `+0x50`.
 - Callers: `rs_check_entitlements` (`0x02dcfd02`) and `FUN_02fd7130` (`0x02fdb51f`).
-- Why only `à vérifier`: on PC the "request builder" and this RPC layer may be split differently.
+- Upgrade to `sûr`: PC `0x1403912d0` (`entitlement_trace::request_builder`) references the same strings,
+  in the same order: `"dingo::services::progression::game::v1::ProgressionService"`,
+  `"Failed to get progression service"`, `"Missing eIds in request"`, `"Missing entitlements in request"`.
+  It is called from `check_entitlements` exactly like PS4 `0x03e25230` from `0x02dcf2c0`.
 
-## rs_progression_check_users_entitlements_on_response — `0x03e27ca0` — confidence `à vérifier` (as `continuation_callback`)
+## rs_progression_check_users_entitlements_on_response — `0x03e27ca0` — confidence `probable` (as PC RPC response handler `0x14038f6f0`, **not** `continuation_callback`)
 
 - First 16 bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec`
 - First 32 bytes (unique): `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec d8 01 00 00 48 8b 05 45 33 bf 08 48 8b 00 48 89`
 - Proof: references `"Error occurred checking users entitlements. Response is null."` (`0x0ae966c1`, xref `0x03e27e23`).
   It is stored as a functor by `0x03e25230` (`local_190 = FUN_03e27ca0`).
-- Why only `à vérifier`: on PC the continuation (`0x76f7f0`) sits next to the entry (`0x774340`), not in
-  the RPC layer. It may instead match the reducer.
+- On PC this unique string (`0x146075ad0`) has a single xref `0x14038f756`, in `0x14038f6f0`. That function is called only
+  from `0x14039125a`, inside the lambda `0x140391210` that the request builder `0x1403912d0` references. Same chain as PS4.
+  So it is the RPC-layer response handler. ReSkate's `entitlement_trace::continuation_callback` (`0x76f7f0`, next to the
+  entry) is a **different, game-level** callback, still to find on PS4 (likely via the PS4 caller chain of `0x02dcf2c0`).
+- Not `sûr`: on PS4 the handler is passed directly by the builder (no intermediate lambda seen). That may be inlining.

@@ -2,10 +2,9 @@
 
 Source: `reference/ReSkate` at `v1.1.3` (commit `2cdc5ee`).
 
-**Note on the address folder:** CLAUDE.md names `Engine/Game/Build/25414733/`. That folder does not
-exist. Steam build `25414733` is the *Steam build id* (`supported_build.h`). The address headers live
-in `Engine/Game/Build/20260929/` and are aliased as `addr = game::build::v20260929`
-(`Engine/Game/Build/addresses.h`). All `addr::` entries below refer to that folder. PC values are RVAs
+Address headers: `Engine/Game/Build/20260929/` (`addr = game::build::v20260929`, Steam build `25414733`,
+probably PC patch 0.32.2 of 2026-09-29). PS4 is 1.25 (July 2026): functions may differ between the two.
+A local PC `Skate.exe` with the exact supported SHA-256 is used read-only for PC disassembly. PC values are RVAs
 in `Skate.exe` (Windows x64, MSVC). They are **not** valid on PS4.
 
 PS4 eboot facts used below: Ghidra image base `0x1000000` = ELF text vaddr 0 (file offset `0x4000`).
@@ -48,10 +47,15 @@ P2 = comfort/content. N/A = PC only, nothing to port.
 | — | N/A | Steam offline / restart guard, EA app block, user-data redirect | `Extension/Boot/offline_steam.cpp`, `steam_restart_guard.cpp`, `ea_app_block.cpp`, `user_data_redirect.cpp` | — (Win32 / Steam imports) | Stand-in Steam interfaces, blocks EA app, moves `%LOCALAPPDATA%\Skate`. | PC only. PS4 equivalents (PSN/NP sign-in, save data) to study separately if needed. |
 | — | later | TLS CA injection (phase 2), InitFS key (phase 3) | `protossl.h`, `initfs.h` | `protossl::set_ca_cert`, `initfs::key` | — | Out of phase 1. |
 
-## Status of the first 3 entries on PS4 (CUSA37423 01.25)
+## Status on PS4 (CUSA37423 01.25)
 
-| # | Result | Confidence |
-|---|---|---|
-| 1 | Not found. No hookable shared leaf: strong signs that Clang inlined it. | `à vérifier` |
-| 2 | PC dispatch not identified. The related PS4 send function already handles a null service natively. | `à vérifier` |
-| 3 | Entry found: `rs_check_entitlements` @ `0x02dcf2c0`. RPC client and response callback renamed as candidates. | `probable` (entry), `à vérifier` (others) |
+| # | Result | Confidence | Note |
+|---|---|---|---|
+| 1 | OnlineEnabled is `return true` with no data. All 5 sites found on PS4 with the branch constant-folded. Leaf + Flow adapters located via the `getIsOnlineEnabled` GUID. | `sûr` (4 sites), `probable` (backend) | `global_offline_online_enabled.md` |
+| 2 | PC dispatch not identified. The PS4 AMP send already guards a null service. | `à vérifier` | `progression_service_guard.md` (unchanged this session) |
+| 3 | `rs_check_entitlements` `0x02dcf2c0`, `request_builder` `0x03e25230`. The response handler is not `continuation_callback`. | `sûr` / `sûr` / `probable` | `progression_check_entitlements.md` |
+| 5 | `has_entitlement` = `0x02ef52c0`. `entitlements_ready` inlined at 5 places, all reading `mgr+0x220`. | `sûr` | `profile_entitlements.md` |
+
+Key PS4 globals: `engine::backend_services` = `0x0d1a41e8`, client game manager = `0x0d1b2348`,
+entitlement-manager system offset = `0x0d168dd0`, onboarding system offset = `0x0d1702b0`,
+context map root = `0x0d10d4f8` (hash `0xbf0f9789` lookups inlined).
