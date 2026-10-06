@@ -58,6 +58,8 @@ P2 = comfort/content. N/A = PC only, nothing to port.
 
 Async prepare character: success value inlined at `0x02ef04d4`; patch = retarget 2 `je`. Backend predicate: needs a trampoline (recreate `this+0x588`, R13=this, jmp `0x03adb840`).
 
+Entry 4 (play events): `rs_play_event_load` `0x02f91350`, `rs_play_event_on_load` `0x02fa2950` (complete_load+cache inlined), `ready` inlined 7× on `mgr+0xb8`, setting cache `0x0d136db0` (`sûr`, see `profile_play_events.md`).
+
 Key PS4 globals: `engine::backend_services` = `0x0d1a41e8`, client game manager = `0x0d1b2348`,
 entitlement-manager system offset = `0x0d168dd0`, onboarding system offset = `0x0d1702b0`,
 context map root = `0x0d10d4f8` (hash `0xbf0f9789` lookups inlined).
