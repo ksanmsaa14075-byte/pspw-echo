@@ -10,9 +10,9 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 
 ### Infos du jeu (à remplir)
 
-- Title ID : `CUSAxxxxx`
-- Version du jeu : `x.xx`
-- Firmware console : `x.xx` + GoldHEN `x.x`
+- Title ID : `CUSA37423`
+- Version du jeu : `1.25`
+- Firmware console : `11.50` + GoldHEN
 
 ### Objectifs, dans l'ordre
 
