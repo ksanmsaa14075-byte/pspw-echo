@@ -3,3 +3,8 @@
 *.pkg
 eboot.bin
 dumps/
+
+# Dossiers de travail Ghidra (fichiers du jeu et projet analysé)
+input/
+projects/
+*.tar.gz
