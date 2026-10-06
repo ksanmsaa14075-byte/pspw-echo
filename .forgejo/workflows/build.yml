@@ -11,6 +11,8 @@ on:
 jobs:
   prx:
     runs-on: ubuntu-24.04
+    container:
+      image: catthehacker/ubuntu:act-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
