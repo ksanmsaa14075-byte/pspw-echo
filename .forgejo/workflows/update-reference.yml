@@ -1,0 +1,84 @@
+# Vérifie chaque nuit si une nouvelle release de ReSkate est sortie sur GitHub.
+# Si oui, met à jour le sous-module reference/ReSkate sur une branche dédiée
+# et ouvre une pull request vers main (jamais de push direct sur main).
+name: Update ReSkate reference
+
+on:
+  schedule:
+    - cron: "17 4 * * *"   # tous les jours à 04:17 UTC
+  workflow_dispatch:        # lancement manuel possible depuis l'onglet Actions
+
+jobs:
+  update:
+    runs-on: docker
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+          token: ${{ secrets.BOT_TOKEN }}
+
+      - name: Chercher la dernière release de ReSkate
+        id: check
+        run: |
+          cd reference/ReSkate
+          git fetch --tags --force origin
+          CURRENT=$(git rev-parse HEAD)
+          LATEST_TAG=$(git tag --sort=-v:refname | head -n1)
+          LATEST=$(git rev-parse "${LATEST_TAG}^{commit}")
+          echo "Actuel : $CURRENT"
+          echo "Dernière release : $LATEST_TAG ($LATEST)"
+          if [ "$CURRENT" = "$LATEST" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=true" >> "$GITHUB_OUTPUT"
+            echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+            echo "old=$CURRENT" >> "$GITHUB_OUTPUT"
+            echo "new=$LATEST" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ouvrir une pull request
+        if: steps.check.outputs.update == 'true'
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.check.outputs.tag }}
+          OLD: ${{ steps.check.outputs.old }}
+          NEW: ${{ steps.check.outputs.new }}
+        run: |
+          BRANCH="update-reskate-${TAG}"
+
+          # Une PR existe déjà pour cette release : rien à faire
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            echo "La branche $BRANCH existe déjà, on s'arrête."
+            exit 0
+          fi
+
+          git config user.name "reskate-bot"
+          git config user.email "reskate-bot@noreply.git.lbxmb.fr"
+
+          # Liste des changements entre l'ancienne et la nouvelle version
+          CHANGES=$(git -C reference/ReSkate log --oneline "${OLD}..${NEW}")
+          BUILD_DIRS=$(git -C reference/ReSkate diff --name-only "${OLD}..${NEW}" -- Engine/Game/Build/ \
+                       | cut -d/ -f4 | sort -u)
+
+          git -C reference/ReSkate checkout --quiet "$NEW"
+          git checkout -b "$BRANCH"
+          git add reference/ReSkate
+          git commit -m "Mise à jour de reference/ReSkate vers ${TAG}"
+          git push origin "$BRANCH"
+
+          BODY=$(printf 'Nouvelle release de ReSkate : **%s**\n\n### Commits\n```\n%s\n```\n\n### Dossiers Build/ modifiés\n```\n%s\n```\n\nSi un nouveau dossier Build/ apparaît, ReSkate cible une nouvelle build PC : les correspondances de notes/re/ sont à revérifier.' \
+                 "$TAG" "$CHANGES" "${BUILD_DIRS:-aucun}")
+
+          jq -n --arg title "Mise à jour de reference/ReSkate vers ${TAG}" \
+                --arg head "$BRANCH" --arg base "main" --arg body "$BODY" \
+                '{title: $title, head: $head, base: $base, body: $body}' \
+          | curl -sf -X POST \
+                 -H "Authorization: token ${BOT_TOKEN}" \
+                 -H "Content-Type: application/json" \
+                 "${SERVER}/api/v1/repos/${REPO}/pulls" \
+                 -d @- > /dev/null
+
+          echo "Pull request ouverte pour ${TAG}."
