@@ -12,6 +12,7 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 
 - Title ID : `CUSA37423` (région US, éditeur `UP0006`)
 - Version du jeu : `01.25` (patch PSN daté du 2026-07-07)
+- Eboot analysé (`input/eboot.bin`) = eboot de l'Update 1.25 (`game/Update/Image0/eboot.bin`) : code identique, seuls 7 octets d'en-tête de sections ELF diffèrent. Le `param.sfo` de `game/Update` est une copie de celui de la base, à ignorer. Détails : `notes/re/00_build_identity.md`.
 - Firmware console : `11.50` actuellement + GoldHEN
 
 ### Objectifs, dans l'ordre
