@@ -18,6 +18,9 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.BOT_TOKEN }}
 
+      - name: Installer jq
+        run: apt-get update -qq && apt-get install -y -qq jq
+
       - name: Chercher la dernière release de ReSkate
         id: check
         run: |
