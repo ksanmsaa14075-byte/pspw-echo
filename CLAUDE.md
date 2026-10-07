@@ -44,6 +44,7 @@ scripts/ghidra/        # scripts Ghidra du projet (Java, lancés depuis le Scrip
 
 # Dossiers locaux, ignorés par git — ne jamais les commiter ni les modifier sans demande :
 input/                 # eboot.bin déchiffré et fichiers du jeu
+game/                  # jeu PS4 extrait : Base/Image0 et Update/Image0 (1.25), données Frostbite
 projects/              # projet Ghidra analysé (SkatePS4.gpr + SkatePS4.rep)
 tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 ```
