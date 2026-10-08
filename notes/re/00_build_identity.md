@@ -35,3 +35,33 @@ Not resolved; kept as US in CLAUDE.md.
 ## Game data (update)
 
 `game/Update/Image0/Data`: 12 GB Frostbite data (`initfs_Gen4b`, `Gen4b/`, `layout.toc`, `chunkmanifest`). Base data: 4.9 GB.
+
+## Firmware compatibility (SDK version of each executable)
+
+Read-only check on the original ELFs in `game/`. `sdk_version` comes from `PT_SCE_PROCPARAM` (`0x61000001`, eboot:
+`size u64, magic "ORBI", entry_count u32, sdk_version u64`) or `PT_SCE_MODULE_PARAM` (`0x61000002`, modules:
+`size u64, magic 0x23c13f4bf, sdk_version u64`). The merged copy `work/pkg/full_1.25` uses the **Update** file for all of them.
+
+| File | Source in full_1.25 | Segment | SDK (Update) | SDK (Base) |
+|---|---|---|---|---|
+| `eboot.bin` | Update | SCE_PROCPARAM | `0x12508001` | `0x11508011` |
+| `Engine.Render.Core2.PlatformPs4.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libc.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libSceFace.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libSceFios2.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libSceHand.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libSceNpCppWebApi.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libSceNpToolkit2.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_module/libSceS3DConversion.prx` | Update | SCE_MODULE_PARAM | `0x12508001` | `0x11508011` |
+| `sce_sys/about/right.sprx` | Update | none (no param segment) | — | — |
+
+Raw `SCE_PROCPARAM` (Update eboot): `60 00 00 00 00 00 00 00 4f 52 42 49 05 00 00 00 01 80 50 12 00 00 00 00`.
+
+Comparison:
+- Console firmware 11.50 = `0x11500000`.
+- **Base** executables: SDK `0x11508011` (SDK 11.508, firmware 11.50 family). Consistent with the console.
+- **Update 1.25** executables: SDK **`0x12508001`** (SDK 12.508, firmware **12.50** family). **Newer than the console.**
+- `param.sfo` `SYSTEM_VER` = `0x04700000` (4.70). It comes from the base copy made by the repack, so it does **not**
+  reflect the update's real requirement. It cannot be used to judge compatibility.
+
+Conclusion: the 1.25 update was built for firmware 12.50. Running it on 11.50 requires a backport (not done, pending decision).
