@@ -7,6 +7,8 @@ dumps/
 # Dossiers de travail Ghidra (fichiers du jeu et projet analysé)
 input/
 game/
+work/
+logs/
 projects/
 *.tar.gz
 
