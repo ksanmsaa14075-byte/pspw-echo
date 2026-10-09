@@ -157,12 +157,26 @@ static void check_backend_services(uint64_t obj) {
 }
 
 #define RS_SCAN_FLAG RS_LOG_DIR "/scan_menu"
-#define RS_SCAN_PERIOD_MS 30000u
+#define RS_SCAN_START_MS 90000u // the splash failure screen is expected by then
+#define RS_SCAN_END_MS 270000u  // 3 minutes of scans
+#define RS_SCAN_PERIOD_MS 15000u
+#define RS_SCAN_MAX_HITS 16
+
+static uintptr_t g_scan_hits[RS_SCAN_MAX_HITS];
+static size_t g_scan_hit_count;
+
+static int scan_hit_known(uintptr_t p) {
+    for (size_t i = 0; i < g_scan_hit_count; i++)
+        if (g_scan_hits[i] == p)
+            return 1;
+    return 0;
+}
 
 // Read-only search of the splash failure bytecode header in the process memory. Walks the virtual memory map and only
 // reads regions that are CPU read+write (heap-like data, protection 3) and not part of the main module.
+// Logs each new hit with the page protection and 64 bytes around it. Returns the number of hits seen so far.
 // ponytail: protection/start/end come from OrbisKernelVirtualQueryInfo fields named unk01/unk02/unk04 in this SDK.
-static int scan_for_menu_header(void) {
+static size_t scan_for_menu_header(void) {
     uintptr_t addr = 0;
     size_t regions = 0, scanned_mb = 0;
     for (;;) {
@@ -181,18 +195,26 @@ static int scan_for_menu_header(void) {
         for (uintptr_t p = start; p + sizeof(ADDR_MENU_SESSION_FAILURE_HEADER) <= end; p++) {
             if (*(const volatile uint8_t *)p != ADDR_MENU_SESSION_FAILURE_HEADER[0])
                 continue;
-            if (memcmp((const void *)p, ADDR_MENU_SESSION_FAILURE_HEADER, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0) {
-                rs_log("ReSkate PS4: [+%lu ms] menu failure header FOUND at 0x%lx (region 0x%lx-0x%lx)", elapsed_ms(),
-                       (unsigned long)p, (unsigned long)start, (unsigned long)end);
-                return 1;
-            }
+            if (memcmp((const void *)p, ADDR_MENU_SESSION_FAILURE_HEADER, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) != 0 ||
+                scan_hit_known(p) || g_scan_hit_count >= RS_SCAN_MAX_HITS)
+                continue;
+            g_scan_hits[g_scan_hit_count++] = p;
+            // 16 bytes before the header, clamped to the region, up to 64 bytes in total.
+            uintptr_t from = p - start >= 16 ? p - 16 : start;
+            size_t n = end - from < 64 ? end - from : 64;
+            char hex[64 * 3 + 1];
+            for (size_t k = 0; k < n; k++)
+                snprintf(&hex[k * 3], 4, "%02x ", ((const volatile uint8_t *)from)[k]);
+            rs_log("ReSkate PS4: [+%lu ms] menu failure header FOUND at 0x%lx, region 0x%lx-0x%lx prot %d type %d", elapsed_ms(),
+                   (unsigned long)p, (unsigned long)start, (unsigned long)end, info.unk04, info.unk05);
+            rs_log("ReSkate PS4:   64 bytes from 0x%lx: %s", (unsigned long)from, hex);
         }
         scanned_mb += (end - start) >> 20;
         sceKernelUsleep(1000); // do not starve the game
     }
-    rs_log("ReSkate PS4: [+%lu ms] menu failure header not found (%zu regions, %zu MiB scanned)", elapsed_ms(), regions,
-           scanned_mb);
-    return 0;
+    rs_log("ReSkate PS4: [+%lu ms] menu scan done: %zu hit(s) so far, %zu regions, %zu MiB scanned", elapsed_ms(),
+           g_scan_hit_count, regions, scanned_mb);
+    return g_scan_hit_count;
 }
 
 #define RS_WATCH_START_DELAY_US (60u * 1000u * 1000u) // stay silent while the game initializes
@@ -204,7 +226,7 @@ static int scan_for_menu_header(void) {
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
 static void *watch_thread(void *arg) {
     unsigned long last_beat = 0, last_scan = 0;
-    int validated = 0, scan_done = 0;
+    int validated = 0;
     int32_t scan_flag = sceKernelOpen(RS_SCAN_FLAG, 0, 0);
     int scan_enabled = scan_flag >= 0;
     if (scan_enabled)
@@ -230,9 +252,10 @@ static void *watch_thread(void *arg) {
                    (unsigned long)id, (unsigned long)null_id, RS_FAKE_NP_ACCOUNT_ID);
             last_id = id;
         }
-        if (scan_enabled && !scan_done && elapsed_ms() - last_scan >= RS_SCAN_PERIOD_MS) {
+        if (scan_enabled && elapsed_ms() >= RS_SCAN_START_MS && elapsed_ms() <= RS_SCAN_END_MS &&
+            elapsed_ms() - last_scan >= RS_SCAN_PERIOD_MS) {
             last_scan = elapsed_ms();
-            scan_done = scan_for_menu_header();
+            scan_for_menu_header();
         }
         if (v != 0) {
             sceKernelUsleep(RS_WATCH_PERIOD_US);
@@ -344,10 +367,11 @@ static void patch_flow(void) {
         const char *site;
         unsigned imm_offset;
     } targets[] = {
-        {"flow_adapter_a", 2},
-        {"flow_adapter_b", 2},
+        // The 32-byte windows of the args adapters overlap the +0x68 adapters 16 bytes further: patch the args first.
         {"flow_adapter_args_a", 5},
         {"flow_adapter_args_b", 5},
+        {"flow_adapter_a", 2},
+        {"flow_adapter_b", 2},
     };
     int32_t flag = sceKernelOpen(RS_LOG_DIR "/patch_flow", 0, 0);
     if (flag < 0) {
