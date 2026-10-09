@@ -217,6 +217,84 @@ static size_t scan_for_menu_header(void) {
     return g_scan_hit_count;
 }
 
+// Hex dump of up to n bytes at addr into the log (guarded read).
+static void dump_bytes(const char *label, uintptr_t addr, size_t n) {
+    void *end = NULL;
+    if (!readable(addr, 8, NULL, &end)) {
+        rs_log("ReSkate PS4:   %s 0x%lx: not readable", label, (unsigned long)addr);
+        return;
+    }
+    if (addr + n > (uintptr_t)end)
+        n = (uintptr_t)end - addr;
+    char hex[64 * 3 + 1];
+    if (n > 64)
+        n = 64;
+    for (size_t k = 0; k < n; k++)
+        snprintf(&hex[k * 3], 4, "%02x ", ((const volatile uint8_t *)addr)[k]);
+    uint64_t first = *(const volatile uint64_t *)addr;
+    rs_log("ReSkate PS4:   %s 0x%lx (first word 0x%lx%s): %s", label, (unsigned long)addr, (unsigned long)first,
+           (first >= g_base && first < g_seg_end) ? " = IN MAIN MODULE" : "", hex);
+}
+
+static size_t g_ptr_phase_hits; // number of header hits already followed by a pointer search
+
+// Read-only: search 8-byte aligned values equal to one of the targets (block starts, headers, the repeated pointers found before
+// each header) in every CPU RW region, skipping the matched blocks themselves; log object candidates.
+static void scan_for_pointers(void) {
+    uintptr_t targets[RS_SCAN_MAX_HITS * 4];
+    size_t nt = 0;
+    for (size_t i = 0; i < g_scan_hit_count && nt + 4 <= sizeof(targets) / sizeof(targets[0]); i++) {
+        uintptr_t h = g_scan_hits[i], block = h - 0x10;
+        uint64_t rep = 0;
+        targets[nt++] = block;
+        targets[nt++] = h;
+        if (read_u64(block, &rep) && rep) {
+            targets[nt++] = rep;
+            rs_log("ReSkate PS4: repeated pointer before header #%zu = 0x%lx", i, (unsigned long)rep);
+            dump_bytes("repeated pointer target", rep, 64);
+        }
+    }
+    uintptr_t addr = 0;
+    size_t found = 0;
+    for (;;) {
+        OrbisKernelVirtualQueryInfo info;
+        memset(&info, 0, sizeof(info));
+        if (sceKernelVirtualQuery((const void *)addr, 1, &info, sizeof(info)) != 0)
+            break;
+        uintptr_t start = (uintptr_t)info.unk01, end = (uintptr_t)info.unk02;
+        if (end <= start || end <= addr)
+            break;
+        addr = end;
+        if (info.unk04 != 3)
+            continue;
+        for (uintptr_t q = (start + 7) & ~(uintptr_t)7; q + 8 <= end; q += 8) {
+            uint64_t v = *(const volatile uint64_t *)q;
+            if (v < 0x10000)
+                continue;
+            size_t t = 0;
+            while (t < nt && targets[t] != v)
+                t++;
+            if (t == nt)
+                continue;
+            int self = 0; // inside one of the blocks (the repeated pointers live there)
+            for (size_t i = 0; i < g_scan_hit_count; i++)
+                if (q >= g_scan_hits[i] - 0x10 && q < g_scan_hits[i] + 0x40)
+                    self = 1;
+            if (self || found >= 32)
+                continue;
+            found++;
+            rs_log("ReSkate PS4: [+%lu ms] pointer to 0x%lx found at 0x%lx (region 0x%lx-0x%lx)%s", elapsed_ms(),
+                   (unsigned long)v, (unsigned long)q, (unsigned long)start, (unsigned long)end,
+                   (q >= g_base && q < g_seg_end) ? " IN MAIN MODULE DATA" : "");
+            // PC layout: graph + 0x38 = bytecode, graph + 0 = vtable. Show both readings.
+            dump_bytes("object if ptr at +0x38 :", q - 0x38, 64);
+            dump_bytes("64 bytes from the pointer", q, 64);
+        }
+        sceKernelUsleep(1000);
+    }
+    rs_log("ReSkate PS4: [+%lu ms] pointer search done: %zu candidate(s), %zu target(s)", elapsed_ms(), found, nt);
+}
+
 #define RS_WATCH_START_DELAY_US (60u * 1000u * 1000u) // stay silent while the game initializes
 #define RS_WATCH_STACK_SIZE (64u * 1024u)
 #define RS_WATCH_PERIOD_US 500000u
@@ -256,6 +334,10 @@ static void *watch_thread(void *arg) {
             elapsed_ms() - last_scan >= RS_SCAN_PERIOD_MS) {
             last_scan = elapsed_ms();
             scan_for_menu_header();
+            if (g_scan_hit_count > g_ptr_phase_hits) {
+                g_ptr_phase_hits = g_scan_hit_count;
+                scan_for_pointers();
+            }
         }
         if (v != 0) {
             sceKernelUsleep(RS_WATCH_PERIOD_US);
