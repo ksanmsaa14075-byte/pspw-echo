@@ -49,7 +49,7 @@ Side by side, PC `0x140774340` vs PS4 `0x02dcf2c0`:
 Version differences 0.32.2 vs 1.25: group offset `+0x70`→`+0x68` and the progression-manager lookup.
 Any port of `fixed_stop_entitlement` must re-derive these offsets and not reuse PC values.
 
-By-product: **PS4 `engine::backend_services` = `0x0d1a41e8`** (`sûr`), used in `global_offline_online_enabled.md`.
+By-product: **PS4 `engine::backend_services` = `0x0d1a41e8`** (`validé console` 2026-10-09, see `00_first_console_test.md`; was `sûr`), used in `global_offline_online_enabled.md`.
 
 ## rs_progression_check_users_entitlements_rpc — `0x03e25230` — confidence `sûr` (as `entitlement_trace::request_builder`)
 

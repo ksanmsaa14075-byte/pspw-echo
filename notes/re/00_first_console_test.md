@@ -22,7 +22,23 @@ ReSkate PS4: ReSkate Loaded (notification sent)
   **The plugin is loaded before the `backend_services` singleton is created** (`rs_backend_services_ctor` has not run yet),
   so `0` does not tell whether the offset is right. The offset stays `sûr` (static), not `validé console`.
 
-## Next
+## Result of the watcher (build run 381, artifact 389, user log)
+
+```
+[+60002 ms] backend_services = 0x1045ee6310
+object mapped in [1043400000, 1049800000)
+vtable = 0xba248e0, expected 0xba248e0, in main module [0x400000, 0xcaac000): yes
+OFFSET VALIDATED
+```
+
+- `engine::backend_services` at base + `0xc1a41e8` (Ghidra `0x0d1a41e8`) is **`validé console`**: non-null heap pointer whose first
+  word equals the vtable stored by `rs_backend_services_ctor` (base + `0xb6248e0`, Ghidra `0x0c6248e0`, read from the raw eboot).
+- Timing: the first read happens at +60 s (start delay), so the singleton exists at some point before +60 s; the exact moment is unknown.
+- The first watcher build (thread started at once) left the game on a black screen at 0 fps; the same build with the thread
+  disabled reached the menu. With a 60 s start delay and a 64 KiB stack the thread ran and logged normally.
+  Not isolated: whether the delay or the stack size fixed it.
+
+## Original plan
 
 Watcher thread (read-only): polls the slot every 500 ms, then reads the object's first word and compares it with the
 vtable the constructor stores (`ADDR_BACKEND_SERVICES_VTABLE`, Ghidra `0x0c6248e0`, offset `0xb6248e0`).
