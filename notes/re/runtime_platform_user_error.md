@@ -24,6 +24,27 @@ Renamed from `FUN_041913d0` in Ghidra, with a comment. Only reference: a vtable 
 - `FUN_02d74fd0` treats `0xcee604ea` and `0xfe805cdb` ("Network is inoperable.") specially: other codes make it query the network
   state (`FUN_04d8fc20(0x6f6e6c6e)`).
 
+## Where the platform id comes from (found 2026-10-09, Ghidra)
+
+- `rs_dingo_login_manager_ctor` (`0x041899f0`, renamed from `FUN_041899f0`, `probable`): constructs the login manager
+  (`"dingo_login_manager"`) and its authenticators: `"ID3Authenticator"`, **`"Platform"`** (its object has the vtable whose slot is
+  `rs_platform_user_id_check`, `0x0c665b88`), `"Blaze"` (EA). So `rs_platform_user_id_check` is the Platform authenticator step.
+- `FUN_075361b0(handle)` returns the platform user id holder. For a user handle of type hash `0xbf0f9789` it gets the local user
+  from the user service (`[0x0d0ef678]`, vtable `+0x168`), calls **`sceNpGetAccountIdA(userId, &id)`**; on failure
+  (`!= 0`, expected for a local account without PSN) it falls back to a table lookup and finally to the null sentinel
+  `DAT_0d3938a8 + 8` = `[0x0d3938b0]`. The id is cached in `_DAT_0d3937b0`.
+  `rs_platform_user_id_check` then compares with `[0x0d3938b0]` and raises `0xcee604ea`.
+- `sceNpGetAccountIdA` import stub: Ghidra **`0x0ad90690`** (`ff 25 ba bc c8 01` + `cc` padding, 16-byte slot), 11 callers:
+  `FUN_04d8fc20`, `FUN_07537030`, `FUN_075361b0`, `FUN_05882a30`, `FUN_054fb200`, `FUN_054fe330`, `FUN_07513520`,
+  `FUN_07513b70`, `FUN_0751a0c0`, `FUN_075371b0`, `FUN_07532bc0`.
+- PC equivalent: `Extension/Boot/offline_steam.cpp` answers `BLoggedOn` = true, a fixed `GetSteamID`, and fake auth tickets.
+
+## Idea (not implemented)
+
+Make `sceNpGetAccountIdA` succeed with a fixed fake account id (write `*rsi = ID; return 0`). Fits in the 16-byte stub slot
+(`48 c7 06 <imm32> 31 c0 c3`, 10 bytes). Open questions: the stub has 11 callers (all would see the fake id, including
+`FUN_04d8fc20`, the network-state check); the next authenticators (`ID3Authenticator`, `Blaze`) will still need the EA servers.
+
 ## What it means (not proven)
 
 The game could not get a **platform (PSN) account id** for the current console user, which is expected with the PSN
