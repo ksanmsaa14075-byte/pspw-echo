@@ -87,3 +87,48 @@ Layout deduced from the dumps (all values read in memory, interpretation = `prob
 
 Next read-only idea: for hits inside a stack-sized region, list the words around the hit that fall into the main module's code
 (return addresses) to get the call chain of the function holding these pointers.
+
+## PS4 `menu_expression` FOUND (static, 2026-10-09)
+
+The earlier byte-shape search (0 hits) was too strict. A search of the text for `cmp byte [reg+0x28],0 ; je +8 ; mov rdi,reg ; call X` plus
+`mov byte [reg+0x28],1` and `call [reg+0x10]` within 0xa0 bytes gives 13 functions; **10 of them call the same function `0x064e6ce0`**
+(the PC "reset" `0x142d39730`), as the 10 PC callers do. The base one is a standalone function:
+
+| Role | PC (RVA / VA) | PS4 (Ghidra) | Confidence |
+|---|---|---|---|
+| `menu_expression` | `0x142d39900` | **`0x064e6e60`** (`rs_menu_expression`) | `sûr` for the structure, see below |
+| reset (`call` if `[this+0x28]`) | `0x142d39730` | `0x064e6ce0` (`rs_menu_expression_reset`) | `probable` (role + same 10 inline users) |
+| execute | `0x142d39b60` | `0x064e60d0` (`rs_menu_expression_execute`) | `probable` |
+| publish | `0x142d394d0` | `0x064e6270` (`rs_menu_expression_publish`) | `probable` |
+
+First 32 bytes (unique in text, 1 hit; identical in the backported eboot):
+- `0x064e6e60`: `55 48 89 e5 41 57 41 56 41 54 53 80 7f 28 00 4d 89 cc 49 89 cf 49 89 f6 48 89 fb 74 08 48 89 df`
+- `0x064e6ce0`: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 18 49 89 fe 48 8b 7f 10 48 8b 07 ff 50 10 49 8b`
+- `0x064e60d0`: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 38 48 8b 05 18 4f 53 06 49 89 f6 4c 89 c3 48 8b`
+- `0x064e6270`: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec c8 00 00 00 4c 8b 25 75 4d 53 06 49 89 d6 48 89`
+
+Decompiled `0x064e6e60(this, p2, p3, p4, p5, observer)` (Ghidra, System V):
+```
+if (this[5] /* +0x28 */) reset(this);
+if (observer) (*(observer+0x28))(observer);
+r = (*(this[2]->vtable + 0x10))();           // this+0x10 object, vtable slot 2
+execute(this[1], this[4], p4, p2, r);         // this+8 (graph wrapper), this+0x20
+publish(*this, this[4], r);
+this[5] = 1;                                  // this+0x28
+```
+PC (objdump): identical sequence (`cmp [rcx+0x28],0` → call reset; observer `[r9+0x28]`; `[rdi+0x10]` vtable `+0x10`;
+execute(`[rdi+8]`, `[rdi+0x20]`, ...); publish(`[rdi]`, `[rdi+0x20]`, r); `[rdi+0x28]=1`). Field offsets `+0x00 +0x08 +0x10 +0x20 +0x28` match.
+
+Differences: the PC signature has 4 arguments (`context, inputs, outputs, observer`, values read through pointers `[rdx]`, `[r8]`); the PS4 one has 6
+(`this, p2, p3, p4, p5, observer`, p2/p4 passed by value to execute, p3/p5 unused here). Which PS4 argument is which of the PC `inputs/outputs`
+is **not established**. ReSkate takes the graph as `[context + 8]` = `this[1]` and reads `graph + 0x38` → bytecode, `bytecode + 0x10` → header.
+The PS4 `execute` uses `graph + 0x58/0x60/0x68` (binding tables) and never `+0x38`: the `+0x38` field of the wrapper is **unchecked on PS4**
+(and the pointer search found no object with a main-module vtable holding the bytecode at `+0x38`; the bytecode is held by a generic blob
+object, `+0x18`/`+0x28`, see above).
+
+PS4 callers of `rs_menu_expression`: `FUN_065347f0` (2 sites `0x06534996`, `0x06534b48`). The other 9 same-shape functions are other
+instantiations of the template (`0x065146d2`, `0x0651577f`, `0x06515c02`, `0x06515f0b`, `0x065330a2`, `0x0653329e`, `0x0653348f`, `0x065370c4`,
+`0x065372d5`, `0x06537534`), probably other result types.
+
+Not yet known: which of these instantiations runs the `ID_SESSION_JOIN_FAIL` graph, and whether the wrapper reaches the bytecode through the blob.
+Next read-only step on the console (needs a hook, not a pure read): log `this[1]`, 0x80 bytes of the wrapper and a header check on each call of `rs_menu_expression`.
