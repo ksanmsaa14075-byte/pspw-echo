@@ -32,6 +32,7 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 
 #define RS_LOG_DIR "/data/ReSkate"
 #define RS_LOG_FILE RS_LOG_DIR "/reskate_ps4.log"
+#define RS_WATCH_FLAG RS_LOG_DIR "/watch"
 // FreeBSD open flags.
 #define RS_O_WRONLY 0x0001
 #define RS_O_APPEND 0x0008
@@ -217,6 +218,14 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     rs_notify("ReSkate Loaded");
     rs_log("ReSkate PS4: ReSkate Loaded (notification sent)");
 
+    // The watcher thread is opt-in: the first build with it left the game on a black screen at 0 fps.
+    // Enable it by creating the file RS_WATCH_FLAG on the console.
+    int32_t flag = sceKernelOpen(RS_WATCH_FLAG, 0, 0);
+    if (flag < 0) {
+        rs_log("ReSkate PS4: watcher disabled (no %s)", RS_WATCH_FLAG);
+        return 0;
+    }
+    sceKernelClose(flag);
     OrbisPthread th;
     if (scePthreadCreate(&th, NULL, watch_thread, NULL, "rs_watch") == 0)
         scePthreadDetach(th);
