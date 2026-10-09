@@ -51,7 +51,7 @@ registration. Neither is implemented.
 
 `0xc5365a61` is the generic internal-error code used at 215 places in the eboot (also "Failed to start netconn", "No Client Game Manager"...).
 
-### Why option B changes the error to `0xc5365a61` (found in Ghidra, `sûr`)
+### Why option B changes the error to `0xc5365a61` (`probable`: the dialog does not show the message text, only the generic code used at 215 sites)
 
 `FUN_02d35af0` (called only by `FUN_04187eb0`) is a login entry: it looks up the service named `"login_manager"` in the
 backend registry (map at backend `+0x468`); if it is null it raises **"missing login manager"** (string `0x0ae5c0d6`) with code
@@ -72,3 +72,24 @@ vtable-like data block at `0x0c584380`).
   queue) is **not found yet** (`runtime_menu_session_failure.md`). That is probably the real "highest entry point": react to the failure
   screen, not to the login.
 - Open: who calls `FUN_04187eb0` (the trigger of the login), and where the splash flow decides to show the error.
+
+### 5. Chain found afterwards (read-only, 2026-10-09)
+
+- `FUN_04187eb0` (`0x04187eb0`..`0x041880af`), the only caller of `FUN_02d35af0`, has **no direct caller**: it is slot of the vtable
+  `0x0c665a00`, which the login manager constructor stores in its third authenticator object, the one named **`"Amp"`**
+  (`0x0ae5c061`). So it is the Amp authenticator's login step, driven by the login manager's own state machine
+  (strings: `Idle`, `WaitForPlatformLogin`, `WaitForNucleusLogin`, `WaitForAmpLogin`, `WaitForRemoteSettings`, `WaitForAmpData`,
+  `WaitForBlazeLogin`, at `0x0ae5c239..`).
+- Consequence for the previous section: with `patch_login` the constructor (and therefore the `Amp` object) is skipped, so the exact origin
+  of the new `0xc5365a61` is **not proven** (another consumer of `login_manager`, e.g. the Flow native `FUN_02f69090`, may raise it).
+- Settings with the login behaviour exist by name: `ClientAutoLoginEnabled`, `IsAnonymousLoginAllowed`, `LoginMaxRetryCount`,
+  `ClientLoginTimeoutSeconds`, `BypassLoginQueue`, `EnableAmpLoginQueue`, `RetryLoginIntervalMs`. Their only code reference found is the reflection
+  initializer `FUN_037a2dd0` (declares fields), so who reads them is open. If one of them can be set from game data/config, it would be a
+  much higher entry point than any patch (not checked).
+- Where the splash shows the failure: not found (see `runtime_menu_session_failure.md`).
+
+### 6. New experiments (opt-in files in `/data/ReSkate/`)
+
+- `patch_flow`: the 4 `getIsOnlineEnabled` Flow adapters return false (imm8 `01`→`00`). Bytes verified first.
+- `scan_menu` (needs `watch`): read-only scan, from +60 s every 30 s, for the 40-byte splash failure header of `menu_entry.h` in CPU RW regions
+  outside the main module; logs the address of the first hit.
