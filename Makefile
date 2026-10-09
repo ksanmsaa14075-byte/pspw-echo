@@ -20,11 +20,11 @@ OBJS     := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 CRT      := $(OBJDIR)/crtprx.o
 
 CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra -Wno-unused-parameter \
-            -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include
+            -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc
 LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
             -L$(OO_PS4_TOOLCHAIN)/lib -lSceLibcInternal -lkernel
 
-.PHONY: all clean
+.PHONY: all clean deploy
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -43,3 +43,10 @@ $(CRT): $(GOLDHEN_SDK)/crt/crtprx.c
 
 clean:
 	rm -rf $(BUILD)
+
+# Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
+# plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.
+deploy: $(BUILD)/$(NAME).prx
+	@test -n "$(PS4_IP)" || { echo "PS4_IP is not set"; exit 1; }
+	curl -sS --ftp-create-dirs -T $< ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx
+	scripts/deploy_plugins_ini.sh $(PS4_IP) CUSA37423 /data/GoldHEN/plugins/$(NAME).prx

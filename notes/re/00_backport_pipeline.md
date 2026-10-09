@@ -19,6 +19,7 @@ Historique des erreurs console résolues (11.50) :
 5. **GP4 + PKG** : `PkgTool.Core pkg_build` (nécessite OpenSSL 1.1 : `work/tools/sslcompat/`, compilé depuis 1.1.1w, SHA-256 officiel vérifié) puis `pkg_validate` (37 lignes `[OK]` attendues).
 
 6. **Stubs d'import non résolus** (`UNRESOLVED_STUBS` dans le script) : sur 11.50, `fCWdlnmB1Ks` (vaddr `0x9d909f0`, runtime `0xa1909f0`) n'est pas résolu → crash. Les 6 octets `ff 25 0a bb c8 01` sont remplacés par `b8 ff ff ff ff c3` (`mov eax,-1 ; ret`) ; même traitement pour `oARLr0ca9N8` (vaddr `0x9d90950`, octets `ff 25 5a bb c8 01`), **non prouvé manquant** mais sans effet s'il est présent. Le script relit les octets avant de patcher et refuse s'ils diffèrent. Adresse ELF = adresse Ghidra − `0x1000000`. Seul appelant des deux : `FUN_06d79cc0` (init contrôleur), qui ignore un retour non nul.
+   - **Vérifié avec le MCP Ghidra (2026-10-09)** : `get_xrefs_to` (tous types de références) sur les deux stubs, adresses Ghidra `0x0ad909f0` (`fCWdlnmB1Ks`, fonction de 6 octets) et `0x0ad90950` (`oARLr0ca9N8`) : une seule référence chacune, `UNCONDITIONAL_CALL` depuis `FUN_06d79cc0` (`0x06d7a168` et `0x06d7a186`). Aucun autre appelant ni référence de données. La contrainte « retour non nul ignoré » n'a pas été revérifiée dans le décompilé.
 
 ## Ce qui n'est PAS fait
 

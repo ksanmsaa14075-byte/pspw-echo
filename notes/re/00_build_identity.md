@@ -65,3 +65,24 @@ Comparison:
   reflect the update's real requirement. It cannot be used to judge compatibility.
 
 Conclusion: the 1.25 update was built for firmware 12.50. Running it on 11.50 requires a backport (not done, pending decision).
+
+## Backported eboot vs `input/eboot.bin` (FW 11.50)
+
+Compared `work/backport/bp_1150/eboot.bin` (SHA-256 `cf72d4968dd3d8253e31fdcc7dd380096039f189c9e25650ab8598e2e3edfac5`)
+with `input/eboot.bin`. Same size (217 920 913). **21 differing bytes, 4 ranges**; program headers (12) identical.
+
+| File offset | Vaddr | Segment | Bytes | Meaning |
+|---|---|---|---|---|
+| `0x28..0x3e` | — | ELF header | 23 | `e_shoff`, `e_shnum`, `e_shstrndx` (+`0x3a`) zeroed: same section-table difference as Update vs `input/` (see above) |
+| `0x9d94950..955` | `0x9d90950` | PT_LOAD #0 (R-X, code) | 6 | `ff 25 5a bb c8 01` → `b8 ff ff ff ff c3` (`mov eax,-1; ret`), import stub `oARLr0ca9N8` |
+| `0x9d949f0..9f5` | `0x9d909f0` | PT_LOAD #0 (R-X, code) | 6 | `ff 25 0a bb c8 01` → `b8 ff ff ff ff c3`, import stub `fCWdlnmB1Ks` (unresolved on 11.50) |
+| `0xb8a0010..13` | `0xbc00010` | PT_LOAD #1 (RW-, `SCE_PROCPARAM`) | 4 | SDK version `0x12508001` → `0x11508011` (bytes 8..15 of `ORBI` header: `01 80 50 12` → `11 80 50 11`) |
+
+Everything else (all code, data, relocations, dynamic info) is byte-identical. Origin of the patches: `notes/re/00_backport_pipeline.md`.
+
+Code differences: only the two 16-byte-aligned import stubs (PLT-style `jmp [rip+x]`). Only caller of both: `FUN_06d79cc0`
+(pad init), per the pipeline note. No `notes/re/` fiche references these addresses (grep). Function names via Ghidra MCP: the two stubs are `fCWdlnmB1Ks` (`0x0ad909f0`) and `oARLr0ca9N8` (`0x0ad90950`), both only called from `FUN_06d79cc0`
+(checked 2026-10-09, see `00_backport_pipeline.md`). They sit outside every fiche.
+
+Conclusion: addresses, offsets and signatures of all fiches stay valid for the backported eboot. Only the 2 stubs differ,
+and no hook may target them. Static comparison only: nothing here is `validé console`.
