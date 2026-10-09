@@ -45,3 +45,24 @@ possible too. No evidence either way.
     through a constructor that writes it;
   - or find the expression VM entry used by ReSkate's `execute_expression_contract` (also needed by the starter loadout, #7)
     and hook graphs there.
+
+## Console test: the splash failure bytecode is in memory (2026-10-09, build run 391, artifact 399)
+
+Setup: `patch_flow` (4 `getIsOnlineEnabled` adapters forced to false, all 4 written and read back this time), `watch`, `scan_menu`.
+The game then shows "Impossible de rejoindre la session sélectionnée ... [-179151579915]" (number as typed by the user).
+Log `logs/reskate_ps4_scan.log` (read-only scan of CPU RW regions outside the main module, 1979 regions, 934 MiB):
+
+```
+[+95723 ms] menu failure header FOUND at 0x1201867430, region 0x1200000000-0x1212c00000 prot 3 type 0
+  64 bytes from 0x1201867420: 20 fb 1b 12 10 00 00 00 20 fb 1b 12 10 00 00 00 | 47 88 a0 59 ff ff ff ff 08 00 00 00 ff ff ff ff 30 00 00 00 40 03 00 00 c9 05 00 00 d9 02 00 00 04 00 00 00 00 00 00 00 | 04 00 00 00 18 00 0f 00
+[+95723 ms] menu failure header FOUND at 0x1201868590, same region (same 16-byte prefix pattern: a0 fb 1b 12 10 00 00 00 twice)
+```
+
+- The 40-byte header of `menu_entry.h` (`menu_session_failure_header`) exists **twice** in one heap region, so the PC bytecode format matches the PS4 data
+  (the RES asset layout is the same). It was already there at the first scan (+95 s): the exact time it was loaded is unknown.
+- ReSkate reads the header at `bytecode + 0x10`, so the bytecode blocks start at `0x1201867420` and `0x1201868580`. The 16 bytes before the
+  header are one repeated 8-byte value (`0x10121bfb20` / `0x10121bfba0`): pointer-like, not interpreted.
+- The scan was stable (still 2 hits, 934 MiB, to +267 s): no further copies.
+- Not done: finding the graph objects (`graph + 0x38` = bytecode pointer) and the code that executes them, i.e. the PS4 `menu_expression`.
+  Next experiment (read-only): scan for 8-byte values equal to `0x1201867420` / `0x1201868580`, log the owning object address, its first qword
+  (vtable, must fall in the main module) and 64 bytes; then Ghidra xrefs to that vtable's methods.
