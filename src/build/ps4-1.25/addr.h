@@ -18,3 +18,8 @@ static const uint8_t ADDR_SIGNATURE[32] = {
 
 // engine::backend_services (Ghidra 0x0d1a41e8), pointer-sized global.
 #define ADDR_ENGINE_BACKEND_SERVICES 0xc1a41e8ull
+
+// vtable stored in [object] by the backend_services constructor rs_backend_services_ctor (Ghidra 0x03acbfc0):
+// `lea rax,[rip+..] ; mov [r14],rax` at 0x03acc009/0x03acc02b gives Ghidra 0x0c6248e0. Read from the raw eboot
+// (objdump), not yet checked on the console.
+#define ADDR_BACKEND_SERVICES_VTABLE 0xb6248e0ull

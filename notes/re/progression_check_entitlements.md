@@ -7,7 +7,11 @@
 - ReSkate: `Extension/Progression/entitlement_request_hook.cpp` (owns the detour),
   `Extension/Progression/fixed_stop_entitlement_provider.cpp` (local answer).
 
-## rs_check_entitlements — `0x02dcf2c0` — confidence `sûr`
+## rs_check_entitlements — `0x02dcf2c0` — confidence `validé console` (presence of the 32 bytes in memory)
+
+Console test A (2026-10-09, backported 1.25 on FW 11.50, user log): the 32 bytes below were found in memory at
+module base `0x400000` + `0x1dcf2c0`. Validates the address and the bytes only, not the function's behavior.
+See `00_first_console_test.md`.
 
 Renamed from `FUN_02dcf2c0` in Ghidra, with a comment.
 

@@ -69,8 +69,12 @@ static void rs_notify(const char *text) {
     sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
 }
 
-// Base of the main module (eboot.bin): address of its first segment (PT_LOAD vaddr 0).
-static uintptr_t find_main_module_base(void) {
+// Main module (eboot.bin): base = address of its first segment (PT_LOAD vaddr 0).
+static uintptr_t g_base;
+static uintptr_t g_seg_end; // end of the highest segment
+static uint64_t g_t0_us;    // sceKernelGetProcessTime() at plugin_load
+
+static int find_main_module(void) {
     OrbisKernelModule handles[256];
     size_t count = 0;
     if (sceKernelGetModuleList(handles, sizeof(handles) / sizeof(handles[0]), &count) != 0) {
@@ -84,37 +88,140 @@ static uintptr_t find_main_module_base(void) {
         if (sceKernelGetModuleInfo(handles[i], &info) != 0)
             continue;
         rs_log("ReSkate PS4: module %zu '%s' seg0=%p", i, info.name, info.segmentInfo[0].address);
-        if (strcmp(info.name, "eboot.bin") == 0)
-            return (uintptr_t)info.segmentInfo[0].address;
+        if (strcmp(info.name, "eboot.bin") != 0)
+            continue;
+        g_base = (uintptr_t)info.segmentInfo[0].address;
+        for (uint32_t s = 0; s < info.segmentCount && s < 4; s++) {
+            uintptr_t end = (uintptr_t)info.segmentInfo[s].address + info.segmentInfo[s].size;
+            rs_log("ReSkate PS4:   segment %u: %p size 0x%x prot 0x%x", s, info.segmentInfo[s].address,
+                   info.segmentInfo[s].size, info.segmentInfo[s].prot);
+            if (end > g_seg_end)
+                g_seg_end = end;
+        }
+        return 1;
     }
     return 0;
 }
 
+// True if [addr, addr+len) lies in one mapped, readable region. Never dereferences addr.
+// ponytail: check-then-read race (region unmapped in between), fine for module/heap data that stays mapped.
+static int readable(uintptr_t addr, size_t len, void **start, void **end) {
+    void *s = NULL, *e = NULL;
+    int32_t prot = 0;
+    if (addr == 0 || sceKernelQueryMemoryProtection((void *)addr, &s, &e, &prot) != 0)
+        return 0;
+    if (!(prot & ORBIS_KERNEL_PROT_CPU_READ) || addr + len > (uintptr_t)e)
+        return 0;
+    if (start)
+        *start = s;
+    if (end)
+        *end = e;
+    return 1;
+}
+
+static int read_u64(uintptr_t addr, uint64_t *out) {
+    if (!readable(addr, sizeof(*out), NULL, NULL))
+        return 0;
+    *out = *(const volatile uint64_t *)addr;
+    return 1;
+}
+
+static unsigned long elapsed_ms(void) {
+    return (unsigned long)((sceKernelGetProcessTime() - g_t0_us) / 1000);
+}
+
+// Called when backend_services becomes non-null: validates the pointer, reads its vtable word.
+static void check_backend_services(uint64_t obj) {
+    rs_log("ReSkate PS4: [+%lu ms] backend_services = 0x%lx", elapsed_ms(), (unsigned long)obj);
+    void *s = NULL, *e = NULL;
+    if (!readable(obj, 8, &s, &e)) {
+        rs_log("ReSkate PS4: object 0x%lx is NOT in a mapped readable range, vtable not read", (unsigned long)obj);
+        return;
+    }
+    rs_log("ReSkate PS4: object mapped in [%p, %p)", s, e);
+    uint64_t vtable = 0;
+    if (!read_u64(obj, &vtable)) {
+        rs_log("ReSkate PS4: vtable word unreadable");
+        return;
+    }
+    uintptr_t expected = g_base + ADDR_BACKEND_SERVICES_VTABLE;
+    int in_module = vtable >= g_base && vtable < g_seg_end;
+    rs_log("ReSkate PS4: vtable = 0x%lx, expected 0x%lx, in main module [0x%lx, 0x%lx): %s", (unsigned long)vtable,
+           (unsigned long)expected, (unsigned long)g_base, (unsigned long)g_seg_end, in_module ? "yes" : "NO");
+    if (vtable == expected)
+        rs_log("ReSkate PS4: OFFSET VALIDATED (backend_services non-null, expected vtable)");
+    else
+        rs_log("ReSkate PS4: vtable MISMATCH: offset or vtable address is wrong");
+}
+
+#define RS_WATCH_PERIOD_US 500000u
+#define RS_WATCH_MAX_MS (10u * 60u * 1000u)
+#define RS_WATCH_HEARTBEAT_MS 30000u
+
+// Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
+static void *watch_thread(void *arg) {
+    unsigned long last_beat = 0;
+    rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
+    while (elapsed_ms() < RS_WATCH_MAX_MS) {
+        uint64_t v = 0;
+        if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &v)) {
+            rs_log("ReSkate PS4: backend_services slot unreadable, watcher stops");
+            return NULL;
+        }
+        if (v != 0) {
+            check_backend_services(v);
+            return NULL;
+        }
+        if (elapsed_ms() - last_beat >= RS_WATCH_HEARTBEAT_MS) {
+            last_beat = elapsed_ms();
+            rs_log("ReSkate PS4: [+%lu ms] backend_services still 0", last_beat);
+        }
+        sceKernelUsleep(RS_WATCH_PERIOD_US);
+    }
+    rs_log("ReSkate PS4: watcher timeout, backend_services never became non-null");
+    return NULL;
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
+    g_t0_us = sceKernelGetProcessTime();
     rs_log("ReSkate PS4 loaded (plugin_load called)");
 
     // Read-only on the game: no hook, no memory write.
-    uintptr_t base = find_main_module_base();
-    if (!base) {
+    if (!find_main_module()) {
         rs_log("ReSkate PS4: main module not found");
         return 0;
     }
-    rs_log("ReSkate PS4: main module base = 0x%lx", (unsigned long)base);
+    rs_log("ReSkate PS4: main module base = 0x%lx, end = 0x%lx", (unsigned long)g_base, (unsigned long)g_seg_end);
 
-    const uint8_t *sig = (const uint8_t *)(base + ADDR_SIGNATURE_OFFSET);
-    if (memcmp(sig, ADDR_SIGNATURE, sizeof(ADDR_SIGNATURE)) != 0) {
-        rs_log("ReSkate PS4: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)",
-               (unsigned long)(uintptr_t)sig, sig[0], sig[1], sig[2], sig[3]);
+    uintptr_t sig = g_base + ADDR_SIGNATURE_OFFSET;
+    if (!readable(sig, sizeof(ADDR_SIGNATURE), NULL, NULL)) {
+        rs_log("ReSkate PS4: signature address 0x%lx not readable", (unsigned long)sig);
+        return 0;
+    }
+    if (memcmp((const void *)sig, ADDR_SIGNATURE, sizeof(ADDR_SIGNATURE)) != 0) {
+        const uint8_t *b = (const uint8_t *)sig;
+        rs_log("ReSkate PS4: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)", (unsigned long)sig,
+               b[0], b[1], b[2], b[3]);
         return 0;
     }
     rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
 
-    uint64_t backend_services = *(const volatile uint64_t *)(base + ADDR_ENGINE_BACKEND_SERVICES);
+    uint64_t backend_services = 0;
+    if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
+        rs_log("ReSkate PS4: backend_services slot unreadable");
+        return 0;
+    }
     rs_log("ReSkate PS4: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
     rs_notify("ReSkate Loaded");
     rs_log("ReSkate PS4: ReSkate Loaded (notification sent)");
+
+    OrbisPthread th;
+    if (scePthreadCreate(&th, NULL, watch_thread, NULL, "rs_watch") == 0)
+        scePthreadDetach(th);
+    else
+        rs_log("ReSkate PS4: scePthreadCreate failed, no watcher");
     return 0;
 }
 
