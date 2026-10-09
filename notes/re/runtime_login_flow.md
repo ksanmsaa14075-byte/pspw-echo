@@ -40,3 +40,35 @@ Steam answer "logged on" + a fixed SteamID (`Extension/Boot/offline_steam.cpp`).
 
 Recommendation: try B first (smallest, easy to revert) once C's result is known; fall back to A if other code needs the
 registration. Neither is implemented.
+
+## 4. Console results (2026-10-09, user reports + logs)
+
+| Test | Dialog | Codes |
+|---|---|---|
+| no patch | "Impossible de se connecter. Connecte-toi à ton compte PSN..." | `3471181034` (`0xcee604ea`), `[-1791576866]` (`0x9536b4de`) |
+| `patch_np` (fake NP account id) | same | same code. Log: patch written and read back, `platform id cache = 0x52534b41` (read at +60 s) |
+| `patch_login` (option B, `je`→`jmp` at `0x03aceac4`) | "Toutes nos excuses, une défaillance interne s'est produite..." | **`3308673633` (`0xc5365a61`)**, `[-1791578899]` (`0x9536aced`). Log: `patch_login: written ... read back matches`, no crash |
+
+`0xc5365a61` is the generic internal-error code used at 215 places in the eboot (also "Failed to start netconn", "No Client Game Manager"...).
+
+### Why option B changes the error to `0xc5365a61` (found in Ghidra, `sûr`)
+
+`FUN_02d35af0` (called only by `FUN_04187eb0`) is a login entry: it looks up the service named `"login_manager"` in the
+backend registry (map at backend `+0x468`); if it is null it raises **"missing login manager"** (string `0x0ae5c0d6`) with code
+`0xc5365a61`. Same family: `"missing auth provider"`, `"Failed to update the Default CERT/INT Amp hostname"`, and a Flow
+native `FUN_02f69090` ("No Login Manager", string `0x0ae5fc15`, Flow record `0x0cd96720`, adapters `0x03795a10`/`0x03795a80`).
+So **something asks for the login on its own**: skipping the login manager does not stop the request, it only changes the failure.
+Option B is therefore not enough, and reverts to a different error (the second number differs by 2033).
+
+Login stages named in the eboot: `DingoLoginStage_Platform / Nucleus / Amp / RemoteSettings / AmpData / Blaze`, actions
+`WaitForPlatformLogin / WaitForNucleusLogin / WaitForAmpLogin / WaitForBlazeLogin` (string `0x0ae5c239..`, referenced from a
+vtable-like data block at `0x0c584380`).
+
+### Revised direction
+
+- Faking the NP state and the login stages one by one is a large job (see `runtime_np_state.md`).
+- ReSkate on PC does not fake the login either: item #6 of `00_offline_inventory.md` (`menu_entry_hook`) replaces the splash screen's
+  failure ("session join fail") by loading the local menu level. The PS4 equivalent (`runtime::menu_expression` and the level request
+  queue) is **not found yet** (`runtime_menu_session_failure.md`). That is probably the real "highest entry point": react to the failure
+  screen, not to the login.
+- Open: who calls `FUN_04187eb0` (the trigger of the login), and where the splash flow decides to show the error.
