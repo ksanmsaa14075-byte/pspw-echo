@@ -17,6 +17,9 @@ BUILD    := build
 OBJDIR   := $(BUILD)/obj
 SOURCES  := $(wildcard src/plugin/*.c)
 OBJS     := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
+# GoldHEN SDK sources used by the plugin: Detour (hooks) and its instruction-length decoder.
+SDK_SRC  := Detour HDE64
+OBJS     += $(patsubst %,$(OBJDIR)/sdk/%.o,$(SDK_SRC))
 CRT      := $(OBJDIR)/crtprx.o
 
 CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra -Wno-unused-parameter \
@@ -32,6 +35,10 @@ $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
 	$(OO_PS4_TOOLCHAIN)/bin/linux/create-fself -in=$(BUILD)/$(NAME).elf -out=$(BUILD)/$(NAME).oelf --lib=$@ --paid 0x3800000000000011
 
 $(OBJDIR)/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR)/sdk/%.o: $(GOLDHEN_SDK)/source/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
