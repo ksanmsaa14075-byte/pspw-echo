@@ -11,7 +11,9 @@
 // You should have received a copy of the GNU General Public License along with this program.
 // If not, see <https://www.gnu.org/licenses/>.
 
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <Common.h>
@@ -28,12 +30,51 @@ attr_public const char *g_pluginDesc = "ReSkate PS4";
 attr_public const char *g_pluginAuth = "ReSkate PS4 contributors";
 attr_public uint32_t g_pluginVersion = 0x00000001;
 
+#define RS_LOG_DIR "/data/ReSkate"
+#define RS_LOG_FILE RS_LOG_DIR "/reskate_ps4.log"
+// FreeBSD open flags.
+#define RS_O_WRONLY 0x0001
+#define RS_O_APPEND 0x0008
+#define RS_O_CREAT 0x0200
+
+// Log to klog and append to RS_LOG_FILE (klog loses lines; the file does not).
+static void rs_log(const char *fmt, ...) {
+    char line[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    if (n > (int)sizeof(line) - 2)
+        n = sizeof(line) - 2;
+    line[n++] = '\n';
+    line[n] = 0;
+    klog("%s", line);
+
+    sceKernelMkdir(RS_LOG_DIR, 0777);
+    int32_t fd = sceKernelOpen(RS_LOG_FILE, RS_O_WRONLY | RS_O_APPEND | RS_O_CREAT, 0666);
+    if (fd >= 0) {
+        sceKernelWrite(fd, line, (size_t)n);
+        sceKernelClose(fd);
+    }
+}
+
+static void rs_notify(const char *text) {
+    static OrbisNotificationRequest req; // zeroed, 3 KiB: not on the stack
+    memset(&req, 0, sizeof(req));
+    req.type = NotificationRequest;
+    req.targetId = -1;
+    strncpy(req.message, text, sizeof(req.message) - 1);
+    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+}
+
 // Base of the main module (eboot.bin): address of its first segment (PT_LOAD vaddr 0).
 static uintptr_t find_main_module_base(void) {
     OrbisKernelModule handles[256];
     size_t count = 0;
     if (sceKernelGetModuleList(handles, sizeof(handles) / sizeof(handles[0]), &count) != 0) {
-        klog("ReSkate PS4: sceKernelGetModuleList failed\n");
+        rs_log("ReSkate PS4: sceKernelGetModuleList failed");
         return 0;
     }
     for (size_t i = 0; i < count; i++) {
@@ -42,7 +83,7 @@ static uintptr_t find_main_module_base(void) {
         info.size = sizeof(info);
         if (sceKernelGetModuleInfo(handles[i], &info) != 0)
             continue;
-        klog("ReSkate PS4: module %zu '%s' seg0=%p\n", i, info.name, info.segmentInfo[0].address);
+        rs_log("ReSkate PS4: module %zu '%s' seg0=%p", i, info.name, info.segmentInfo[0].address);
         if (strcmp(info.name, "eboot.bin") == 0)
             return (uintptr_t)info.segmentInfo[0].address;
     }
@@ -50,24 +91,30 @@ static uintptr_t find_main_module_base(void) {
 }
 
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
-    klog("ReSkate PS4 loaded\n");
+    rs_log("ReSkate PS4 loaded (plugin_load called)");
 
-    // Read-only: no hook, no memory write.
+    // Read-only on the game: no hook, no memory write.
     uintptr_t base = find_main_module_base();
     if (!base) {
-        klog("ReSkate PS4: main module not found\n");
+        rs_log("ReSkate PS4: main module not found");
         return 0;
     }
-    klog("ReSkate PS4: main module base = 0x%lx\n", (unsigned long)base);
+    rs_log("ReSkate PS4: main module base = 0x%lx", (unsigned long)base);
 
-    if (memcmp((const void *)(base + ADDR_SIGNATURE_OFFSET), ADDR_SIGNATURE, sizeof(ADDR_SIGNATURE)) != 0) {
-        klog("ReSkate PS4: build non supportée\n");
+    const uint8_t *sig = (const uint8_t *)(base + ADDR_SIGNATURE_OFFSET);
+    if (memcmp(sig, ADDR_SIGNATURE, sizeof(ADDR_SIGNATURE)) != 0) {
+        rs_log("ReSkate PS4: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)",
+               (unsigned long)(uintptr_t)sig, sig[0], sig[1], sig[2], sig[3]);
         return 0;
     }
-    klog("ReSkate PS4: build 1.25 détectée\n");
+    rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
 
     uint64_t backend_services = *(const volatile uint64_t *)(base + ADDR_ENGINE_BACKEND_SERVICES);
-    klog("ReSkate PS4: backend_services = 0x%lx\n", (unsigned long)backend_services);
+    rs_log("ReSkate PS4: backend_services = 0x%lx", (unsigned long)backend_services);
+
+    // Reached only if the module was found, the signature matched and the read worked.
+    rs_notify("ReSkate Loaded");
+    rs_log("ReSkate PS4: ReSkate Loaded (notification sent)");
     return 0;
 }
 
