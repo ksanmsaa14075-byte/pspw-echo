@@ -53,5 +53,6 @@ deploy: $(PRX)
 	# GoldHEN's FTP does not replace an existing file: delete it first (a leading '-' ignores a missing file).
 	curl -sS -o /dev/null -Q "-DELE /data/GoldHEN/plugins/$(NAME).prx" ftp://$(PS4_IP):2121/
 	curl -sS --ftp-create-dirs -T $(PRX) ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx
-	@curl -sS ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx | cmp - $(PRX) && echo "deployed, readback identical"
+	# GoldHEN's FTP serves a SELF as its decrypted ELF, so the readback is not byte-identical: only report its size.
+	@echo "uploaded $$(stat -c %s $(PRX)) bytes, console now serves $$(curl -sS ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx | wc -c) bytes (decrypted view)"
 	scripts/deploy_plugins_ini.sh $(PS4_IP) CUSA37423 /data/GoldHEN/plugins/$(NAME).prx
