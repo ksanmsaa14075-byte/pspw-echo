@@ -46,10 +46,12 @@ clean:
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.
-deploy: $(BUILD)/$(NAME).prx
+# PRX=path deploys a file you already have (e.g. a CI artifact) without building locally.
+PRX ?= $(BUILD)/$(NAME).prx
+deploy: $(PRX)
 	@test -n "$(PS4_IP)" || { echo "PS4_IP is not set"; exit 1; }
 	# GoldHEN's FTP does not replace an existing file: delete it first (a leading '-' ignores a missing file).
 	curl -sS -o /dev/null -Q "-DELE /data/GoldHEN/plugins/$(NAME).prx" ftp://$(PS4_IP):2121/
-	curl -sS --ftp-create-dirs -T $< ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx
-	@curl -sS ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx | cmp - $< && echo "deployed, readback identical"
+	curl -sS --ftp-create-dirs -T $(PRX) ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx
+	@curl -sS ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx | cmp - $(PRX) && echo "deployed, readback identical"
 	scripts/deploy_plugins_ini.sh $(PS4_IP) CUSA37423 /data/GoldHEN/plugins/$(NAME).prx
