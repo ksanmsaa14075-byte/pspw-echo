@@ -76,8 +76,8 @@ static void rs_notify(const char *text) {
 static uintptr_t g_base;
 static uintptr_t g_seg_end; // end of the highest segment
 static uint64_t g_t0_us;    // sceKernelGetProcessTime() at plugin_load
-static volatile int g_menu_hook_installed;
-static volatile unsigned long g_menu_calls;
+static volatile int g_menu_hook_installed, g_exec_hook_installed;
+static volatile unsigned long g_menu_calls, g_exec_calls;
 static volatile size_t g_menu_graph_count;
 
 static int find_main_module(void) {
@@ -343,10 +343,10 @@ static void *watch_thread(void *arg) {
                 scan_for_pointers();
             }
         }
-        if (g_menu_hook_installed && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
+        if ((g_menu_hook_installed || g_exec_hook_installed) && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
             last_calls = elapsed_ms();
-            rs_log("ReSkate PS4: [+%lu ms] menu_expression calls so far: %lu, distinct graphs: %zu", last_calls,
-                   (unsigned long)g_menu_calls, (size_t)g_menu_graph_count);
+            rs_log("ReSkate PS4: [+%lu ms] menu_expression calls: %lu (graphs %zu), execute calls: %lu", last_calls,
+                   (unsigned long)g_menu_calls, (size_t)g_menu_graph_count, (unsigned long)g_exec_calls);
         }
         if (v != 0) {
             sceKernelUsleep(RS_WATCH_PERIOD_US);
@@ -482,13 +482,21 @@ static void patch_flow(void) {
 }
 
 #define RS_HOOK_MENU_FLAG RS_LOG_DIR "/hook_menu"
+#define RS_HOOK_EXEC_FLAG RS_LOG_DIR "/hook_exec"
 #define RS_MENU_MAX_GRAPHS 200
 
 typedef void (*menu_expression_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, void *);
+typedef void (*menu_execute_fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 
-static Detour g_menu_detour;
-static volatile int g_menu_lock;
-static uintptr_t g_menu_graphs[RS_MENU_MAX_GRAPHS];
+static Detour g_menu_detour, g_exec_detour;
+
+// Set of graphs already logged (per hook), guarded by a spin lock.
+typedef struct {
+    uintptr_t graphs[RS_MENU_MAX_GRAPHS];
+    volatile size_t count;
+    volatile int lock;
+} GraphSet;
+static GraphSet g_menu_set, g_exec_set;
 
 static int header_at(uintptr_t addr) {
     return readable(addr, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER), NULL, NULL) &&
@@ -512,89 +520,123 @@ static const char *points_to_header(uint64_t p) {
     return NULL;
 }
 
-// Hook of rs_menu_expression (Ghidra 0x064e6e60): logs each new graph (this[1]) once, then calls the original unchanged.
+static int graph_is_new(GraphSet *set, uint64_t graph) {
+    int is_new = 0;
+    while (__sync_lock_test_and_set(&set->lock, 1))
+        ;
+    size_t n = set->count, i = 0;
+    while (i < n && set->graphs[i] != graph)
+        i++;
+    if (i == n && n < RS_MENU_MAX_GRAPHS) {
+        set->graphs[n] = graph;
+        set->count = n + 1;
+        is_new = 1;
+    }
+    __sync_lock_release(&set->lock);
+    return is_new;
+}
+
+// Logs a graph seen for the first time: pointers at +0x38/+0x58/+0x60/+0x68 and whether one leads to the failure header.
+static void log_new_graph(const char *who, GraphSet *set, uint64_t graph, uintptr_t ret, uint64_t a2, uint64_t a3,
+                          uint64_t a4, uint64_t a5) {
+    rs_log("ReSkate PS4: [+%lu ms] %s NEW graph #%zu: graph=0x%lx ret=0x%lx (Ghidra 0x%lx) a2=0x%lx a3=0x%lx a4=0x%lx a5=0x%lx",
+           elapsed_ms(), who, (size_t)set->count, (unsigned long)graph, (unsigned long)ret,
+           (unsigned long)(ret - g_base + 0x1000000), (unsigned long)a2, (unsigned long)a3, (unsigned long)a4,
+           (unsigned long)a5);
+    dump_bytes("graph", graph, 128);
+    static const unsigned offs[4] = {0x38, 0x58, 0x60, 0x68};
+    for (int k = 0; k < 4; k++) {
+        uint64_t p = 0;
+        if (!read_u64(graph + offs[k], &p)) {
+            rs_log("ReSkate PS4:   graph+0x%x: unreadable", offs[k]);
+            continue;
+        }
+        const char *m = points_to_header(p);
+        uint64_t size = 0;
+        if (offs[k] == 0x38)
+            read_u64(graph + 0x40, &size);
+        rs_log("ReSkate PS4:   graph+0x%x = 0x%lx%s%s", offs[k], (unsigned long)p, m ? "  <== FAILURE HEADER via " : "",
+               m ? m : "");
+        if (offs[k] == 0x38)
+            rs_log("ReSkate PS4:   graph+0x40 (bytecode size?) = 0x%lx", (unsigned long)size);
+    }
+}
+
+// Hook of rs_menu_expression (Ghidra 0x064e6e60): this[1] is the graph. Calls the original unchanged.
 static void menu_expression_hook(void *self, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, void *observer) {
     __sync_fetch_and_add(&g_menu_calls, 1);
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     uint64_t graph = 0;
-    int is_new = 0;
-    if (read_u64((uintptr_t)self + 8, &graph) && graph) {
-        while (__sync_lock_test_and_set(&g_menu_lock, 1))
-            ;
-        size_t n = g_menu_graph_count, i = 0;
-        while (i < n && g_menu_graphs[i] != graph)
-            i++;
-        if (i == n && n < RS_MENU_MAX_GRAPHS) {
-            g_menu_graphs[n] = graph;
-            g_menu_graph_count = n + 1;
-            is_new = 1;
-        }
-        __sync_lock_release(&g_menu_lock);
+    if (read_u64((uintptr_t)self + 8, &graph) && graph && graph_is_new(&g_menu_set, graph)) {
+        g_menu_graph_count = g_menu_set.count;
+        log_new_graph("menu_expression", &g_menu_set, graph, ret, a2, a3, a4, a5);
     }
-    if (is_new) {
-        rs_log("ReSkate PS4: [+%lu ms] menu_expression NEW graph #%zu: this=%p graph=0x%lx ret=0x%lx (Ghidra 0x%lx) a2=0x%lx "
-               "a3=0x%lx a4=0x%lx a5=0x%lx observer=%p",
-               elapsed_ms(), (size_t)g_menu_graph_count, self, (unsigned long)graph, (unsigned long)ret,
-               (unsigned long)(ret - g_base + 0x1000000), (unsigned long)a2, (unsigned long)a3, (unsigned long)a4,
-               (unsigned long)a5, observer);
-        dump_bytes("graph", graph, 128);
-        static const unsigned offs[4] = {0x38, 0x58, 0x60, 0x68};
-        for (int k = 0; k < 4; k++) {
-            uint64_t p = 0;
-            if (!read_u64(graph + offs[k], &p)) {
-                rs_log("ReSkate PS4:   graph+0x%x: unreadable", offs[k]);
-                continue;
-            }
-            const char *m = points_to_header(p);
-            rs_log("ReSkate PS4:   graph+0x%x = 0x%lx%s%s", offs[k], (unsigned long)p, m ? "  <== FAILURE HEADER via " : "",
-                   m ? m : "");
-        }
-    }
-    menu_expression_fn orig = (menu_expression_fn)g_menu_detour.StubPtr;
-    orig(self, a2, a3, a4, a5, observer);
+    ((menu_expression_fn)g_menu_detour.StubPtr)(self, a2, a3, a4, a5, observer);
 }
 
-// Opt-in logging hook on rs_menu_expression with the SDK Detour (14-byte absolute jump). The SDK copies the displaced
-// instructions without relocating them, so the displaced bytes must be free of RIP-relative operands: here
-// `push rbp; mov rbp,rsp; push r15; push r14; push r12; push rbx; cmp byte [rdi+0x28],0` = 15 bytes, no RIP use.
-static void hook_menu_expression(void) {
-    int32_t flag = sceKernelOpen(RS_HOOK_MENU_FLAG, 0, 0);
+// Hook of rs_menu_expression_execute (Ghidra 0x064e60d0), shared by every menu_expression instantiation: arg 1 is the graph.
+static void menu_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
+    __sync_fetch_and_add(&g_exec_calls, 1);
+    uintptr_t ret = (uintptr_t)__builtin_return_address(0);
+    if (graph && graph_is_new(&g_exec_set, graph))
+        log_new_graph("execute", &g_exec_set, graph, ret, a2, a3, a4, a5);
+    ((menu_execute_fn)g_exec_detour.StubPtr)(graph, a2, a3, a4, a5);
+}
+
+// Opt-in logging hook with the SDK Detour (14-byte absolute jump). The SDK copies the displaced instructions without
+// relocating them, so they must be free of RIP-relative operands (checked against `displaced` below).
+static void install_logging_hook(const char *name, const char *flag_path, const char *site_name, Detour *det, void *hook,
+                                 const uint8_t *displaced, size_t displaced_len, volatile int *installed) {
+    int32_t flag = sceKernelOpen(flag_path, 0, 0);
     if (flag < 0) {
-        rs_log("ReSkate PS4: hook_menu disabled (no %s)", RS_HOOK_MENU_FLAG);
+        rs_log("ReSkate PS4: %s disabled (no %s)", name, flag_path);
         return;
     }
     sceKernelClose(flag);
-    const AddrSite *site = find_site("menu_expression");
+    const AddrSite *site = find_site(site_name);
     if (!site)
         return;
     uintptr_t at = g_base + site->offset;
     if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
-        rs_log("ReSkate PS4: hook_menu: bytes at 0x%lx MISMATCH, nothing hooked", (unsigned long)at);
+        rs_log("ReSkate PS4: %s: bytes at 0x%lx MISMATCH, nothing hooked", name, (unsigned long)at);
         return;
     }
+    if (memcmp((const void *)at, displaced, displaced_len) != 0) {
+        rs_log("ReSkate PS4: %s: displaced prologue differs, nothing hooked", name);
+        return;
+    }
+    Detour_Construct(det, DetourMode_x64);
+    void *stub = Detour_DetourFunction(det, (uint64_t)at, hook);
+    if (!stub) {
+        rs_log("ReSkate PS4: %s: Detour_DetourFunction failed", name);
+        return;
+    }
+    if (det->StubSize != displaced_len + 14) {
+        rs_log("ReSkate PS4: %s: unexpected displaced size %zu (want %zu), restoring", name, det->StubSize - 14, displaced_len);
+        Detour_RestoreFunction(det);
+        return;
+    }
+    *installed = 1;
+    rs_log("ReSkate PS4: %s installed at 0x%lx, hook %p, stub %p, displaced %zu bytes", name, (unsigned long)at, hook, stub,
+           det->StubSize - 14);
+    dump_bytes("trampoline (stub)", (uintptr_t)stub, det->StubSize);
+    dump_bytes("patched function start", at, 16);
+}
+
+static void hook_menu_expression(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r12; push rbx; cmp byte [rdi+0x28],0  (15 bytes, no RIP use)
     static const uint8_t displaced[15] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
                                           0x41, 0x54, 0x53, 0x80, 0x7f, 0x28, 0x00};
-    if (memcmp((const void *)at, displaced, sizeof(displaced)) != 0) {
-        rs_log("ReSkate PS4: hook_menu: displaced prologue differs, nothing hooked");
-        return;
-    }
-    Detour_Construct(&g_menu_detour, DetourMode_x64);
-    void *stub = Detour_DetourFunction(&g_menu_detour, (uint64_t)at, (void *)menu_expression_hook);
-    if (!stub) {
-        rs_log("ReSkate PS4: hook_menu: Detour_DetourFunction failed");
-        return;
-    }
-    if (g_menu_detour.StubSize != sizeof(displaced) + 14) {
-        rs_log("ReSkate PS4: hook_menu: unexpected displaced size %zu (want %zu), restoring", g_menu_detour.StubSize - 14,
-               sizeof(displaced));
-        Detour_RestoreFunction(&g_menu_detour);
-        return;
-    }
-    g_menu_hook_installed = 1;
-    rs_log("ReSkate PS4: hook_menu installed at 0x%lx, hook %p, stub %p, displaced %zu bytes", (unsigned long)at,
-           (void *)menu_expression_hook, stub, g_menu_detour.StubSize - 14);
-    dump_bytes("trampoline (stub)", (uintptr_t)stub, g_menu_detour.StubSize);
-    dump_bytes("patched function start", at, 16);
+    install_logging_hook("hook_menu", RS_HOOK_MENU_FLAG, "menu_expression", &g_menu_detour, (void *)menu_expression_hook,
+                         displaced, sizeof(displaced), &g_menu_hook_installed);
+}
+
+static void hook_menu_execute(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x38  (17 bytes, no RIP use)
+    static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                          0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38};
+    install_logging_hook("hook_exec", RS_HOOK_EXEC_FLAG, "menu_execute", &g_exec_detour, (void *)menu_execute_hook, displaced,
+                         sizeof(displaced), &g_exec_hook_installed);
 }
 
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
@@ -625,6 +667,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     patch_login_manager();
     patch_flow();
     hook_menu_expression();
+    hook_menu_execute();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
