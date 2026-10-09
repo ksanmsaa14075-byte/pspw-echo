@@ -33,6 +33,7 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 #define RS_LOG_DIR "/data/ReSkate"
 #define RS_LOG_FILE RS_LOG_DIR "/reskate_ps4.log"
 #define RS_WATCH_FLAG RS_LOG_DIR "/watch"
+#define RS_MENU_COUNTER_PERIOD_MS 10000u
 #define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
 // FreeBSD open flags.
 #define RS_O_WRONLY 0x0001
@@ -75,6 +76,9 @@ static void rs_notify(const char *text) {
 static uintptr_t g_base;
 static uintptr_t g_seg_end; // end of the highest segment
 static uint64_t g_t0_us;    // sceKernelGetProcessTime() at plugin_load
+static volatile int g_menu_hook_installed;
+static volatile unsigned long g_menu_calls;
+static volatile size_t g_menu_graph_count;
 
 static int find_main_module(void) {
     OrbisKernelModule handles[256];
@@ -226,9 +230,9 @@ static void dump_bytes(const char *label, uintptr_t addr, size_t n) {
     }
     if (addr + n > (uintptr_t)end)
         n = (uintptr_t)end - addr;
-    char hex[64 * 3 + 1];
-    if (n > 64)
-        n = 64;
+    char hex[128 * 3 + 1];
+    if (n > 128)
+        n = 128;
     for (size_t k = 0; k < n; k++)
         snprintf(&hex[k * 3], 4, "%02x ", ((const volatile uint8_t *)addr)[k]);
     uint64_t first = *(const volatile uint64_t *)addr;
@@ -303,7 +307,7 @@ static void scan_for_pointers(void) {
 
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
 static void *watch_thread(void *arg) {
-    unsigned long last_beat = 0, last_scan = 0;
+    unsigned long last_beat = 0, last_scan = 0, last_calls = 0;
     int validated = 0;
     int32_t scan_flag = sceKernelOpen(RS_SCAN_FLAG, 0, 0);
     int scan_enabled = scan_flag >= 0;
@@ -338,6 +342,11 @@ static void *watch_thread(void *arg) {
                 g_ptr_phase_hits = g_scan_hit_count;
                 scan_for_pointers();
             }
+        }
+        if (g_menu_hook_installed && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
+            last_calls = elapsed_ms();
+            rs_log("ReSkate PS4: [+%lu ms] menu_expression calls so far: %lu, distinct graphs: %zu", last_calls,
+                   (unsigned long)g_menu_calls, (size_t)g_menu_graph_count);
         }
         if (v != 0) {
             sceKernelUsleep(RS_WATCH_PERIOD_US);
@@ -472,6 +481,122 @@ static void patch_flow(void) {
     }
 }
 
+#define RS_HOOK_MENU_FLAG RS_LOG_DIR "/hook_menu"
+#define RS_MENU_MAX_GRAPHS 200
+
+typedef void (*menu_expression_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, void *);
+
+static Detour g_menu_detour;
+static volatile int g_menu_lock;
+static uintptr_t g_menu_graphs[RS_MENU_MAX_GRAPHS];
+
+static int header_at(uintptr_t addr) {
+    return readable(addr, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER), NULL, NULL) &&
+           memcmp((const void *)addr, ADDR_MENU_SESSION_FAILURE_HEADER, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0;
+}
+
+// Does the value p point to the failure bytecode? Tries: p is the block (header at +0x10), p is the header, or p is a blob
+// object holding the block at +0x18 / +0x28 (layout seen on the console).
+static const char *points_to_header(uint64_t p) {
+    uint64_t b = 0;
+    if (!p)
+        return NULL;
+    if (header_at(p + 0x10))
+        return "block (header at +0x10)";
+    if (header_at(p))
+        return "header itself";
+    if (read_u64(p + 0x18, &b) && b && header_at(b + 0x10))
+        return "blob (+0x18 -> block)";
+    if (read_u64(p + 0x28, &b) && b && header_at(b + 0x10))
+        return "blob (+0x28 -> block)";
+    return NULL;
+}
+
+// Hook of rs_menu_expression (Ghidra 0x064e6e60): logs each new graph (this[1]) once, then calls the original unchanged.
+static void menu_expression_hook(void *self, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, void *observer) {
+    __sync_fetch_and_add(&g_menu_calls, 1);
+    uintptr_t ret = (uintptr_t)__builtin_return_address(0);
+    uint64_t graph = 0;
+    int is_new = 0;
+    if (read_u64((uintptr_t)self + 8, &graph) && graph) {
+        while (__sync_lock_test_and_set(&g_menu_lock, 1))
+            ;
+        size_t n = g_menu_graph_count, i = 0;
+        while (i < n && g_menu_graphs[i] != graph)
+            i++;
+        if (i == n && n < RS_MENU_MAX_GRAPHS) {
+            g_menu_graphs[n] = graph;
+            g_menu_graph_count = n + 1;
+            is_new = 1;
+        }
+        __sync_lock_release(&g_menu_lock);
+    }
+    if (is_new) {
+        rs_log("ReSkate PS4: [+%lu ms] menu_expression NEW graph #%zu: this=%p graph=0x%lx ret=0x%lx (Ghidra 0x%lx) a2=0x%lx "
+               "a3=0x%lx a4=0x%lx a5=0x%lx observer=%p",
+               elapsed_ms(), (size_t)g_menu_graph_count, self, (unsigned long)graph, (unsigned long)ret,
+               (unsigned long)(ret - g_base + 0x1000000), (unsigned long)a2, (unsigned long)a3, (unsigned long)a4,
+               (unsigned long)a5, observer);
+        dump_bytes("graph", graph, 128);
+        static const unsigned offs[4] = {0x38, 0x58, 0x60, 0x68};
+        for (int k = 0; k < 4; k++) {
+            uint64_t p = 0;
+            if (!read_u64(graph + offs[k], &p)) {
+                rs_log("ReSkate PS4:   graph+0x%x: unreadable", offs[k]);
+                continue;
+            }
+            const char *m = points_to_header(p);
+            rs_log("ReSkate PS4:   graph+0x%x = 0x%lx%s%s", offs[k], (unsigned long)p, m ? "  <== FAILURE HEADER via " : "",
+                   m ? m : "");
+        }
+    }
+    menu_expression_fn orig = (menu_expression_fn)g_menu_detour.StubPtr;
+    orig(self, a2, a3, a4, a5, observer);
+}
+
+// Opt-in logging hook on rs_menu_expression with the SDK Detour (14-byte absolute jump). The SDK copies the displaced
+// instructions without relocating them, so the displaced bytes must be free of RIP-relative operands: here
+// `push rbp; mov rbp,rsp; push r15; push r14; push r12; push rbx; cmp byte [rdi+0x28],0` = 15 bytes, no RIP use.
+static void hook_menu_expression(void) {
+    int32_t flag = sceKernelOpen(RS_HOOK_MENU_FLAG, 0, 0);
+    if (flag < 0) {
+        rs_log("ReSkate PS4: hook_menu disabled (no %s)", RS_HOOK_MENU_FLAG);
+        return;
+    }
+    sceKernelClose(flag);
+    const AddrSite *site = find_site("menu_expression");
+    if (!site)
+        return;
+    uintptr_t at = g_base + site->offset;
+    if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
+        rs_log("ReSkate PS4: hook_menu: bytes at 0x%lx MISMATCH, nothing hooked", (unsigned long)at);
+        return;
+    }
+    static const uint8_t displaced[15] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
+                                          0x41, 0x54, 0x53, 0x80, 0x7f, 0x28, 0x00};
+    if (memcmp((const void *)at, displaced, sizeof(displaced)) != 0) {
+        rs_log("ReSkate PS4: hook_menu: displaced prologue differs, nothing hooked");
+        return;
+    }
+    Detour_Construct(&g_menu_detour, DetourMode_x64);
+    void *stub = Detour_DetourFunction(&g_menu_detour, (uint64_t)at, (void *)menu_expression_hook);
+    if (!stub) {
+        rs_log("ReSkate PS4: hook_menu: Detour_DetourFunction failed");
+        return;
+    }
+    if (g_menu_detour.StubSize != sizeof(displaced) + 14) {
+        rs_log("ReSkate PS4: hook_menu: unexpected displaced size %zu (want %zu), restoring", g_menu_detour.StubSize - 14,
+               sizeof(displaced));
+        Detour_RestoreFunction(&g_menu_detour);
+        return;
+    }
+    g_menu_hook_installed = 1;
+    rs_log("ReSkate PS4: hook_menu installed at 0x%lx, hook %p, stub %p, displaced %zu bytes", (unsigned long)at,
+           (void *)menu_expression_hook, stub, g_menu_detour.StubSize - 14);
+    dump_bytes("trampoline (stub)", (uintptr_t)stub, g_menu_detour.StubSize);
+    dump_bytes("patched function start", at, 16);
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     g_t0_us = sceKernelGetProcessTime();
     rs_log("ReSkate PS4 loaded (plugin_load called)");
@@ -499,6 +624,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     patch_np_account_id();
     patch_login_manager();
     patch_flow();
+    hook_menu_expression();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
