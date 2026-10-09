@@ -66,3 +66,24 @@ Log `logs/reskate_ps4_scan.log` (read-only scan of CPU RW regions outside the ma
 - Not done: finding the graph objects (`graph + 0x38` = bytecode pointer) and the code that executes them, i.e. the PS4 `menu_expression`.
   Next experiment (read-only): scan for 8-byte values equal to `0x1201867420` / `0x1201868580`, log the owning object address, its first qword
   (vtable, must fall in the main module) and 64 bytes; then Ghidra xrefs to that vtable's methods.
+
+## Console test 2: who points at the bytecode (2026-10-09, artifact 401, `logs/reskate_ps4_ptr.log`)
+
+Header found again at +95.7 s in the same heap region (new addresses: blocks `0x1201867420` / `0x1201868580`, header = block + 0x10), then 16 pointer candidates.
+Layout deduced from the dumps (all values read in memory, interpretation = `probable`):
+
+- **Block prefix.** The 16 bytes before the header are `[owner ptr][0x10]` repeated: `owner = 0x10121bf8a0` (block 1) and `0x10121bf920` (block 2).
+- **Owner object** (`0x10121bf8a0`, `0x10121bf920`): first word `0xb905f98` = main module vtable, runtime `0xb905f98` = vaddr `0xb505f98` = **Ghidra `0x0c505f98`**.
+  Layout: `+0x00` vtable, `+0x08` pointer `0x102c6417b0` (same for both), `+0x10` = 8, `+0x18` = block pointer, `+0x20` = `0x668` (block size,
+  1640 bytes for block 1; block 2 `0x668` too), `+0x28` = block pointer again, `+0x30` = `0x1150`, `+0x38` = pointer to another object.
+  This vtable `0x0c505f98` is a **generic blob/buffer class**: Ghidra shows more than 100 constructors referencing it (`FUN_0887a710`, `FUN_025fe540`, ...).
+  It is *not* the UI graph class.
+- **No PC-style graph found.** None of the pointers to the block start / header sits at `object + 0x38` of an object with a main-module vtable
+  (PC: `graph + 0x38` = bytecode, `bytecode + 0x10` = header). So on PS4 the owning graph reaches the bytecode through the blob (or differently).
+- **The pointers are in a 64 KiB region `0x7eede8000-0x7eedf8000` (ends at `0x7eedf8000`)**: very likely a **thread stack** (locals of a function that was working
+  on both blobs), plus a pointer pair `[hdr0, hdr1]` at `0x800b8ccb0` (heap array), and two copies in the heap region near the blocks (`0x1201868540`, `0x12018696a0`).
+- A textual copy of the bytecode exists in the same stack area: ASCII `"47 88 a0 59 ff ff ff ff 08 00 00 00 ..."` (hex dump of the asset).
+- Not done: the PS4 executor (`menu_expression`) is still unlocated. No Ghidra comparison with PC `0x2d39900` possible yet.
+
+Next read-only idea: for hits inside a stack-sized region, list the words around the hit that fall into the main module's code
+(return addresses) to get the call chain of the function holding these pointers.
