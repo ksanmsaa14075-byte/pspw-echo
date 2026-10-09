@@ -155,6 +155,8 @@ static void check_backend_services(uint64_t obj) {
         rs_log("ReSkate PS4: vtable MISMATCH: offset or vtable address is wrong");
 }
 
+#define RS_WATCH_START_DELAY_US (60u * 1000u * 1000u) // stay silent while the game initializes
+#define RS_WATCH_STACK_SIZE (64u * 1024u)
 #define RS_WATCH_PERIOD_US 500000u
 #define RS_WATCH_MAX_MS (10u * 60u * 1000u)
 #define RS_WATCH_HEARTBEAT_MS 30000u
@@ -162,6 +164,7 @@ static void check_backend_services(uint64_t obj) {
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
 static void *watch_thread(void *arg) {
     unsigned long last_beat = 0;
+    sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
     rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
     while (elapsed_ms() < RS_WATCH_MAX_MS) {
         uint64_t v = 0;
@@ -227,7 +230,10 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     }
     sceKernelClose(flag);
     OrbisPthread th;
-    if (scePthreadCreate(&th, NULL, watch_thread, NULL, "rs_watch") == 0)
+    OrbisPthreadAttr attr;
+    scePthreadAttrInit(&attr);
+    scePthreadAttrSetstacksize(&attr, RS_WATCH_STACK_SIZE);
+    if (scePthreadCreate(&th, &attr, watch_thread, NULL, "rs_watch") == 0)
         scePthreadDetach(th);
     else
         rs_log("ReSkate PS4: scePthreadCreate failed, no watcher");
