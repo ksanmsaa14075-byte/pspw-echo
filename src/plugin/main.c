@@ -186,6 +186,26 @@ static void *watch_thread(void *arg) {
     return NULL;
 }
 
+// Read-only check of every patch site: logs match/mismatch, writes nothing.
+static void verify_sites(void) {
+    size_t ok = 0, total = sizeof(ADDR_SITES) / sizeof(ADDR_SITES[0]);
+    for (size_t i = 0; i < total; i++) {
+        const AddrSite *site = &ADDR_SITES[i];
+        uintptr_t addr = g_base + site->offset;
+        if (!readable(addr, site->length, NULL, NULL)) {
+            rs_log("ReSkate PS4: site %s at 0x%lx: NOT READABLE", site->name, (unsigned long)addr);
+        } else if (memcmp((const void *)addr, site->bytes, site->length) != 0) {
+            const uint8_t *b = (const uint8_t *)addr;
+            rs_log("ReSkate PS4: site %s at 0x%lx: MISMATCH (got %02x %02x %02x %02x %02x %02x ...)", site->name,
+                   (unsigned long)addr, b[0], b[1], b[2], b[3], b[4], b[5]);
+        } else {
+            rs_log("ReSkate PS4: site %s at 0x%lx: bytes OK (%u)", site->name, (unsigned long)addr, site->length);
+            ok++;
+        }
+    }
+    rs_log("ReSkate PS4: %zu/%zu patch sites verified (dry run, nothing patched)", ok, total);
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     g_t0_us = sceKernelGetProcessTime();
     rs_log("ReSkate PS4 loaded (plugin_load called)");
@@ -209,6 +229,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
         return 0;
     }
     rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
+    verify_sites();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
