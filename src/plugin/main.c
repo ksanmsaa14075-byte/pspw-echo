@@ -221,55 +221,64 @@ static void verify_sites(void) {
     rs_log("ReSkate PS4: %zu/%zu patch sites verified (dry run, nothing patched)", ok, total);
 }
 
-#define RS_NP_PATCH_FLAG RS_LOG_DIR "/patch_np"
-#define RS_PAGE_SIZE 0x4000u              // PS4 page size; the stub lies inside one page
+#define RS_PAGE_SIZE 0x4000u // PS4 page size; every patch below lies inside one page
 
-// Experimental: make sceNpGetAccountIdA(userId, &id) succeed with a fake id, so a local account without PSN gets a
-// platform user id. Overwrites the first 10 bytes of the import stub with
-//   mov qword [rsi], imm32 ; xor eax, eax ; ret
-// Only if the 16 stub bytes match; protections are restored afterwards.
-static void patch_np_account_id(void) {
-    int32_t flag = sceKernelOpen(RS_NP_PATCH_FLAG, 0, 0);
+// Opt-in code patch: needs the flag file, verifies `expected` in memory, writes `patch` at `target` (RWX during the write,
+// original protection restored), reads it back. Any mismatch: nothing is written.
+static void apply_patch(const char *name, const char *flag_path, uintptr_t target, const uint8_t *expected,
+                        size_t expected_len, uintptr_t expected_at, const uint8_t *patch, size_t patch_len) {
+    int32_t flag = sceKernelOpen(flag_path, 0, 0);
     if (flag < 0) {
-        rs_log("ReSkate PS4: patch_np disabled (no %s)", RS_NP_PATCH_FLAG);
+        rs_log("ReSkate PS4: %s disabled (no %s)", name, flag_path);
         return;
     }
     sceKernelClose(flag);
 
-    uintptr_t stub = g_base + ADDR_NP_GET_ACCOUNT_ID_A_STUB;
     void *region_start = NULL, *region_end = NULL;
     int32_t orig_prot = 0;
-    if (sceKernelQueryMemoryProtection((void *)stub, &region_start, &region_end, &orig_prot) != 0 ||
-        !readable(stub, 16, NULL, NULL)) {
-        rs_log("ReSkate PS4: patch_np: stub 0x%lx not readable, nothing patched", (unsigned long)stub);
+    if (sceKernelQueryMemoryProtection((void *)target, &region_start, &region_end, &orig_prot) != 0 ||
+        !readable(expected_at, expected_len, NULL, NULL)) {
+        rs_log("ReSkate PS4: %s: 0x%lx not readable, nothing patched", name, (unsigned long)target);
         return;
     }
-    if (memcmp((const void *)stub, ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES, 16) != 0) {
-        const uint8_t *b = (const uint8_t *)stub;
-        rs_log("ReSkate PS4: patch_np: stub 0x%lx MISMATCH (got %02x %02x %02x %02x %02x %02x ...), nothing patched",
-               (unsigned long)stub, b[0], b[1], b[2], b[3], b[4], b[5]);
+    if (memcmp((const void *)expected_at, expected, expected_len) != 0) {
+        const uint8_t *b = (const uint8_t *)expected_at;
+        rs_log("ReSkate PS4: %s: bytes at 0x%lx MISMATCH (got %02x %02x %02x %02x %02x %02x ...), nothing patched", name,
+               (unsigned long)expected_at, b[0], b[1], b[2], b[3], b[4], b[5]);
         return;
     }
-
-    uint8_t patch[10] = {0x48, 0xc7, 0x06, 0, 0, 0, 0, 0x31, 0xc0, 0xc3};
-    uint32_t id = RS_FAKE_NP_ACCOUNT_ID;
-    memcpy(&patch[3], &id, sizeof(id)); // imm32, sign-extended to 64 bits (id < 0x80000000)
-
-    uintptr_t page = stub & ~(uintptr_t)(RS_PAGE_SIZE - 1);
-    rs_log("ReSkate PS4: patch_np: stub 0x%lx, page 0x%lx, original protection 0x%x", (unsigned long)stub,
+    uintptr_t page = target & ~(uintptr_t)(RS_PAGE_SIZE - 1);
+    rs_log("ReSkate PS4: %s: target 0x%lx, page 0x%lx, original protection 0x%x", name, (unsigned long)target,
            (unsigned long)page, orig_prot);
     int32_t r1 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, VM_PROT_ALL);
     if (r1 != 0) {
-        rs_log("ReSkate PS4: patch_np: mprotect(RWX) failed 0x%x, nothing patched", r1);
+        rs_log("ReSkate PS4: %s: mprotect(RWX) failed 0x%x, nothing patched", name, r1);
         return;
     }
-    memcpy((void *)stub, patch, sizeof(patch));
+    memcpy((void *)target, patch, patch_len);
     int32_t r2 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, orig_prot);
-    const uint8_t *b = (const uint8_t *)stub;
-    rs_log("ReSkate PS4: patch_np: written, mprotect restore = 0x%x, read back: %02x %02x %02x %02x %02x %02x %02x %02x "
-           "%02x %02x (%s)",
-           r2, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
-           memcmp(b, patch, sizeof(patch)) == 0 ? "matches" : "DIFFERS");
+    rs_log("ReSkate PS4: %s: written, mprotect restore = 0x%x, read back %s", name, r2,
+           memcmp((const void *)target, patch, patch_len) == 0 ? "matches" : "DIFFERS");
+}
+
+// Experimental (option C): make sceNpGetAccountIdA(userId, &id) succeed with a fake id. Overwrites the first 10 bytes of the
+// import stub with `mov qword [rsi], imm32 ; xor eax, eax ; ret`.
+static void patch_np_account_id(void) {
+    uint8_t patch[10] = {0x48, 0xc7, 0x06, 0, 0, 0, 0, 0x31, 0xc0, 0xc3};
+    uint32_t id = RS_FAKE_NP_ACCOUNT_ID;
+    memcpy(&patch[3], &id, sizeof(id)); // imm32, sign-extended to 64 bits (id < 0x80000000)
+    uintptr_t stub = g_base + ADDR_NP_GET_ACCOUNT_ID_A_STUB;
+    apply_patch("patch_np", RS_LOG_DIR "/patch_np", stub, ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES,
+                sizeof(ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES), stub, patch, sizeof(patch));
+}
+
+// Experimental (option B): `je` -> `jmp` after the allocation of the login manager in rs_backend_services_ctor, as if the
+// allocation had failed (no constructor, null service registered).
+static void patch_login_manager(void) {
+    uintptr_t ctx = g_base + ADDR_LOGIN_ALLOC_CONTEXT;
+    const uint8_t patch[1] = {0xeb};
+    apply_patch("patch_login", RS_LOG_DIR "/patch_login", ctx + ADDR_LOGIN_ALLOC_JE_INDEX,
+                ADDR_LOGIN_ALLOC_CONTEXT_BYTES, sizeof(ADDR_LOGIN_ALLOC_CONTEXT_BYTES), ctx, patch, sizeof(patch));
 }
 
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
@@ -297,6 +306,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
     verify_sites();
     patch_np_account_id();
+    patch_login_manager();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {

@@ -76,3 +76,13 @@ static const uint8_t ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES[16] = {
 // Read-only diagnostics for the sceNpGetAccountIdA experiment.
 #define ADDR_PLATFORM_ID_CACHE 0xc3937b0ull
 #define ADDR_PLATFORM_ID_NULL 0xc3938b0ull
+
+// Login manager allocation check inside rs_backend_services_ctor (Ghidra 0x03aceab5..0x03aceae4):
+// `xor r14d,r14d ; xor edx,edx ; mov rax,[rdi] ; call [rax+0x10] ; mov r15,rax ; test rax,rax ; je 0x03aceb13 ; ...`.
+// Experiment: turn the `je` at 0x03aceac4 (74 4d) into `jmp` (eb 4d), i.e. pretend the allocation of the login manager
+// failed. notes/re/runtime_login_flow.md, option B.
+#define ADDR_LOGIN_ALLOC_CONTEXT 0x2aceab5ull // 48 bytes verified before patching
+#define ADDR_LOGIN_ALLOC_JE_INDEX 15          // index of the `74` byte in the context
+static const uint8_t ADDR_LOGIN_ALLOC_CONTEXT_BYTES[48] = {
+    0xf6, 0x31, 0xd2, 0x48, 0x8b, 0x07, 0xff, 0x50, 0x10, 0x49, 0x89, 0xc7, 0x48, 0x85, 0xc0, 0x74, 0x4d, 0x48, 0xba, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x43, 0x08, 0x8b, 0x4b, 0x10, 0x4d, 0x8d, 0x77, 0x10, 0x48, 0x8d, 0x35, 0xde, 0x61, 0xb5, 0x08, 0x49, 0x89, 0x57
+};
