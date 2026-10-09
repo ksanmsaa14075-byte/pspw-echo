@@ -156,6 +156,45 @@ static void check_backend_services(uint64_t obj) {
         rs_log("ReSkate PS4: vtable MISMATCH: offset or vtable address is wrong");
 }
 
+#define RS_SCAN_FLAG RS_LOG_DIR "/scan_menu"
+#define RS_SCAN_PERIOD_MS 30000u
+
+// Read-only search of the splash failure bytecode header in the process memory. Walks the virtual memory map and only
+// reads regions that are CPU read+write (heap-like data, protection 3) and not part of the main module.
+// ponytail: protection/start/end come from OrbisKernelVirtualQueryInfo fields named unk01/unk02/unk04 in this SDK.
+static int scan_for_menu_header(void) {
+    uintptr_t addr = 0;
+    size_t regions = 0, scanned_mb = 0;
+    for (;;) {
+        OrbisKernelVirtualQueryInfo info;
+        memset(&info, 0, sizeof(info));
+        if (sceKernelVirtualQuery((const void *)addr, 1 /* find next */, &info, sizeof(info)) != 0)
+            break;
+        uintptr_t start = (uintptr_t)info.unk01, end = (uintptr_t)info.unk02;
+        if (end <= start || end <= addr)
+            break;
+        addr = end;
+        int in_module = start >= g_base && start < g_seg_end;
+        if (info.unk04 != 3 || in_module)
+            continue;
+        regions++;
+        for (uintptr_t p = start; p + sizeof(ADDR_MENU_SESSION_FAILURE_HEADER) <= end; p++) {
+            if (*(const volatile uint8_t *)p != ADDR_MENU_SESSION_FAILURE_HEADER[0])
+                continue;
+            if (memcmp((const void *)p, ADDR_MENU_SESSION_FAILURE_HEADER, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0) {
+                rs_log("ReSkate PS4: [+%lu ms] menu failure header FOUND at 0x%lx (region 0x%lx-0x%lx)", elapsed_ms(),
+                       (unsigned long)p, (unsigned long)start, (unsigned long)end);
+                return 1;
+            }
+        }
+        scanned_mb += (end - start) >> 20;
+        sceKernelUsleep(1000); // do not starve the game
+    }
+    rs_log("ReSkate PS4: [+%lu ms] menu failure header not found (%zu regions, %zu MiB scanned)", elapsed_ms(), regions,
+           scanned_mb);
+    return 0;
+}
+
 #define RS_WATCH_START_DELAY_US (60u * 1000u * 1000u) // stay silent while the game initializes
 #define RS_WATCH_STACK_SIZE (64u * 1024u)
 #define RS_WATCH_PERIOD_US 500000u
@@ -164,8 +203,12 @@ static void check_backend_services(uint64_t obj) {
 
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
 static void *watch_thread(void *arg) {
-    unsigned long last_beat = 0;
-    int validated = 0;
+    unsigned long last_beat = 0, last_scan = 0;
+    int validated = 0, scan_done = 0;
+    int32_t scan_flag = sceKernelOpen(RS_SCAN_FLAG, 0, 0);
+    int scan_enabled = scan_flag >= 0;
+    if (scan_enabled)
+        sceKernelClose(scan_flag);
     uint64_t last_id = 0;
     sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
     rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
@@ -186,6 +229,10 @@ static void *watch_thread(void *arg) {
             rs_log("ReSkate PS4: [+%lu ms] platform id cache = 0x%lx (null sentinel 0x%lx, fake 0x%x)", elapsed_ms(),
                    (unsigned long)id, (unsigned long)null_id, RS_FAKE_NP_ACCOUNT_ID);
             last_id = id;
+        }
+        if (scan_enabled && !scan_done && elapsed_ms() - last_scan >= RS_SCAN_PERIOD_MS) {
+            last_scan = elapsed_ms();
+            scan_done = scan_for_menu_header();
         }
         if (v != 0) {
             sceKernelUsleep(RS_WATCH_PERIOD_US);
@@ -281,6 +328,44 @@ static void patch_login_manager(void) {
                 ADDR_LOGIN_ALLOC_CONTEXT_BYTES, sizeof(ADDR_LOGIN_ALLOC_CONTEXT_BYTES), ctx, patch, sizeof(patch));
 }
 
+static const AddrSite *find_site(const char *name) {
+    for (size_t i = 0; i < sizeof(ADDR_SITES) / sizeof(ADDR_SITES[0]); i++)
+        if (strcmp(ADDR_SITES[i].name, name) == 0)
+            return &ADDR_SITES[i];
+    return NULL;
+}
+
+// Experimental: force the Flow callable getIsOnlineEnabled to false. The four adapters store the constant `true`:
+//   adapters A/B   (+0x68): c6 07 01 c3            mov byte [rdi],1 ; ret      -> imm8 at offset 2
+//   adapters args  (+0x50): 48 8b 06 c6 00 01 c3   mov rax,[rsi]; mov byte [rax],1 ; ret -> imm8 at offset 5
+// Each is patched only if its 32 bytes (ADDR_SITES) match. notes/re/global_offline_online_enabled.md section 2.
+static void patch_flow(void) {
+    static const struct {
+        const char *site;
+        unsigned imm_offset;
+    } targets[] = {
+        {"flow_adapter_a", 2},
+        {"flow_adapter_b", 2},
+        {"flow_adapter_args_a", 5},
+        {"flow_adapter_args_b", 5},
+    };
+    int32_t flag = sceKernelOpen(RS_LOG_DIR "/patch_flow", 0, 0);
+    if (flag < 0) {
+        rs_log("ReSkate PS4: patch_flow disabled (no %s)", RS_LOG_DIR "/patch_flow");
+        return;
+    }
+    sceKernelClose(flag);
+    const uint8_t zero[1] = {0x00};
+    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+        const AddrSite *site = find_site(targets[i].site);
+        if (!site)
+            continue;
+        uintptr_t at = g_base + site->offset;
+        apply_patch(targets[i].site, RS_LOG_DIR "/patch_flow", at + targets[i].imm_offset, site->bytes, site->length, at,
+                    zero, sizeof(zero));
+    }
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     g_t0_us = sceKernelGetProcessTime();
     rs_log("ReSkate PS4 loaded (plugin_load called)");
@@ -307,6 +392,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     verify_sites();
     patch_np_account_id();
     patch_login_manager();
+    patch_flow();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
