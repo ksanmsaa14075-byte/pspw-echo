@@ -206,6 +206,58 @@ static void verify_sites(void) {
     rs_log("ReSkate PS4: %zu/%zu patch sites verified (dry run, nothing patched)", ok, total);
 }
 
+#define RS_NP_PATCH_FLAG RS_LOG_DIR "/patch_np"
+#define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
+#define RS_PAGE_SIZE 0x4000u              // PS4 page size; the stub lies inside one page
+
+// Experimental: make sceNpGetAccountIdA(userId, &id) succeed with a fake id, so a local account without PSN gets a
+// platform user id. Overwrites the first 10 bytes of the import stub with
+//   mov qword [rsi], imm32 ; xor eax, eax ; ret
+// Only if the 16 stub bytes match; protections are restored afterwards.
+static void patch_np_account_id(void) {
+    int32_t flag = sceKernelOpen(RS_NP_PATCH_FLAG, 0, 0);
+    if (flag < 0) {
+        rs_log("ReSkate PS4: patch_np disabled (no %s)", RS_NP_PATCH_FLAG);
+        return;
+    }
+    sceKernelClose(flag);
+
+    uintptr_t stub = g_base + ADDR_NP_GET_ACCOUNT_ID_A_STUB;
+    void *region_start = NULL, *region_end = NULL;
+    int32_t orig_prot = 0;
+    if (sceKernelQueryMemoryProtection((void *)stub, &region_start, &region_end, &orig_prot) != 0 ||
+        !readable(stub, 16, NULL, NULL)) {
+        rs_log("ReSkate PS4: patch_np: stub 0x%lx not readable, nothing patched", (unsigned long)stub);
+        return;
+    }
+    if (memcmp((const void *)stub, ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES, 16) != 0) {
+        const uint8_t *b = (const uint8_t *)stub;
+        rs_log("ReSkate PS4: patch_np: stub 0x%lx MISMATCH (got %02x %02x %02x %02x %02x %02x ...), nothing patched",
+               (unsigned long)stub, b[0], b[1], b[2], b[3], b[4], b[5]);
+        return;
+    }
+
+    uint8_t patch[10] = {0x48, 0xc7, 0x06, 0, 0, 0, 0, 0x31, 0xc0, 0xc3};
+    uint32_t id = RS_FAKE_NP_ACCOUNT_ID;
+    memcpy(&patch[3], &id, sizeof(id)); // imm32, sign-extended to 64 bits (id < 0x80000000)
+
+    uintptr_t page = stub & ~(uintptr_t)(RS_PAGE_SIZE - 1);
+    rs_log("ReSkate PS4: patch_np: stub 0x%lx, page 0x%lx, original protection 0x%x", (unsigned long)stub,
+           (unsigned long)page, orig_prot);
+    int32_t r1 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, VM_PROT_ALL);
+    if (r1 != 0) {
+        rs_log("ReSkate PS4: patch_np: mprotect(RWX) failed 0x%x, nothing patched", r1);
+        return;
+    }
+    memcpy((void *)stub, patch, sizeof(patch));
+    int32_t r2 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, orig_prot);
+    const uint8_t *b = (const uint8_t *)stub;
+    rs_log("ReSkate PS4: patch_np: written, mprotect restore = 0x%x, read back: %02x %02x %02x %02x %02x %02x %02x %02x "
+           "%02x %02x (%s)",
+           r2, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
+           memcmp(b, patch, sizeof(patch)) == 0 ? "matches" : "DIFFERS");
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     g_t0_us = sceKernelGetProcessTime();
     rs_log("ReSkate PS4 loaded (plugin_load called)");
@@ -230,6 +282,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     }
     rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
     verify_sites();
+    patch_np_account_id();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
