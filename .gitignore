@@ -17,4 +17,4 @@ tools/
 *.zip
 
 # Build output
-build/
+/build/
