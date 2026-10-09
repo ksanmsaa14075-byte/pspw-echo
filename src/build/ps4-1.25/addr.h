@@ -71,3 +71,8 @@ static const AddrSite ADDR_SITES[] = {
 static const uint8_t ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES[16] = {
     0xff, 0x25, 0xba, 0xbc, 0xc8, 0x01, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc
 };
+
+// Platform user id cache written by FUN_075361b0 (Ghidra 0x0d3937b0) and the null-id sentinel (0x0d3938b0).
+// Read-only diagnostics for the sceNpGetAccountIdA experiment.
+#define ADDR_PLATFORM_ID_CACHE 0xc3937b0ull
+#define ADDR_PLATFORM_ID_NULL 0xc3938b0ull

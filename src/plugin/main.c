@@ -33,6 +33,7 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 #define RS_LOG_DIR "/data/ReSkate"
 #define RS_LOG_FILE RS_LOG_DIR "/reskate_ps4.log"
 #define RS_WATCH_FLAG RS_LOG_DIR "/watch"
+#define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
 // FreeBSD open flags.
 #define RS_O_WRONLY 0x0001
 #define RS_O_APPEND 0x0008
@@ -164,6 +165,8 @@ static void check_backend_services(uint64_t obj) {
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
 static void *watch_thread(void *arg) {
     unsigned long last_beat = 0;
+    int validated = 0;
+    uint64_t last_id = 0;
     sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
     rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
     while (elapsed_ms() < RS_WATCH_MAX_MS) {
@@ -172,9 +175,21 @@ static void *watch_thread(void *arg) {
             rs_log("ReSkate PS4: backend_services slot unreadable, watcher stops");
             return NULL;
         }
-        if (v != 0) {
+        if (v != 0 && !validated) {
+            validated = 1;
             check_backend_services(v);
-            return NULL;
+        }
+        uint64_t id = 0;
+        if (read_u64(g_base + ADDR_PLATFORM_ID_CACHE, &id) && id != last_id) {
+            uint64_t null_id = 0;
+            read_u64(g_base + ADDR_PLATFORM_ID_NULL, &null_id);
+            rs_log("ReSkate PS4: [+%lu ms] platform id cache = 0x%lx (null sentinel 0x%lx, fake 0x%x)", elapsed_ms(),
+                   (unsigned long)id, (unsigned long)null_id, RS_FAKE_NP_ACCOUNT_ID);
+            last_id = id;
+        }
+        if (v != 0) {
+            sceKernelUsleep(RS_WATCH_PERIOD_US);
+            continue;
         }
         if (elapsed_ms() - last_beat >= RS_WATCH_HEARTBEAT_MS) {
             last_beat = elapsed_ms();
@@ -207,7 +222,6 @@ static void verify_sites(void) {
 }
 
 #define RS_NP_PATCH_FLAG RS_LOG_DIR "/patch_np"
-#define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
 #define RS_PAGE_SIZE 0x4000u              // PS4 page size; the stub lies inside one page
 
 // Experimental: make sceNpGetAccountIdA(userId, &id) succeed with a fake id, so a local account without PSN gets a
