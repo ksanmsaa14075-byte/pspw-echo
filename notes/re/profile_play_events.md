@@ -141,3 +141,14 @@ this equals `rs_play_event_on_load` with an empty, successful response: `mgr+0xb
 per level context). Manager = `[client+8] + [0x0d184828]` (state 9 / 13 probes: present 1, ready 0 in runs 434, 437, 439).
 Not done yet: hydrating saved events (`rs_play_event_map_insert` `0x02fa2fc0`) and recording sent events (`send`).
 The `local_entitlements` write uses the same helper and now also runs every time the byte is 0 (per level context).
+
+## Run 441 (artifact CI 441, commit 6e2e1d7, `local_play_events=1`) — console log
+
+Read in the log: +4722 ms `entitlements: manager 0x102e458370, +0x220 set to 1`; +20619 ms (splash, client state 8,
+just before state 9) `play_events: manager 0x102e451aa0, +0xb8 set to 1 (was 0)`; Root + Isle_Of_Grom state 13 at
++59311 ms; +60044 ms `profile: entitlements present 1 ready 1, play-events present 1 ready 1, loadout count 0`; load
+screen unchanged (`reason 0x888264fd`, spawn phase 6). Last line at +60044 ms: no probe change afterwards. User report
+(waited 4 min): the panel stays on "Chargement...".
+
+Deduced: play-event readiness alone does not release the panel. No second write logged, so the manager built on the splash
+is the one still present in state 13. Remaining visible gap: loadout count 0 (#7, `profile_onboarding_starter.md`).
