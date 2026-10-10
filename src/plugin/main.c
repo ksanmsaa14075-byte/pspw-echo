@@ -467,12 +467,15 @@ static uint64_t ghost_level_id(uint64_t mgr) {
 // or updates it, cleared with the decrement at 0x0675b6ad / 0x06759f36). Ghosts sit in 5 trees at mgr+0x28 + k*0x30
 // (root at +0x38, node: left +0, right +8, key u16 +0x20, ghost +0x28), as read by FUN_0615a9f0.
 // Lower-bound lookup in the game's trees as the eboot does it (key < wanted: go to +0, else candidate and go to +8).
-static uint64_t tree_find(uint64_t header, uint64_t key_off, uint32_t key) {
+// is_signed: the resource tree [mgr+0x22e8]+0x38 compares int keys (FUN_083ddea0, FUN_083dcb00); an unsigned compare
+// walks the wrong way past any negative key (runs 430b and 432 logged NOT FOUND that way).
+static uint64_t tree_find(uint64_t header, uint64_t key_off, uint32_t key, int is_signed) {
     uint64_t node = stall_u64(header + 0x10), cand = header;
     for (int depth = 0; node && node != ~0ull && node != header && depth < 64; depth++) {
         if (!readable(node, key_off + 4, NULL, NULL))
             return 0;
-        if (*(const volatile uint32_t *)(node + key_off) < key) {
+        uint32_t k = *(const volatile uint32_t *)(node + key_off);
+        if (is_signed ? (int32_t)k < (int32_t)key : k < key) {
             node = *(const volatile uint64_t *)node;
         } else {
             cand = node;
@@ -484,13 +487,13 @@ static uint64_t tree_find(uint64_t header, uint64_t key_off, uint32_t key) {
 
 // Conditions (1) and (2) of FUN_0615f6d0 for one ghost (addr.h, ADDR_GHOST_READY_SYSTEMS).
 static void log_ghost_readiness(uint64_t mgr, uint64_t g) {
-    uint64_t res = stall_u64(mgr + 0x22e8), entry = tree_find(res + 0x38, 0x20, (uint32_t)stall_u32(g + 0x90));
+    uint64_t res = stall_u64(mgr + 0x22e8), entry = tree_find(res + 0x38, 0x20, (uint32_t)stall_u32(g + 0x90), 1);
     rs_log("ReSkate PS4:     (1) entity 0x%lx in res 0x%lx: %s, type +0x44 = 0x%lx, +0x7e = 0x%lx (ready if & 1)",
            (unsigned long)stall_u32(g + 0x90), (unsigned long)res, entry ? "found" : "NOT FOUND",
            (unsigned long)(entry ? stall_u32(entry + 0x44) & 0xffff : ~0ull), (unsigned long)(entry ? stall_u8(entry + 0x7e) : ~0ull));
     if (entry)
         dump_bytes("res entry", entry, 0x80);
-    uint64_t mode = stall_u32(mgr + 0x22e0), dep = tree_find(mgr + 0x2228, 0x20, (uint32_t)stall_u32(g + 0x24));
+    uint64_t mode = stall_u32(mgr + 0x22e0), dep = tree_find(mgr + 0x2228, 0x20, (uint32_t)stall_u32(g + 0x24), 0);
     uint64_t idx = stall_u32(stall_u64(mgr + 0x22d8) + stall_u32(g_base + ADDR_CONTEXT_SYS_INDEX_OFFSET));
     uint64_t sys = idx < 2 ? stall_u64(g_base + ADDR_GHOST_READY_SYSTEMS + 8 * idx) : 0, svt = stall_u64(sys);
     rs_log("ReSkate PS4:     (2) mgr +0x22e0 = 0x%lx (checked if 1), +0x24 in mgr+0x2228: %s (value 0x%lx), index 0x%lx, "

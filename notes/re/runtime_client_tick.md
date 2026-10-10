@@ -625,3 +625,19 @@ Read in the log:
 Deduced: the block is not specific to BAM. BAM_LevelRoot and Isle_Of_Grom block the same way
 (sub-level ghost, entity missing from the resource manager). FTUE_Island is the exception and passes.
 Open question: what differs for FTUE_Island (its entity is found, or no sub-level ghost waits for it).
+
+## Resource manager [mgr+0x22e8] is the bundle manager (static)
+
+- FUN_083dcb00(res, desc) (called at 0x0615e9b1 by FUN_0615dd70 when a ghost is created; result stored in ghost +0x90):
+  - key = djb2 of the name, lowercase (seed 0x1505, `h*0x21 ^ c`), xor `[0x0d4a33b4 + 4*desc[+8]]`;
+  - looks the key up in the tree res+0x38 (root +0x48, int key +0x20, signed compare);
+  - found: refcount +0x3c += 1; not found: new node (name +0x28, refcount +0x3c = 1, id u16 +0x44 from
+    FUN_08450000, +0x7e &= 0xf8 so not ready), count +0x58 += 1;
+  - first reference with byte res+0x34 set: schedules a job named "bundleManager" (string built inline);
+  - returns 0 (no node) only on the early reject path (LAB_083dd4a6).
+- Callers: FUN_02d06f40, FUN_0615dd70, FUN_06303ae0, FUN_0676b190, FUN_04020100 (x2), rs_server_level_phase_tick.
+
+Deduced: the sub-level ghost's +0x90 (0x3fb6365f BAM, 0x7f1d1a5f Isle) is non-zero, so FUN_083dcb00 did insert a
+bundle node for it. The NOT FOUND of runs 430b and 432 came from our probe: tree_find compared keys unsigned while the
+tree is ordered signed. Fixed (tree_find is_signed). Most likely the node exists with +0x7e bit 0 clear (bundle not
+loaded yet): to confirm on console.
