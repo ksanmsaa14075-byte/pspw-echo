@@ -343,3 +343,26 @@ Deduced: after our level change the flags are back to `75=1, 77=0`, so **(b) fai
 
 Script `scripts/ghidra/RsCreateSpawnFunctions.java` (GUI Script Manager): creates the missed functions in `0x06759000..0x0675c600`
 and `0x0a0a3000..0x0a0a6000` (every `push rbp; mov rbp,rsp` after padding) and names the four leaf functions.
+
+## Console run 425 (commit `606659d`, 2026-10-10): (b) blocks
+
+Read in the log (state 9 at +41.6 s, probe at +60 s):
+```
+flags 0x0d2fc074..77 (u32) = 0x00000100 -> byte 74 = 0, 75 = 1, 76 = 0, 77 = 0
+[gate+0xff24] = 2, gate [+0x38] = 0x0a0a4b20
+(a) skipped, (c) empty, P+0x144 = 1, M+0x392d = 1, spawn phase 3, client +0x80 = 0
+```
+- (e) passes (`== 2`). **(b) fails**: `byte 77 == 0` and `byte 75 == 1`. This is what holds spawn phase 3, hence `client+0x80 == 0`,
+  hence listener 0 refusing 9 → 10.
+
+Who sets byte 77 (read in the eboot, raw disassembly): `FUN_0675b8d0` (function start found by prologue scan; not a Ghidra function),
+a message handler of the global object `0x0d2f43f0` (vtable slot DATA `0x0c7b18b0`). It switches on the message type `dword [msg+0xc]`;
+for type **`0x0d70a518`** it sets `byte [obj+0x7c87] = 1` (`0x0675b946`) if `dword [msg+0x40] == dword [ctx_sys+0x4c]`
+(ctx_sys = `[obj+0x22d8] + [0x0d242cc0]`, present if byte `+0x50`). The same function writes byte 75 = 0 for other message types
+(`0x0675bc6f`, `0x0675c434`, `0x0675bf22` sets 75 = 1). `0x06759f6b` (`75 = 0`) is in `0x06759e00`, `0x0675b89c` in `0x0675b690`
+(vtable slot DATA `0x0c7b1880`).
+Message `0x0d70a518`: category `0x67772b37`, records `0x0af75f50`, `0x0af75f60`, `0x0af76050`, `0x0af760d0`, read by `FUN_069b3f10`,
+`FUN_069b3fa0`, `FUN_069bd810`, `FUN_069bff10` (senders or receivers, not decompiled yet); inline `movabs` of the record at
+`0x06825874` and `0x0682f6d1` (outside Ghidra functions).
+Deduced: the client waits for message `0x0d70a518` with the matching id (probably from the local server's replication). Next: decompile
+the four functions reading its records, find who sends it on the server side and what that sender waits for.
