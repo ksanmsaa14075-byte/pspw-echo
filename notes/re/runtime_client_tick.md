@@ -240,3 +240,32 @@ state 9 at +68.4 s; probe +70 s:
 - Host string: `+0x4aa = 0`, `+0x4ab = 1` → host `""` → address from `sceNetCtlGetInfo(14)`; the connect did happen (status 3).
 
 Next probe: `client+0x188`, the first pending state value, the listener count and each listener's vtable and `vtable[0]`.
+
+## Console run 422 (commit `2452712`, 2026-10-10): the two state listeners, splash description
+
+Read in the log (game left > 1 h in state 9, probe at +70 s, no value changed until the watcher stopped at 10 min):
+```
+client +0x188 = 0, first pending state = 0xa (10), state listeners = 2
+listener 0 vtable Ghidra 0x0c56f928, accept fn 0x06769640
+listener 1 vtable Ghidra 0x0c400d70, accept fn 0x0108d690
+connection status 3, id 0x102cbecd; entitlements/play-events ready 0; loadout count 0 (as before)
+splash description (client+0x198): start '', asset 'levels/Game/DingoLevel_Splash/DingoLevel_Splash', lm_start '', lm_level '',
+  attributes = empty array 0x0b010ce0 (count 0), +0x2c flag = 1
+our request: same layout, asset Root, lm_level BAM, attributes count 0, flag 1
+```
+- `+0x188 = 0` and pending = 10: the transition 9 → 10 is held by a listener (read in the log + `0x06760cec` logic).
+- Splash vs our description: **no attribute on either side**; same flag (1); only asset/lm_level differ. Nothing to add to the request.
+
+Static reverse of the accept functions (`listener->vtable[0](listener, client, current, next)`):
+- **Listener 0 `0x06769640`** (vtable `0x0c56f928` = a secondary vtable of the client itself, `client = listener - 0x40`):
+  `next == 13` → `[0x0d4d9280]->vtable[+0xa8]()`; `current == 9`: `next == 24` → 1, `next == 14` → `FUN_06766270(client)`,
+  **otherwise `client[+0x80] != 0`**; `current == 24` and `current == 13` other checks. For 9 → 10 it reads only `client+0x80`.
+- **Listener 1 `0x0108d690`** (vtable `0x0c400d70`, next to the launcher vtable `0x0c400ca0`): `next == 8` → every item of the list
+  `*(listener - 0x2f8)` must answer `vtable[+0x70]()`; **`current == 9` → every item must answer `vtable[+0x78]()`**.
+- Neither function reads a known candidate directly (character_readiness `0x02ef11d0`, `mgr+0x220`, `mgr+0xb8`, the loadout array,
+  async_prepare_character). They may depend on them indirectly.
+- `client+0x80` (deduced): refcounted copy of `client+0x190`, made in the inlined tick at spawn phase 6 (`0x067607d0..0x067607f8`).
+  The tick runs a spawn sub-state machine on `[[client+0xc8]+0x3978]` (0..7, jump table `0x0af6f820`), only when `client+0x190`
+  is non-null (`0x0675faf4`). `client+0x190` is cleared on level exit (`0x067608af`, `0x067608e5`); its setter is not found yet.
+
+Next probe: `client+0x80`, `client+0x190`, spawn phase, and listener 1's item list (vtables and `+0x78` targets).

@@ -396,6 +396,11 @@ static void probe_state9(void) {
         "listener 1 vtable (Ghidra)", "listener 1 accept fn [+0] (Ghidra)",
         "listener 2 vtable (Ghidra)", "listener 2 accept fn [+0] (Ghidra)",
         "listener 3 vtable (Ghidra)", "listener 3 accept fn [+0] (Ghidra)",
+        "client +0x80 (player, listener 0 needs != 0)", "client +0x190", "spawn phase [[client+0xc8]+0x3978]",
+        "launcher list count (listener 1)",
+        "launcher item 0 vtable (Ghidra)", "launcher item 0 fn [+0x78] (Ghidra)",
+        "launcher item 1 vtable (Ghidra)", "launcher item 1 fn [+0x78] (Ghidra)",
+        "launcher item 2 vtable (Ghidra)", "launcher item 2 fn [+0x78] (Ghidra)",
     };
     enum { N = sizeof(names) / sizeof(names[0]) };
     static uint64_t last[N];
@@ -434,6 +439,20 @@ static void probe_state9(void) {
         uint64_t l = v[18] != ~0ull && (uint64_t)i < v[18] ? stall_u64(lb + 8 * (uint64_t)i) : 0, lvt = l ? stall_u64(l) : 0;
         v[19 + 2 * i] = ghidra(lvt);
         v[20 + 2 * i] = lvt ? ghidra(stall_u64(lvt)) : 0;
+    }
+    // Listener 0 (0x06769640, client secondary base) accepts 9 -> 10 only if client+0x80 != 0; client+0x80 is copied from
+    // client+0x190 at spawn phase 6 of the tick (0x067607e6). Listener 1 (0x0108d690) asks every item of the launcher list
+    // [[launcher]..] vtable[+0x78]; launcher = listener 1 - 0x2f8 (0x0108d690 reads [param - 0x2f8]).
+    v[27] = stall_u64(client + 0x80);
+    v[28] = stall_u64(client + 0x190);
+    v[29] = stall_u32(stall_u64(client + 0xc8) + 0x3978);
+    uint64_t l1 = v[18] != ~0ull && v[18] > 1 ? stall_u64(lb + 8) : 0, list = l1 ? stall_u64(l1 - 0x2f8) : 0;
+    uint64_t ib = list ? stall_u64(list) : 0, ie = list ? stall_u64(list + 8) : 0;
+    v[30] = ib && ie >= ib ? (ie - ib) / 8 : ~0ull;
+    for (int i = 0; i < 3; i++) {
+        uint64_t it = v[30] != ~0ull && (uint64_t)i < v[30] ? stall_u64(ib + 8 * (uint64_t)i) : 0, ivt = it ? stall_u64(it) : 0;
+        v[31 + 2 * i] = ghidra(ivt);
+        v[32 + 2 * i] = ivt ? ghidra(stall_u64(ivt + 0x78)) : 0;
     }
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
