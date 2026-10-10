@@ -560,3 +560,14 @@ Build after `7e47051`:
 - Probe of the two open conditions for each pending ghost: (1) entry of `ghost+0x90` in `[mgr+0x22e8]+0x38` and its
   `byte +0x7e & 1`; (2) `mgr+0x22e0`, `ghost+0x24` in `mgr+0x2228`, the index, `sys` and its slots `+0x80`/`+0x88`.
   Lookups replay the eboot's lower bound (key at node `+0x20`, unsigned compare; the eboot compares the res key signed).
+
+## Console run 430a (commit `2efa6b0`, lm_level=none, 2026-10-10): Root alone gets past state 9
+
+Read in the log:
+```
++21698 ms level_request: Levels/Game/DingoLevel_Root/DingoLevel_Root + (no lm_level), flag 1
++21791 ms state 14, +21863 5, +28877 7, +30040 8, +40732 9, +40884 10, +41040 12, +41407 13 (Root, lm '')
+```
+No state 9 probe output (the watcher starts at +60 s, the client had left state 9). No later state change until +600 s.
+Deduced: the state 9 block of runs 425..429 comes from the BAM_LevelRoot sub-level ghost; Root alone reaches state 13 like
+the splash. What the screen shows at state 13 is not in the log.
