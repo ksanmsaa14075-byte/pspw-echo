@@ -86,3 +86,13 @@ ready, writes `mgr+0x220 = 1` once, the value `rs_entitlements_on_response` woul
 (same reading as the state 9 probe, which logged present 1 / ready 0 in runs 434 and 437). `has_entitlement` is not hooked
 yet (native lookup on an empty list: every id unowned). The request (`rs_entitlements_request` `0x02ef4530`) is not hooked:
 the console is offline, no response can arrive.
+
+## Run 440 (artifact CI 440, commit a007698, `local_entitlements=1`) — console log
+
+Read in the log: +4548 ms (client state 0, before the splash) `local_entitlements: manager 0x102e458370, +0x220 set to 1`;
+level request at +20731 ms; state 13 at +53591 ms; +60040 ms profile: entitlements present 1 **ready 1**, play events
+ready 0, loadout count 0; load screen as before. User report: the panel now stays on "Chargement..." and no longer moves to
+"Configuration...".
+
+Deduced: the same manager (`0x102e458370`) lives from boot to the level (not rebuilt per level context in this run). The
+"Configuration..." panel seen before is tied to the missing entitlement readiness (exact link not proven).
