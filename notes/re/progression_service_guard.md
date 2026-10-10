@@ -62,3 +62,9 @@ Guard spec (for later): hook `rs_progression_dispatch` `0x03ca4730`. When `rdi =
 
 Version notes: no difference found in this chain. The post-spawn native is split on PS4 (`0x02f2a880` + tail jump to
 `0x02f2a900`). That is a compiler difference.
+
+## `rs_play_event_send` hook (`log_event_send=1`, 2026-10-10)
+
+`0x02f90cb0`: `r13 = [rsi]` then `call 0x0ad8e7f0` (strlen) on it and `0x02257e70(&tmp, r13, len)`: the wrapper's first
+word is the event id as a C string. Detour displaces `push rbp .. sub rsp,0x118` (20 B, no RIP operand); 32 bytes in
+`addr.h` site `play_event_send` (unique at 32, 22 copies of the first 24 B). Read-only logging, the original is called.

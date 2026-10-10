@@ -150,3 +150,21 @@ User report (waited 6 min): still "Chargement...", not "Configuration...".
 
 Deduced: the level choice (Isle_Of_Grom vs BAM, ReSkate's own startup destination) does not change the panel. With the
 three local-profile items in place the front-end still waits on something not identified yet.
+
+## Run 443 (artifact CI 443, commit 5a5d9de, `expr_trace=1`, `lm_level=bam`) — console log
+
+Read in the log: BAM state 13 at +53434 ms, `expr_trace: armed`; 487 distinct expression graphs seen until +215 s; 55 of
+them run in every 5 s period until the end, all from pc 0 (≈150 runs per 5 s = once per frame, some 600 or 1200).
+No graph resumes at a non-zero pc. Among the graphs whose bytecode references a native named in Ghidra:
+- `e7ca650a` (layout 64 152 18 80, natives `0x02759c00`, `0x0655cf60`, `0x0367d1d0`), from +60221 ms in all 32 periods
+  (4754 runs): `0x0367d1d0` = `rs_flow_post_spawn_progression_adapter`;
+- `afde90d2` (3370 runs, 23 periods from +106 s): `rs_online_enabled_flow_adapter_b`, `rs_flow_has_entitlement_adapter`;
+- one-shot graphs around +75..79 s: `640d7d67`, `152d62d8` (has_entitlement), `4ad6a879`, `820bfbb8`, `375c4ce9`,
+  `eca12614`, `962dbb4c` (online_enabled_b), `897872d6` (character_readiness_out).
+User report (waited 3 min): still "Chargement...".
+
+Deduced: the post-spawn progression graph is evaluated every frame. Its native builds `"<id>:<state>"` and sends it with
+`rs_play_event_send` (`rs_post_spawn_progression_apply` `0x02f2a900`, decompiled); on PC ReSkate's `send_event_hook`
+records it locally, caches it and applies `:start` / `:complete` to the onboarding manager. Offline on PS4 nothing comes
+back: the onboarding probably never advances. The natives list follows the fall-through chain only, so whether the send
+really runs each frame is not proven: `log_event_send` logs it next.

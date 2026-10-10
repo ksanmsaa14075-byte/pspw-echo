@@ -68,7 +68,7 @@ static void rs_log(const char *fmt, ...) {
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
-                                             "starter_loadout", "expr_trace"};
+                                             "starter_loadout", "expr_trace", "log_event_send"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1387,6 +1387,47 @@ static void init_starter_loadout(void) {
            (unsigned long)(arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff));
 }
 
+// log_event_send=1: read-only log of the play events the game sends (ReSkate's send_event_hook records them locally
+// instead; on PS4 offline they go to the progression service). Logs each id at its 1st, 2nd, 10th, 100th, 1000th send,
+// then calls the original unchanged. notes/re/progression_service_guard.md
+typedef void (*play_event_send_fn)(uint64_t, const char *const *);
+static Detour g_send_detour;
+static volatile int g_send_hook_installed;
+static struct {
+    char id[96];
+    uint32_t count;
+} g_sent[64];
+static volatile int g_sent_lock;
+
+static void play_event_send_hook(uint64_t sys, const char *const *wrapper) {
+    char id[96];
+    read_cstr(wrapper ? (uint64_t)*wrapper : 0, id, sizeof(id));
+    uint32_t count = 0;
+    while (__sync_lock_test_and_set(&g_sent_lock, 1))
+        ;
+    for (int i = 0; i < 64; i++)
+        if (!g_sent[i].id[0] || strcmp(g_sent[i].id, id) == 0) {
+            if (!g_sent[i].id[0])
+                strcpy(g_sent[i].id, id);
+            count = ++g_sent[i].count;
+            break;
+        }
+    __sync_lock_release(&g_sent_lock);
+    if (count == 1 || count == 2 || count == 10 || count == 100 || count == 1000)
+        rs_log("ReSkate PS4: [+%lu ms] play event send #%u '%s' (system 0x%lx, present +0xc0 %lu) from Ghidra 0x%lx",
+               elapsed_ms(), count, id, (unsigned long)sys, (unsigned long)stall_u8(sys + ADDR_PLAY_EVENTS_PRESENT),
+               (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
+    ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper);
+}
+
+static void hook_play_event_send(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x118  (20 bytes, no RIP use)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00};
+    install_logging_hook("log_event_send", "play_event_send", &g_send_detour, (void *)play_event_send_hook, displaced,
+                         sizeof(displaced), &g_send_hook_installed);
+}
+
 // --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
 // Game functions are called only from here (CLAUDE.md).
 
@@ -1752,6 +1793,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     hook_menu_execute();
     hook_client_update();
     hook_expressions();
+    hook_play_event_send();
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
 
     uint64_t backend_services = 0;
