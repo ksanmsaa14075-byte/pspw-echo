@@ -411,3 +411,22 @@ Our flow goes 14 -> 5 -> ... -> 9 and never reaches state 19, so the request may
 
 Probe added (read-only, state 9): `M+0x3980`, level id of both ghost contexts, server `+0x7cc4`, `+0x893c`, `+0x21b8`,
 client ghost `+0x7c80`.
+
+## Console run 426 (commit `b0cafca`, 2026-10-10): baseline handshake values
+
+Read in the log (state 9 at +41.1 s, probe at +60 s, no later change logged):
+```
+flags 0x0d2fc074..77 = 0x100 (75 = 1, 77 = 0), spawn phase 3, client +0x80 = 0, [gate+0xff24] = 2
+server phase M+0x3980 = 0
+client ghost level id = 1, server ghost level id = 1
+server: waiting for baseline (+0x7cc4) = 0, with baseline (+0x893c) = 1, +0x21b8 = 0x102e9a9830 (!= 0)
+client ghost +0x7c80 = 1
+```
+Deduced:
+- Ids match (1 = 1): a request `0x374c6ead` now would not get the stale reply `0x0d70a518`.
+- The server counts one connection as already served and none waiting: no new request reached it after our level change
+  (or it was served before the player unload reset byte 75). The level id did not change across the change (1).
+- `+0x21b8 != 0`: a matching request is answered at once (`jmp rs_server_ghost_send_baseline`, `0x0683127a`).
+- `+0x7c80 = 1`: only the final batch (`msg+0x51 != 0`, `0x0675bc6f`) can clear byte 75, not the end-of-entries path.
+- `M+0x3980 = 0` while the client is at spawn phase 3: either `rsi` of `FUN_06823440` is not M, or the server phase machine
+  does not run in our flow. Not needed if `+0x21b8` sends at once.
