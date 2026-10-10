@@ -811,7 +811,9 @@ static void on_client_tick(uint64_t client) {
         on_splash = ieq(level, RS_SPLASH_LEVEL);
         rs_log("ReSkate PS4: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
     }
-    if (requested || !on_splash || (state != 13 && state != 21) || type != 0 || !cfg_enabled("level_request"))
+    // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
+    // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
+    if (requested || !on_splash || (state != 13 && state != 21) || type > 1 || !cfg_enabled("level_request"))
         return;
     uint64_t context = 0;
     if (!read_u64(client + ADDR_CLIENT_CONTEXT, &context) || !readable(g_base + ADDR_CONTEXT_BUS_OFFSET, 4, NULL, NULL))

@@ -77,12 +77,12 @@ static const AddrSite ADDR_SITES[] = {
 };
 
 // Client and level request (notes/re/runtime_level_request.md, notes/re/runtime_client_tick.md).
-// engine::client_vtable (Ghidra 0x0c56f730, PC 0x1460842c0): `probable`, logged on the console by the client_tick hook.
+// engine::client_vtable (Ghidra 0x0c56f730, PC 0x1460842c0): `validé console` (test A, notes/re/runtime_client_tick.md).
 #define ADDR_ENGINE_CLIENT_VTABLE 0xb56f730ull
 #define ADDR_CLIENT_VTABLE_LEVEL_REQUEST 0x78 // slot of rs_local_level_request (PC +0x70)
 #define ADDR_CLIENT_CONTEXT 0x08              // [client+8] = game context
-#define ADDR_CLIENT_GAME_TYPE 0xc0            // `à vérifier` (PC offset, logged)
-#define ADDR_CLIENT_STATE 0xc4                // `probable` (inlined tick compares 0xe / 0x18)
+#define ADDR_CLIENT_GAME_TYPE 0xc0            // 1 (hosted) on the splash, test A
+#define ADDR_CLIENT_STATE 0xc4                // 13 on the splash, test A
 #define ADDR_CLIENT_DESCRIPTION 0x198         // current LevelDescription
 // u32 at Ghidra 0x0d10cc58: offset of the message bus in a context (PC runtime::context_message_bus_offset).
 // The bus is active when byte [context + bus + 0x38] != 0.

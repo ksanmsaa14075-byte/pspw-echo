@@ -79,3 +79,18 @@ The native part is `native_context()` (`Runtime/client_context.cpp`) and the spl
 
 Test A uses: client vtable, state 13/21, game type 0, bus active, description == splash, both levels in the registry.
 Not used (not mapped): context type hash, connection/server checks, `level_description_layout`.
+
+## Console test A (artifact 417, commit `8ad3024`, 2026-10-10)
+
+```
+client 0x1043f289f0 vtable 0xb96f730 (Ghidra 0xc56f730), expected 0xb96f730: MATCH
+[+30455 ms] client state 0, game type 1, level ''
+[+36019 ms] client state 4 ... [+36041 ms] state 6, level 'levels/Game/DingoLevel_Splash/DingoLevel_Splash'
+state 7 (+37983), 8 (+39867), 9 (+54139), 10 (+54441), 12 (+54895), 13 (+55961 ms), splash
+```
+- **`engine::client_vtable` = Ghidra `0x0c56f730`: `validé console`** (live client object, base + `0xb56f730`).
+- `rs_client_update` hook: installed (20 bytes displaced), no crash, ran the whole session.
+- `client+0x198` description: `validé console` (splash level name read through it).
+- `client+0xc4` state reaches **13** on the splash, as on PC: `validé console` for the splash value.
+- `client+0xc0` game type is **1 (hosted)** on the splash, not 0. Test A's gate required 0, so **no level request was made**
+  and the session-failure screen appeared as usual. Gate relaxed to game type 0 or 1 for the next test.
