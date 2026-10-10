@@ -121,3 +121,14 @@ so the request's own notification goes through.
 Client tick (game thread): when the entitlement manager is ready (`+0x220 == 1`) and `byte [cgm+0x358] == 1`, check the
 32 bytes of `0x041c0bb0` and call it with `rdi = cgm`, as the request/response do. Logged before/after. The event post
 `0x05909f10` is not reproduced yet (to add if the message alone does not release the panel).
+
+## Run 446 (artifact CI 446, commit f7381b5, `notify_entitlements=1`) — console log
+
+Read in the log: site `cgm_on_entitlements_ready` `bytes OK (32)`; entitlements `+0x220` set at +4566 ms; BAM state 13 at
++52938 ms; **no `notify_entitlements` line** until the watcher stopped (+600387 ms); profile and load screen as before.
+User report: still "Chargement...".
+
+Deduced: the condition never held, so `cgm+0x358` was not 1 (or the global was null) in this run: the client game manager
+was not waiting for entitlements. Writers of `+0x358` in the eboot: `0x041b2b81` (ctor, 0), `0x041bec09` (0),
+`0x041c0c73` (0, the notification), and one `= 1` at `0x041d4b1e`, after a lookup in a sorted table (16-byte keys) in a
+function not identified. Not the blocker.
