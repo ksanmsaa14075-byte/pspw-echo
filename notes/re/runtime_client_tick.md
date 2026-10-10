@@ -1,0 +1,81 @@
+# runtime: client tick (client update), client fields, loading screen, can_load
+
+Reference: `addr::runtime::client_tick` PC `0x2e77190`, prefix `40 53 57 41 55 41 56 48 83 ec 38 8b 81 c4 00 00 00`,
+`void tick(client, update)` (`Runtime/runtime_internal.h`). ReSkate hooks it and runs its work **after** the original
+(`Runtime/client_tick.cpp`, `tick()`), on the engine thread.
+
+Found on 2026-10-10, read-only (Ghidra MCP + `input/eboot.bin`). Ghidra addresses (image base `0x1000000`).
+
+## PC client_tick and its caller
+
+PC `0x142e77190` starts with `eax = [client+0xc4]; if (eax == 0xe || eax == 0x18) skip; rcx = [client+0x190]; ...`.
+Its only caller (byte scan of `.xtls` for `call rel32`) is `0x142e76515`, inside the client update:
+```
+call 0x1418cf580 / 0x1418d5310          ; post on the context message bus ([client+8] + bus offset)
+cmp qword [r14+0x80], 0 ; setne al ; mov [r14+0x88], al
+mov rdx, rdi ; mov rcx, r14 ; call client_tick     ; (client, update)
+loop: [comp]->vtable[+0x160](comp, update)   ; then client->vtable[+0x168](client, update)
+```
+
+## PS4: client_tick is inlined in rs_client_update — `0x0675f840` — confidence `sûr`
+
+Byte search of `mov eax, [reg+0xc4]` followed within 24 bytes by `cmp eax, 0xe` and `cmp eax, 0x18`: one hit, `0x0675fadb`.
+Raw disassembly around it (`objdump` on `input/eboot.bin`):
+```
+675faa6: mov rax,[r14+0x8] ; mov ecx,[rip+..] (0x0d10cc58 = bus offset) ; cmp byte [rax+rcx+0x38],0 ; ...
+675fac6: call 0x26af2d0                      ; post on the bus (PC 0x1418d5310)
+675facb: cmp qword [r14+0x80],0 ; setne byte [r14+0x88]
+675fadb: mov eax,[r14+0xc4] ; cmp eax,0xe ; je .. ; cmp eax,0x18 ; je .. ; mov rdi,[r14+0x190] ; ... mov r13,[r14+0xc8]
+```
+Same sequence as PC, with the tick body inlined (no call). The enclosing function starts at `0x0675f840`
+(`push rbp` after `nop` padding; `rdi` → `r14` = client, `rsi` → `rbx` = update). Ghidra's `get_function_by_address` does not
+cover `0x0675fadb` (function body split), but the xref list shows `FUN_0675f840` reading the level-request records
+`0x0af6f5b0`/`0x0af6f5c0` (it handles the client's level messages).
+
+- Only caller: `FUN_068eb220` (`0x068eb269`), a delegate thunk: client = `[[ctx]+[0x0d10d498]]`, copies a 0x24-byte update struct
+  to the stack and calls `rs_client_update(client, &update)`.
+- Hook point for the PS4 port: **entry of `rs_client_update`**, work done after the original returns, i.e. after the inlined tick
+  **and** after the rest of the update (component `+0x160` loop, client `+0x168`). PC runs its work right after the tick, before
+  those calls: one-frame difference at most.
+- 32 bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec a8 04 00 00 48 8b 05 a5 b7 2b 06 c5 fb 10 0d 15`.
+  The first 20 bytes (`push rbp` … `sub rsp,0x4a8`) have no RIP-relative operand; byte 20 starts `mov rax,[rip+..]`. A Detour
+  displacing exactly 20 bytes is safe.
+
+## Client fields used by ReSkate, checked on PS4
+
+| Field | PC use | PS4 evidence | Confidence |
+|---|---|---|---|
+| `+0x08` context | `native_context`, bus | `rs_local_level_request` and `rs_client_update` read `[client+8]` then `+ [0x0d10cc58]` | `sûr` |
+| `+0xc4` state (13/21 = local world) | `update_model` | inlined tick compares `0xe` / `0x18` like PC; values 13/21 **not** checked | `probable` |
+| `+0xc0` game type (0 single player, 1 hosted) | `update_model` | not read in the code seen | `à vérifier` |
+| `+0x198` current LevelDescription | `read_world_description(client+0x198)` | `0x06768e2e`: `rs_level_description_copy(client+0x198, msg+0x18)` (client copies the level message's description) | `sûr` |
+| vtable +0x78 = `rs_local_level_request` | `client_vtable + 0x70` | `runtime_level_request.md` | `sûr` |
+
+The plugin logs these values (read-only) to confirm them on the console before relying on them.
+
+## Level registry entry `+0x68` = description flag `+0x2c` — confidence `sûr`
+
+ReSkate passes `level_flag68` (registry metadata `+0x68`) as the description byte `+0x2c`. PS4 native code does the same:
+`FUN_069218e0` at `0x06921c53..0x06921c9e` walks `[[0x0d4d8b48]+0x20..+0x28]`, compares `[meta+0x48]` with the name
+(table `0x0cdf3950`), then `movzx eax, byte [meta+0x68]` (0 if not found) and `mov byte [r13+0x2c], al`.
+
+## loading_screen::prepare — not needed
+
+`Extension/World/loading_screen.cpp`: only picks a custom loading-screen widget for custom maps, and only when its own hook on
+`addr::level_loading::loading_screen_select_contract` is active (`if (!s.active) return;`). No effect on the request itself.
+Skipped for phase 1.
+
+## can_load — what is native
+
+`RequestScheduler::can_load` is ReSkate bookkeeping (`tick_ready`, `healthy`, `loader_ready`, no request in flight).
+The native part is `native_context()` (`Runtime/client_context.cpp`) and the splash test (`client_tick.cpp:990`):
+- `*client == client_vtable`, `client_vtable + 0x70 == local_level_request` (PS4 `+0x78`);
+- `[client+8]` = context; context type hash `0xbf0f9789` at `engine::context_type_offset` (not mapped on PS4);
+- message bus active: `byte [context + bus + 0x38] == 1`, queue `[context + bus + 0x28]` valid. **Needed on PS4**:
+  `rs_local_level_request` posts to `(active ? context + bus : 0) + 0x20`, i.e. to address `0x20` when the bus is inactive;
+- game type 0 with no connection (or an owned local server), game type 1 hosted: connection / server / controller vtables not mapped;
+- state 13 or 21, level registry readable and non-empty, current description `client+0x198` level ==
+  `levels/Game/DingoLevel_Splash/DingoLevel_Splash`.
+
+Test A uses: client vtable, state 13/21, game type 0, bus active, description == splash, both levels in the registry.
+Not used (not mapped): context type hash, connection/server checks, `level_description_layout`.
