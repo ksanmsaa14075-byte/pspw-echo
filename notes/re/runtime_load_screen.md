@@ -37,3 +37,7 @@ Not found yet: who calls slot `+0x28` (the exit request) for a level load. PC ex
 Finds the object by scanning RW memory for `[q] == vtable 0x0c8a7d58 && [q+8] == 0x0c8a7df0`, then logs state `+0x18`,
 info count, last info state, reason `+0x88`, config `+0x40` / `+0x3c`, `+0x70`, `+0x78`, and dumps `0xb8` bytes plus the last
 info entry, each time something changes.
+
+## User report (relaunch after run 435b, same build 435)
+
+"Configuration..." appears about 1 to 3 minutes after state 13 and keeps spinning (no further change reported).
