@@ -202,3 +202,6 @@ static const uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[139] = {
 // vtable[+0x128] (Ghidra 0x0b05b8b6, `lea rcx` at 0x083d15e2 / 0x083d17b6). notes/re/runtime_playgo_chunks.md
 #define ADDR_SUPERBUNDLE_VTABLE 0xb89be08ull
 #define ADDR_CHUNK_NAME_SUFFIX 0xa05b8b6ull
+// Load screen object (PC RimeLoadScreen): primary vtable Ghidra 0x0c8a7d58, secondary at +8 = 0x0c8a7df0 (stored by its
+// constructor FUN_0858e050). notes/re/runtime_load_screen.md. Read-only diagnostics.
+#define ADDR_LOAD_SCREEN_VTABLE 0xb8a7d58ull

@@ -628,6 +628,59 @@ static void probe_playgo(void) {
     }
 }
 
+// Read-only: the load screen object (notes/re/runtime_load_screen.md). Found once by scanning RW memory for its primary
+// vtable, then its first 0xb8 bytes and last info entry are logged whenever they change. Watcher thread only.
+static void probe_load_screen(void) {
+    static uint64_t obj, last_sum;
+    uint64_t vt = g_base + ADDR_LOAD_SCREEN_VTABLE;
+    if (obj && stall_u64(obj) != vt) {
+        rs_log("ReSkate PS4: [+%lu ms] load screen 0x%lx gone", elapsed_ms(), (unsigned long)obj);
+        obj = 0;
+    }
+    if (!obj && (!g_client || stall_u32(g_client + ADDR_CLIENT_STATE) != 13))
+        return;
+    for (uintptr_t addr = 0; !obj;) { // ponytail: full RW scan every 5 s in state 13 until found
+        OrbisKernelVirtualQueryInfo info;
+        memset(&info, 0, sizeof(info));
+        if (sceKernelVirtualQuery((const void *)addr, 1, &info, sizeof(info)) != 0)
+            break;
+        uintptr_t start = (uintptr_t)info.unk01, end = (uintptr_t)info.unk02;
+        if (end <= start || end <= addr)
+            break;
+        addr = end;
+        if (info.unk04 != 3 || (start >= g_base && start < g_seg_end))
+            continue;
+        for (uintptr_t q = (start + 7) & ~(uintptr_t)7; q + 0xb8 <= end; q += 8)
+            if (*(const volatile uint64_t *)q == vt && *(const volatile uint64_t *)(q + 8) == vt + 0x98) {
+                obj = q;
+                rs_log("ReSkate PS4: [+%lu ms] load screen object at 0x%lx", elapsed_ms(), (unsigned long)q);
+                break;
+            }
+    }
+    if (!obj)
+        return;
+    uint64_t sum = 0, b = stall_u64(obj + 0x20), e = stall_u64(obj + 0x28);
+    for (uint64_t k = 0x10; k < 0xb8; k += 8)
+        sum = sum * 31 + stall_u64(obj + k);
+    if (e > b && e - b < 0x58 * 64)
+        for (uint64_t k = 0; k < 0x58; k += 8)
+            sum = sum * 31 + stall_u64(e - 0x58 + k);
+    if (sum == last_sum)
+        return;
+    last_sum = sum;
+    rs_log("ReSkate PS4: [+%lu ms] load screen: state +0x18 = %lu, infos %lu, last info state = 0x%lx, reason +0x88 = 0x%lx, "
+           "config +0x40 = 0x%lx (+0x3c = 0x%lx), +0x70 = 0x%lx, +0x78 = 0x%lx, client state %lu",
+           elapsed_ms(), (unsigned long)stall_u32(obj + 0x18), (unsigned long)(e > b ? (e - b) / 0x58 : 0),
+           (unsigned long)(e > b ? stall_u32(e - 0x58) : ~0ull), (unsigned long)stall_u32(obj + 0x88),
+           (unsigned long)stall_u64(obj + 0x40), (unsigned long)stall_u8(stall_u64(obj + 0x40) + 0x3c),
+           (unsigned long)stall_u64(obj + 0x70), (unsigned long)stall_u64(obj + 0x78),
+           (unsigned long)(g_client ? stall_u32(g_client + ADDR_CLIENT_STATE) : ~0ull));
+    dump_bytes("load screen +0x00", obj, 0x60);
+    dump_bytes("load screen +0x60", obj + 0x60, 0x58);
+    if (e > b && e - b < 0x58 * 64)
+        dump_bytes("last info", e - 0x58, 0x58);
+}
+
 static void probe_state9(void) {
     static const char *const names[] = {
         "connection",          "connection vtable (Ghidra)", "connection busy fn [+0x48] (Ghidra)",
@@ -800,6 +853,7 @@ static void *watch_thread(void *arg) {
         if (elapsed_ms() - last_stall >= RS_STALL_PERIOD_MS) {
             last_stall = elapsed_ms();
             probe_state9();
+            probe_load_screen();
         }
         if ((g_menu_hook_installed || g_exec_hook_installed) && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
             last_calls = elapsed_ms();
