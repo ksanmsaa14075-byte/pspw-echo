@@ -461,35 +461,74 @@ static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
     if (*shown >= 8 || (stall_u8(g + 0x78) & 2) == 0)
         return;
     (*shown)++;
-    rs_log("ReSkate PS4: [+%lu ms] pending ghost (tree %u): 0x%lx vtable Ghidra 0x%lx, id 0x%lx, +0x10 = 0x%lx, +0x6c = 0x%lx, "
-           "+0x74 = 0x%lx, +0x78 = 0x%lx, type +0x94 = 0x%lx, +0xa8 = 0x%lx, +0xb0 = 0x%lx, owner +0x80 vtable Ghidra 0x%lx",
+    // Fields FUN_0615dd70 checks before creating the entity (FUN_083dcb00 -> +0x90): resource +0x24/+0x48/+0x50,
+    // parent id +0x34 and resolved parent +0x38, +0x30 against the set 0x0d24b120, +0x6c/+0x74.
+    rs_log("ReSkate PS4: [+%lu ms] pending ghost (tree %u): 0x%lx vtable Ghidra 0x%lx, id 0x%lx, kind +0x10 = 0x%lx, refs +0x18 = 0x%lx "
+           "+0x1c = 0x%lx, +0x24 = 0x%lx, +0x30 = 0x%lx, parent id +0x34 = 0x%lx, parent +0x38 = 0x%lx, +0x50 = 0x%lx, +0x6c = 0x%lx, "
+           "+0x74 = 0x%lx, +0x78 = 0x%lx, entity +0x90 = 0x%lx, type +0x94 = 0x%lx, +0xa8 = 0x%lx, +0xb0 = 0x%lx",
            elapsed_ms(), k, (unsigned long)g, (unsigned long)ghidra(stall_u64(g)), (unsigned long)(stall_u32(g + 0x14) & 0xffff),
-           (unsigned long)stall_u32(g + 0x10), (unsigned long)stall_u32(g + 0x6c), (unsigned long)stall_u32(g + 0x74),
-           (unsigned long)stall_u8(g + 0x78), (unsigned long)(stall_u32(g + 0x94) & 0xffff), (unsigned long)stall_u64(g + 0xa8),
-           (unsigned long)stall_u64(g + 0xb0), (unsigned long)ghidra(stall_u64(stall_u64(g + 0x80))));
+           (unsigned long)stall_u32(g + 0x10), (unsigned long)stall_u32(g + 0x18), (unsigned long)(stall_u32(g + 0x1c) & 0xffff),
+           (unsigned long)stall_u32(g + 0x24), (unsigned long)stall_u32(g + 0x30), (unsigned long)(stall_u32(g + 0x34) & 0xffff),
+           (unsigned long)stall_u64(g + 0x38), (unsigned long)stall_u32(g + 0x50), (unsigned long)stall_u32(g + 0x6c),
+           (unsigned long)stall_u32(g + 0x74), (unsigned long)stall_u8(g + 0x78), (unsigned long)stall_u32(g + 0x90),
+           (unsigned long)(stall_u32(g + 0x94) & 0xffff), (unsigned long)stall_u64(g + 0xa8), (unsigned long)stall_u64(g + 0xb0));
     dump_bytes("ghost", g, 0xc0);
     log_strings_in("ghost", g);
 }
 
+// One walk only, at most RS_GHOST_TREE_MAX nodes per tree. Every node is checked readable before use; the walk of a tree
+// stops at the first inconsistency (unreadable node, node seen twice, stack full) and logs it: the game may change the
+// trees while the watcher reads them.
+#define RS_GHOST_TREE_MAX 4096u
 static void probe_pending_ghosts(uint64_t mgr) {
+    static uint64_t seen[RS_GHOST_TREE_MAX]; // watcher thread only, too big for its 64 KiB stack
     unsigned shown = 0, total = 0;
-    for (unsigned k = 0; k < 5; k++) {
-        uint64_t header = mgr + 0x28 + 0x30 * (uint64_t)k, stack[64];
-        unsigned sp = 0;
-        uint64_t root = stall_u64(header + 0x10);
-        if (root && root != ~0ull && root != header)
+    for (unsigned k = 0; k < 6; k++) { // trees 0..4 (FUN_0615a9f0) and 5 (+0x118, created ghosts, FUN_0615dd70)
+        uint64_t header = mgr + 0x28 + 0x30 * (uint64_t)k, stack[64], root = stall_u64(header + 0x10);
+        unsigned sp = 0, n_seen = 0;
+        const char *bad = NULL;
+        if (root && root != header)
             stack[sp++] = root;
-        while (sp && total < 4096) { // ponytail: depth-first with a 64-entry stack, enough for a balanced tree of 4096 ghosts
-            uint64_t n = stack[--sp], l = stall_u64(n), r = stall_u64(n + 8);
-            total++;
-            log_pending_ghost(stall_u64(n + 0x28), k, &shown);
-            if (l && l != ~0ull && l != header && sp < 64)
-                stack[sp++] = l;
-            if (r && r != ~0ull && r != header && sp < 64)
-                stack[sp++] = r;
+        while (sp && !bad) {
+            uint64_t n = stack[--sp];
+            if (!readable(n, 0x30, NULL, NULL)) {
+                bad = "unreadable node";
+                break;
+            }
+            for (unsigned i = 0; i < n_seen && !bad; i++) // ponytail: linear search, O(n^2) on 4096 nodes, watcher thread
+                if (seen[i] == n)
+                    bad = "node seen twice (cycle)";
+            if (bad)
+                break;
+            if (n_seen >= RS_GHOST_TREE_MAX) {
+                bad = "more than 4096 nodes";
+                break;
+            }
+            seen[n_seen++] = n;
+            log_pending_ghost(*(const volatile uint64_t *)(n + 0x28), k, &shown);
+            for (int c = 0; c < 2; c++) {
+                uint64_t child = *(const volatile uint64_t *)(n + 8 * (uint64_t)c);
+                if (!child || child == header)
+                    continue;
+                if (sp >= 64) {
+                    bad = "stack full (tree not balanced?)";
+                    break;
+                }
+                stack[sp++] = child;
+            }
         }
+        total += n_seen;
+        if (bad)
+            rs_log("ReSkate PS4: [+%lu ms] client ghost tree %u: walk stopped after %u node(s): %s at 0x%lx", elapsed_ms(), k,
+                   n_seen, bad, (unsigned long)(sp < 64 ? stack[sp] : 0));
     }
     rs_log("ReSkate PS4: [+%lu ms] client ghosts walked: %u, pending (+0x78 & 2): %u shown", elapsed_ms(), total, shown);
+    // Deferred set +0x7d00 (count +0x7d20) filled by FUN_06759aa0 while [0x0d2fce30] has +0x80 != 0 and state 13, drained one
+    // ghost at a time by FUN_06758c70 only while u16 +0x8988 == 0xffff.
+    uint64_t owner = stall_u64(g_base + ADDR_GHOST_CLIENT_POINTER);
+    rs_log("ReSkate PS4: [+%lu ms] client ghost mgr: deferred +0x7d20 = 0x%lx, in progress +0x8988 = 0x%lx, [0x0d2fce30] = 0x%lx (%s)",
+           elapsed_ms(), (unsigned long)stall_u32(mgr + 0x7d20), (unsigned long)(stall_u32(mgr + 0x8988) & 0xffff),
+           (unsigned long)owner, owner == g_client ? "our client" : "NOT our client");
 }
 
 static void probe_state9(void) {

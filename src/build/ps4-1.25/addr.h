@@ -182,3 +182,6 @@ static const uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[139] = {
 };
 #define ADDR_BASELINE_REQUEST_VTABLE 0xb7d3db0ull
 #define ADDR_CONTEXT_SENDER_OFFSET 0xc2fe418ull // u32 offset of the sender pointer inside a context
+// Pointer read by FUN_06759aa0 (client ghost mgr slot +0x80): +0x80 and +0xc4 == 13 gate the deferral of ghosts.
+// Written by FUN_0675cf40 / FUN_0675ebb0. Read-only diagnostics.
+#define ADDR_GHOST_CLIENT_POINTER 0xc2fce30ull

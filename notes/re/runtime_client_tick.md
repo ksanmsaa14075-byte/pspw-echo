@@ -482,3 +482,30 @@ Deduced: same end state as run 426 (without the request). Byte 76 goes 1 -> 0 in
   ghost `+0x28`; ghost id u16 `+0x14`, kind `+0x10`, type `+0x94` (`0xbbf` special-cased), owner `+0x80`.
 Deduced: one ghost created or updated by the post-change baseline never got its "ready" callback (`0x0675b690`).
 Probe added: walk the 5 trees once at state 9 and log the ghosts with `+0x78 & 2` (fields, 0xc0 bytes, strings).
+
+### Who decrements `[mgr+0x7c80]` (static, 2026-10-10)
+
+Read in the eboot:
+- Client ghost manager vtable = **`0x0c7b17c0`** (`lea` at `0x06757fe0`, next to the `+0x7c80 = 0` reset at `0x06758015`).
+  Slots: `+0x80` = `FUN_06759aa0` (`0x0c7b1840`), `+0xc0` = `0x0675b690` (`0x0c7b1880`), `+0xd8` = `rs_client_ghost_request_baseline`
+  (`0x0c7b1898`), `+0xf0` = message handler `0x0675b8d0` (`0x0c7b18b0`).
+- Slot `+0xc0` (`0x0675b690`) is called by `FUN_0615dd70` (ghost update pass; callers `FUN_061681d0`, `FUN_06762c50`,
+  `FUN_0683cbb0`) only when a ghost of tree 0 has no reference left (`+0x18 + +0x1c == 0`), just before removing it. It is a
+  "ghost released" callback, not "ghost ready".
+- The other decrement, `FUN_06759e00` (clears bit `0x02`, sends `0x9584dd06`), is called by:
+  - slot `+0x80` `FUN_06759aa0(mgr, ghost list)`: when `[0x0d2fce30]+0x80 != 0` and `[0x0d2fce30]+0xc4 == 13`, ghosts with
+    `+0x6c == 1`, `+0x78 & 0x20` and parent kind 3 go to the deferred set `+0x7d00` (count `+0x7d20`) instead; the rest go
+    to `FUN_06759e00`;
+  - `FUN_06758c70` (callers `FUN_06763cb0`, `FUN_068a1bf0`): drains the deferred set one ghost at a time, only while
+    u16 `+0x8988 == 0xffff`, and sets `+0x8988` to that ghost id.
+- `FUN_0615dd70` creates the entity (`FUN_083dcb00(mgr[0x45d], ...)` -> ghost `+0x90`, bit `0x08`, tree 5 at `+0x118`)
+  unless: resource check `FUN_083e0d70(mgr[0x45d], ghost+0x48)` when `+0x24 != 0 && +0x50 != 0`; parent `+0x34 != 0xffff`
+  not resolved in `+0x38`; parent kind > 3 or flagged; `+0x74 == 0 && +0x6c == 1` and `+0x30` in the set `0x0d24b120`.
+- Loadout: `rs_init_starter_loadout` `0x04121630` has only a DATA xref (`0x0cd662e0`); `0x02ef0480` is reached only from
+  `rs_flow_async_prepare_character` and its adapter. None of them is on the paths above.
+Deduced: the paths to the decrement are ghost-manager code only. A skater waiting for its outfit could still block
+inside the entity creation (`FUN_083dcb00`) or the resource check; not established. `[0x0d2fce30]` is probably the client
+(fields `+0x80` player, `+0xc4` state); the probe checks it.
+Probe extended: trees 0..5, creation fields of each pending ghost, deferred count `+0x7d20`, `+0x8988`, `[0x0d2fce30]`.
+Tree walk guards: one walk, <= 4096 nodes per tree, node readable before use, cycle check, stop and log at the first
+inconsistency.
