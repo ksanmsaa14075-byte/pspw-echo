@@ -641,3 +641,31 @@ Deduced: the sub-level ghost's +0x90 (0x3fb6365f BAM, 0x7f1d1a5f Isle) is non-ze
 bundle node for it. The NOT FOUND of runs 430b and 432 came from our probe: tree_find compared keys unsigned while the
 tree is ordered signed. Fixed (tree_find is_signed). Most likely the node exists with +0x7e bit 0 clear (bundle not
 loaded yet): to confirm on console.
+
+## Run 433: Isle_Of_Grom, signed tree probe, tick probe
+
+Read in the log (commit 5d0b051, artifact 433):
+- state 9 at +36987 ms, still there at +60 s; first tick probe: +0x7c80 = 0, flags 0x10100, 1 ghost;
+  from +37995 ms: +0x7c80 = 1, flags 0x100, sub-level ghost pending (entity 0x7f1d1a5f);
+- condition (1): entity 0x7f1d1a5f FOUND at res entry 0x102e4d39a0, id +0x44 = 6, +0x7e = 0xfa, unchanged in 46 probes;
+- entry dump: +0x20 key 0x7f1d1a5f, +0x28 name, +0x3c refcount 2, +0x44 bundle id 6, +0x48 = 0, +0x50 = 0,
+  +0x70 = 3, +0x78 = 0x1d1cbae1 (= ghost +0x24), +0x7c/+0x7d = 0xfe, +0x7e = 0xfa (bit 0 clear, bit 1 set).
+
+## Bundle manager update and load scheduling (static)
+
+- FUN_083de080 (update): for each node, if +0x48 != 0 (load handle) and the handle top byte is 0x08 (done) or
+  vtable[_DAT_0d4a40c0 + 0x88/0x98] says done: +0x7e |= 1 (ready), clears bit 1 (0xfd), +0x48 = 0, count +0x1b20c -= 1.
+  +0x50 is the matching unload path (clears bit 2). Nodes with +0x48 == 0 and +0x50 == 0 are skipped.
+  Then FUN_083de6c0 (or the "bundleManager" job when byte +0x34 is set).
+- FUN_083de6c0 (scheduler): node with (+0x7e & 6) == 0, refcount +0x3c != 0, not ready: if its parent bundle
+  (u16 +0x84, looked up in +0x12120) is not loaded yet, wait; else put it on the load list. Load list (at most
+  0x40 - [+0x1b20c]): +0x7e |= 2, +0x1b20c += 1; then for each: obj = new (vtable 0x0c89e790, 0x88 bytes),
+  FUN_08451450(obj, [0x0d4a33c0], [0x0d47d008], id, &name, 1, 0, 0); on success +0x48 = [0x0d4a40c0]->vtable[+0x48](obj, prio),
+  on failure +0x48 = 0.
+- FUN_08451450: for each name, [0x0d47d008]->vtable[+0xd8](..., [0x0d4a33c0], name); returns false when it gives null.
+
+Deduced: bit 1 set with +0x48 == 0 is the failure path of FUN_08451450: the bundle was scheduled, its open by name
+returned null, and nothing ever retries (FUN_083de080 skips the node, FUN_083de6c0 skips it as bit 1 is set).
+The bundle loader cannot open the Isle_Of_Grom bundle (BAM most likely the same, to confirm), while FTUE_Island opens.
+Next: what [0x0d47d008]->vtable[+0xd8] looks the name up in (superbundle/catalog, install chunk), and why
+Isle_Of_Grom and BAM_LevelRoot are absent from it.
