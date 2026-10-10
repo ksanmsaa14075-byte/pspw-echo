@@ -131,3 +131,21 @@ From `rs_init_starter_loadout` and `configure` `0x04133340` (decompiled):
 | `execute_profiled_expression` | `0x022b0c60` | `sûr` |
 | `configure` | `0x04133340` | `probable` |
 | empty array sentinel | `0x0b010ce0` | `sûr` |
+
+## Run 442 (artifact CI 442, commit 4ead81b, `starter_loadout=1`) — console log
+
+Read in the log: the three new sites `bytes OK (32)`; both expression hooks installed (14 and 17 bytes displaced). At
++52496 ms (Root + Isle_Of_Grom, client state 12, not on the splash) `InitRecipeTemplates` started once: resource
+`0x1243f90220` = instance resource, constants `+0x50`; layout `30 e8 0a 7b 03 00 01 0a 00 00` (u32) = ReSkate's
+`{48,232,10,123,3,0,1,10,0,0}`; templates 0..2 OK (name, key, version), all with type Ghidra `0x0d1695f8`. Client tick
++52509 ms: manager `0x104bb3bc60`, `[mgr]` 0, `+0x198` `0x1043d921b0`, `+0x1b0` `0x1000100190002`, count 0; +52510 ms
+`rs_init_starter_loadout called, loadout count now 3`. State 13 at +52733 ms. +60044 ms `profile: entitlements ready 1,
+play-events ready 1, loadout count 3`; load screen unchanged (`reason 0x888264fd`, spawn phase 6, player present).
+No crash. User report (waited 5 min): still "Chargement...", not "Configuration...".
+
+Deduced:
+- The PS4 offsets `+0x10` key, `+0x20` layout, `+0x30` constants and the template fields match ReSkate (`validé console`
+  for this read path). `0x0d1695f8` is likely the PS4 `recipe_template_type` (PC `0x7229390`): `probable`, not checked in Ghidra.
+- `+0x1b0` does not look like a pointer (`0x1000100190002`): ReSkate's binding offset differs on PS4 or the field
+  is not a pointer here. Not a gate in the plugin.
+- The empty loadout was not what keeps the panel.
