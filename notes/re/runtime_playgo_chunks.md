@@ -81,3 +81,22 @@ Install chunk object: `+0xd8` 16-byte id, `+0xe8` string, `+0x100` name, `+0x118
 
 The probe logs, once after the watcher starts: the PlayGo object fields, every chunk entry (id, name, type, flags, locus) and
 every install chunk of the superbundle manager (id, name, type, `+0x168`).
+
+## Run 434 (artifact CI 434, commit 1bfd9b6, Isle_Of_Grom) — console log
+
+Read in the log (`probe_playgo` at +60008 ms):
+- PlayGo opened (`+0x519 = 1`), 5 chunks queried: ids `0x23, 0x25, 0x26, 0x27, 0x28`, **locus 0 for all five**;
+  `+0x518 = 0`, polling thread `+0x510 = 0`.
+- Entries: every named `initialinstallpackage*` entry and the unnamed ones have `+0x3c = 1`. The four `defaultinstallpackage`
+  entries (`0x25` `_en` type 0, `0x26` type `0x19`, `0x27` `_de` type 2, `0x28` `_fr` type 1) have `+0x3c = 0`.
+- Superbundle manager `vtable 0x0c89be08` (matches). Install chunks: all `initialinstallpackage*` enabled (`+0x168 = 1`);
+  `defaultinstallpackage` (`5bdc6cd7c7c68958ea5642f1e578e2e2`, type `0x19`) and `_de`, `_en`, `_fr` **`+0x168 = 0`**.
+- Still blocked at state 9 (client ghost `+0x7c80 = 1`).
+
+Deduced:
+- No polling thread: `rs_playgo_poll(this, 1)` returned 0, so the enable pass ran once at init and skipped the
+  `defaultinstallpackage` entries because their locus is not 3. Hypothesis 2 above.
+- Locus 0 even for `0x23` (`initialinstallpackage`, which is enabled anyway, `+0x3c = 1` before the pass): PlayGo on this
+  install does not report these chunk ids as local (ids unknown to the package `playgo-chunk.dat`, or the call failed and left
+  the array at 0). Not checked: the return value of `scePlayGoGetLocus` is not logged.
+- `+0x3c` behaves as "already enabled" (set on the entries enabled at boot).
