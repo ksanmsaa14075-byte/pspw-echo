@@ -152,3 +152,38 @@ from return address `0x058e6028` (Ghidra `0x064e6028`, i.e. through `FUN_064e5f4
 
 Next step proposals (not done): log the first 48 bytes at `+0x38 + 0x10` for every new graph (to compare with the header), and look at `FUN_064e5f40` (Ghidra was not
 reachable when this was written).
+
+## Console test 4: failure graph identified (artifact 413, commit `430d935`, user log, 2026-10-10)
+
+Artifact 410 (48 bytes of the `+0x38` block per new graph) showed that graph `#44` is **not** the failure graph: its block has the same layout
+(`hash, -1, count, -1, offsets…` at block `+0x10`) but hash `0x24e1d9b4`, not `0x59a08847`. The graph set of the `execute` hook was full (200)
+at +59 s, before the failure screen, so later graphs were not checked. Artifact 413 raised the cap to 2048.
+
+Result (user: failure screen 5–10 s after the menu appears):
+```
+[+108335 ms] execute NEW graph #209: graph=0x10121bfc00 ret=0x59330d3 (Ghidra 0x65330d3) a2=0x102e98d230 a3=0x0 a4=0x102fdaa620 a5=0x10000240a0
+  graph+0x38 = 0x1201868580  <== FAILURE HEADER via block (header at +0x10)
+  graph+0x40 (bytecode size?) = 0x668
+  block at +0x38: 20 fc 1b 12 10 00 00 00 20 fc 1b 12 10 00 00 00 47 88 a0 59 ff ff ff ff 08 00 00 00 ff ff ff ff 30 00 00 00 40 03 00 00 c9 05 00 00 d9 02 00 00
+```
+- The 40-byte `menu_session_failure_header` matches **at `graph+0x38 → block + 0x10`**, exactly the PC test (`is_menu_session_failure`).
+  So the PC detector works unchanged on PS4 (graph wrapper `+0x38` = bytecode, header at `+0x10`). The first 16 bytes of the block are two
+  pointers back to `graph + 0x20`.
+- Seen once, only through `rs_menu_expression_execute`; **not** through `rs_menu_expression` (that hook saw 26 graphs, none matching).
+- Caller: return address Ghidra `0x065330d3` in `FUN_06532f70` (one of the 9 instantiations listed above). Its decompile has
+  `rs_menu_expression`'s body **inlined** on the context `ctx = *(state + 0x38)`, `state = *(param_2 + 0x30)`, when `*(int *)(state + 0x80) == 0`:
+  ```c
+  if (ctx[5] != 0) rs_menu_expression_reset(ctx);          // byte ctx+0x28
+  r = (*(*ctx[2] + 0x10))();
+  rs_menu_expression_execute(ctx[1], ctx[4], 0, *(state + 0x58), r);
+  rs_menu_expression_publish(ctx[0], ctx[4], r);
+  ctx[5] = 1;
+  ```
+  The PC hook on `menu_expression` therefore has no single PS4 equivalent: on PS4 the shared point is `rs_menu_expression_execute`
+  (graph = first argument). Skipping `execute` there still runs `publish` in the caller (effect on a void `OnBegin` graph not checked).
+- The menu lagged heavily during this run: the logging hooks write ~8 log lines per new graph on the game thread (graphs keep appearing in
+  the menu, +75 to +108 s). Diagnostic cost only; a detection hook must log only on a match.
+
+Confidence: failure graph detection **validé console** (header seen in memory through the `execute` hook, run 413). Hook point to replace the
+screen: not decided. Replacing it needs the PS4 equivalents of `queue_menu_bam` / `local_level_request` (`Runtime/level_requests.cpp`,
+`addr::runtime::local_level_request` = client vtable `+0x70`, `level_description_init/destroy`, `string_assign`): not found yet.
