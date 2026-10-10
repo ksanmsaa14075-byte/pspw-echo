@@ -439,3 +439,19 @@ ghost level ids are equal: checks the 139 bytes of `0x067584e8..0x06758573` (mes
 `[[ctx + [0x0d2fe418]] + 0x58]->vtable[+0x160]` (ctx = `[0x0d2f43f0 + 0x22d8]`). Skips `FUN_0615a230` / `FUN_0615b080` and
 the write of `0x0d2fcd90`. Expected if the chain is right: server answers `0x29a75d1a` with `+0x51 = 1`, byte 75 = 0,
 spawn phase 4..6, `client+0x80 != 0`, state 10.
+
+## Console run 427 (commit `01aadf2`, 2026-10-10): test B fired on the splash, not after the level change
+
+Read in the log:
+```
++20359 ms client state 9 (Splash)
++20359 ms request_baseline: level id 1, flags 0x10100, sender 0x1046d0f950 send Ghidra 0x677f8f0
++20360 ms request_baseline: returned, flags now 0x10100
++20479 ms client state 10 (Splash), then 12, 13, our level_request, 14 -> 5 -> 7 -> 8 -> 9 at +41178 ms
++60013 ms state 9 (Root): flags 0x100, spawn phase 3, waiting 0, with baseline 1, ids 1 / 1 (same as run 426)
+```
+- The bytes check passed (no MISMATCH line); the send returned without crash.
+- On the splash state 9 the flags were already `74=0 75=1 76=1 77=0` with spawn phase 3, so the one-shot request was used
+  there. Splash went on as in earlier runs (state 10 after 120 ms). Nothing was sent at the blocked Root state 9.
+Deduced: the splash state 9 also starts with byte 75 = 1 and leaves it without our help, so it is not a sign of a block.
+Fix: test B now only runs at state 9 after our level request, not on the splash.

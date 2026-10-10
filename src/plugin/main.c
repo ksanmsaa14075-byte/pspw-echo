@@ -1096,7 +1096,7 @@ static void on_client_tick(uint64_t client) {
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
     }
-    if (state == 9)
+    if (state == 9 && requested && !on_splash) // only the state 9 after our level change (run 427 fired on the splash)
         request_baseline(client);
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
