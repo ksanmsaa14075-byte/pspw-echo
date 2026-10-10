@@ -557,8 +557,10 @@ static void log_new_graph(const char *who, GraphSet *set, uint64_t graph, uintpt
             read_u64(graph + 0x40, &size);
         rs_log("ReSkate PS4:   graph+0x%x = 0x%lx%s%s", offs[k], (unsigned long)p, m ? "  <== FAILURE HEADER via " : "",
                m ? m : "");
-        if (offs[k] == 0x38)
+        if (offs[k] == 0x38) {
             rs_log("ReSkate PS4:   graph+0x40 (bytecode size?) = 0x%lx", (unsigned long)size);
+            dump_bytes("block at +0x38", (uintptr_t)p, 48); // compare with ADDR_MENU_SESSION_FAILURE_HEADER at block+0x10
+        }
     }
 }
 
