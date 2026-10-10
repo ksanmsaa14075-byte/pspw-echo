@@ -111,3 +111,15 @@ Addresses added to `src/build/ps4-1.25/addr.h` (confidence `probable`):
 
 The client tick, 15 s after our level reaches state 13, checks the interface vtable, its slot `+0x08` and the 32 bytes, then
 calls `iface->vtable[+0x08](iface, 0xaa041e8a, 0)` once, as the entity code at `0x08555e7e..0x08555e8c` does.
+
+## Run 438 (artifact CI 438, commit b5e0aaf, close_load_screen=1) — console log and photo
+
+Read in the log: state 13 at +53648 ms; +60076 ms load screen as before (state 1, 1 info shown, reason ExitFromScreen,
+player present, phase 6); **+68672 ms `close_load_screen: calling exit(ExitFromEntity, 0)` → returned**; +70312 ms load
+screen: **infos 0**, reason `+0x88 = 0xaa041e8a` (ExitFromEntity), state `+0x18` still 1. Nothing else logged afterwards.
+
+Photo (user, a few minutes later): unchanged skate. logo screen with the "Configuration..." panel.
+
+Deduced: the RimeLoadScreen object really closed (its info entry was removed, as in a normal exit), but the visible logo +
+"Configuration..." screen stayed. That screen is therefore not this load screen: probably the front-end UI (menu flow) that
+waits for an online setup step. `close_load_screen` alone does not unblock the game.
