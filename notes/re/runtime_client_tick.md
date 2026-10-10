@@ -579,3 +579,21 @@ Registry in 1.25 (run 430a log): SDM_INT_001, BAM_LevelRoot, Splash, Isle_Of_Gro
 Next build: `lm_level` also accepts any asset path of the registry (case-insensitive, as the game compares); an
 unregistered path is logged and nothing is requested. Planned: FTUE_Island and Isle_Of_Grom, to see whether the
 pending-ghost block is BAM-specific or common to sub-levels.
+
+## Console run 430b (commit `2efa6b0`, lm_level=bam, 2026-10-10): condition (1) fails for the BAM ghost
+
+Read in the log (state 9 Root at +40.9 s, probe at +60 s):
+```
+pending ghost 0x102bcd9da0 (trees 1 and 5), 'levels/game/BAM_LevelRoot/BAM_LevelRoot', entity +0x90 = 0x3fb6365f, +0x78 = 0x0a
+(1) entity 0x3fb6365f in res 0x102e4d3880: NOT FOUND
+(2) mgr +0x22e0 = 0 (checked if 1), +0x24 in mgr+0x2228: found (0x102ba2fd20), index 0, sys 0x104b6f0820
+    vtable Ghidra 0xc865e90, [+0x80] Ghidra 0x7d47b10, [+0x88] Ghidra 0x7d47b20
+flags 0x100, spawn phase 3, +0x7c80 = 1
+```
+Deduced:
+- (2) passes: `FUN_0691ec60` returns 1 when `mgr+0x22e0 != 1` (it is 0).
+- (1) fails: `FUN_083ddea0` finds no entry for the entity handle in `[mgr+0x22e8]+0x38`, so it returns false and the ghost
+  stays in tree 1. Caveat: our lookup replays the eboot's lower bound with an unsigned compare (eboot: signed int); the
+  key is positive, so the result should match, but an empty or misread tree would also give NOT FOUND (tree size not logged).
+- The entity handle came from `FUN_083dcb00` at creation (`+0x90`), but the resource side has no (or no longer an) entry
+  for it: the BAM sub-level content was never registered/loaded there.
