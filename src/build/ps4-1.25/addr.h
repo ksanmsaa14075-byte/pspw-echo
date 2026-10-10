@@ -192,3 +192,7 @@ static const uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[139] = {
 //     (index < 2) decides with vtable +0x80 / +0x88.
 #define ADDR_GHOST_READY_SYSTEMS 0xc3a5c80ull     // Ghidra 0x0d3a5c80, 2 pointers
 #define ADDR_CONTEXT_SYS_INDEX_OFFSET 0xc10e1a8ull // Ghidra 0x0d10e1a8, u32 offset inside a context
+// PlayGo manager object (Ghidra 0x0d47b238, vtable 0x0c89b788) and superbundle manager pointer (Ghidra 0x0d47d008,
+// vtable 0x0c89be08). Field layout: notes/re/runtime_playgo_chunks.md. Read-only diagnostics.
+#define ADDR_PLAYGO_MANAGER 0xc47b238ull
+#define ADDR_SUPERBUNDLE_MANAGER_PTR 0xc47d008ull

@@ -581,6 +581,53 @@ static void probe_pending_ghosts(uint64_t mgr) {
            (unsigned long)owner, owner == g_client ? "our client" : "NOT our client");
 }
 
+// 16-byte SSO string as the PlayGo entries and install chunks store it: flag byte at +0xf, bit 7 = heap pointer at +0.
+static void read_sso(uint64_t s, char *out, size_t n) {
+    uint64_t flag = stall_u8(s + 0xf);
+    if (flag != ~0ull && (flag & 0x80)) {
+        read_cstr(stall_u64(s), out, n);
+        return;
+    }
+    read_cstr(s, out, n < 17 ? n : 17);
+}
+
+// Read-only: which install chunks are enabled and what PlayGo reported (notes/re/runtime_playgo_chunks.md).
+static void probe_playgo(void) {
+    uint64_t p = g_base + ADDR_PLAYGO_MANAGER, n = stall_u32(p + 0x504);
+    rs_log("ReSkate PS4: [+%lu ms] playgo: vtable Ghidra 0x%lx, opened +0x519 = 0x%lx, queried +0x504 = 0x%lx, all slow +0x518 = 0x%lx, "
+           "groups +0x508 = 0x%lx +0x50c = 0x%lx, thread +0x510 = 0x%lx",
+           elapsed_ms(), (unsigned long)ghidra(stall_u64(p)), (unsigned long)stall_u8(p + 0x519), (unsigned long)n,
+           (unsigned long)stall_u8(p + 0x518), (unsigned long)stall_u32(p + 0x508), (unsigned long)stall_u32(p + 0x50c),
+           (unsigned long)stall_u64(p + 0x510));
+    for (uint64_t k = 0; k < n && k < 100; k++)
+        rs_log("ReSkate PS4:   playgo queried %lu: chunk id 0x%lx, locus 0x%lx, group 0x%lx", (unsigned long)k,
+               (unsigned long)(stall_u32(p + 0x1e4 + 2 * k) & 0xffff), (unsigned long)stall_u8(p + 0x43c + k),
+               (unsigned long)stall_u8(p + 0x4a0 + k));
+    uint64_t e = stall_u64(p + 8), end = stall_u64(p + 0x10);
+    for (unsigned k = 0; e < end && k < 64; e += 0xc0, k++) {
+        char name[96];
+        read_sso(e + 0x18, name, sizeof(name));
+        rs_log("ReSkate PS4:   playgo entry %u: id 0x%lx '%s' type 0x%lx, +0x3c = 0x%lx, +0x3d = 0x%lx, +0x41 = 0x%lx, group 0x%lx",
+               k, (unsigned long)(stall_u32(e) & 0xffff), name, (unsigned long)stall_u32(e + 0x38), (unsigned long)stall_u8(e + 0x3c),
+               (unsigned long)stall_u8(e + 0x3d), (unsigned long)stall_u8(e + 0x41), (unsigned long)stall_u8(e + 0x48));
+    }
+    uint64_t mgr = stall_u64(g_base + ADDR_SUPERBUNDLE_MANAGER_PTR);
+    rs_log("ReSkate PS4:   superbundle manager 0x%lx vtable Ghidra 0x%lx", (unsigned long)mgr, (unsigned long)ghidra(stall_u64(mgr)));
+    uint64_t it = stall_u64(mgr + 0x148), it_end = stall_u64(mgr + 0x150);
+    for (unsigned h = 0; it < it_end && h < 16; it += 8, h++) {
+        uint64_t holder = stall_u64(stall_u64(stall_u64(it) + 0x58) + 0x28);
+        uint64_t c = stall_u64(holder + 0x28), c_end = stall_u64(holder + 0x30);
+        for (unsigned k = 0; c < c_end && k < 64; c += 8, k++) {
+            uint64_t chunk = stall_u64(c);
+            char name[96];
+            read_sso(chunk + 0x100, name, sizeof(name));
+            rs_log("ReSkate PS4:   install chunk %u.%u: id %016lx%016lx '%s' type 0x%lx, enabled +0x168 = 0x%lx", h, k,
+                   (unsigned long)__builtin_bswap64(stall_u64(chunk + 0xd8)), (unsigned long)__builtin_bswap64(stall_u64(chunk + 0xe0)),
+                   name, (unsigned long)stall_u32(chunk + 0x118), (unsigned long)stall_u8(chunk + 0x168));
+        }
+    }
+}
+
 static void probe_state9(void) {
     static const char *const names[] = {
         "connection",          "connection vtable (Ghidra)", "connection busy fn [+0x48] (Ghidra)",
@@ -722,6 +769,7 @@ static void *watch_thread(void *arg) {
     sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
     g_watcher_started = 1;
     rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
+    probe_playgo();
     while (elapsed_ms() < RS_WATCH_MAX_MS) {
         uint64_t v = 0;
         if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &v)) {
