@@ -430,3 +430,12 @@ Deduced:
 - `+0x7c80 = 1`: only the final batch (`msg+0x51 != 0`, `0x0675bc6f`) can clear byte 75, not the end-of-entries path.
 - `M+0x3980 = 0` while the client is at spawn phase 3: either `rsi` of `FUN_06823440` is not M, or the server phase machine
   does not run in our flow. Not needed if `+0x21b8` sends at once.
+
+### Test B: request_baseline (code only, not tested)
+
+Opt-in `request_baseline=1`. From the client_tick hook, once, when state 9, spawn phase 3, byte 75 = 1, byte 77 = 0 and both
+ghost level ids are equal: checks the 139 bytes of `0x067584e8..0x06758573` (message build and send in
+`rs_client_ghost_request_baseline`), then sends the same 0x48-byte `0x374c6ead` message with the client ghost level id through
+`[[ctx + [0x0d2fe418]] + 0x58]->vtable[+0x160]` (ctx = `[0x0d2f43f0 + 0x22d8]`). Skips `FUN_0615a230` / `FUN_0615b080` and
+the write of `0x0d2fcd90`. Expected if the chain is right: server answers `0x29a75d1a` with `+0x51 = 1`, byte 75 = 0,
+spawn phase 4..6, `client+0x80 != 0`, state 10.

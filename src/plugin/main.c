@@ -67,7 +67,7 @@ static void rs_log(const char *fmt, ...) {
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request"};
+                                             "hook_level_request", "request_baseline"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 
@@ -1017,6 +1017,52 @@ static void request_menu_bam(uint64_t client) {
     rs_log("ReSkate PS4: [+%lu ms] level_request: returned", elapsed_ms());
 }
 
+// Test B (request_baseline=1): after our level change the client sits in state 9, spawn phase 3, baseline byte 75 = 1,
+// and the server counts its connection as already served (run 426). Send the "ready for baseline" request 0x374c6ead
+// once, built as rs_client_ghost_request_baseline does (without its two other calls), so the server answers with
+// 0x29a75d1a, whose final batch clears byte 75 (notes/re/runtime_client_tick.md, "Baseline handshake").
+typedef void (*send_message_fn)(uint64_t, void *);
+
+static void request_baseline(uint64_t client) {
+    static int sent, refused;
+    if (sent || refused || !cfg_enabled("request_baseline"))
+        return;
+    uint64_t flags = stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS);
+    if (stall_u32(stall_u64(client + 0xc8) + 0x3978) != 3 || flags == ~0ull || ((flags >> 8) & 0xff) != 1 || (flags >> 24) != 0)
+        return;
+    uint64_t cg = g_base + ADDR_CLIENT_GHOST_MANAGER, id = ghost_level_id(cg), server_id = ghost_level_id(g_base + ADDR_SERVER_GHOST_MANAGER);
+    if (id == ~0ull || id != server_id)
+        return;
+    uint64_t at = g_base + ADDR_REQUEST_BASELINE_CODE;
+    if (!readable(at, sizeof(ADDR_REQUEST_BASELINE_CODE_BYTES), NULL, NULL) ||
+        memcmp((const void *)at, ADDR_REQUEST_BASELINE_CODE_BYTES, sizeof(ADDR_REQUEST_BASELINE_CODE_BYTES)) != 0) {
+        refused = 1;
+        rs_log("ReSkate PS4: request_baseline: bytes of rs_client_ghost_request_baseline MISMATCH, nothing sent");
+        return;
+    }
+    uint64_t ctx = stall_u64(cg + 0x22d8);
+    uint64_t sender = stall_u64(stall_u64(ctx + stall_u32(g_base + ADDR_CONTEXT_SENDER_OFFSET)) + 0x58);
+    uint64_t send = stall_u64(stall_u64(sender) + 0x160);
+    if (ctx == ~0ull || !sender || sender == ~0ull || send < g_base || send >= g_seg_end) {
+        refused = 1;
+        rs_log("ReSkate PS4: request_baseline: sender 0x%lx / send 0x%lx not usable, nothing sent", (unsigned long)sender,
+               (unsigned long)send);
+        return;
+    }
+    uint8_t msg[0x48] __attribute__((aligned(16))) = {0};
+    *(uint64_t *)(msg + 0x00) = g_base + ADDR_BASELINE_REQUEST_VTABLE;
+    *(uint64_t *)(msg + 0x08) = 0x374c6ead67772b37ull;
+    *(uint32_t *)(msg + 0x10) = 0xff;
+    *(uint32_t *)(msg + 0x2c) = 2;
+    *(uint32_t *)(msg + 0x40) = (uint32_t)id;
+    sent = 1; // once per process
+    rs_log("ReSkate PS4: [+%lu ms] request_baseline: level id %lu, flags 0x%lx, sender 0x%lx send Ghidra 0x%lx", elapsed_ms(),
+           (unsigned long)id, (unsigned long)flags, (unsigned long)sender, (unsigned long)ghidra(send));
+    ((send_message_fn)send)(sender, msg);
+    rs_log("ReSkate PS4: [+%lu ms] request_baseline: returned, flags now 0x%lx", elapsed_ms(),
+           (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
+}
+
 static void on_client_tick(uint64_t client) {
     static int logged_client, requested, on_splash;
     static uint32_t last_state = ~0u, last_type = ~0u;
@@ -1050,6 +1096,8 @@ static void on_client_tick(uint64_t client) {
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
     }
+    if (state == 9)
+        request_baseline(client);
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
     if (requested || !on_splash || (state != 13 && state != 21) || type > 1 || !cfg_enabled("level_request"))
