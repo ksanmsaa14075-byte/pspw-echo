@@ -524,8 +524,11 @@ static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
 // stops at the first inconsistency (unreadable node, node seen twice, stack full) and logs it: the game may change the
 // trees while the watcher reads them.
 #define RS_GHOST_TREE_MAX 4096u
+// Set once the watcher runs: probe_pending_ghosts is then its own (shared seen[]).
+// ponytail: no lock, a tick probe in flight when the flag flips can overlap the first watcher probe; add a lock if logs show it.
+static volatile int g_watcher_started;
 static void probe_pending_ghosts(uint64_t mgr) {
-    static uint64_t seen[RS_GHOST_TREE_MAX]; // watcher thread only, too big for its 64 KiB stack
+    static uint64_t seen[RS_GHOST_TREE_MAX]; // one caller at a time (game thread before the watcher, then the watcher)
     unsigned shown = 0, total = 0;
     for (unsigned k = 0; k < 6; k++) { // trees 0..4 (FUN_0615a9f0) and 5 (+0x118, created ghosts, FUN_0615dd70)
         uint64_t header = mgr + 0x28 + 0x30 * (uint64_t)k, stack[64], root = stall_u64(header + 0x10);
@@ -714,6 +717,7 @@ static void *watch_thread(void *arg) {
     int scan_enabled = cfg_enabled("scan_menu");
     uint64_t last_id = 0;
     sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
+    g_watcher_started = 1;
     rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
     while (elapsed_ms() < RS_WATCH_MAX_MS) {
         uint64_t v = 0;
@@ -1224,6 +1228,15 @@ static void on_client_tick(uint64_t client) {
     }
     if (state == 9 && requested && !on_splash) // only the state 9 after our level change (run 427 fired on the splash)
         request_baseline(client);
+    // FTUE_Island leaves state 9 before the watcher starts (run 431): probe the ghosts here, once a second, read only.
+    static unsigned long last_ghost_probe;
+    if (state == 9 && requested && !on_splash && !g_watcher_started && elapsed_ms() - last_ghost_probe >= 1000) {
+        uint64_t cg = g_base + ADDR_CLIENT_GHOST_MANAGER;
+        last_ghost_probe = elapsed_ms();
+        rs_log("ReSkate PS4: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
+               (unsigned long)stall_u32(cg + 0x7c80), (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
+        probe_pending_ghosts(cg);
+    }
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
     if (requested || !on_splash || (state != 13 && state != 21) || type > 1 || !cfg_enabled("level_request"))
