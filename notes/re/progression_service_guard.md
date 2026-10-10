@@ -68,3 +68,12 @@ Version notes: no difference found in this chain. The post-spawn native is split
 `0x02f90cb0`: `r13 = [rsi]` then `call 0x0ad8e7f0` (strlen) on it and `0x02257e70(&tmp, r13, len)`: the wrapper's first
 word is the event id as a C string. Detour displaces `push rbp .. sub rsp,0x118` (20 B, no RIP operand); 32 bytes in
 `addr.h` site `play_event_send` (unique at 32, 22 copies of the first 24 B). Read-only logging, the original is called.
+
+## Run 444 (artifact CI 444, commit ac962db, `log_event_send=1`) — console log
+
+Read in the log: `log_event_send installed at …0x2390cb0 … displaced 20 bytes`; BAM state 13 at +48900 ms; no
+`play event send` line until the last line (+266471 ms). User report: game still running, panel on "Chargement...".
+
+Deduced: the game sends no play event at all in this phase; the post-spawn progression graph `e7ca650a` evaluates every
+frame without reaching its send. Its two other natives are a component lookup (`0x02759c00`) and a `{n}` string formatter
+(`0x0655cf60`).

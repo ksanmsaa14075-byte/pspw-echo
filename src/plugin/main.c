@@ -68,7 +68,8 @@ static void rs_log(const char *fmt, ...) {
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
-                                             "starter_loadout", "expr_trace", "log_event_send"};
+                                             "starter_loadout", "expr_trace", "log_event_send",
+                                             "patch_readiness"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1105,6 +1106,31 @@ static void patch_flow(void) {
     }
 }
 
+// patch_readiness=1: ReSkate's character readiness, `if (p && p[0x99]) return 1; return !OnlineEnabled();`, is always
+// true offline. On PS4 the `!OnlineEnabled()` part is folded to 0 (notes/re/global_offline_online_enabled.md, site
+// "character readiness"), so make the 3 copies answer 1: the native returns it, the two Flow adapters store it.
+static void patch_readiness(void) {
+    static const uint8_t ret1[] = {0xb0, 0x01, 0xc3};                              // mov al,1; ret
+    static const uint8_t args1[] = {0x48, 0x8b, 0x06, 0xc6, 0x00, 0x01, 0xc3};    // mov rax,[rsi]; mov byte [rax],1; ret
+    static const uint8_t out1[] = {0xc6, 0x07, 0x01, 0xc3};                        // mov byte [rdi],1; ret
+    static const struct {
+        const char *site;
+        const uint8_t *patch;
+        size_t len;
+    } targets[] = {
+        {"character_readiness_native", ret1, sizeof(ret1)},
+        {"character_readiness_args", args1, sizeof(args1)},
+        {"character_readiness_out", out1, sizeof(out1)},
+    };
+    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+        const AddrSite *site = find_site(targets[i].site);
+        if (!site)
+            continue;
+        uintptr_t at = g_base + site->offset;
+        apply_patch(targets[i].site, "patch_readiness", at, site->bytes, site->length, at, targets[i].patch, targets[i].len);
+    }
+}
+
 #define RS_MENU_MAX_GRAPHS 2048 // 200 was reached ~59 s in, before the failure screen
 
 typedef void (*menu_expression_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, void *);
@@ -1789,6 +1815,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     patch_np_account_id();
     patch_login_manager();
     patch_flow();
+    patch_readiness();
     hook_menu_expression();
     hook_menu_execute();
     hook_client_update();

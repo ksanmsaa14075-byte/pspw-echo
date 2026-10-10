@@ -163,3 +163,15 @@ Not found / why: nothing is missing among the 5 sites. Every difference observed
 folding** (OnlineEnabled always true). Small **version differences** 0.32.2 vs 1.25 exist in the
 surrounding code (readiness via `backend_services` instead of a context lookup, post-spawn signature, struct
 offsets), but no site has disappeared.
+
+## Port: `patch_readiness=1` (2026-10-10, not tested)
+
+Run 443 (`expr_trace`) shows a graph (`897872d6`, +78941 ms) reading `rs_flow_character_readiness_adapter_out`; run 444
+(`log_event_send`) shows no play event sent at all, so the post-spawn path is not the blocker. ReSkate's readiness is always
+true offline (`return !OnlineEnabled()` with OnlineEnabled forced false). The plugin overwrites the start of the 3 copies,
+after checking their 32 bytes (`addr.h` sites `character_readiness_native/_args/_out`):
+- `0x02ef11d0` → `b0 01 c3` (return 1);
+- `0x035a2bc0` → `48 8b 06 c6 00 01 c3` (`*[rsi] = 1`, same shape as the patched OnlineEnabled args adapters);
+- `0x035a2c00` → `c6 07 01 c3` (`*rdi = 1`).
+`0x02ef0930` and its `+0x99` flag stay untouched (8 callers). Async prepare character is not patched: it did not appear in
+the run 443 trace.
