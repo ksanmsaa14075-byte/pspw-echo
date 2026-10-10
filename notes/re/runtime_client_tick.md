@@ -455,3 +455,30 @@ Read in the log:
   there. Splash went on as in earlier runs (state 10 after 120 ms). Nothing was sent at the blocked Root state 9.
 Deduced: the splash state 9 also starts with byte 75 = 1 and leaves it without our help, so it is not a sign of a block.
 Fix: test B now only runs at state 9 after our level request, not on the splash.
+
+## Console run 428 (commit `00cb92a`, 2026-10-10): request sent after the level change, no effect
+
+Read in the log:
+```
++42384 ms client state 9 (Root)
++42385 ms request_baseline: level id 1, flags 0x10100, sender 0x104b4ae120 send Ghidra 0x677f8f0
++42385 ms request_baseline: returned, flags now 0x10100
++60012 ms flags 0x100, spawn phase 3, client +0x80 = 0, waiting 0, with baseline 1, ids 1 / 1, client ghost +0x7c80 = 1
+(no change until the watcher stops at +600 s)
+```
+Deduced: same end state as run 426 (without the request). Byte 76 goes 1 -> 0 in both runs, so a baseline batch
+`0x29a75d1a` does arrive after the level change (76 = 0 at `0x0675bcbc`). Byte 75 then stays 1 because the pending counter
+`[mgr+0x7c80]` is 1, not because the baseline is missing. Test B is not the fix.
+
+### Pending ghost counter `[client ghost mgr + 0x7c80]` (read in the eboot)
+
+- `+1` at `0x0675bf1c` (baseline entry loop of `0x0675b8d0`, message `0x29a75d1a`): for a ghost with entry `+0x50 != 0`,
+  ghost `+0x74 != 1` and bit `0x02` of ghost `+0x78` clear, sets the bit and `byte 75 = 1`.
+- `-1` with the bit cleared at `0x0675b6ad` (`0x0675b690`, client ghost manager slot DATA `0x0c7b1880`, args mgr, ghost, edx),
+  `byte 75 = 0` when it reaches 0 (`0x0675b89c`); and at `0x06759f36` (`0x06759e00`, which also builds message
+  `0x9584dd06`, vtable `0x0c7d3e10`), `byte 75 = 0` at `0x06759f6b`.
+- `= 0` at `0x06758015`, `0x067581cb` (reset).
+- Ghost lookup `FUN_0615c5a0` / `FUN_0615a9f0`: 5 trees at `mgr+0x28 + k*0x30` (root `+0x38`), node key u16 `+0x20`,
+  ghost `+0x28`; ghost id u16 `+0x14`, kind `+0x10`, type `+0x94` (`0xbbf` special-cased), owner `+0x80`.
+Deduced: one ghost created or updated by the post-change baseline never got its "ready" callback (`0x0675b690`).
+Probe added: walk the 5 trees once at state 9 and log the ghosts with `+0x78 & 2` (fields, 0xc0 bytes, strings).

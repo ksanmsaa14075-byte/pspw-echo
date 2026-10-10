@@ -454,6 +454,44 @@ static uint64_t ghost_level_id(uint64_t mgr) {
     return stall_u8(blk + 0x50) ? stall_u32(blk + 0x4c) : ~0ull;
 }
 
+// Client ghosts still counted in [mgr+0x7c80] (bit 0x02 of ghost+0x78, set at 0x0675bf19 when a baseline entry creates
+// or updates it, cleared with the decrement at 0x0675b6ad / 0x06759f36). Ghosts sit in 5 trees at mgr+0x28 + k*0x30
+// (root at +0x38, node: left +0, right +8, key u16 +0x20, ghost +0x28), as read by FUN_0615a9f0.
+static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
+    if (*shown >= 8 || (stall_u8(g + 0x78) & 2) == 0)
+        return;
+    (*shown)++;
+    rs_log("ReSkate PS4: [+%lu ms] pending ghost (tree %u): 0x%lx vtable Ghidra 0x%lx, id 0x%lx, +0x10 = 0x%lx, +0x6c = 0x%lx, "
+           "+0x74 = 0x%lx, +0x78 = 0x%lx, type +0x94 = 0x%lx, +0xa8 = 0x%lx, +0xb0 = 0x%lx, owner +0x80 vtable Ghidra 0x%lx",
+           elapsed_ms(), k, (unsigned long)g, (unsigned long)ghidra(stall_u64(g)), (unsigned long)(stall_u32(g + 0x14) & 0xffff),
+           (unsigned long)stall_u32(g + 0x10), (unsigned long)stall_u32(g + 0x6c), (unsigned long)stall_u32(g + 0x74),
+           (unsigned long)stall_u8(g + 0x78), (unsigned long)(stall_u32(g + 0x94) & 0xffff), (unsigned long)stall_u64(g + 0xa8),
+           (unsigned long)stall_u64(g + 0xb0), (unsigned long)ghidra(stall_u64(stall_u64(g + 0x80))));
+    dump_bytes("ghost", g, 0xc0);
+    log_strings_in("ghost", g);
+}
+
+static void probe_pending_ghosts(uint64_t mgr) {
+    unsigned shown = 0, total = 0;
+    for (unsigned k = 0; k < 5; k++) {
+        uint64_t header = mgr + 0x28 + 0x30 * (uint64_t)k, stack[64];
+        unsigned sp = 0;
+        uint64_t root = stall_u64(header + 0x10);
+        if (root && root != ~0ull && root != header)
+            stack[sp++] = root;
+        while (sp && total < 4096) { // ponytail: depth-first with a 64-entry stack, enough for a balanced tree of 4096 ghosts
+            uint64_t n = stack[--sp], l = stall_u64(n), r = stall_u64(n + 8);
+            total++;
+            log_pending_ghost(stall_u64(n + 0x28), k, &shown);
+            if (l && l != ~0ull && l != header && sp < 64)
+                stack[sp++] = l;
+            if (r && r != ~0ull && r != header && sp < 64)
+                stack[sp++] = r;
+        }
+    }
+    rs_log("ReSkate PS4: [+%lu ms] client ghosts walked: %u, pending (+0x78 & 2): %u shown", elapsed_ms(), total, shown);
+}
+
 static void probe_state9(void) {
     static const char *const names[] = {
         "connection",          "connection vtable (Ghidra)", "connection busy fn [+0x48] (Ghidra)",
@@ -571,6 +609,7 @@ static void probe_state9(void) {
     if (!details) {
         details = 1;
         probe_state9_details(ib, ie, m);
+        probe_pending_ghosts(g_base + ADDR_CLIENT_GHOST_MANAGER);
     }
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
