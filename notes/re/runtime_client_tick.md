@@ -611,3 +611,17 @@ Next: same test with Isle_Of_Grom.
 
 Screen (user, run 431): still the black screen with the skate. logo and "Chargement...",
 as with Root alone (run 430). State 13 is reached, but the loading screen stays up.
+
+## Run 432: lm_level=Isle_Of_Grom
+
+Read in the log:
+- request Root + `levels/game/DingoLevel_Isle_Of_Grom/DingoLevel_Isle_Of_Grom`, flag 1;
+- states 14 -> 5 -> 7 -> 8 -> 9 (+37278 ms), still at 9 at +60 s;
+- one pending ghost (trees 1 and 5): name `levels/game/DingoLevel_Isle_Of_Grom/DingoLevel_Isle_Of_Grom`,
+  id 1, type +0x94 = 6, +0x78 = 0xa, entity +0x90 = 0x7f1d1a5f;
+- condition (1): entity 0x7f1d1a5f in res 0x102e4d3880 NOT FOUND; condition (2) passes (mgr+0x22e0 = 0);
+- +0x7c80 = 1, flags 0x0d2fc074..77 = 0x100, spawn phase 3, client +0x80 = 0.
+
+Deduced: the block is not specific to BAM. BAM_LevelRoot and Isle_Of_Grom block the same way
+(sub-level ghost, entity missing from the resource manager). FTUE_Island is the exception and passes.
+Open question: what differs for FTUE_Island (its entity is found, or no sub-level ghost waits for it).
