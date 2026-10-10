@@ -116,3 +116,19 @@ else cut before its last `_` (`0x083d1670..0x083d178e`); `edx` = entry type `+0x
 `+0x3c == 0 && +0x3d == 0`. Done once from the client tick, on the splash at state 13/21 before our level request, which
 waits 1 s more. The plugin checks the manager vtable, the slot, the 32 bytes and the suffix byte first; on mismatch nothing
 is called. `probe_playgo` runs right after to log `+0x168`.
+
+## Run 435 (artifact CI 435, commit 67ef1cb, `enable_chunks=1`, Isle_Of_Grom) — console log and photo
+
+Read in the log (the file also still held run 434 above it: it was not reset at this launch):
+- +20468..20487 ms (splash, state 13): 4 calls `vtable[+0x128]` for entries 23..26 (`defaultinstallpackage` type 0, `0x19`, 2, 1).
+- Right after: install chunks `defaultinstallpackage`, `_de`, `_en`, `_fr` all `+0x168 = 1`.
+- +21501 ms: our level request Root + Isle_Of_Grom. State 9 at +38642 ms; the sub-level ghost (entity `0x7f1d1a5f`) still has
+  `+0x7e = 0xfa` at +53117 ms, then **state 10 at +53694, 12 at +53850, 13 at +54350** (Root + Isle_Of_Grom).
+- First time a sub-level request leaves state 9.
+
+Photo (user, after the log): skate. logo screen with a loading panel "Configuration..." (new; earlier runs at state 13
+showed "Chargement").
+
+Deduced: the defaultinstallpackage chunk was the state 9 blocker; the sub-level bundle loaded in ~15 s once the chunk was
+enabled. Confidence of the four addresses of this note: `validé console` for the enable path (vtable, slot `+0x128`,
+`0x0841fd30`, suffix) — they were called and had the expected effect.
