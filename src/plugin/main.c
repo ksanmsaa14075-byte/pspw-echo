@@ -68,7 +68,7 @@ static void rs_log(const char *fmt, ...) {
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
-                                             "starter_loadout"};
+                                             "starter_loadout", "expr_trace"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -835,6 +835,98 @@ static void probe_state9(void) {
 #define RS_WATCH_HEARTBEAT_MS 30000u
 
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
+// expr_trace=1: read-only census of the expression graphs the game runs once our level is in state 13 (the front-end panel
+// waits on one of them). The expression hooks count each (resource key, entry pc); the watcher logs each new graph once with
+// the module pointers found along its bytecode, then every 5 s the graphs that ran. Bytecode layout from
+// rs_execute_expression (notes/re/profile_onboarding_starter.md): code = resource + align4([+0x24] +
+// align16(([+0x3e] + [+0x40] + [+0x42]) * 4 + 0x5f)); instruction dword = opcode | next pc << 8; native calls take the
+// function pointer at instruction + 4.
+#define RS_TRACE_SLOTS 512u
+#define RS_TEXT_SIZE 0xb278c1cull // PT_LOAD 0 (R-X) memsz of input/eboot.bin
+typedef struct {
+    volatile uint32_t key, count, pc;
+    volatile uint64_t resource;
+    uint32_t logged, seen;
+} TraceSlot;
+static TraceSlot g_trace[RS_TRACE_SLOTS];
+static volatile int g_trace_on; // set by the client tick once our level is in state 13
+
+static void trace_expression(uint64_t vm, uint32_t pc) {
+    if (!g_trace_on)
+        return;
+    uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
+    uint32_t key = current ? *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) : 0;
+    if (!key)
+        return;
+    for (uint32_t i = 0, h = (key * 2654435761u) >> 23; i < 32; i++) { // ponytail: fixed table, full = graph dropped
+        TraceSlot *t = &g_trace[(h + i) % RS_TRACE_SLOTS];
+        if (t->key == key || (!t->key && __sync_bool_compare_and_swap(&t->key, 0, key))) {
+            t->resource = current;
+            t->pc = pc;
+            __sync_fetch_and_add(&t->count, 1);
+            return;
+        }
+    }
+}
+
+static uint64_t expression_code(uint64_t res) {
+    uint64_t locals = (stall_u32(res + 0x3e) & 0xffff) + (stall_u32(res + 0x40) & 0xffff) + (stall_u32(res + 0x42) & 0xffff);
+    return res + ((stall_u32(res + 0x24) + ((locals * 4 + 0x5f) & ~0xfull) + 3) & ~3ull);
+}
+
+// Follows the next-pc chain from pc (fall-through only) and appends the module pointers met at instruction + 4.
+static int trace_natives(uint64_t code, uint32_t pc, char *out, size_t n, int len) {
+    for (int step = 0; step < 512 && len < (int)n - 16; step++) {
+        uint64_t w = stall_u32(code + pc), f = stall_u64(code + pc + 4);
+        if (w == ~0ull)
+            break;
+        char hex[24];
+        snprintf(hex, sizeof(hex), " %lx", (unsigned long)ghidra(f));
+        if (f >= g_base && f < g_base + RS_TEXT_SIZE && !strstr(out, hex)) // ponytail: dedup by substring, diagnostic only
+            len += snprintf(out + len, n - len, "%s", hex);
+        uint32_t next = (uint32_t)w >> 8;
+        if (next <= pc) // back edge or end
+            break;
+        pc = next;
+    }
+    return len < (int)n - 32 ? len : (int)n - 32; // room left for the " | from pc:" part
+}
+
+static void probe_expressions(void) {
+    char line[480];
+    int len = 0, shown = 0;
+    for (uint32_t i = 0; i < RS_TRACE_SLOTS; i++) {
+        TraceSlot *t = &g_trace[i];
+        uint64_t res = t->resource;
+        if (!t->key || !res || t->logged)
+            continue;
+        t->logged = 1;
+        uint64_t code = expression_code(res);
+        int l = snprintf(line, sizeof(line), "ReSkate PS4: [+%lu ms] expr new 0x%08x res 0x%lx layout %lu %lu %lu %lu entry pc %u natives:",
+                         elapsed_ms(), t->key, (unsigned long)res, (unsigned long)stall_u32(res + 0x20),
+                         (unsigned long)stall_u32(res + 0x24), (unsigned long)stall_u32(res + 0x28),
+                         (unsigned long)stall_u32(res + 0x2c), t->pc);
+        l = trace_natives(code, 0, line, sizeof(line), l);
+        if (t->pc)
+            l = trace_natives(code, t->pc, line, sizeof(line), l + snprintf(line + l, sizeof(line) - l, " | from pc:"));
+        rs_log("%s", line);
+    }
+    for (uint32_t i = 0; i < RS_TRACE_SLOTS; i++) {
+        TraceSlot *t = &g_trace[i];
+        uint32_t c = t->count;
+        if (!t->key || c == t->seen)
+            continue;
+        len += snprintf(line + len, sizeof(line) - len, " %08x:%u@%u", t->key, c - t->seen, t->pc);
+        t->seen = c;
+        if (++shown % 12 == 0) {
+            rs_log("ReSkate PS4: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
+            len = 0;
+        }
+    }
+    if (len)
+        rs_log("ReSkate PS4: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
+}
+
 static void *watch_thread(void *arg) {
     unsigned long last_beat = 0, last_scan = 0, last_calls = 0, last_stall = 0;
     int validated = 0;
@@ -875,6 +967,8 @@ static void *watch_thread(void *arg) {
             last_stall = elapsed_ms();
             probe_state9();
             probe_load_screen();
+            if (g_trace_on)
+                probe_expressions();
         }
         if ((g_menu_hook_installed || g_exec_hook_installed) && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
             last_calls = elapsed_ms();
@@ -1227,11 +1321,13 @@ static void starter_from_expression(uint64_t vm, uint32_t pc) {
 
 static void execute_expression_hook(uint64_t vm, uint32_t pc) {
     starter_from_expression(vm, pc);
+    trace_expression(vm, pc);
     ((execute_expression_fn)g_expr_detour.StubPtr)(vm, pc);
 }
 
 static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t profiler) {
     starter_from_expression(vm, pc);
+    trace_expression(vm, pc);
     ((execute_profiled_expression_fn)g_expr_profiled_detour.StubPtr)(vm, pc, profiler);
 }
 
@@ -1536,6 +1632,10 @@ static void on_client_tick(uint64_t client) {
             rs_log("ReSkate PS4: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
+    }
+    if (state == 13 && requested && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
+        g_trace_on = 1; // the expression hooks are installed with starter_loadout=1
+        rs_log("ReSkate PS4: [+%lu ms] expr_trace: armed", elapsed_ms());
     }
     if (state == 9 && requested && !on_splash) // only the state 9 after our level change (run 427 fired on the splash)
         request_baseline(client);
