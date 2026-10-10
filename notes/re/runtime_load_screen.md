@@ -72,3 +72,30 @@ Entering client state 13 (`rs_client_update` per-new-state table `0x0af6f87c`, e
 `[client+0x98]->vtable[+0x58]`, a callback list, then sends network message `0x34800b23c67d277b` through the connection
 `[ctx + [0x0d2fe418]] + 0x58`. Hypothesis: the screen waits for the player spawn (client `+0x80`), which needs the skater
 setup the game normally gets online ("Configuration..."). The probe now also logs client `+0x80` and the spawn phase.
+
+## Run 437 (artifact CI 437, commit 0b22c46) — console log
+
+Read in the log (the file still held run 436 above; not reset): state 13 at +53449 ms; watcher +60049 ms: load screen object
+`0x1006134080`, **client player `+0x80 = 0x1200012e60`, spawn phase = 6**, load screen state 1, 1 info in state 2, reason
+`0x888264fd`, `+0x70 = +0x78 = 0`. No change logged until the watcher stopped (10 min).
+
+Deduced: the client spawn is done (phase 6 is the steady state, `client+0x80` set). The player-spawn hypothesis is wrong.
+
+## Exit reasons — `0x089a7070` (hash → enum name, reflection) — confidence `sûr`
+
+`0x61616576` → `RimeLoadScreenExitReason_LevelLoaded`, `0x888264fd` → `_ExitFromScreen`, `0xaa041e8a` → `_ExitFromEntity`
+(`cmp edi, imm ; lea rax, [name]` at `0x089a7070..0x089a709f`). The default reason in the object is ExitFromScreen.
+
+## Load screen entity (level logic) — code at `0x08555920` and `0x08555e60` (no Ghidra function) — confidence `probable`
+
+The manager seen above is the global **`[0x0d4b78e0]`** (vtable `0x0c57ee28`; the load screen interface is at `+0x60`).
+- `0x08555920` (entity start/update): posts `0xcba1ccef`, then `iface->vtable[+0x10](iface, &a, &b, &reason=0x61616576)`;
+  if it returns 2 (shown) and `reason` stays LevelLoaded it fires entity events `0xd4b4f6e4` then `0x74a6e3b5`
+  (`FUN_06036c10` / `[r8+0x10]` on the entity graph). Interface `+0x10` = `0x0858fa90` returns 2 and leaves LevelLoaded when
+  the screen is in state 1 with its last info shown — the run 437 state.
+- `0x08555e60` (entity event handler): on event `0x7c7c4365`: `[0x0d4b78e0]+0x60 → vtable[+0x08](iface, 0xaa041e8a, 0)`
+  (exit from entity, not immediate → fade then `rs_load_screen_exit`).
+
+So the level (data) owns the decision: it gets "level loaded" from the entity and must send `0x7c7c4365` back to close the
+screen. On this offline run nothing sends it: the level logic waits on something else (the "Configuration..." panel suggests
+an online setup step).
