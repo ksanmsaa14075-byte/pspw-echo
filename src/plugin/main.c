@@ -67,7 +67,8 @@ static void rs_log(const char *fmt, ...) {
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events"};
+                                             "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
+                                             "starter_loadout"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1166,6 +1167,130 @@ static void hook_menu_execute(void) {
                          sizeof(displaced), &g_exec_hook_installed);
 }
 
+// --- Starter loadout (notes/re/profile_onboarding_starter.md), as ReSkate's initialize_starter_from_expression. ---
+// On a new offline profile the pre-spawn configuration never fills the loadout manager. ReSkate borrows the three authored
+// templates from the InitRecipeTemplates expression's constants when that expression starts. Here the expression hooks only
+// record them; rs_init_starter_loadout is called from the client tick.
+#define RS_INIT_RECIPE_TEMPLATES_KEY 0x6ba0e33eu
+static const struct {
+    const char *name;
+    uint32_t key, version;
+} RS_STARTER_TEMPLATES[3] = {
+    {"CASRecipeTemplate", 2759515148u, 2},
+    {"SkateboardRecipeTemplate", 1583459055u, 1},
+    {"MiscUserDataRecipeTemplate", 995494888u, 1},
+};
+typedef void (*execute_expression_fn)(uint64_t, uint32_t);
+typedef void (*execute_profiled_expression_fn)(uint64_t, uint32_t, uint64_t);
+typedef void (*init_starter_loadout_fn)(uint32_t, const uint64_t *, const uint64_t *);
+static Detour g_expr_detour, g_expr_profiled_detour;
+static volatile int g_expr_hook_installed, g_expr_profiled_hook_installed;
+static volatile int g_starter_state; // 0 waiting, 1 busy, 2 templates recorded, 3 done or refused
+static uint64_t g_starter_templates[3];
+
+static int starter_template_ok(uint64_t res, int i, int log) {
+    char name[64];
+    read_cstr(stall_u64(res + ADDR_TEMPLATE_NAME), name, sizeof(name));
+    uint64_t key = stall_u32(res + ADDR_TEMPLATE_KEY), version = stall_u32(res + ADDR_TEMPLATE_VERSION);
+    int ok = strcmp(name, RS_STARTER_TEMPLATES[i].name) == 0 && key == RS_STARTER_TEMPLATES[i].key &&
+             version == RS_STARTER_TEMPLATES[i].version;
+    if (log)
+        rs_log("ReSkate PS4:   template %d at 0x%lx: type Ghidra 0x%lx, name '%s', key %lu, version %lu: %s", i,
+               (unsigned long)res, (unsigned long)ghidra(stall_u64(res + 8)), name, (unsigned long)key,
+               (unsigned long)version, ok ? "OK" : "MISMATCH");
+    return ok;
+}
+
+// Runs for every expression on several threads: the key test reads two fields the VM itself reads next.
+static void starter_from_expression(uint64_t vm, uint32_t pc) {
+    if (pc || g_starter_state)
+        return;
+    uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
+    if (!current || *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) != RS_INIT_RECIPE_TEMPLATES_KEY ||
+        !__sync_bool_compare_and_swap(&g_starter_state, 0, 1))
+        return;
+    uint64_t instance = stall_u64(vm + ADDR_VM_INSTANCE), constants = stall_u64(instance + ADDR_INSTANCE_CONSTANTS);
+    rs_log("ReSkate PS4: [+%lu ms] starter_loadout: InitRecipeTemplates (vm 0x%lx, resource 0x%lx), instance resource 0x%lx, "
+           "constants 0x%lx", elapsed_ms(), (unsigned long)vm, (unsigned long)current, (unsigned long)stall_u64(instance),
+           (unsigned long)constants);
+    dump_bytes("expression layout +0x20", current + ADDR_EXPRESSION_LAYOUT, 40);
+    int ok = stall_u64(instance) == current && constants != ~0ull && constants;
+    for (int i = 0; ok && i < 3; i++) {
+        g_starter_templates[i] = stall_u64(constants + 8 + 8 * i) & ~4ull;
+        ok = starter_template_ok(g_starter_templates[i], i, 1);
+    }
+    if (!ok)
+        rs_log("ReSkate PS4: starter_loadout: templates not recognised, loadout left as is");
+    __sync_synchronize();
+    g_starter_state = ok ? 2 : 3;
+}
+
+static void execute_expression_hook(uint64_t vm, uint32_t pc) {
+    starter_from_expression(vm, pc);
+    ((execute_expression_fn)g_expr_detour.StubPtr)(vm, pc);
+}
+
+static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t profiler) {
+    starter_from_expression(vm, pc);
+    ((execute_profiled_expression_fn)g_expr_profiled_detour.StubPtr)(vm, pc, profiler);
+}
+
+static void hook_expressions(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; push rax  (14 bytes, no RIP use)
+    static const uint8_t plain[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x18  (17 bytes, no RIP use)
+    static const uint8_t profiled[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                         0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
+    const AddrSite *site = find_site("init_starter_loadout");
+    if (cfg_enabled("starter_loadout") &&
+        (!readable(g_base + site->offset, site->length, NULL, NULL) ||
+         memcmp((const void *)(g_base + site->offset), site->bytes, site->length) != 0 ||
+         stall_u32(g_base + ADDR_EMPTY_ARRAY - 4) != 0)) {
+        rs_log("ReSkate PS4: starter_loadout: rs_init_starter_loadout bytes or empty array MISMATCH, nothing hooked");
+        return;
+    }
+    install_logging_hook("starter_loadout", "execute_expression", &g_expr_detour, (void *)execute_expression_hook, plain,
+                         sizeof(plain), &g_expr_hook_installed);
+    install_logging_hook("starter_loadout", "execute_profiled_expression", &g_expr_profiled_detour,
+                         (void *)execute_profiled_expression_hook, profiled, sizeof(profiled), &g_expr_profiled_hook_installed);
+}
+
+// Game thread only. ReSkate's manager checks ([mgr] state 0, +0x198 model, +0x1b0 binding) are not verified on PS4: logged.
+static void init_starter_loadout(void) {
+    if (g_starter_state != 2)
+        return;
+    g_starter_state = 3;
+    uint64_t mgr = stall_u64(g_base + ADDR_LOADOUT_MANAGER), arr = stall_u64(mgr + ADDR_LOADOUT_ARRAY);
+    uint64_t count = arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff;
+    rs_log("ReSkate PS4: [+%lu ms] starter_loadout: manager 0x%lx, [mgr] 0x%lx, +0x198 0x%lx, +0x1b0 0x%lx, loadout count %lu",
+           elapsed_ms(), (unsigned long)mgr, (unsigned long)stall_u32(mgr), (unsigned long)stall_u64(mgr + 0x198),
+           (unsigned long)stall_u64(mgr + 0x1b0), (unsigned long)count);
+    if (!mgr || mgr == ~0ull || count != 0) {
+        rs_log("ReSkate PS4: starter_loadout: no manager or loadout already set, nothing called");
+        return;
+    }
+    for (int i = 0; i < 3; i++)
+        if (!starter_template_ok(g_starter_templates[i], i, 0)) {
+            rs_log("ReSkate PS4: starter_loadout: template %d changed since recorded, nothing called", i);
+            return;
+        }
+    // Engine array: capacity at p-8, count at p-4, then 16-byte {template, presets} entries. No preset: the empty array.
+    static struct {
+        uint32_t capacity, count;
+        uint64_t entries[6];
+    } definitions;
+    definitions.capacity = definitions.count = 3;
+    for (int i = 0; i < 3; i++) {
+        definitions.entries[2 * i] = g_starter_templates[i];
+        definitions.entries[2 * i + 1] = g_base + ADDR_EMPTY_ARRAY;
+    }
+    const uint64_t list = (uint64_t)definitions.entries, no_preset = 0;
+    ((init_starter_loadout_fn)(g_base + find_site("init_starter_loadout")->offset))(0, &list, &no_preset);
+    arr = stall_u64(mgr + ADDR_LOADOUT_ARRAY);
+    rs_log("ReSkate PS4: [+%lu ms] starter_loadout: rs_init_starter_loadout called, loadout count now %lu", elapsed_ms(),
+           (unsigned long)(arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff));
+}
+
 // --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
 // Game functions are called only from here (CLAUDE.md).
 
@@ -1396,6 +1521,7 @@ static void on_client_tick(uint64_t client) {
     if (!ours)
         return;
     local_profile_ready(client);
+    init_starter_loadout();
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
@@ -1525,6 +1651,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     hook_menu_expression();
     hook_menu_execute();
     hook_client_update();
+    hook_expressions();
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
 
     uint64_t backend_services = 0;

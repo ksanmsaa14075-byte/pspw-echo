@@ -68,6 +68,56 @@ The `+0x90` check is confirmed on PS4. The other offsets are to verify before us
   - Simpler alternative to evaluate: call `rs_init_starter_loadout` from a later, cheaper hook (e.g. after level load),
     instead of hooking every expression.
 
+## Expression VM — `rs_execute_expression` `0x022b1970`, `rs_execute_profiled_expression` `0x022b0c60` — confidence `sûr`
+
+Reference: `addr::profile::execute_expression_contract` (PC `0x1416d1190`) and `execute_profiled_expression_contract`
+(PC `0x1416d2010`), hooked by ReSkate's `execute_expression_hook` / `execute_profiled_expression_hook`
+(`Extension/Progression/local_entitlement_trigger_runtime.cpp`), which call `initialize_starter_from_expression`.
+
+Neither address is a function in the Ghidra project (the region around them was not turned into functions by the
+auto-analysis); found with objdump on `input/eboot.bin`. Not created in Ghidra (GhidraMCP 1.4 cannot), disassembly comments only.
+
+- Search: PC computes the bytecode start as `lea ecx,[rcx*4+0x5f]` from `[r8+0x3e/+0x40/+0x42]` of `[vm+0x38]`, then
+  dispatches with `cmp ecx,0x3e; ja`. In the PS4 eboot, `[..*4+0x5f]` is followed within 40 lines by `cmp ..,0x3e` only at
+  `0x022b19b2` / `0x022b1a3e`, inside `0x022b1970`. The same header code appears at `0x022b0cc8` in `0x022b0c60`.
+- Plain `0x022b1970` (PC `0x1416d1190`): `rdi = vm`, `esi = pc` (PC `rcx`, `edx`). Reads `rax = [rdi+0x38]` (current
+  resource), `[rax+0x20]`, `[rax+0x24]`, `[rax+0x3e/0x40/0x42]`, `[rdi+0x30]` (instance), as PC. Opcode `cmp al,0x3e`,
+  natives called through `call [rcx+0x4]` / `call rax`, as PC.
+- Profiled `0x022b0c60` (PC `0x1416d2010`): `rdi = vm`, `esi = pc`, `rdx = profiler`; starts with
+  `mov eax,[rdx+0x4400]` (PC `mov eax,[r8+0x4400]`), and its exit path `0x022b1948..0x022b1959` tail-jumps to `0x022b1970`
+  (PC `0x1416d2db1: jmp 0x1416d1190`).
+- Callers: PC has 3 sites calling profiled then plain (`0x1416d0f27/0f2c`, `0fb3/0fba`, `10dc/10e3`). PS4 has 2:
+  `0x022af8d8` (profiled) / `0x022af8e5` (plain) in the function at `0x022af820`, and `0x064e6507` / `0x064e6518` in the
+  function at `0x064e6270`. Both read the profiler TLS block (`[0x0d0c2d90]`, size `0x4408`). One PC site less: inlining or
+  version, not decided.
+- Bytes (unique in the eboot at 24 B, 32 B checked):
+  - `0x022b1970`: `55 48 89 e5 41 57 41 56 41 55 41 54 53 50 48 8b 47 38 41 89 f7 48 89 fb 4c 8d 2d ed f1 b7 08 0f`.
+    Prologue displaced by a 14-byte detour: `push rbp .. push rax` (14 B, no RIP operand).
+  - `0x022b0c60`: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 18 8b 82 00 44 00 00 41 89 f4 83 e8 01 0f 82 c5`.
+    Displaced: `push rbp .. sub rsp,0x18` (17 B, no RIP operand).
+
+VM fields read by ReSkate's `initialize_starter_from_expression`, same offsets in the PS4 VM code above:
+`[vm+0x38]` current resource, `[resource+0x10]` expression key, `[vm+0x30]` instance, `[instance]` its resource,
+`[resource+0x20]` 10-u32 layout, `[instance+48]` constants, `[constants+8+8*i]` asset pointers (`& ~4`).
+The `+0x10` key, `+0x20` layout and `+48` constants offsets on PS4 are `à vérifier` (logged by the plugin before use).
+
+## Calling `rs_init_starter_loadout` on PS4
+
+From `rs_init_starter_loadout` and `configure` `0x04133340` (decompiled):
+- engine arrays: `p[-8]` = capacity (u32), `p[-4]` = count (u32, `& 0x7fffffff`); the empty array is the sentinel
+  `0x0b010ce0` (zeros before it in the eboot). `configure` only reads the source array: count from `p[-4]`, 16-byte
+  entries `{resource, presets}`, `resource & ~4` add-ref'd at `+0x10` unless `byte +0x15 & 0x20`; a preset array with
+  count 0 is stored as the sentinel.
+- `rs_init_starter_loadout(edi = flag, rsi = &entries, rdx = &preset)`: no-op unless `[0x0d1afa40]` is set and its
+  `[mgr+8]` count is 0; then `configure(mgr+8, ...)`, `assign(mgr+0x10, *preset)` (`0x07f09c10`, accepts 0), `byte [mgr+6] = flag`.
+- Plugin call (as ReSkate `initialize_missing_starter`): flag 0, a static `{cap 3, count 3, 3 × {template, sentinel}}`
+  buffer, preset 0. ReSkate's extra checks on the manager (`[mgr]` state 0, `+0x198` model, `+0x1b0` binding non-null) and
+  the template type (`recipe_template_type`) are not verified on PS4: logged only, not used as gates. The templates are
+  checked by name (`+0x20`, C string), key (`+0x38`) and version (`+0x3c`) against `starter_templates`
+  (`CASRecipeTemplate` 2759515148 v2, `SkateboardRecipeTemplate` 1583459055 v1, `MiscUserDataRecipeTemplate` 995494888 v1).
+- ReSkate calls it inside the expression hook. The plugin only records the three assets there and calls the function from
+  the client tick (CLAUDE.md: game functions from the client tick only), on the next tick.
+
 ## Summary
 
 | Item | PS4 | Confidence |
@@ -77,4 +127,7 @@ The `+0x90` check is confirmed on PS4. The other offsets are to verify before us
 | `apply_onboarding` | `0x02f2c410` (signature changed) | `sûr` / args `à vérifier` |
 | `starter_profile` | `0x04121630` | `sûr` |
 | `engine::loadout_manager` | `0x0d1afa40` | `sûr` |
-| expression VM hook | — | not started |
+| `execute_expression` | `0x022b1970` | `sûr` |
+| `execute_profiled_expression` | `0x022b0c60` | `sûr` |
+| `configure` | `0x04133340` | `probable` |
+| empty array sentinel | `0x0b010ce0` | `sûr` |
