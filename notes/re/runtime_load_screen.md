@@ -139,3 +139,14 @@ afterwards. User report: "Configuration..." now appears much sooner than in earl
 
 Deduced: during "Configuration..." none of the local-profile data ReSkate PC provides (entitlements ready, play events
 ready, loadouts) is there.
+
+## Run 442b (artifact CI 442, `lm_level=bam`, all local-profile keys on) — console log
+
+Read in the log: request Root + `BAM_LevelRoot` at +21015 ms; state 9 at +37390 ms, **state 13 at +48001 ms** (no state 9
+stall: `enable_chunks` also fixes BAM, which blocked there before run 435); +60058 ms player present, phase 6, entitlements
+ready 1, play events ready 1, loadout count 0; +64953 ms `InitRecipeTemplates` (17 s after state 13, on Isle_Of_Grom it ran
+before state 13), templates OK, +64985 ms loadout count 3; load screen unchanged (state 1, reason `0x888264fd`).
+User report (waited 6 min): still "Chargement...", not "Configuration...".
+
+Deduced: the level choice (Isle_Of_Grom vs BAM, ReSkate's own startup destination) does not change the panel. With the
+three local-profile items in place the front-end still waits on something not identified yet.
