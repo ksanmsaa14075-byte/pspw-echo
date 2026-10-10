@@ -112,3 +112,46 @@ State names: `reference/ReSkate/Engine/Game/World/client_state.h`.
 - **Stalled in state 9 "Loading level"** for > 4 minutes (user report; log unchanged after +59 s). The splash went 9 → 10 in 0.1 s.
 - State queue: `FUN_06764150(client, state)` appends a requested state to the list at `client+0xe0` (count `+0x120`).
   Callers push 5, 13, 14, 19, 21, 22 (`rs_client_update`, `FUN_06767ea0`, `FUN_06767340`, `FUN_06768880`). What makes 9 → 10 not found yet.
+
+## State machine: what state 9 "Loading level" waits for (read-only reverse, 2026-10-10)
+
+In `rs_client_update` (raw disassembly `0x06760cfa..0x06760f34`):
+1. `next = FUN_06763610(client, update, state)` (state step). If `next != state`, `next` is appended to the requested-state list
+   (`client+0xe0`, count `+0x120`; same list as `FUN_06764150(client, state)`).
+2. A pending state is applied only if every listener in `[client+0x3e8, +0x3f0)` accepts it: `listener->vtable[0](listener, client,
+   current, next)` must return non-zero, else the transition waits (`je 0x676220e`). Then `mov [r14+0xc4], r13d` (`0x06760f34`, the
+   only store to `+0xc4` in the client code) and the transition is logged by name (table `0x0c7c2f40`).
+
+`FUN_06763610`: for most states, calls a client vtable slot chosen by state: slot index `qword [0x0af6fc48 + state*8]`, argument
+`dword [0x0af6fd10 + state*4]`, valid when bit `state` of `0x1cbe76f` is set. Resolved with the eboot relocations
+(live client = base vtable `0x0c56f730`):
+
+| state | slot | handler |
+|---|---|---|
+| 5 Starting server | +0xc8 | `0x06765220` |
+| 6 Waiting for server | +0xd0 | `0x06765760` |
+| 8 Starting level load | +0xf0 | `0x02ab8410` |
+| **9 Loading level** | **+0xf8** | **`0x06766160`** |
+| 10 Waiting for link | +0xc0 | `0x06765200` |
+| 13 Level active | +0x100 | `0x02ab8330` |
+
+State 9 handler `FUN_06766160` (decompile):
+```c
+conn = *(context + u32[0x0d2fe418]);                 // context = [client+8]
+next = conn ? 10 - conn->vtable[+0x48](conn) : 10;    // busy() == 1 -> stay in 9
+if (byte client[0x408] && byte client[0x440]) return 14;   // leave level
+if (byte client[0x1c4] == 0) next = 11;
+return next;
+```
+- `0x0d2fe418` = PS4 `engine::context_client_connection_offset` (PC `0x14715d5e8`): PC `0x142e98ef0` (`placement_connection_contract`)
+  is `return *(*ctx + [0x14715d5e8])`, and PC client_tick calls `[conn->vtable + 0x40]` on it (PS4 `+0x48`, two destructors).
+- **So state 9 stays as long as `client_connection->vtable[+0x48]()` returns 1.** Game type 1 (hosted): the connection is to the
+  local server started in state 5. Which connection class (vtable) and what `+0x48` tests are **not known statically**: the field is
+  only read (60+ readers, no writer found by xref). The next console log gives the vtable and the `+0x48` target.
+- Online service or data load: **not decided yet**. Nothing in the state 9 handler itself touches an online service. It depends on
+  what the connection's `+0x48` waits for (e.g. the local server finishing its level load, which itself may wait on something).
+
+Test probe (watcher thread, every 5 s while state == 9, read-only, logs changes only): connection pointer, its vtable and `+0x48`
+target (Ghidra), client `+0x408`, `+0x440`, `+0x1c4`, pending-state count, entitlement manager present/ready (`ctx+[0x0d168dd0]`,
+`+0x238`/`+0x220`), play-event manager present/ready (`ctx+[0x0d184828]`, `+0xc0`/`+0xb8`), loadout manager array count
+(`[[0x0d1afa40]+8]`, count at `-4`). `async_prepare_character` keeps no readable state (promise completed in place): not probed.

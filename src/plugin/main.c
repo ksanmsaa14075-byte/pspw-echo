@@ -144,6 +144,7 @@ static uint64_t g_t0_us;    // sceKernelGetProcessTime() at plugin_load
 static volatile int g_menu_hook_installed, g_exec_hook_installed;
 static volatile unsigned long g_menu_calls, g_exec_calls;
 static volatile size_t g_menu_graph_count;
+static volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
 
 static int find_main_module(void) {
     OrbisKernelModule handles[256];
@@ -363,6 +364,62 @@ static void scan_for_pointers(void) {
     rs_log("ReSkate PS4: [+%lu ms] pointer search done: %zu candidate(s), %zu target(s)", elapsed_ms(), found, nt);
 }
 
+// Read-only probe of what client state 9 "Loading level" may wait for. Logs only the values that changed.
+// Watcher thread: reads memory, never calls the game.
+#define RS_STALL_PERIOD_MS 5000u
+static uint64_t stall_u8(uint64_t addr) {
+    return readable(addr, 1, NULL, NULL) ? *(const volatile uint8_t *)addr : ~0ull;
+}
+static uint64_t stall_u32(uint64_t addr) {
+    return readable(addr, 4, NULL, NULL) ? *(const volatile uint32_t *)addr : ~0ull;
+}
+static uint64_t stall_u64(uint64_t addr) {
+    uint64_t v = ~0ull;
+    read_u64(addr, &v);
+    return v;
+}
+static uint64_t ghidra(uint64_t p) { // module pointers shown as Ghidra addresses
+    return p >= g_base && p < g_seg_end ? p - g_base + 0x1000000 : p;
+}
+
+static void probe_state9(void) {
+    static const char *const names[] = {
+        "connection",          "connection vtable (Ghidra)", "connection busy fn [+0x48] (Ghidra)",
+        "client +0x408",       "client +0x440",              "client +0x1c4",
+        "pending states",      "entitlements present",       "entitlements ready (+0x220)",
+        "play-events present", "play-events ready (+0xb8)",  "loadout array count",
+    };
+    enum { N = sizeof(names) / sizeof(names[0]) };
+    static uint64_t last[N];
+    static int primed;
+    uint64_t client = g_client, v[N];
+    if (!client || stall_u32(client + ADDR_CLIENT_STATE) != 9)
+        return;
+    uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
+    uint64_t conn = stall_u64(ctx + stall_u32(g_base + ADDR_CONTEXT_CONNECTION_OFFSET));
+    uint64_t vt = stall_u64(conn);
+    uint64_t ent = ctx + stall_u32(g_base + ADDR_CONTEXT_ENTITLEMENTS_OFFSET);
+    uint64_t pe = ctx + stall_u32(g_base + ADDR_CONTEXT_PLAY_EVENTS_OFFSET);
+    uint64_t arr = stall_u64(stall_u64(g_base + ADDR_LOADOUT_MANAGER) + ADDR_LOADOUT_ARRAY);
+    v[0] = conn;
+    v[1] = ghidra(vt);
+    v[2] = ghidra(stall_u64(vt + ADDR_CONNECTION_BUSY_SLOT));
+    v[3] = stall_u8(client + 0x408);
+    v[4] = stall_u8(client + 0x440);
+    v[5] = stall_u8(client + 0x1c4);
+    v[6] = stall_u32(client + ADDR_CLIENT_PENDING_STATES);
+    v[7] = stall_u8(ent + ADDR_ENTITLEMENTS_PRESENT);
+    v[8] = stall_u8(ent + ADDR_ENTITLEMENTS_READY);
+    v[9] = stall_u8(pe + ADDR_PLAY_EVENTS_PRESENT);
+    v[10] = stall_u8(pe + ADDR_PLAY_EVENTS_READY);
+    v[11] = arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff;
+    for (int i = 0; i < N; i++)
+        if (!primed || v[i] != last[i])
+            rs_log("ReSkate PS4: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
+    memcpy(last, v, sizeof(last));
+    primed = 1;
+}
+
 #define RS_WATCH_START_DELAY_US (60u * 1000u * 1000u) // stay silent while the game initializes
 #define RS_WATCH_STACK_SIZE (64u * 1024u)
 #define RS_WATCH_PERIOD_US 500000u
@@ -371,7 +428,7 @@ static void scan_for_pointers(void) {
 
 // Read-only watcher: polls backend_services until it becomes non-null (or 10 min).
 static void *watch_thread(void *arg) {
-    unsigned long last_beat = 0, last_scan = 0, last_calls = 0;
+    unsigned long last_beat = 0, last_scan = 0, last_calls = 0, last_stall = 0;
     int validated = 0;
     int scan_enabled = cfg_enabled("scan_menu");
     uint64_t last_id = 0;
@@ -404,6 +461,10 @@ static void *watch_thread(void *arg) {
                 scan_for_pointers();
             }
         }
+        if (elapsed_ms() - last_stall >= RS_STALL_PERIOD_MS) {
+            last_stall = elapsed_ms();
+            probe_state9();
+        }
         if ((g_menu_hook_installed || g_exec_hook_installed) && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
             last_calls = elapsed_ms();
             rs_log("ReSkate PS4: [+%lu ms] menu_expression calls: %lu (graphs %zu), execute calls: %lu", last_calls,
@@ -419,7 +480,8 @@ static void *watch_thread(void *arg) {
         }
         sceKernelUsleep(RS_WATCH_PERIOD_US);
     }
-    rs_log("ReSkate PS4: watcher timeout, backend_services never became non-null");
+    rs_log("ReSkate PS4: [+%lu ms] watcher stops (10 min limit)%s", elapsed_ms(),
+           validated ? "" : ", backend_services never became non-null");
     return NULL;
 }
 
@@ -792,6 +854,8 @@ static void on_client_tick(uint64_t client) {
     if (!readable(client, ADDR_CLIENT_DESCRIPTION + 0x30, NULL, NULL) || !read_u64(client, &vtable))
         return;
     int ours = vtable == g_base + ADDR_ENGINE_CLIENT_VTABLE;
+    if (ours)
+        g_client = client;
     if (!logged_client) {
         logged_client = 1;
         rs_log("ReSkate PS4: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),

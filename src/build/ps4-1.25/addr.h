@@ -100,6 +100,26 @@ static const AddrSite ADDR_SITES[] = {
 #define ADDR_EMPTY_ARRAY 0xa010ce0ull
 #define ADDR_EMPTY_STRING 0xc0aee48ull
 
+// Read-only diagnostics of the state 9 "Loading level" stall (notes/re/runtime_client_tick.md, state machine section).
+// State 9 handler (Ghidra 0x06766160): next = 10 - connection->vtable[+0x48](), connection = [context + u32 [Ghidra 0x0d2fe418]]
+// (PC engine::context_client_connection_offset 0x14715d5e8); +0x408 && +0x440 -> 14; byte +0x1c4 == 0 -> 11.
+#define ADDR_CONTEXT_CONNECTION_OFFSET 0xc2fe418ull
+#define ADDR_CONNECTION_BUSY_SLOT 0x48
+#define ADDR_CLIENT_PENDING_STATES 0x120 // u32 count of the requested-state list at +0xe0
+// Entitlement manager in the context: u32 offset at Ghidra 0x0d168dd0, present if byte +0x238, ready byte +0x220
+// (notes/re/profile_entitlements.md). Play-event manager: u32 offset at Ghidra 0x0d184828, present if byte +0xc0, ready
+// byte +0xb8 (notes/re/profile_play_events.md). Both fiches reach the context by other paths; here it is [client+8].
+#define ADDR_CONTEXT_ENTITLEMENTS_OFFSET 0xc168dd0ull
+#define ADDR_ENTITLEMENTS_PRESENT 0x238
+#define ADDR_ENTITLEMENTS_READY 0x220
+#define ADDR_CONTEXT_PLAY_EVENTS_OFFSET 0xc184828ull
+#define ADDR_PLAY_EVENTS_PRESENT 0xc0
+#define ADDR_PLAY_EVENTS_READY 0xb8
+// engine::loadout_manager (Ghidra 0x0d1afa40): pointer; [mgr+8] = engine array (count at -4, & 0x7fffffff)
+// (notes/re/profile_onboarding_starter.md).
+#define ADDR_LOADOUT_MANAGER 0xc1afa40ull
+#define ADDR_LOADOUT_ARRAY 0x08
+
 // sceNpGetAccountIdA import stub (Ghidra 0x0ad90690, 16-byte slot, 11 callers). Callers pass edi = userId,
 // rsi = pointer to a 64-bit account id and test eax == 0 (checked in the disassembly of FUN_075361b0 at 0x0753638d).
 // notes/re/runtime_platform_user_error.md. Experimental patch, see patch_np_account_id() in src/plugin/main.c.
