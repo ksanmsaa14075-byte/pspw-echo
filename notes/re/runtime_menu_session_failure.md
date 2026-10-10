@@ -132,3 +132,23 @@ instantiations of the template (`0x065146d2`, `0x0651577f`, `0x06515c02`, `0x065
 
 Not yet known: which of these instantiations runs the `ID_SESSION_JOIN_FAIL` graph, and whether the wrapper reaches the bytecode through the blob.
 Next read-only step on the console (needs a hook, not a pure read): log `this[1]`, 0x80 bytes of the wrapper and a header check on each call of `rs_menu_expression`.
+
+## Console test 3: logging hooks on `rs_menu_expression` and `rs_menu_expression_execute` (artifact 405, user log, 2026-10-10)
+
+Both hooks installed (trampolines logged: displaced 15 and 17 bytes, `jmp [rip+0]` back to function+15 / +17), no crash, game ran > 5 min on the
+session-failure screen with `patch_flow` (4 adapters) active. Counters: `execute` ≈ 2 700 calls/s... (274 448 calls at +300 s), `rs_menu_expression` ≈ 400/s (118 914).
+Only 20 distinct graphs go through `rs_menu_expression`; `execute` sees **> 180 distinct graphs** from at least 6 call sites (return addresses, Ghidra):
+`0x064e6028` (inside `FUN_064e5f40`, the commonest), `0x064e6eb5` (`rs_menu_expression` itself), `0x064e763e` (`FUN_064e7500`), `0x0653710b`, `0x06537586`
+(`FUN_06536640`), `0x0653499b` (`FUN_065347f0`), `0x065330d3`, `0x065332ce`, `0x065334c0` (`FUN_06532f70/06533160/06533340`).
+
+Graph wrapper layout confirmed in every dump: `+0x00` vtable `0xbb8f860` (main module), `+0x38` bytecode block pointer, **`+0x40` bytecode size**,
+`+0x58/+0x60` binding tables, `+0x68` often `0xa410ce0`. This matches the PC layout (`graph + 0x38` = bytecode).
+
+**Candidate for the session-failure graph: `execute NEW graph #44`, wrapper `0x1011bc0c00`, `+0x38 = 0x12018b4ed0`, `+0x40 = 0x668`, called at +24 231 ms
+from return address `0x058e6028` (Ghidra `0x064e6028`, i.e. through `FUN_064e5f40`, not through `rs_menu_expression`), args a3=0, a4=0x7eeb65f90.**
+`0x668` is exactly the size of the two failure blocks found by the memory scan (`0x668`). Other graphs of similar size: `0x698`, `0x768`, `0x618` (not equal).
+**But the hook's header test did not print `<== FAILURE HEADER` for it** (the check reads 40 bytes at `block + 0x10`); so either the header differs at execution time
+(the `ff ff ff ff` fields may be fixed up later; the scan at +95 s saw them intact) or `#44` is another asset of the same size. Not resolved.
+
+Next step proposals (not done): log the first 48 bytes at `+0x38 + 0x10` for every new graph (to compare with the header), and look at `FUN_064e5f40` (Ghidra was not
+reachable when this was written).
