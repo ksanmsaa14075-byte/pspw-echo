@@ -123,3 +123,10 @@ Photo (user, a few minutes later): unchanged skate. logo screen with the "Config
 Deduced: the RimeLoadScreen object really closed (its info entry was removed, as in a normal exit), but the visible logo +
 "Configuration..." screen stayed. That screen is therefore not this load screen: probably the front-end UI (menu flow) that
 waits for an online setup step. `close_load_screen` alone does not unblock the game.
+
+## `close_load_screen` removed (2026-10-10)
+
+User decision: no menu or screen bypass; port the ReSkate PC local-profile functions instead so the game finishes its own
+flow. The `close_load_screen` code and its addr.h entries were removed (the static findings above stay valid). The state 13
+probe now also logs the local-profile readiness (entitlements `+0x238`/`+0x220`, play events `+0xc0`/`+0xb8`, loadout count),
+which were 0 at state 9 in runs 434 and 437.
