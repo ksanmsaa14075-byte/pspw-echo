@@ -67,7 +67,7 @@ static void rs_log(const char *fmt, ...) {
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements"};
+                                             "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1349,17 +1349,32 @@ static void enable_install_chunks(void) {
     probe_playgo();
 }
 
-// local_entitlements=1: ReSkate's entitlements_ready_hook answers true once the local profile is active. On PS4 that
-// function is inlined (5 reads of mgr+0x220, notes/re/profile_entitlements.md), so set the field the server response
-// would set (rs_entitlements_on_response 0x02f13680 writes 1). Unknown ids keep the native lookup. Game thread only.
-static void local_entitlements_ready(uint64_t client) {
-    static int done;
-    uint64_t mgr = stall_u64(client + ADDR_CLIENT_CONTEXT) + stall_u32(g_base + ADDR_CONTEXT_ENTITLEMENTS_OFFSET);
-    if (done || stall_u8(mgr + ADDR_ENTITLEMENTS_PRESENT) != 1 || stall_u8(mgr + ADDR_ENTITLEMENTS_READY) != 0)
+// Local-profile readiness, as ReSkate's entitlements_ready_hook (true once the profile is active) and load_events_hook
+// (hydrate, then ready) do for a profile with no saved data. On PS4 both "ready" reads are inlined (mgr+0x220: 5 sites,
+// notes/re/profile_entitlements.md; mgr+0xb8: 7 sites, notes/re/profile_play_events.md), so set the byte the server
+// response would set (rs_entitlements_on_response / rs_play_event_on_load write 1). Each manager is rebuilt with 0 per level
+// context, so this runs every tick while present and 0. Game thread only.
+static void set_ready_byte(const char *name, uint64_t mgr, uint64_t present_off, uint64_t ready_off) {
+    static uint64_t logged[2];
+    if (stall_u8(mgr + present_off) != 1 || stall_u8(mgr + ready_off) != 0)
         return;
-    done = 1;
-    *(volatile uint8_t *)(mgr + ADDR_ENTITLEMENTS_READY) = 1;
-    rs_log("ReSkate PS4: [+%lu ms] local_entitlements: manager 0x%lx, +0x220 set to 1 (was 0)", elapsed_ms(), (unsigned long)mgr);
+    *(volatile uint8_t *)(mgr + ready_off) = 1;
+    int k = name[0] == 'e';
+    if (logged[k] != mgr) {
+        logged[k] = mgr;
+        rs_log("ReSkate PS4: [+%lu ms] %s: manager 0x%lx, +0x%lx set to 1 (was 0)", elapsed_ms(), name, (unsigned long)mgr,
+               (unsigned long)ready_off);
+    }
+}
+
+static void local_profile_ready(uint64_t client) {
+    uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
+    if (cfg_enabled("local_entitlements"))
+        set_ready_byte("entitlements", ctx + stall_u32(g_base + ADDR_CONTEXT_ENTITLEMENTS_OFFSET), ADDR_ENTITLEMENTS_PRESENT,
+                       ADDR_ENTITLEMENTS_READY);
+    if (cfg_enabled("local_play_events"))
+        set_ready_byte("play_events", ctx + stall_u32(g_base + ADDR_CONTEXT_PLAY_EVENTS_OFFSET), ADDR_PLAY_EVENTS_PRESENT,
+                       ADDR_PLAY_EVENTS_READY);
 }
 
 static void on_client_tick(uint64_t client) {
@@ -1380,8 +1395,7 @@ static void on_client_tick(uint64_t client) {
     }
     if (!ours)
         return;
-    if (cfg_enabled("local_entitlements"))
-        local_entitlements_ready(client);
+    local_profile_ready(client);
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);

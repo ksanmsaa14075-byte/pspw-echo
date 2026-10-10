@@ -132,3 +132,12 @@ On PS4 `cache` and `success` are inlined, so there is no function to call. Two o
 The first option is the closest to ReSkate. Its list node allocation must use the game allocator: `à vérifier`.
 
 Version notes 0.32.2 → 1.25: no difference found. `ready` and `cache` are inlined (compiler). Offsets `+0x28/+0x30/+0xb8` are unchanged.
+
+## Port: `local_play_events=1` (2026-10-10, not tested)
+
+ReSkate `load_events_hook` hydrates the manager from the JSON profile, then it is ready. For a profile with no saved events
+this equals `rs_play_event_on_load` with an empty, successful response: `mgr+0xb8 = 1`, nothing inserted. The client tick
+(game thread) writes `+0xb8 = 1` whenever the manager is present (`+0xc0 == 1`) and `+0xb8 == 0` (the constructor resets it
+per level context). Manager = `[client+8] + [0x0d184828]` (state 9 / 13 probes: present 1, ready 0 in runs 434, 437, 439).
+Not done yet: hydrating saved events (`rs_play_event_map_insert` `0x02fa2fc0`) and recording sent events (`send`).
+The `local_entitlements` write uses the same helper and now also runs every time the byte is 0 (per level context).
