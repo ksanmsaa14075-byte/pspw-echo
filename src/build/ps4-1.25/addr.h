@@ -185,3 +185,10 @@ static const uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[139] = {
 // Pointer read by FUN_06759aa0 (client ghost mgr slot +0x80): +0x80 and +0xc4 == 13 gate the deferral of ghosts.
 // Written by FUN_0675cf40 / FUN_0675ebb0. Read-only diagnostics.
 #define ADDR_GHOST_CLIENT_POINTER 0xc2fce30ull
+// Readiness of a created ghost, FUN_0615f6d0 (tree 1 -> ready). Read-only diagnostics.
+// (1) FUN_083ddea0(res = [mgr+0x22e8], ghost+0x90): tree at res+0x38 (root +0x48, int key +0x20), ready if byte +0x7e & 1.
+// (2) slot +0xe0 FUN_0691ec60: if dword [mgr+0x22e0] == 1, FUN_0691ece0 looks up ghost+0x24 in mgr+0x2228 (root +0x2238,
+//     u32 key +0x20, value +0x28), then sys = [ADDR_GHOST_READY_SYSTEMS + 8 * dword [ctx + [ADDR_CONTEXT_SYS_INDEX_OFFSET]]]
+//     (index < 2) decides with vtable +0x80 / +0x88.
+#define ADDR_GHOST_READY_SYSTEMS 0xc3a5c80ull     // Ghidra 0x0d3a5c80, 2 pointers
+#define ADDR_CONTEXT_SYS_INDEX_OFFSET 0xc10e1a8ull // Ghidra 0x0d10e1a8, u32 offset inside a context

@@ -70,6 +70,7 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_level_request", "request_baseline"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
+static int g_lm_none; // lm_level=none: level_request loads Root without BAM_LevelRoot (default bam)
 
 static int cfg_enabled(const char *key) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
@@ -112,6 +113,13 @@ static void load_config(void) {
         }
         *eq = 0;
         char *key = trim(line), *value = trim(eq + 1);
+        if (strcmp(key, "lm_level") == 0) {
+            if (strcmp(value, "none") == 0 || strcmp(value, "bam") == 0)
+                g_lm_none = value[0] == 'n';
+            else
+                rs_log("ReSkate PS4: config: lm_level='%s' is not bam or none, bam", value);
+            continue;
+        }
         size_t i = 0;
         while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG_KEYS[i], key) != 0)
             i++;
@@ -126,7 +134,7 @@ static void load_config(void) {
     size_t len = 0;
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
         len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG_KEYS[i], g_config[i]);
-    rs_log("ReSkate PS4: config:%s", line);
+    rs_log("ReSkate PS4: config:%s lm_level=%s", line, g_lm_none ? "none" : "bam");
 }
 
 static void rs_notify(const char *text) {
@@ -457,6 +465,40 @@ static uint64_t ghost_level_id(uint64_t mgr) {
 // Client ghosts still counted in [mgr+0x7c80] (bit 0x02 of ghost+0x78, set at 0x0675bf19 when a baseline entry creates
 // or updates it, cleared with the decrement at 0x0675b6ad / 0x06759f36). Ghosts sit in 5 trees at mgr+0x28 + k*0x30
 // (root at +0x38, node: left +0, right +8, key u16 +0x20, ghost +0x28), as read by FUN_0615a9f0.
+// Lower-bound lookup in the game's trees as the eboot does it (key < wanted: go to +0, else candidate and go to +8).
+static uint64_t tree_find(uint64_t header, uint64_t key_off, uint32_t key) {
+    uint64_t node = stall_u64(header + 0x10), cand = header;
+    for (int depth = 0; node && node != ~0ull && node != header && depth < 64; depth++) {
+        if (!readable(node, key_off + 4, NULL, NULL))
+            return 0;
+        if (*(const volatile uint32_t *)(node + key_off) < key) {
+            node = *(const volatile uint64_t *)node;
+        } else {
+            cand = node;
+            node = *(const volatile uint64_t *)(node + 8);
+        }
+    }
+    return cand != header && stall_u32(cand + key_off) == key ? cand : 0;
+}
+
+// Conditions (1) and (2) of FUN_0615f6d0 for one ghost (addr.h, ADDR_GHOST_READY_SYSTEMS).
+static void log_ghost_readiness(uint64_t mgr, uint64_t g) {
+    uint64_t res = stall_u64(mgr + 0x22e8), entry = tree_find(res + 0x38, 0x20, (uint32_t)stall_u32(g + 0x90));
+    rs_log("ReSkate PS4:     (1) entity 0x%lx in res 0x%lx: %s, type +0x44 = 0x%lx, +0x7e = 0x%lx (ready if & 1)",
+           (unsigned long)stall_u32(g + 0x90), (unsigned long)res, entry ? "found" : "NOT FOUND",
+           (unsigned long)(entry ? stall_u32(entry + 0x44) & 0xffff : ~0ull), (unsigned long)(entry ? stall_u8(entry + 0x7e) : ~0ull));
+    if (entry)
+        dump_bytes("res entry", entry, 0x80);
+    uint64_t mode = stall_u32(mgr + 0x22e0), dep = tree_find(mgr + 0x2228, 0x20, (uint32_t)stall_u32(g + 0x24));
+    uint64_t idx = stall_u32(stall_u64(mgr + 0x22d8) + stall_u32(g_base + ADDR_CONTEXT_SYS_INDEX_OFFSET));
+    uint64_t sys = idx < 2 ? stall_u64(g_base + ADDR_GHOST_READY_SYSTEMS + 8 * idx) : 0, svt = stall_u64(sys);
+    rs_log("ReSkate PS4:     (2) mgr +0x22e0 = 0x%lx (checked if 1), +0x24 in mgr+0x2228: %s (value 0x%lx), index 0x%lx, "
+           "sys 0x%lx vtable Ghidra 0x%lx, [+0x80] Ghidra 0x%lx, [+0x88] Ghidra 0x%lx",
+           (unsigned long)mode, dep ? "found" : "not found", (unsigned long)(dep ? stall_u64(dep + 0x28) : 0), (unsigned long)idx,
+           (unsigned long)sys, (unsigned long)ghidra(svt), (unsigned long)ghidra(stall_u64(svt + 0x80)),
+           (unsigned long)ghidra(stall_u64(svt + 0x88)));
+}
+
 static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
     if (*shown >= 8 || (stall_u8(g + 0x78) & 2) == 0)
         return;
@@ -474,6 +516,7 @@ static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
            (unsigned long)(stall_u32(g + 0x94) & 0xffff), (unsigned long)stall_u64(g + 0xa8), (unsigned long)stall_u64(g + 0xb0));
     dump_bytes("ghost", g, 0xc0);
     log_strings_in("ghost", g);
+    log_ghost_readiness(g_base + ADDR_CLIENT_GHOST_MANAGER, g);
 }
 
 // One walk only, at most RS_GHOST_TREE_MAX nodes per tree. Every node is checked readable before use; the walk of a tree
@@ -1073,9 +1116,10 @@ static void request_menu_bam(uint64_t client) {
         return;
     }
     rs_log("ReSkate PS4: level registry:");
-    uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = find_level(RS_BAM_LEVEL, 0);
+    uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = g_lm_none ? 0 : find_level(RS_BAM_LEVEL, 0);
     uint64_t root_name = 0, bam_name = 0;
-    if (!root || !bam || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)) {
+    if (!root || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) ||
+        (!g_lm_none && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
         rs_log("ReSkate PS4: level_request: root 0x%lx / BAM 0x%lx not both registered, nothing requested",
                (unsigned long)root, (unsigned long)bam);
         return;
@@ -1086,10 +1130,11 @@ static void request_menu_bam(uint64_t client) {
                         g_base + ADDR_EMPTY_STRING, g_base + ADDR_EMPTY_STRING, 0};
     string_assign_fn assign = (string_assign_fn)(g_base + find_site("string_assign")->offset);
     assign(&desc[2], (const char *)root_name, (uint32_t)strlen((const char *)root_name)); // +0x10 asset
-    assign(&desc[4], (const char *)bam_name, (uint32_t)strlen((const char *)bam_name));   // +0x20 lm_level
+    if (!g_lm_none)
+        assign(&desc[4], (const char *)bam_name, (uint32_t)strlen((const char *)bam_name)); // +0x20 lm_level
     ((uint8_t *)desc)[0x2c] = flag;
     rs_log("ReSkate PS4: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
-           (const char *)root_name, (const char *)bam_name, flag, (unsigned long)client);
+           (const char *)root_name, g_lm_none ? "(no lm_level)" : (const char *)bam_name, flag, (unsigned long)client);
     ((local_level_request_fn)(g_base + find_site("local_level_request")->offset))(client, desc, NULL, 0);
     ((level_description_destroy_fn)(g_base + find_site("level_description_destroy")->offset))(desc);
     rs_log("ReSkate PS4: [+%lu ms] level_request: returned", elapsed_ms());

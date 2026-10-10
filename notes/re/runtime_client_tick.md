@@ -540,3 +540,23 @@ then the ghost goes to the ready list and slot `+0x80` (`FUN_06759aa0`) -> `FUN_
 `sys = [0x0d3a5c80 + 8 * ctx[[0x0d10e1a8]]]` (index 0 or 1) and the result is `sys->vtable[+0x88](sys, x)` when
 `sys->vtable[+0x80]()` is true.
 Not decided: which of (2) and (4) holds the BAM ghost. Next probe: `mgr+0x22e0`, the index, `sys` and its slots `+0x80`/`+0x88`.
+
+### BAM_LevelRoot in the 1.25 data, and the next test (2026-10-10)
+
+Read in the files (no change made):
+- `game/Base/Image0/Data/Gen4b/levels/game/bam_levelroot/` has `bam_levelroot.toc` (2.9 MB) and `buildkitperftests.toc`;
+  `game/Update/Image0/Data/Gen4b/levels/game/bam_levelroot/bam_levelroot.toc` (6.6 MB) overrides it in 1.25.
+- The toc starts with `00 d1 ce 01` (obfuscated Frostbite toc): bundle names are not readable in clear, so the content
+  was not checked.
+- The level registry at runtime already lists `levels/game/BAM_LevelRoot/BAM_LevelRoot` (run 425 log).
+Deduced: BAM_LevelRoot exists in 1.25; "missing sub-level" is not the cause. Missing bundles inside it are not excluded.
+
+ReSkate PC (reference/ReSkate): BAM = the main open-world map San Vansterdam (`World/world_names.h:20`, travel id
+`location_bam` "San Van Downtown", `World/location_travel.h:25`). Its `bam_levelroot` toc also holds shared assets:
+skater skeleton (`Build/20260929/skater_skeleton.h`), `bam_coregameassets`, UI textures (`ui_textures.h`).
+
+Build after `7e47051`:
+- `lm_level=bam|none` in config.ini (default bam): `none` loads Root alone (`+0x20 lm_level` left empty).
+- Probe of the two open conditions for each pending ghost: (1) entry of `ghost+0x90` in `[mgr+0x22e8]+0x38` and its
+  `byte +0x7e & 1`; (2) `mgr+0x22e0`, `ghost+0x24` in `mgr+0x2228`, the index, `sys` and its slots `+0x80`/`+0x88`.
+  Lookups replay the eboot's lower bound (key at node `+0x20`, unsigned compare; the eboot compares the res key signed).
