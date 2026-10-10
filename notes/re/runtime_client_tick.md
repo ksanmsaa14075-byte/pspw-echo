@@ -669,3 +669,31 @@ returned null, and nothing ever retries (FUN_083de080 skips the node, FUN_083de6
 The bundle loader cannot open the Isle_Of_Grom bundle (BAM most likely the same, to confirm), while FTUE_Island opens.
 Next: what [0x0d47d008]->vtable[+0xd8] looks the name up in (superbundle/catalog, install chunk), and why
 Isle_Of_Grom and BAM_LevelRoot are absent from it.
+
+## Bundle open by name: only in mounted superbundles (static)
+
+- [0x0d47d008] is set by FUN_08450300, called once from FUN_08442a10, which builds the object with vtable 0x0c89be08
+  (base 0x0c89c7c0) and magic +0x234 = 0x9c327aff. Cleared at shutdown by FUN_08c98980.
+- vtable 0x0c89be08 slot +0xd8 (0x0c89bee0) -> FUN_0840b5f0(mgr, alloc, name): builds "<prefix>/<name>", then only
+  if +0x234 == 0x9c327aff walks the mounted entries (+0x148..+0x150, each +0x68..+0x70 and the tables at +0x58) and
+  looks the name up with FUN_0845a0f0. Returns a reader object (vtable 0x0c89c210) when found, null otherwise.
+
+## Layout: level superbundles per install chunk (game data, read only)
+
+`game/Update/Image0/Data/layout.toc` and `game/Base/Image0/Data/layout.toc`: DbObject after the 0x22c-byte header
+(magic 00 d1 ce 01, signature/key), root object at 0x22c. Decoded with a throwaway parser (not in the repo).
+- chunk `configurations/layout/initialinstallpackage` (id 340e66f41d1857a9dda47490af2fa39e), alwaysInstalled = True:
+  superbundles buildkititems, customization, dingotiermanager, globals, items, dingolevel_ftue_island,
+  dingolevel_root, dingolevel_splash, ui.
+- chunk `configurations/layout/defaultinstallpackage` (id 5bdc6cd7c7c68958ea5642f1e578e2e2), alwaysInstalled = False,
+  OverrideOptions AlwaysInstalled for iOS, Win32 and Android only (not PS4): superbundles bam_levelroot,
+  dingolevel_isle_of_grom, dingolevel_sdm_int_001, dingolevel_sdm_int_002. Requires the initial chunk and the
+  three defaultinstallpackage_<lang> chunks (01ae7035...b24b1808, ...b4461808, ...b54f1808).
+- installGroups: DefaultInstallGroup = the 3 language chunks + defaultinstallpackage; InitialInstallGroup = the rest.
+
+Deduced: the four sub-levels that block (BAM, Isle_Of_Grom; SDM untested) all sit in defaultinstallpackage, the ones
+that pass (Root, FTUE_Island, Splash) in initialinstallpackage. On PS4 that chunk is not always installed: its
+superbundles are mounted only once the game decides the chunk is available, and offline that never happens, so
+FUN_0840b5f0 returns null for those bundles. On PC (Win32 override AlwaysInstalled) ReSkate never meets this.
+Candidates for the decision: libScePlayGo (imported), and the online service type
+`dingo.services.frostbite_assets.data.game.v1.FrostbiteInstallChunk` (string in the eboot). To trace next.
