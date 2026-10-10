@@ -153,3 +153,6 @@ static const uint8_t ADDR_MENU_SESSION_FAILURE_HEADER[40] = {
 // Global object pointer (Ghidra 0x0d4d9280) whose vtable[+0x40]() gates spawn phase 3 -> 4 in the inlined client tick
 // (0x067605b3) and whose vtable[+0xa8] is listener 0's answer for next state 13. Read-only diagnostics.
 #define ADDR_SPAWN_GATE_SYSTEM 0xc4d9280ull
+// Bytes at Ghidra 0x0d2fc074..0x0d2fc077 (inside the global at 0x0d2f43f0, +0x7c84..+0x7c87). Spawn phase 3 condition (b) =
+// P->vtable[+0xc8] = 0x06756b10: `byte 77 != 0 || byte 75 == 0`. Reset to 74=0 75=1 76=1 77=0 by the player unload FUN_06757020.
+#define ADDR_SPAWN_BASELINE_FLAGS 0xc2fc074ull

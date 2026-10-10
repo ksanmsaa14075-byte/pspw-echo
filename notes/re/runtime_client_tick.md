@@ -292,3 +292,31 @@ Phase 3 → 4 in the inlined tick (raw disassembly `0x067604f9..0x067605cf`; M =
 Then phase 4 → 5: `P->vtable[+0xd0]()`. Phase 5 → 6 → `client+0x80 = P`.
 None of these reads a known #1 site or profile flag directly. Next probe reads the data behind (a), (b), (c) and the vtables/targets
 of (b), (e) and phase 4.
+
+## Console run 424 (commit `6c76cd4`, 2026-10-10): phase 3 sub-conditions
+
+Read in the log (state 9 at +67.6 s, probe at +70 s, constant for 10 min):
+```
+listener 1 items: [+0x78] = Ghidra 0x10a8f90 on 197 item(s) (mov al,1 ; ret)
+client +0x80 = 0, client +0x190 = 0x1200012e60, spawn phase = 3
+(a) M+0x3948 | M+0x3968 = 0                 -> (a) not evaluated
+(b) M+0x392d = 1, P+0x144 = 1                -> (b) evaluated: P vtable 0x0c56f570, [+0xc8] = 0x06756b10
+(c) M+0x40 list items = 0, not done = 0      -> (c) returns 1
+(e) [0x0d4d9280] vtable 0x0c7c89a8, [+0x40] = 0x0a0a4b40
+phase 4: P [+0xd0] = 0x06756b30
+```
+- Listener 1 always accepts (all 197 items). **Listener 0 is the one refusing** (`client+0x80 == 0`).
+- (a) skipped, (c) passes (empty list, no unresolved item to dump). **The blocker is (b) or (e).**
+
+Raw disassembly of the targets (read in the eboot):
+- (b) `0x06756b10`: `return byte[0x0d2fc077] != 0 || byte[0x0d2fc075] == 0`.
+- (e) `0x0a0a4b40`: `return dword[gate + 0xff24] == 2` (gate = `[0x0d4d9280]`).
+- phase 4 `0x06756b30`: `jmp [[0x0d4d9280]]->vtable[+0x38]`.
+- None of them is a #1 site (`0x02ef11d0`, `0x035a2bc0`, `0x035a2c00`, `0x02ef0480`, `0x02f2a900`) nor calls one directly.
+
+Flags `0x0d2fc074..77` = global `0x0d2f43f0` + `0x7c84..0x7c87`. Writers (RIP-relative and struct-relative byte scan):
+- reset to `74=0, 75=1, 76=1, 77=0` by the player unload `FUN_06757020` (`0x06757534`) and by the state 22 handler `FUN_06767140`;
+- `77 = 1` at `0x0675b946` (`mov byte [r8+0x7c87], 1`); `75 = 0` at `0x06759f6b`, `0x0675b89c`, `0x0675bc6f`, `0x0675c434`.
+  These sites are in code Ghidra did not put in a function (`0x06759000..0x0675c500`).
+Deduced: after our level change the flags are back to `75=1, 77=0`, so **(b) fails until one of those sites runs**.
+(e) not decided. Next probe reads the flags, `[gate+0xff24]` and the phase 4 target.

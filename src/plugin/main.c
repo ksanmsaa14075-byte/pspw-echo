@@ -472,6 +472,8 @@ static void probe_state9(void) {
         "phase 3 (c): M+0x40 list items", "phase 3 (c): items not done (+0x30 == 0)",
         "phase 3 (e): [0x0d4d9280] vtable (Ghidra)", "phase 3 (e): [0x0d4d9280] fn [+0x40] (Ghidra)",
         "phase 4: P fn [+0xd0] (Ghidra)",
+        "phase 3 (b): flags 0x0d2fc074..77 (u32, (b) passes if byte 77 != 0 or byte 75 == 0)",
+        "phase 3 (e): [gate+0xff24] (passes if == 2)", "phase 4: gate fn [+0x38] (Ghidra)",
     };
     enum { N = sizeof(names) / sizeof(names[0]) };
     static uint64_t last[N];
@@ -544,6 +546,9 @@ static void probe_state9(void) {
     v[44] = ghidra(svt);
     v[45] = ghidra(stall_u64(svt + 0x40));
     v[46] = ghidra(stall_u64(pvt + 0xd0));
+    v[47] = stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS);
+    v[48] = stall_u32(sys + 0xff24);
+    v[49] = ghidra(stall_u64(svt + 0x38));
     static int details;
     if (!details) {
         details = 1;
