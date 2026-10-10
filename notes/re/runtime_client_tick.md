@@ -211,3 +211,8 @@ Bytes `+0x4aa`/`+0x4ab`: a client message handler sets `word [client+0x4aa] = 1`
 (`0x06768e33`, in `FUN_06768880`, vtable `+0x88`). The hosted request message carries `+0x48 = 0`, `+0x49 = FUN_069215e0(asset)`,
 `+0x4a = 1`; how they reach `client+0x4a8..+0x4ab` is not traced yet. The next probe logs `client+0x4a8..+0x4ab`, the connection
 status/id and the launcher vtable, and the `rs_local_level_request` hook logs the game's own request for comparison.
+
+Host resolution `FUN_0a8f14d0(host, port, &sockaddr)`: `""` → `sceNetCtlGetInfo(14 = IP address)` (failure ignored, address 0);
+`"localhost"` → `sceNetCtlGetInfo(14)` + `sceNetInetPton`, **fails if the console has no IP**; `"127.0.0.1"` → `FUN_04da3ee0`
+(pton); anything else → resolver `FUN_04ddefd0(host, 1000)` (DNS, would fail offline). The test console has a LAN IP (FTP works),
+so all three host forms used by state 6 should parse. A connect that starts and then fails (status 2 → 3/4 → 0) remains possible.
