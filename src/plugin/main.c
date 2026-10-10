@@ -65,8 +65,8 @@ static void rs_log(const char *fmt, ...) {
 
 // Feature switches read once from RS_CONFIG_FILE: one `key=1` (on) or `key=0` (off) per line, `#` starts a comment.
 // Missing file, missing key or any other value = off.
-static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",
-                                             "scan_menu", "hook_menu", "hook_exec"};
+static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
+                                             "hook_menu", "hook_exec", "client_tick", "level_request"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 
@@ -694,6 +694,158 @@ static void hook_menu_execute(void) {
                          sizeof(displaced), &g_exec_hook_installed);
 }
 
+// --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
+// Game functions are called only from here (CLAUDE.md).
+
+typedef void (*client_update_fn)(uint64_t, uint64_t);
+typedef void (*local_level_request_fn)(uint64_t, void *, void *, uint32_t);
+typedef void *(*string_assign_fn)(void *, const char *, uint32_t);
+typedef void (*level_description_destroy_fn)(void *);
+
+static Detour g_update_detour;
+static volatile int g_update_hook_installed;
+
+#define RS_SPLASH_LEVEL "levels/Game/DingoLevel_Splash/DingoLevel_Splash"
+#define RS_ROOT_LEVEL "Levels/Game/DingoLevel_Root/DingoLevel_Root"
+#define RS_BAM_LEVEL "levels/game/BAM_LevelRoot/BAM_LevelRoot"
+
+static int ieq(const char *a, const char *b) {
+    for (; *a && *b; a++, b++)
+        if ((*a | 0x20) != (*b | 0x20)) // ASCII letters, '/' and '_' only in these names
+            return 0;
+    return *a == *b;
+}
+
+// Copies the C string at p (guarded) into out; "" when unreadable.
+static void read_cstr(uint64_t p, char *out, size_t n) {
+    void *end = NULL;
+    out[0] = 0;
+    if (!p || !readable(p, 1, NULL, &end))
+        return;
+    size_t max = (uintptr_t)end - p < n - 1 ? (uintptr_t)end - p : n - 1;
+    size_t i = 0;
+    for (; i < max && ((const volatile char *)p)[i]; i++)
+        out[i] = ((const volatile char *)p)[i];
+    out[i] = 0;
+}
+
+// Registry metadata of a level by asset name (case-insensitive, as the game compares), 0 if absent.
+// log_all: also log every registered name (once, for the test log).
+static uint64_t find_level(const char *asset, int log_all) {
+    uint64_t reg = 0, begin = 0, end = 0;
+    if (!read_u64(g_base + ADDR_LEVEL_REGISTRY, &reg) || !reg || !read_u64(reg + ADDR_REGISTRY_BEGIN, &begin) ||
+        !read_u64(reg + ADDR_REGISTRY_END, &end) || end < begin || (end - begin) / 8 > 4096 ||
+        (begin && !readable(begin, end - begin, NULL, NULL)))
+        return 0;
+    uint64_t found = 0;
+    for (uint64_t it = begin; it < end; it += 8) {
+        uint64_t meta = *(const volatile uint64_t *)it, name_ptr = 0;
+        char name[160];
+        if (!read_u64(meta + ADDR_LEVEL_META_NAME, &name_ptr))
+            continue;
+        read_cstr(name_ptr, name, sizeof(name));
+        if (log_all)
+            rs_log("ReSkate PS4:   level %lu: %s", (unsigned long)((it - begin) / 8), name);
+        if (!found && ieq(name, asset))
+            found = meta;
+    }
+    return found;
+}
+
+// Test A: ask the game to load DingoLevel_Root + BAM_LevelRoot, as ReSkate's queue_menu_bam()/submit_local().
+static void request_menu_bam(uint64_t client) {
+    uint64_t slot = 0;
+    if (!read_u64(*(const volatile uint64_t *)client + ADDR_CLIENT_VTABLE_LEVEL_REQUEST, &slot) ||
+        slot != g_base + find_site("local_level_request")->offset) {
+        rs_log("ReSkate PS4: level_request: client vtable +0x%x = 0x%lx, not rs_local_level_request, nothing requested",
+               ADDR_CLIENT_VTABLE_LEVEL_REQUEST, (unsigned long)slot);
+        return;
+    }
+    rs_log("ReSkate PS4: level registry:");
+    uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = find_level(RS_BAM_LEVEL, 0);
+    uint64_t root_name = 0, bam_name = 0;
+    if (!root || !bam || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)) {
+        rs_log("ReSkate PS4: level_request: root 0x%lx / BAM 0x%lx not both registered, nothing requested",
+               (unsigned long)root, (unsigned long)bam);
+        return;
+    }
+    uint8_t flag = *(const volatile uint8_t *)(root + ADDR_LEVEL_META_FLAG);
+    // LevelDescription, init inlined on PS4 (sentinels), strings set with the game's own assign, as submit_local().
+    uint64_t desc[6] = {g_base + ADDR_EMPTY_ARRAY, g_base + ADDR_EMPTY_STRING, g_base + ADDR_EMPTY_STRING,
+                        g_base + ADDR_EMPTY_STRING, g_base + ADDR_EMPTY_STRING, 0};
+    string_assign_fn assign = (string_assign_fn)(g_base + find_site("string_assign")->offset);
+    assign(&desc[2], (const char *)root_name, (uint32_t)strlen((const char *)root_name)); // +0x10 asset
+    assign(&desc[4], (const char *)bam_name, (uint32_t)strlen((const char *)bam_name));   // +0x20 lm_level
+    ((uint8_t *)desc)[0x2c] = flag;
+    rs_log("ReSkate PS4: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
+           (const char *)root_name, (const char *)bam_name, flag, (unsigned long)client);
+    ((local_level_request_fn)(g_base + find_site("local_level_request")->offset))(client, desc, NULL, 0);
+    ((level_description_destroy_fn)(g_base + find_site("level_description_destroy")->offset))(desc);
+    rs_log("ReSkate PS4: [+%lu ms] level_request: returned", elapsed_ms());
+}
+
+static void on_client_tick(uint64_t client) {
+    static int logged_client, requested, on_splash;
+    static uint32_t last_state = ~0u, last_type = ~0u;
+    static uint64_t last_asset = ~0ull;
+    uint64_t vtable = 0;
+    if (!readable(client, ADDR_CLIENT_DESCRIPTION + 0x30, NULL, NULL) || !read_u64(client, &vtable))
+        return;
+    int ours = vtable == g_base + ADDR_ENGINE_CLIENT_VTABLE;
+    if (!logged_client) {
+        logged_client = 1;
+        rs_log("ReSkate PS4: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),
+               (unsigned long)client, (unsigned long)vtable, (unsigned long)(vtable - g_base + 0x1000000),
+               (unsigned long)(g_base + ADDR_ENGINE_CLIENT_VTABLE), ours ? "MATCH" : "MISMATCH");
+    }
+    if (!ours)
+        return;
+    uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
+    uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
+    uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
+    if (state != last_state || type != last_type || asset != last_asset) {
+        char level[160], lm[160];
+        last_state = state, last_type = type, last_asset = asset;
+        read_cstr(asset, level, sizeof(level));
+        read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+        on_splash = ieq(level, RS_SPLASH_LEVEL);
+        rs_log("ReSkate PS4: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
+    }
+    if (requested || !on_splash || (state != 13 && state != 21) || type != 0 || !cfg_enabled("level_request"))
+        return;
+    uint64_t context = 0;
+    if (!read_u64(client + ADDR_CLIENT_CONTEXT, &context) || !readable(g_base + ADDR_CONTEXT_BUS_OFFSET, 4, NULL, NULL))
+        return;
+    uint64_t active = context + *(const volatile uint32_t *)(g_base + ADDR_CONTEXT_BUS_OFFSET) + ADDR_BUS_ACTIVE;
+    if (!readable(active, 1, NULL, NULL) || !*(const volatile uint8_t *)active)
+        return; // rs_local_level_request would post to address 0x20
+    requested = 1; // once per process, as ReSkate's startup load
+    request_menu_bam(client);
+}
+
+static void client_update_hook(uint64_t client, uint64_t update) {
+    ((client_update_fn)g_update_detour.StubPtr)(client, update);
+    on_client_tick(client);
+}
+
+static void hook_client_update(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x4a8  (20 bytes, no RIP use)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x04, 0x00, 0x00};
+    static const char *const callees[] = {"local_level_request", "string_assign", "level_description_destroy"};
+    if (cfg_enabled("level_request"))
+        for (size_t i = 0; i < sizeof(callees) / sizeof(callees[0]); i++) {
+            const AddrSite *site = find_site(callees[i]);
+            uintptr_t at = g_base + site->offset;
+            if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
+                rs_log("ReSkate PS4: level_request: %s bytes MISMATCH, client_tick not hooked", callees[i]);
+                return;
+            }
+        }
+    install_logging_hook("client_tick", "client_update", &g_update_detour, (void *)client_update_hook, displaced,
+                         sizeof(displaced), &g_update_hook_installed);
+}
+
 int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     g_t0_us = sceKernelGetProcessTime();
     rs_log("ReSkate PS4 loaded (plugin_load called)");
@@ -724,6 +876,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     patch_flow();
     hook_menu_expression();
     hook_menu_execute();
+    hook_client_update();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
