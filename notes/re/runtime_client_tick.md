@@ -269,3 +269,26 @@ Static reverse of the accept functions (`listener->vtable[0](listener, client, c
   is non-null (`0x0675faf4`). `client+0x190` is cleared on level exit (`0x067608af`, `0x067608e5`); its setter is not found yet.
 
 Next probe: `client+0x80`, `client+0x190`, spawn phase, and listener 1's item list (vtables and `+0x78` targets).
+
+## Console run 423 (commit `9e1f3f5`, 2026-10-10): listener 0 refuses, spawn machine stuck at phase 3
+
+Read in the log (state 9 at +72.6 s, probe at +75 s, constant afterwards):
+```
+client +0x80 = 0 (listener 0 needs != 0), client +0x190 = 0x1200012e60, spawn phase [[client+0xc8]+0x3978] = 3
+launcher list (listener 1) = 0xc5 items; items 0..2 vtables 0x0c8f5208 / 0x0c89d810 / 0x0c78f718, all [+0x78] = 0x010a8f90
+pending state 10, +0x188 = 0, connection status 3 (as before)
+```
+- `0x010a8f90` = `mov al,1 ; ret` (read in the eboot): those listener 1 items always accept. 194 items not sampled.
+- Deduced: **listener 0 refuses 9 → 10 because `client+0x80 == 0`**; `client+0x80` is set from `client+0x190` only at spawn
+  phase 6, and the spawn machine is at **phase 3**. `client+0x190` (P) is filled, so the player object exists.
+
+Phase 3 → 4 in the inlined tick (raw disassembly `0x067604f9..0x067605cf`; M = `[client+0xc8]`, P = `[client+0x190]`). All must pass:
+- (a) if `dword M+0x3948 | dword M+0x3968` != 0: `FUN_091affc0([0x0d51c838], M+0x3930)` (walks a list under a mutex, calls
+  `FUN_091afd80(entry, M+0x3930)` per entry);
+- (b) if `byte M+0x392d` or `byte P+0x144`: `P->vtable[+0xc8]()`;
+- (c) `FUN_0616ca40(P+0xe8, M, M+0x10, ...)`: returns 0 while an item of the list at `M+0x40` has `byte +0x30 == 0`
+  (each item is resolved with `FUN_0615d9e0`, added to `M+0x38c0`, then marked done); 1 when all are done (list cleared);
+- (e) `[0x0d4d9280]->vtable[+0x40]()`.
+Then phase 4 → 5: `P->vtable[+0xd0]()`. Phase 5 → 6 → `client+0x80 = P`.
+None of these reads a known #1 site or profile flag directly. Next probe reads the data behind (a), (b), (c) and the vtables/targets
+of (b), (e) and phase 4.

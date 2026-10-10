@@ -401,6 +401,11 @@ static void probe_state9(void) {
         "launcher item 0 vtable (Ghidra)", "launcher item 0 fn [+0x78] (Ghidra)",
         "launcher item 1 vtable (Ghidra)", "launcher item 1 fn [+0x78] (Ghidra)",
         "launcher item 2 vtable (Ghidra)", "launcher item 2 fn [+0x78] (Ghidra)",
+        "phase 3 (a): M+0x3948 | M+0x3968", "phase 3 (b): M+0x392d", "phase 3 (b): P+0x144",
+        "phase 3 (b): P vtable (Ghidra)", "phase 3 (b): P fn [+0xc8] (Ghidra)",
+        "phase 3 (c): M+0x40 list items", "phase 3 (c): items not done (+0x30 == 0)",
+        "phase 3 (e): [0x0d4d9280] vtable (Ghidra)", "phase 3 (e): [0x0d4d9280] fn [+0x40] (Ghidra)",
+        "phase 4: P fn [+0xd0] (Ghidra)",
     };
     enum { N = sizeof(names) / sizeof(names[0]) };
     static uint64_t last[N];
@@ -454,6 +459,25 @@ static void probe_state9(void) {
         v[31 + 2 * i] = ghidra(ivt);
         v[32 + 2 * i] = ivt ? ghidra(stall_u64(ivt + 0x78)) : 0;
     }
+    // Spawn phase 3 -> 4 (tick 0x067604f9..0x067605cf), M = [client+0xc8], P = [client+0x190]:
+    // (a) if M+0x3948 | M+0x3968: FUN_091affc0([0x0d51c838], M+0x3930); (b) if M+0x392d or P+0x144: P->vtable[+0xc8]();
+    // (c) FUN_0616ca40(P+0xe8, M, ...): 0 while an item of the list M+0x40 has byte +0x30 == 0; (e) [0x0d4d9280]->vtable[+0x40]().
+    uint64_t m = stall_u64(client + 0xc8), pl = v[28], pvt = stall_u64(pl);
+    v[37] = stall_u32(m + 0x3948) | stall_u32(m + 0x3968);
+    v[38] = stall_u8(m + 0x392d);
+    v[39] = stall_u8(pl + 0x144);
+    v[40] = ghidra(pvt);
+    v[41] = ghidra(stall_u64(pvt + 0xc8));
+    uint64_t items = 0, pending = 0;
+    for (uint64_t it = stall_u64(m + 0x40); it != m + 0x40 && it != ~0ull && items < 4096; it = stall_u64(it), items++)
+        if (stall_u8(it + 0x30) == 0)
+            pending++;
+    v[42] = items;
+    v[43] = pending;
+    uint64_t sys = stall_u64(g_base + ADDR_SPAWN_GATE_SYSTEM), svt = stall_u64(sys);
+    v[44] = ghidra(svt);
+    v[45] = ghidra(stall_u64(svt + 0x40));
+    v[46] = ghidra(stall_u64(pvt + 0xd0));
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
             rs_log("ReSkate PS4: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
