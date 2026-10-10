@@ -41,3 +41,34 @@ info entry, each time something changes.
 ## User report (relaunch after run 435b, same build 435)
 
 "Configuration..." appears about 1 to 3 minutes after state 13 and keeps spinning (no further change reported).
+
+## Run 436 (artifact CI 436, commit a3abcae, enable_chunks=1, Isle_Of_Grom) — console log
+
+Read in the log: state 13 at +55587 ms. Watcher +60041 ms: load screen object at `0x1006133f00`, **state `+0x18` = 1**,
+1 info entry in state 2 (shown), reason `+0x88 = 0x888264fd` (default), config `+0x40` `+0x3c = 0`, `+0x70 = 0`,
+`+0x78 = 0`. From the dump: `+0x8c = 30.0f`, `+0x90 = 2.78f`, `+0x94..+0x97 = 00 00 00 01` (`+0x97 = 1`), `+0x9b = 0`,
+`+0xa4 = +0xa8 = 1.0f` (fully shown, no fade). No further change logged until the log was read (only one snapshot).
+
+## Message handler — `FUN_0858fbf0` (primary vtable slot +0x00) — confidence `probable`
+
+Category `0xa23a0e7c` (the client's level messages), by type (records in rodata, posted by the client):
+
+| type | effect on the load screen | posted by |
+|---|---|---|
+| `0xde75b306` | state 1, posts `0x0c8b68f8`, slot `+0x60` (show) | `rs_client_update` `0x067609aa` |
+| `0xdd8aead5` | slot `+0x50` ready ? slot `+0x58` : `+0x99 = 1` | `rs_client_update` `0x0676125f`, on entering client state 5 or 8 |
+| `0xb605bf07` | state 3, copies level names (msg `+0x28`, `+0x38`) | (record `0x0af6f6c0`) |
+| `0x979864bd` | state 2 (or stays 6), **exit at once** | `FUN_06766620` (client leaves level, sets `client+0x18c = 4`) |
+| `0x730c65bb` | state 5 → update sets 6 and **exits** | `FUN_06763e60` (client shutdown, state 0x18) |
+| cat `0x30013e18` type `0x38280789` | `+0x97 = 1` | — |
+
+So no client level message closes the screen after a successful load: only leaving or shutting down does. The exit request
+must come through the interface (object + 8, vtable `0x0c8a7df0`): slot `+0x08` = `0x0858f9c0` = exit(reason, immediate).
+The manager that holds this interface (vtable `0x0c57ee28`, field `+0x60`, set by slot `+0x60` = `0x086847d0`) only ticks it
+(`0x08685250`: `iface->vtable[+0x20]`, `0x08685789`: `iface->vtable[+0]`). The caller of `iface->vtable[+0x08]` is not found:
+per PC, "exit from screen" (UI) or "exit from entity" (level logic).
+
+Entering client state 13 (`rs_client_update` per-new-state table `0x0af6f87c`, entry 13 = `0x06761476`) calls
+`[client+0x98]->vtable[+0x58]`, a callback list, then sends network message `0x34800b23c67d277b` through the connection
+`[ctx + [0x0d2fe418]] + 0x58`. Hypothesis: the screen waits for the player spawn (client `+0x80`), which needs the skater
+setup the game normally gets online ("Configuration..."). The probe now also logs client `+0x80` and the spawn phase.

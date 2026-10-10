@@ -665,9 +665,16 @@ static void probe_load_screen(void) {
     if (e > b && e - b < 0x58 * 64)
         for (uint64_t k = 0; k < 0x58; k += 8)
             sum = sum * 31 + stall_u64(e - 0x58 + k);
+    // Client side of the spawn after state 13 (notes/re/runtime_client_tick.md): player +0x80, spawn phase M+0x3978.
+    uint64_t player = g_client ? stall_u64(g_client + 0x80) : ~0ull;
+    uint64_t phase = g_client ? stall_u32(stall_u64(g_client + 0xc8) + 0x3978) : ~0ull;
+    sum = sum * 31 + player;
+    sum = sum * 31 + phase;
     if (sum == last_sum)
         return;
     last_sum = sum;
+    rs_log("ReSkate PS4: [+%lu ms] load screen: client player +0x80 = 0x%lx, spawn phase [[client+0xc8]+0x3978] = 0x%lx",
+           elapsed_ms(), (unsigned long)player, (unsigned long)phase);
     rs_log("ReSkate PS4: [+%lu ms] load screen: state +0x18 = %lu, infos %lu, last info state = 0x%lx, reason +0x88 = 0x%lx, "
            "config +0x40 = 0x%lx (+0x3c = 0x%lx), +0x70 = 0x%lx, +0x78 = 0x%lx, client state %lu",
            elapsed_ms(), (unsigned long)stall_u32(obj + 0x18), (unsigned long)(e > b ? (e - b) / 0x58 : 0),
