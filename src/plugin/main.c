@@ -32,7 +32,7 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 
 #define RS_LOG_DIR "/data/ReSkate"
 #define RS_LOG_FILE RS_LOG_DIR "/reskate_ps4.log"
-#define RS_WATCH_FLAG RS_LOG_DIR "/watch"
+#define RS_CONFIG_FILE RS_LOG_DIR "/config.ini"
 #define RS_MENU_COUNTER_PERIOD_MS 10000u
 #define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
 // FreeBSD open flags.
@@ -61,6 +61,71 @@ static void rs_log(const char *fmt, ...) {
         sceKernelWrite(fd, line, (size_t)n);
         sceKernelClose(fd);
     }
+}
+
+// Feature switches read once from RS_CONFIG_FILE: one `key=1` (on) or `key=0` (off) per line, `#` starts a comment.
+// Missing file, missing key or any other value = off.
+static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",
+                                             "scan_menu", "hook_menu", "hook_exec"};
+#define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
+static int g_config[RS_CONFIG_COUNT];
+
+static int cfg_enabled(const char *key) {
+    for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
+        if (strcmp(RS_CONFIG_KEYS[i], key) == 0)
+            return g_config[i];
+    return 0;
+}
+
+static char *trim(char *s) {
+    while (*s == ' ' || *s == '\t')
+        s++;
+    char *e = s + strlen(s);
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r'))
+        *--e = 0;
+    return s;
+}
+
+static void load_config(void) {
+    static char buf[4096];
+    int32_t fd = sceKernelOpen(RS_CONFIG_FILE, 0, 0);
+    if (fd < 0) {
+        rs_log("ReSkate PS4: no %s, every feature off", RS_CONFIG_FILE);
+        return;
+    }
+    int64_t n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
+    sceKernelClose(fd);
+    buf[n > 0 ? n : 0] = 0;
+    for (char *line = buf, *next; line; line = next) {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        char *hash = strchr(line, '#');
+        if (hash)
+            *hash = 0;
+        char *eq = strchr(line, '=');
+        if (!eq) {
+            if (*trim(line))
+                rs_log("ReSkate PS4: config: ignored line '%s'", trim(line));
+            continue;
+        }
+        *eq = 0;
+        char *key = trim(line), *value = trim(eq + 1);
+        size_t i = 0;
+        while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG_KEYS[i], key) != 0)
+            i++;
+        if (i == RS_CONFIG_COUNT)
+            rs_log("ReSkate PS4: config: unknown key '%s'", key);
+        else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
+            rs_log("ReSkate PS4: config: %s='%s' is not 0 or 1, off", key, value);
+        else
+            g_config[i] = value[0] == '1';
+    }
+    char line[256];
+    size_t len = 0;
+    for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
+        len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG_KEYS[i], g_config[i]);
+    rs_log("ReSkate PS4: config:%s", line);
 }
 
 static void rs_notify(const char *text) {
@@ -160,7 +225,6 @@ static void check_backend_services(uint64_t obj) {
         rs_log("ReSkate PS4: vtable MISMATCH: offset or vtable address is wrong");
 }
 
-#define RS_SCAN_FLAG RS_LOG_DIR "/scan_menu"
 #define RS_SCAN_START_MS 90000u // the splash failure screen is expected by then
 #define RS_SCAN_END_MS 270000u  // 3 minutes of scans
 #define RS_SCAN_PERIOD_MS 15000u
@@ -309,10 +373,7 @@ static void scan_for_pointers(void) {
 static void *watch_thread(void *arg) {
     unsigned long last_beat = 0, last_scan = 0, last_calls = 0;
     int validated = 0;
-    int32_t scan_flag = sceKernelOpen(RS_SCAN_FLAG, 0, 0);
-    int scan_enabled = scan_flag >= 0;
-    if (scan_enabled)
-        sceKernelClose(scan_flag);
+    int scan_enabled = cfg_enabled("scan_menu");
     uint64_t last_id = 0;
     sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
     rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
@@ -384,16 +445,14 @@ static void verify_sites(void) {
 
 #define RS_PAGE_SIZE 0x4000u // PS4 page size; every patch below lies inside one page
 
-// Opt-in code patch: needs the flag file, verifies `expected` in memory, writes `patch` at `target` (RWX during the write,
+// Opt-in code patch: needs config key `key`, verifies `expected` in memory, writes `patch` at `target` (RWX during the write,
 // original protection restored), reads it back. Any mismatch: nothing is written.
-static void apply_patch(const char *name, const char *flag_path, uintptr_t target, const uint8_t *expected,
+static void apply_patch(const char *name, const char *key, uintptr_t target, const uint8_t *expected,
                         size_t expected_len, uintptr_t expected_at, const uint8_t *patch, size_t patch_len) {
-    int32_t flag = sceKernelOpen(flag_path, 0, 0);
-    if (flag < 0) {
-        rs_log("ReSkate PS4: %s disabled (no %s)", name, flag_path);
+    if (!cfg_enabled(key)) {
+        rs_log("ReSkate PS4: %s disabled (%s=0)", name, key);
         return;
     }
-    sceKernelClose(flag);
 
     void *region_start = NULL, *region_end = NULL;
     int32_t orig_prot = 0;
@@ -429,7 +488,7 @@ static void patch_np_account_id(void) {
     uint32_t id = RS_FAKE_NP_ACCOUNT_ID;
     memcpy(&patch[3], &id, sizeof(id)); // imm32, sign-extended to 64 bits (id < 0x80000000)
     uintptr_t stub = g_base + ADDR_NP_GET_ACCOUNT_ID_A_STUB;
-    apply_patch("patch_np", RS_LOG_DIR "/patch_np", stub, ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES,
+    apply_patch("patch_np", "patch_np", stub, ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES,
                 sizeof(ADDR_NP_GET_ACCOUNT_ID_A_STUB_BYTES), stub, patch, sizeof(patch));
 }
 
@@ -438,7 +497,7 @@ static void patch_np_account_id(void) {
 static void patch_login_manager(void) {
     uintptr_t ctx = g_base + ADDR_LOGIN_ALLOC_CONTEXT;
     const uint8_t patch[1] = {0xeb};
-    apply_patch("patch_login", RS_LOG_DIR "/patch_login", ctx + ADDR_LOGIN_ALLOC_JE_INDEX,
+    apply_patch("patch_login", "patch_login", ctx + ADDR_LOGIN_ALLOC_JE_INDEX,
                 ADDR_LOGIN_ALLOC_CONTEXT_BYTES, sizeof(ADDR_LOGIN_ALLOC_CONTEXT_BYTES), ctx, patch, sizeof(patch));
 }
 
@@ -464,25 +523,21 @@ static void patch_flow(void) {
         {"flow_adapter_a", 2},
         {"flow_adapter_b", 2},
     };
-    int32_t flag = sceKernelOpen(RS_LOG_DIR "/patch_flow", 0, 0);
-    if (flag < 0) {
-        rs_log("ReSkate PS4: patch_flow disabled (no %s)", RS_LOG_DIR "/patch_flow");
+    if (!cfg_enabled("patch_flow")) {
+        rs_log("ReSkate PS4: patch_flow disabled (patch_flow=0)");
         return;
     }
-    sceKernelClose(flag);
     const uint8_t zero[1] = {0x00};
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
         const AddrSite *site = find_site(targets[i].site);
         if (!site)
             continue;
         uintptr_t at = g_base + site->offset;
-        apply_patch(targets[i].site, RS_LOG_DIR "/patch_flow", at + targets[i].imm_offset, site->bytes, site->length, at,
+        apply_patch(targets[i].site, "patch_flow", at + targets[i].imm_offset, site->bytes, site->length, at,
                     zero, sizeof(zero));
     }
 }
 
-#define RS_HOOK_MENU_FLAG RS_LOG_DIR "/hook_menu"
-#define RS_HOOK_EXEC_FLAG RS_LOG_DIR "/hook_exec"
 #define RS_MENU_MAX_GRAPHS 2048 // 200 was reached ~59 s in, before the failure screen
 
 typedef void (*menu_expression_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, void *);
@@ -587,14 +642,12 @@ static void menu_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, uint64_t
 
 // Opt-in logging hook with the SDK Detour (14-byte absolute jump). The SDK copies the displaced instructions without
 // relocating them, so they must be free of RIP-relative operands (checked against `displaced` below).
-static void install_logging_hook(const char *name, const char *flag_path, const char *site_name, Detour *det, void *hook,
+static void install_logging_hook(const char *name, const char *site_name, Detour *det, void *hook,
                                  const uint8_t *displaced, size_t displaced_len, volatile int *installed) {
-    int32_t flag = sceKernelOpen(flag_path, 0, 0);
-    if (flag < 0) {
-        rs_log("ReSkate PS4: %s disabled (no %s)", name, flag_path);
+    if (!cfg_enabled(name)) {
+        rs_log("ReSkate PS4: %s disabled (%s=0)", name, name);
         return;
     }
-    sceKernelClose(flag);
     const AddrSite *site = find_site(site_name);
     if (!site)
         return;
@@ -629,7 +682,7 @@ static void hook_menu_expression(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r12; push rbx; cmp byte [rdi+0x28],0  (15 bytes, no RIP use)
     static const uint8_t displaced[15] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
                                           0x41, 0x54, 0x53, 0x80, 0x7f, 0x28, 0x00};
-    install_logging_hook("hook_menu", RS_HOOK_MENU_FLAG, "menu_expression", &g_menu_detour, (void *)menu_expression_hook,
+    install_logging_hook("hook_menu", "menu_expression", &g_menu_detour, (void *)menu_expression_hook,
                          displaced, sizeof(displaced), &g_menu_hook_installed);
 }
 
@@ -637,7 +690,7 @@ static void hook_menu_execute(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x38  (17 bytes, no RIP use)
     static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
                                           0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38};
-    install_logging_hook("hook_exec", RS_HOOK_EXEC_FLAG, "menu_execute", &g_exec_detour, (void *)menu_execute_hook, displaced,
+    install_logging_hook("hook_exec", "menu_execute", &g_exec_detour, (void *)menu_execute_hook, displaced,
                          sizeof(displaced), &g_exec_hook_installed);
 }
 
@@ -664,6 +717,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
         return 0;
     }
     rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
+    load_config();
     verify_sites();
     patch_np_account_id();
     patch_login_manager();
@@ -682,14 +736,11 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     rs_notify("ReSkate Loaded");
     rs_log("ReSkate PS4: ReSkate Loaded (notification sent)");
 
-    // The watcher thread is opt-in: the first build with it left the game on a black screen at 0 fps.
-    // Enable it by creating the file RS_WATCH_FLAG on the console.
-    int32_t flag = sceKernelOpen(RS_WATCH_FLAG, 0, 0);
-    if (flag < 0) {
-        rs_log("ReSkate PS4: watcher disabled (no %s)", RS_WATCH_FLAG);
+    // The watcher thread is opt-in (watch=1): the first build with it left the game on a black screen at 0 fps.
+    if (!cfg_enabled("watch")) {
+        rs_log("ReSkate PS4: watcher disabled (watch=0)");
         return 0;
     }
-    sceKernelClose(flag);
     OrbisPthread th;
     OrbisPthreadAttr attr;
     scePthreadAttrInit(&attr);
