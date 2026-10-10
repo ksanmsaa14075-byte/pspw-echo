@@ -306,6 +306,19 @@ static void dump_bytes(const char *label, uintptr_t addr, size_t n) {
            (first >= g_base && first < g_seg_end) ? " = IN MAIN MODULE" : "", hex);
 }
 
+// Copies the C string at p (guarded) into out; "" when unreadable.
+static void read_cstr(uint64_t p, char *out, size_t n) {
+    void *end = NULL;
+    out[0] = 0;
+    if (!p || !readable(p, 1, NULL, &end))
+        return;
+    size_t max = (uintptr_t)end - p < n - 1 ? (uintptr_t)end - p : n - 1;
+    size_t i = 0;
+    for (; i < max && ((const volatile char *)p)[i]; i++)
+        out[i] = ((const volatile char *)p)[i];
+    out[i] = 0;
+}
+
 static size_t g_ptr_phase_hits; // number of header hits already followed by a pointer search
 
 // Read-only: search 8-byte aligned values equal to one of the targets (block starts, headers, the repeated pointers found before
@@ -381,6 +394,59 @@ static uint64_t stall_u64(uint64_t addr) {
 }
 static uint64_t ghidra(uint64_t p) { // module pointers shown as Ghidra addresses
     return p >= g_base && p < g_seg_end ? p - g_base + 0x1000000 : p;
+}
+
+// Logs the strings that the first 8 qwords of an object point to (printable, >= 4 chars): a cheap way to see a resource name.
+static void log_strings_in(const char *label, uint64_t obj) {
+    for (uint64_t k = 0; k < 8; k++) {
+        char str[96];
+        read_cstr(stall_u64(obj + 8 * k), str, sizeof(str));
+        size_t n = 0;
+        while (str[n] >= 0x20 && str[n] < 0x7f)
+            n++;
+        if (n >= 4 && str[n] == 0)
+            rs_log("ReSkate PS4:     %s +0x%lx -> '%s'", label, (unsigned long)(8 * k), str);
+    }
+}
+
+// One-time details for the state 9 analysis: every distinct listener 1 item [+0x78] target, and the unresolved items of the
+// spawn phase 3 list M+0x40 (node bytes, the object at node+0x20 and strings found around them).
+static void probe_state9_details(uint64_t list_begin, uint64_t list_end, uint64_t m) {
+    uint64_t fns[16], counts[16], other = 0;
+    size_t nf = 0;
+    for (uint64_t it = list_begin; it < list_end && it - list_begin < 8 * 4096; it += 8) {
+        uint64_t fn = ghidra(stall_u64(stall_u64(stall_u64(it)) + 0x78));
+        size_t k = 0;
+        while (k < nf && fns[k] != fn)
+            k++;
+        if (k == nf && nf < 16)
+            fns[nf] = fn, counts[nf++] = 0;
+        if (k < nf)
+            counts[k]++;
+        else
+            other++;
+    }
+    for (size_t k = 0; k < nf; k++) {
+        uint64_t code = fns[k] >= 0x1000000 ? stall_u32(fns[k] - 0x1000000 + g_base) & 0xffffff : ~0ull;
+        rs_log("ReSkate PS4: [+%lu ms] listener 1 items: [+0x78] = Ghidra 0x%lx on %lu item(s)%s", elapsed_ms(), (unsigned long)fns[k],
+               (unsigned long)counts[k], code == 0xc301b0 ? " (mov al,1 ; ret)" : "  <== NOT mov al,1 ; ret");
+    }
+    if (other)
+        rs_log("ReSkate PS4: listener 1 items: %lu item(s) with more than 16 distinct targets, not listed", (unsigned long)other);
+    size_t shown = 0;
+    for (uint64_t it = stall_u64(m + 0x40), n = 0; it != m + 0x40 && it != ~0ull && n < 4096; it = stall_u64(it), n++) {
+        if (stall_u8(it + 0x30) != 0 || shown >= 8)
+            continue;
+        shown++;
+        uint64_t obj = stall_u64(it + 0x20);
+        rs_log("ReSkate PS4: [+%lu ms] phase 3 (c) unresolved item %lu: node 0x%lx, object 0x%lx vtable Ghidra 0x%lx, id +0x14 = 0x%lx",
+               elapsed_ms(), (unsigned long)n, (unsigned long)it, (unsigned long)obj, (unsigned long)ghidra(stall_u64(obj)),
+               (unsigned long)(stall_u32(obj + 0x14) & 0xffff));
+        dump_bytes("node", it, 0x38);
+        dump_bytes("object", obj, 0x60);
+        log_strings_in("node", it);
+        log_strings_in("object", obj);
+    }
 }
 
 static void probe_state9(void) {
@@ -478,6 +544,11 @@ static void probe_state9(void) {
     v[44] = ghidra(svt);
     v[45] = ghidra(stall_u64(svt + 0x40));
     v[46] = ghidra(stall_u64(pvt + 0xd0));
+    static int details;
+    if (!details) {
+        details = 1;
+        probe_state9_details(ib, ie, m);
+    }
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
             rs_log("ReSkate PS4: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
@@ -843,18 +914,6 @@ static int ieq(const char *a, const char *b) {
     return *a == *b;
 }
 
-// Copies the C string at p (guarded) into out; "" when unreadable.
-static void read_cstr(uint64_t p, char *out, size_t n) {
-    void *end = NULL;
-    out[0] = 0;
-    if (!p || !readable(p, 1, NULL, &end))
-        return;
-    size_t max = (uintptr_t)end - p < n - 1 ? (uintptr_t)end - p : n - 1;
-    size_t i = 0;
-    for (; i < max && ((const volatile char *)p)[i]; i++)
-        out[i] = ((const volatile char *)p)[i];
-    out[i] = 0;
-}
 
 // Logs a LevelDescription: raw 0x30 bytes, its four strings and its attribute array (key/value pairs).
 static void log_description(uint64_t d) {
