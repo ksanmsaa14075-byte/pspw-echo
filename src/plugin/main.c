@@ -67,7 +67,7 @@ static void rs_log(const char *fmt, ...) {
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request", "request_baseline", "enable_chunks"};
+                                             "hook_level_request", "request_baseline", "enable_chunks", "close_load_screen"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1336,6 +1336,25 @@ static void enable_install_chunks(void) {
     probe_playgo();
 }
 
+// close_load_screen=1: offline the level logic never sends the event (0x7c7c4365) that makes the load screen entity close
+// the screen (notes/re/runtime_load_screen.md). Do what that entity does, once. Game thread only.
+typedef void (*load_screen_exit_fn)(uint64_t, uint32_t, uint32_t);
+static void close_load_screen(void) {
+    uint64_t mgr = stall_u64(g_base + ADDR_LOAD_SCREEN_MANAGER_PTR), iface = stall_u64(mgr + 0x60);
+    const AddrSite *site = find_site("load_screen_exit_request");
+    uint64_t fn = g_base + site->offset;
+    if (stall_u64(iface) != g_base + ADDR_LOAD_SCREEN_IFACE_VTABLE || stall_u64(stall_u64(iface) + 0x08) != fn ||
+        memcmp((const void *)fn, site->bytes, site->length) != 0) {
+        rs_log("ReSkate PS4: close_load_screen: manager 0x%lx iface 0x%lx vtable Ghidra 0x%lx or slot +0x08 or bytes MISMATCH, "
+               "nothing called", (unsigned long)mgr, (unsigned long)iface, (unsigned long)ghidra(stall_u64(iface)));
+        return;
+    }
+    rs_log("ReSkate PS4: [+%lu ms] close_load_screen: iface 0x%lx, calling exit(ExitFromEntity, 0)", elapsed_ms(),
+           (unsigned long)iface);
+    ((load_screen_exit_fn)fn)(iface, RS_LOAD_SCREEN_EXIT_FROM_ENTITY, 0);
+    rs_log("ReSkate PS4: [+%lu ms] close_load_screen: returned", elapsed_ms());
+}
+
 static void on_client_tick(uint64_t client) {
     static int logged_client, requested, on_splash;
     static uint32_t last_state = ~0u, last_type = ~0u;
@@ -1379,6 +1398,17 @@ static void on_client_tick(uint64_t client) {
         rs_log("ReSkate PS4: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
                (unsigned long)stall_u32(cg + 0x7c80), (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
         probe_pending_ghosts(cg);
+    }
+    // Our level reached state 13: give the game 15 s, then close the load screen ourselves (once).
+    static unsigned long active_since;
+    static int load_screen_closed;
+    if (state == 13 && requested && !on_splash && !load_screen_closed && cfg_enabled("close_load_screen")) {
+        if (!active_since)
+            active_since = elapsed_ms() | 1;
+        else if (elapsed_ms() - active_since >= 15000) {
+            load_screen_closed = 1;
+            close_load_screen();
+        }
     }
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.

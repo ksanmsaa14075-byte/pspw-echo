@@ -99,3 +99,15 @@ The manager seen above is the global **`[0x0d4b78e0]`** (vtable `0x0c57ee28`; th
 So the level (data) owns the decision: it gets "level loaded" from the entity and must send `0x7c7c4365` back to close the
 screen. On this offline run nothing sends it: the level logic waits on something else (the "Configuration..." panel suggests
 an online setup step).
+
+## Experiment `close_load_screen=1` (not tested)
+
+Addresses added to `src/build/ps4-1.25/addr.h` (confidence `probable`):
+- `ADDR_LOAD_SCREEN_MANAGER_PTR` `0x0d4b78e0` (`mov r15,[0x0d4b78e0] ; mov rdi,[r15+0x60]` at `0x08555941`/`0x08555984`,
+  and `mov rax,[0x0d4b78e0] ; mov rdi,[rax+0x60]` at `0x08555e69`/`0x08555e75`).
+- `ADDR_LOAD_SCREEN_IFACE_VTABLE` `0x0c8a7df0` (stored at object + 8 by `rs_load_screen_ctor`, `0x0858e062`).
+- site `load_screen_exit_request` `0x0858f9c0` (interface slot `+0x08`, relocation of `0x0c8a7df8`), 32 bytes
+  `48 8b 47 20 48 39 47 18 74 53 83 78 a8 02 75 4d 48 8d 47 f8 84 d2 89 b7 80 00 00 00 74 08 48 89`.
+
+The client tick, 15 s after our level reaches state 13, checks the interface vtable, its slot `+0x08` and the 32 bytes, then
+calls `iface->vtable[+0x08](iface, 0xaa041e8a, 0)` once, as the entity code at `0x08555e7e..0x08555e8c` does.
