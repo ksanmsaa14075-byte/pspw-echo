@@ -130,3 +130,12 @@ User decision: no menu or screen bypass; port the ReSkate PC local-profile funct
 flow. The `close_load_screen` code and its addr.h entries were removed (the static findings above stay valid). The state 13
 probe now also logs the local-profile readiness (entitlements `+0x238`/`+0x220`, play events `+0xc0`/`+0xb8`, loadout count),
 which were 0 at state 9 in runs 434 and 437.
+
+## Run 439 (artifact CI 439, commit a442f15, no bypass) — console log
+
+Read in the log: state 13 at +54231 ms; +60069 ms: player present, phase 6; **profile: entitlements present 1 ready
+(`+0x220`) 0, play-events present 1 ready (`+0xb8`) 0, loadout count 0**; load screen state 1 as before. No change logged
+afterwards. User report: "Configuration..." now appears much sooner than in earlier runs (no timing in the log).
+
+Deduced: during "Configuration..." none of the local-profile data ReSkate PC provides (entitlements ready, play events
+ready, loadouts) is there.
