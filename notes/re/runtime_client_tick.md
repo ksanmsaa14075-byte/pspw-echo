@@ -320,3 +320,26 @@ Flags `0x0d2fc074..77` = global `0x0d2f43f0` + `0x7c84..0x7c87`. Writers (RIP-re
   These sites are in code Ghidra did not put in a function (`0x06759000..0x0675c500`).
 Deduced: after our level change the flags are back to `75=1, 77=0`, so **(b) fails until one of those sites runs**.
 (e) not decided. Next probe reads the flags, `[gate+0xff24]` and the phase 4 target.
+
+### Static follow-up on (e) and (b) (2026-10-10)
+
+(e) gate `[0x0d4d9280]` (read in the eboot):
+- Written at `0x0a0d9b58` (in `FUN_0a0cff40`, engine init): `obj = alloc(...)`, `[0x0d4d8b18] = obj`, **`[0x0d4d9280] = obj + 0x40`**
+  (secondary base). Also written in `FUN_0a0da250` (`0x0a0daa3d`). `0x0d4d8b18` sits next to the level registry pointer `0x0d4d8b48`.
+- Gate vtable `0x0c7c89a8`: slots `+0x38` `0x0a0a4b20`, `+0x40` `0x0a0a4b40` (= `dword [this+0xff24] == 2`), `+0x48` `0x0a0a4b90`.
+- State field `obj+0xff64` (= gate `+0xff24`): set to 1 at `0x0a0a3abf`, 5 at `0x0a0a3e20`, 0 at `0x0a0a3e68`, 4 at `0x0a0a49e1` and
+  `0x068ed271`, **2 at `0x0a0a55a3`** (after swapping in a new object at `+0xff50` and clearing `+0xff69`). Code around it is not in a
+  Ghidra function.
+- PC `loading_screen::prepare` (`Extension/World/loading_screen.cpp`): reads `[[client+0x558]+0x20]`, checks it is a `RimeLoadScreen`
+  (`loading_screen::screen_vtable` PC `0x65a75f0`) and only records which widget to show for a custom map. It gates nothing.
+  Whether the PS4 gate is the load-screen system is **not established** (no type name reachable from it; the only load-screen strings
+  are `DataManagerAllowChunkLoadsWhileLoadScreenActive`, `LoadScreenConfig`, `RimeLoadScreenExitReason_*`).
+
+(b) baseline:
+- PS4 strings `ClientState_WaitingForBaseline`, `ServerControlObjectBaselineStateCount`, `ClientControlObjectBaselineStateCount`,
+  `ShareBaselinesAcrossConnections` (engine replication). The state 19 handler `0x06766f50` reads the same two bytes as (b).
+- `reference/ReSkate`: nothing touches the native baseline. `Extension/Multiplayer/Net/delta_codec.cpp` "baseline" is ReSkate's own
+  network protocol. ReSkate never writes the native equivalents of `0x0d2fc074..77` during a local level change.
+
+Script `scripts/ghidra/RsCreateSpawnFunctions.java` (GUI Script Manager): creates the missed functions in `0x06759000..0x0675c600`
+and `0x0a0a3000..0x0a0a6000` (every `push rbp; mov rbp,rsp` after padding) and names the four leaf functions.
