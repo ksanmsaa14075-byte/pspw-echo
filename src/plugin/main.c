@@ -66,7 +66,8 @@ static void rs_log(const char *fmt, ...) {
 // Feature switches read once from RS_CONFIG_FILE: one `key=1` (on) or `key=0` (off) per line, `#` starts a comment.
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
-                                             "hook_menu", "hook_exec", "client_tick", "level_request"};
+                                             "hook_menu", "hook_exec", "client_tick", "level_request",
+                                             "hook_level_request"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 
@@ -388,6 +389,8 @@ static void probe_state9(void) {
         "client +0x408",       "client +0x440",              "client +0x1c4",
         "pending states",      "entitlements present",       "entitlements ready (+0x220)",
         "play-events present", "play-events ready (+0xb8)",  "loadout array count",
+        "connection status (+0x120)", "connection id (+0x124)", "client +0x4a8..+0x4ab (u32)",
+        "server launcher [client+0xd0] vtable (Ghidra)",
     };
     enum { N = sizeof(names) / sizeof(names[0]) };
     static uint64_t last[N];
@@ -413,6 +416,10 @@ static void probe_state9(void) {
     v[9] = stall_u8(pe + ADDR_PLAY_EVENTS_PRESENT);
     v[10] = stall_u8(pe + ADDR_PLAY_EVENTS_READY);
     v[11] = arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff;
+    v[12] = stall_u32(conn + 0x120);
+    v[13] = stall_u32(conn + 0x124);
+    v[14] = stall_u32(client + 0x4a8);
+    v[15] = ghidra(stall_u64(stall_u64(client + 0xd0)));
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
             rs_log("ReSkate PS4: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
@@ -889,6 +896,51 @@ static void on_client_tick(uint64_t client) {
     request_menu_bam(client);
 }
 
+// Opt-in logging hook on rs_local_level_request (hook_level_request=1): logs every call (the game's and ours) with the
+// LevelDescription it receives, then calls the original unchanged. The message the function builds is a copy of this
+// description plus p3/p4 (non-hosted branch) and flags derived from the asset (notes/re/runtime_level_request.md).
+static Detour g_request_detour;
+static volatile int g_request_hook_installed;
+
+static void local_level_request_hook(uint64_t client, void *desc, void *p3, uint32_t p4) {
+    uintptr_t ret = (uintptr_t)__builtin_return_address(0);
+    uint64_t d = (uint64_t)desc, vt = 0;
+    read_u64(client, &vt);
+    rs_log("ReSkate PS4: [+%lu ms] rs_local_level_request(client 0x%lx vtable Ghidra 0x%lx, desc 0x%lx, p3 0x%lx, p4 0x%x) from Ghidra 0x%lx",
+           elapsed_ms(), (unsigned long)client, (unsigned long)ghidra(vt), (unsigned long)d, (unsigned long)(uint64_t)p3, p4,
+           (unsigned long)ghidra(ret));
+    dump_bytes("desc", d, 0x30);
+    static const char *const fields[] = {"start +0x08", "asset +0x10", "lm_start +0x18", "lm_level +0x20"};
+    for (int i = 0; i < 4; i++) {
+        uint64_t sp = 0;
+        char str[160] = "";
+        if (read_u64(d + 8 + 8 * (uint64_t)i, &sp))
+            read_cstr(sp, str, sizeof(str));
+        rs_log("ReSkate PS4:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
+    }
+    uint64_t attrs = 0;
+    if (read_u64(d, &attrs)) {
+        uint64_t n = stall_u32(attrs - 4) & 0x7fffffff;
+        rs_log("ReSkate PS4:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
+        for (uint64_t i = 0; i < n && i < 16; i++) {
+            char k[96] = "", v[96] = "";
+            read_cstr(stall_u64(attrs + 16 * i), k, sizeof(k));
+            read_cstr(stall_u64(attrs + 16 * i + 8), v, sizeof(v));
+            rs_log("ReSkate PS4:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
+        }
+    }
+    if (p3)
+        dump_bytes("p3", (uint64_t)p3, 0x40);
+    ((local_level_request_fn)g_request_detour.StubPtr)(client, desc, p3, p4);
+}
+
+static void hook_local_level_request(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; push rax  (14 bytes, no RIP use)
+    static const uint8_t displaced[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
+    install_logging_hook("hook_level_request", "local_level_request", &g_request_detour, (void *)local_level_request_hook,
+                         displaced, sizeof(displaced), &g_request_hook_installed);
+}
+
 static void client_update_hook(uint64_t client, uint64_t update) {
     ((client_update_fn)g_update_detour.StubPtr)(client, update);
     on_client_tick(client);
@@ -943,6 +995,7 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     hook_menu_expression();
     hook_menu_execute();
     hook_client_update();
+    hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {

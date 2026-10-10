@@ -184,3 +184,30 @@ loadout array count = 0
 
 Next (read-only): the local server object (PC `engine::game_server` / `server_vtable`, its state) and who calls the connection's
 connect slot `+0x38` (`0x067876e0`).
+
+## States 5, 6, 7, 8: server start and client connect (read-only reverse, 2026-10-10)
+
+Handlers (client vtable slots, see table above). `launcher = [client+0xd0]` (server launcher object, vtable logged by the next probe).
+
+- **State 5 "Starting server"** `0x06765220`: stays 5 while `launcher->vtable[+0x58]()` is true. Otherwise builds the server start
+  parameters from the client: description `client+0x198` (copied), game type `+0xc0`, bytes `+0x4aa`/`+0x4ab` (passed through the
+  listeners at `[0x0d4d92c8, 0x0d4d92d0)` slot `+0x1a0`, which may change them), `+0x4a8`/`+0x4a9`, and
+  `FUN_06921720(client+0x1a8 = asset)`; calls `launcher->vtable[0](launcher, &params)`, returns **6**.
+- **State 6 "Waiting for server"** `0x06765760`: stays 6 until `launcher->vtable[+0x70](&server, &port)` is true. Then builds
+  `"%s:%u"` with host `"127.0.0.1"` if `byte +0x4aa`, else `"localhost"` if `byte +0x4ab == 0`, else `""`, and calls
+  `FUN_06788210(connection, "host:port", client+0x450)` → returns **7**.
+  `FUN_06788210`: `if (FUN_0a8f64d0(addr, &sockaddr)) { FUN_06787b90(conn, ...); FUN_06787740(conn, &sockaddr); }`.
+  `FUN_0a8f64d0` splits at `':'` and resolves the host with `FUN_0a8f14d0`. **If parsing/resolution fails, no connect is started and
+  the connection status stays 0** — exactly what state 9 waits on. Host `""` (`+0x4aa == 0 && +0x4ab != 0`) is a candidate failure.
+- **State 7 "Waiting for level"** `0x06764e80` (slot `+0xb8`, also entered from `FUN_06763610`'s special case): waits for the pending
+  level list (`+0x298`, count `+0x298`/`[0x53]`) and the registry/listener checks, then copies the description → **8**.
+- **State 8 "Starting level load"** `0x02ab8410`: `launcher->vtable[+0x28]()`, `FUN_06765b60(client)`, clears `+0x40a`/`+0x440` → **9**.
+
+**"Skipped" state 6**: not a skip. `rs_client_update` applies every pending state in one update (loop `0x06760e68..0x06760f2e`), and
+the plugin logs once per update. On the splash, 5 was the unseen one (4 → 6); on our load, 6 (5 → 7). Reaching 7 means the state 6
+handler returned 7, i.e. **it did call `FUN_06788210`**; whether its address parse/resolve succeeded is unknown.
+
+Bytes `+0x4aa`/`+0x4ab`: a client message handler sets `word [client+0x4aa] = 1`, `dword [client+0xc0] = 0`, `byte [+0x409] = 1`
+(`0x06768e33`, in `FUN_06768880`, vtable `+0x88`). The hosted request message carries `+0x48 = 0`, `+0x49 = FUN_069215e0(asset)`,
+`+0x4a = 1`; how they reach `client+0x4a8..+0x4ab` is not traced yet. The next probe logs `client+0x4a8..+0x4ab`, the connection
+status/id and the launcher vtable, and the `rs_local_level_request` hook logs the game's own request for comparison.
