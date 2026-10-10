@@ -216,3 +216,27 @@ Host resolution `FUN_0a8f14d0(host, port, &sockaddr)`: `""` → `sceNetCtlGetInf
 `"localhost"` → `sceNetCtlGetInfo(14)` + `sceNetInetPton`, **fails if the console has no IP**; `"127.0.0.1"` → `FUN_04da3ee0`
 (pton); anything else → resolver `FUN_04ddefd0(host, 1000)` (DNS, would fail offline). The test console has a LAN IP (FTP works),
 so all three host forms used by state 6 should parse. A connect that starts and then fails (status 2 → 3/4 → 0) remains possible.
+
+## Console run with the request hook (artifact 421, commit `44112c5`, 2026-10-10) — correction
+
+```
+[+31381 ms] rs_local_level_request(client 0x1043f289f0 vtable Ghidra 0xc56f730, desc 0x7eeb65db0, p3 0x0, p4 0x0) from Ghidra 0x800b8419b
+  desc: e0 0c 41 0a 00 00 00 00 48 ee 4a 0c ... 01 00 00 00     (+0x2c flag = 1)
+  start '' / asset 'Levels/Game/DingoLevel_Root/DingoLevel_Root' / lm_start '' / lm_level 'levels/game/BAM_LevelRoot/BAM_LevelRoot'
+  attributes = empty array (0x0b010ce0), count 0
+state 9 at +68.4 s; probe +70 s:
+  connection status (+0x120) = 3, id (+0x124) = 0x102cbecd, client +0x4a8..+0x4ab = 0x01000000 (+0x4ab = 1),
+  launcher [client+0xd0] vtable Ghidra 0x0c400ca0, pending states = 1, the other values as before
+```
+- **The game's own splash load does not call `rs_local_level_request`**: the only call logged is ours (return address in the plugin).
+  A field diff against a native request is therefore not possible this way. Next run logs the client's splash description
+  (`client+0x198`, with its attribute array) instead, which is what the game itself built for the splash.
+- **Correction of the previous section: the connection is not idle.** Status is **3** (with the id `0x102cbecd` written together with
+  status 2 by the connect function), so `connection->vtable[+0x48]()` = `(status == 0)` = 0 and the state 9 handler returns **10**.
+  The previous run did not log the status: "status 0" was an inference from the constant state, and it was wrong.
+- **So 9 → 10 is requested (pending states = 1) but not applied.** In `rs_client_update` a pending state is applied only when
+  `byte [client+0x188] == 0` (`0x06760cec`) and every listener in `[client+0x3e8, +0x3f0)` accepts it (`listener->vtable[0](listener,
+  client, current, next)`, `0x06760e90`). One of these holds the transition.
+- Host string: `+0x4aa = 0`, `+0x4ab = 1` → host `""` → address from `sceNetCtlGetInfo(14)`; the connect did happen (status 3).
+
+Next probe: `client+0x188`, the first pending state value, the listener count and each listener's vtable and `vtable[0]`.

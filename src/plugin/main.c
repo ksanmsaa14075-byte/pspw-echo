@@ -391,6 +391,11 @@ static void probe_state9(void) {
         "play-events present", "play-events ready (+0xb8)",  "loadout array count",
         "connection status (+0x120)", "connection id (+0x124)", "client +0x4a8..+0x4ab (u32)",
         "server launcher [client+0xd0] vtable (Ghidra)",
+        "client +0x188",       "first pending state",        "state listeners",
+        "listener 0 vtable (Ghidra)", "listener 0 accept fn [+0] (Ghidra)",
+        "listener 1 vtable (Ghidra)", "listener 1 accept fn [+0] (Ghidra)",
+        "listener 2 vtable (Ghidra)", "listener 2 accept fn [+0] (Ghidra)",
+        "listener 3 vtable (Ghidra)", "listener 3 accept fn [+0] (Ghidra)",
     };
     enum { N = sizeof(names) / sizeof(names[0]) };
     static uint64_t last[N];
@@ -420,6 +425,16 @@ static void probe_state9(void) {
     v[13] = stall_u32(conn + 0x124);
     v[14] = stall_u32(client + 0x4a8);
     v[15] = ghidra(stall_u64(stall_u64(client + 0xd0)));
+    v[16] = stall_u8(client + 0x188);
+    v[17] = stall_u32(stall_u64(client + 0xe0) + 0x10);
+    // Listeners asked before a pending state is applied: [client+0x3e8, +0x3f0), vtable[0](l, client, cur, next) (0x06760e90).
+    uint64_t lb = stall_u64(client + 0x3e8), le = stall_u64(client + 0x3f0);
+    v[18] = le >= lb && lb != ~0ull ? (le - lb) / 8 : ~0ull;
+    for (int i = 0; i < 4; i++) {
+        uint64_t l = v[18] != ~0ull && (uint64_t)i < v[18] ? stall_u64(lb + 8 * (uint64_t)i) : 0, lvt = l ? stall_u64(l) : 0;
+        v[19 + 2 * i] = ghidra(lvt);
+        v[20 + 2 * i] = lvt ? ghidra(stall_u64(lvt)) : 0;
+    }
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
             rs_log("ReSkate PS4: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
@@ -798,6 +813,30 @@ static void read_cstr(uint64_t p, char *out, size_t n) {
     out[i] = 0;
 }
 
+// Logs a LevelDescription: raw 0x30 bytes, its four strings and its attribute array (key/value pairs).
+static void log_description(uint64_t d) {
+    dump_bytes("desc", d, 0x30);
+    static const char *const fields[] = {"start +0x08", "asset +0x10", "lm_start +0x18", "lm_level +0x20"};
+    for (int i = 0; i < 4; i++) {
+        uint64_t sp = 0;
+        char str[160] = "";
+        if (read_u64(d + 8 + 8 * (uint64_t)i, &sp))
+            read_cstr(sp, str, sizeof(str));
+        rs_log("ReSkate PS4:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
+    }
+    uint64_t attrs = 0;
+    if (read_u64(d, &attrs)) {
+        uint64_t n = stall_u32(attrs - 4) & 0x7fffffff;
+        rs_log("ReSkate PS4:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
+        for (uint64_t i = 0; i < n && i < 16; i++) {
+            char k[96] = "", v[96] = "";
+            read_cstr(stall_u64(attrs + 16 * i), k, sizeof(k));
+            read_cstr(stall_u64(attrs + 16 * i + 8), v, sizeof(v));
+            rs_log("ReSkate PS4:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
+        }
+    }
+}
+
 // Registry metadata of a level by asset name (case-insensitive, as the game compares), 0 if absent.
 // log_all: also log every registered name (once, for the test log).
 static uint64_t find_level(const char *asset, int log_all) {
@@ -881,6 +920,10 @@ static void on_client_tick(uint64_t client) {
         read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
         on_splash = ieq(level, RS_SPLASH_LEVEL);
         rs_log("ReSkate PS4: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
+        if (on_splash && state == 13 && !requested) { // the game's own splash description, to compare with our request
+            rs_log("ReSkate PS4: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
+            log_description(client + ADDR_CLIENT_DESCRIPTION);
+        }
     }
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
@@ -902,6 +945,7 @@ static void on_client_tick(uint64_t client) {
 static Detour g_request_detour;
 static volatile int g_request_hook_installed;
 
+
 static void local_level_request_hook(uint64_t client, void *desc, void *p3, uint32_t p4) {
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     uint64_t d = (uint64_t)desc, vt = 0;
@@ -909,26 +953,7 @@ static void local_level_request_hook(uint64_t client, void *desc, void *p3, uint
     rs_log("ReSkate PS4: [+%lu ms] rs_local_level_request(client 0x%lx vtable Ghidra 0x%lx, desc 0x%lx, p3 0x%lx, p4 0x%x) from Ghidra 0x%lx",
            elapsed_ms(), (unsigned long)client, (unsigned long)ghidra(vt), (unsigned long)d, (unsigned long)(uint64_t)p3, p4,
            (unsigned long)ghidra(ret));
-    dump_bytes("desc", d, 0x30);
-    static const char *const fields[] = {"start +0x08", "asset +0x10", "lm_start +0x18", "lm_level +0x20"};
-    for (int i = 0; i < 4; i++) {
-        uint64_t sp = 0;
-        char str[160] = "";
-        if (read_u64(d + 8 + 8 * (uint64_t)i, &sp))
-            read_cstr(sp, str, sizeof(str));
-        rs_log("ReSkate PS4:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
-    }
-    uint64_t attrs = 0;
-    if (read_u64(d, &attrs)) {
-        uint64_t n = stall_u32(attrs - 4) & 0x7fffffff;
-        rs_log("ReSkate PS4:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
-        for (uint64_t i = 0; i < n && i < 16; i++) {
-            char k[96] = "", v[96] = "";
-            read_cstr(stall_u64(attrs + 16 * i), k, sizeof(k));
-            read_cstr(stall_u64(attrs + 16 * i + 8), v, sizeof(v));
-            rs_log("ReSkate PS4:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
-        }
-    }
+    log_description(d);
     if (p3)
         dump_bytes("p3", (uint64_t)p3, 0x40);
     ((local_level_request_fn)g_request_detour.StubPtr)(client, desc, p3, p4);
