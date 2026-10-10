@@ -94,3 +94,21 @@ state 7 (+37983), 8 (+39867), 9 (+54139), 10 (+54441), 12 (+54895), 13 (+55961 m
 - `client+0xc4` state reaches **13** on the splash, as on PC: `validé console` for the splash value.
 - `client+0xc0` game type is **1 (hosted)** on the splash, not 0. Test A's gate required 0, so **no level request was made**
   and the session-failure screen appeared as usual. Gate relaxed to game type 0 or 1 for the next test.
+
+## Console test A, second run (artifact 418, commit `f6ac2a4`, 2026-10-10): request accepted, load stalls
+
+```
+[+37185 ms] client state 13, game type 1, level 'levels/Game/DingoLevel_Splash/DingoLevel_Splash'
+level registry: 0 DingoLevel_SDM_INT_001, 1 levels/game/BAM_LevelRoot/BAM_LevelRoot, 2 DingoLevel_Splash,
+  3 DingoLevel_Isle_Of_Grom, 4 Levels/Game/DingoLevel_Root/DingoLevel_Root, 5 DingoLevel_FTUE_Island, 6 DingoLevel_SDM_INT_002
+[+37876 ms] level_request: Levels/Game/DingoLevel_Root/DingoLevel_Root + levels/game/BAM_LevelRoot/BAM_LevelRoot, flag 1 ... returned
+[+37942 ms] state 14 (Leaving level), level 'Levels/Game/DingoLevel_Root/DingoLevel_Root', lm 'levels/game/BAM_LevelRoot/BAM_LevelRoot'
+[+38019 ms] state 5 (Starting server) -> +42392 7 (Waiting for level) -> +47404 8 (Starting level load) -> +59371 9 (Loading level)
+```
+State names: `reference/ReSkate/Engine/Game/World/client_state.h`.
+- `rs_local_level_request`, `rs_string_assign`, `rs_level_description_destroy`, the inlined LevelDescription init and the flag
+  (`metadata+0x68` = 1 for the root): **`validé console`** (the game took the request, no crash, the client description became Root + BAM).
+- The session-failure screen did not appear; the screen shows "Chargement..." (user photo).
+- **Stalled in state 9 "Loading level"** for > 4 minutes (user report; log unchanged after +59 s). The splash went 9 → 10 in 0.1 s.
+- State queue: `FUN_06764150(client, state)` appends a requested state to the list at `client+0xe0` (count `+0x120`).
+  Callers push 5, 13, 14, 19, 21, 22 (`rs_client_update`, `FUN_06767ea0`, `FUN_06767340`, `FUN_06768880`). What makes 9 → 10 not found yet.
