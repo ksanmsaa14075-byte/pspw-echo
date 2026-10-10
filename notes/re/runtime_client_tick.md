@@ -571,3 +571,11 @@ Read in the log:
 No state 9 probe output (the watcher starts at +60 s, the client had left state 9). No later state change until +600 s.
 Deduced: the state 9 block of runs 425..429 comes from the BAM_LevelRoot sub-level ghost; Root alone reaches state 13 like
 the splash. What the screen shows at state 13 is not in the log.
+User report for run 430a: the screen stays black with the skate logo (loading), as before.
+Deduced: Root alone only holds sub-levels; with no world sub-level there is nothing to show. ReSkate PC loads Root + BAM
+for the menu (`queue_menu_bam`), so BAM is needed and its pending ghost is the real block.
+Registry in 1.25 (run 430a log): SDM_INT_001, BAM_LevelRoot, Splash, Isle_Of_Grom, Root, FTUE_Island, SDM_INT_002.
+
+Next build: `lm_level` also accepts any asset path of the registry (case-insensitive, as the game compares); an
+unregistered path is logged and nothing is requested. Planned: FTUE_Island and Isle_Of_Grom, to see whether the
+pending-ghost block is BAM-specific or common to sub-levels.

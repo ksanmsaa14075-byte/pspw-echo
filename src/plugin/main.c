@@ -70,7 +70,8 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_level_request", "request_baseline"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
-static int g_lm_none; // lm_level=none: level_request loads Root without BAM_LevelRoot (default bam)
+// lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
+static char g_lm_level[160] = "bam";
 
 static int cfg_enabled(const char *key) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
@@ -114,10 +115,10 @@ static void load_config(void) {
         *eq = 0;
         char *key = trim(line), *value = trim(eq + 1);
         if (strcmp(key, "lm_level") == 0) {
-            if (strcmp(value, "none") == 0 || strcmp(value, "bam") == 0)
-                g_lm_none = value[0] == 'n';
+            if (*value && strlen(value) < sizeof(g_lm_level))
+                strcpy(g_lm_level, value);
             else
-                rs_log("ReSkate PS4: config: lm_level='%s' is not bam or none, bam", value);
+                rs_log("ReSkate PS4: config: lm_level='%s' empty or too long, bam", value);
             continue;
         }
         size_t i = 0;
@@ -134,7 +135,7 @@ static void load_config(void) {
     size_t len = 0;
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
         len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG_KEYS[i], g_config[i]);
-    rs_log("ReSkate PS4: config:%s lm_level=%s", line, g_lm_none ? "none" : "bam");
+    rs_log("ReSkate PS4: config:%s lm_level=%s", line, g_lm_level);
 }
 
 static void rs_notify(const char *text) {
@@ -1116,12 +1117,14 @@ static void request_menu_bam(uint64_t client) {
         return;
     }
     rs_log("ReSkate PS4: level registry:");
-    uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = g_lm_none ? 0 : find_level(RS_BAM_LEVEL, 0);
+    int lm_none = strcmp(g_lm_level, "none") == 0;
+    const char *lm_path = strcmp(g_lm_level, "bam") == 0 ? RS_BAM_LEVEL : g_lm_level;
+    uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = lm_none ? 0 : find_level(lm_path, 0);
     uint64_t root_name = 0, bam_name = 0;
     if (!root || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) ||
-        (!g_lm_none && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
-        rs_log("ReSkate PS4: level_request: root 0x%lx / BAM 0x%lx not both registered, nothing requested",
-               (unsigned long)root, (unsigned long)bam);
+        (!lm_none && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
+        rs_log("ReSkate PS4: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
+               (unsigned long)root, lm_none ? "none" : lm_path, (unsigned long)bam);
         return;
     }
     uint8_t flag = *(const volatile uint8_t *)(root + ADDR_LEVEL_META_FLAG);
@@ -1130,11 +1133,11 @@ static void request_menu_bam(uint64_t client) {
                         g_base + ADDR_EMPTY_STRING, g_base + ADDR_EMPTY_STRING, 0};
     string_assign_fn assign = (string_assign_fn)(g_base + find_site("string_assign")->offset);
     assign(&desc[2], (const char *)root_name, (uint32_t)strlen((const char *)root_name)); // +0x10 asset
-    if (!g_lm_none)
+    if (!lm_none)
         assign(&desc[4], (const char *)bam_name, (uint32_t)strlen((const char *)bam_name)); // +0x20 lm_level
     ((uint8_t *)desc)[0x2c] = flag;
     rs_log("ReSkate PS4: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
-           (const char *)root_name, g_lm_none ? "(no lm_level)" : (const char *)bam_name, flag, (unsigned long)client);
+           (const char *)root_name, lm_none ? "(no lm_level)" : (const char *)bam_name, flag, (unsigned long)client);
     ((local_level_request_fn)(g_base + find_site("local_level_request")->offset))(client, desc, NULL, 0);
     ((level_description_destroy_fn)(g_base + find_site("level_description_destroy")->offset))(desc);
     rs_log("ReSkate PS4: [+%lu ms] level_request: returned", elapsed_ms());
