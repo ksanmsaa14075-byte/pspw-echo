@@ -449,6 +449,11 @@ static void probe_state9_details(uint64_t list_begin, uint64_t list_end, uint64_
     }
 }
 
+static uint64_t ghost_level_id(uint64_t mgr) {
+    uint64_t blk = stall_u64(mgr + 0x22d8) + stall_u32(g_base + ADDR_CONTEXT_LEVEL_ID_OFFSET);
+    return stall_u8(blk + 0x50) ? stall_u32(blk + 0x4c) : ~0ull;
+}
+
 static void probe_state9(void) {
     static const char *const names[] = {
         "connection",          "connection vtable (Ghidra)", "connection busy fn [+0x48] (Ghidra)",
@@ -474,6 +479,9 @@ static void probe_state9(void) {
         "phase 4: P fn [+0xd0] (Ghidra)",
         "phase 3 (b): flags 0x0d2fc074..77 (u32, (b) passes if byte 77 != 0 or byte 75 == 0)",
         "phase 3 (e): [gate+0xff24] (passes if == 2)", "phase 4: gate fn [+0x38] (Ghidra)",
+        "server phase M+0x3980 (baselines sent at 3)", "client ghost level id (~0 = absent)",
+        "server ghost level id (~0 = absent)", "server: connections waiting for baseline (+0x7cc4)",
+        "server: connections with baseline (+0x893c)", "server +0x21b8 (send at once if != 0)", "client ghost +0x7c80",
     };
     enum { N = sizeof(names) / sizeof(names[0]) };
     static uint64_t last[N];
@@ -549,6 +557,16 @@ static void probe_state9(void) {
     v[47] = stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS);
     v[48] = stall_u32(sys + 0xff24);
     v[49] = ghidra(stall_u64(svt + 0x38));
+    // Baseline handshake: client sends 0x374c6ead with its level id, the server (same id) queues the connection and its
+    // phase 3 (FUN_06823440 on M+0x3980) sends 0x29a75d1a, whose last batch sets byte 75 = 0 on the client.
+    uint64_t cg = g_base + ADDR_CLIENT_GHOST_MANAGER, sg = g_base + ADDR_SERVER_GHOST_MANAGER;
+    v[50] = stall_u32(m + 0x3980);
+    v[51] = ghost_level_id(cg);
+    v[52] = ghost_level_id(sg);
+    v[53] = stall_u32(sg + 0x7cc4);
+    v[54] = stall_u32(sg + 0x893c);
+    v[55] = stall_u64(sg + 0x21b8);
+    v[56] = stall_u32(cg + 0x7c80);
     static int details;
     if (!details) {
         details = 1;

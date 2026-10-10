@@ -156,3 +156,11 @@ static const uint8_t ADDR_MENU_SESSION_FAILURE_HEADER[40] = {
 // Bytes at Ghidra 0x0d2fc074..0x0d2fc077 (inside the global at 0x0d2f43f0, +0x7c84..+0x7c87). Spawn phase 3 condition (b) =
 // P->vtable[+0xc8] = 0x06756b10: `byte 77 != 0 || byte 75 == 0`. Reset to 74=0 75=1 76=1 77=0 by the player unload FUN_06757020.
 #define ADDR_SPAWN_BASELINE_FLAGS 0xc2fc074ull
+// Ghost managers (notes/re/runtime_client_tick.md, "Baseline handshake"). Client one at Ghidra 0x0d2f43f0 (message handler
+// 0x0675b8d0, flags above at +0x7c84..+0x7c87), server one at Ghidra 0x0d302680 (message handler 0x0682f1d0, baseline sender
+// 0x06828f60). Both: [obj+0x22d8] = context, level id = dword [ctx + [0x0d242cc0] + 0x4c] if byte [ctx + [0x0d242cc0] + 0x50].
+// Server: +0x7cc4 = connections waiting for a baseline, +0x893c = connections that got one, +0x21b8 != 0 = send at once.
+// Read-only diagnostics.
+#define ADDR_CLIENT_GHOST_MANAGER 0xc2f43f0ull
+#define ADDR_SERVER_GHOST_MANAGER 0xc302680ull
+#define ADDR_CONTEXT_LEVEL_ID_OFFSET 0xc242cc0ull // u32 offset of the level id block inside a context

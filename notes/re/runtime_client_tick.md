@@ -366,3 +366,48 @@ Message `0x0d70a518`: category `0x67772b37`, records `0x0af75f50`, `0x0af75f60`,
 `0x06825874` and `0x0682f6d1` (outside Ghidra functions).
 Deduced: the client waits for message `0x0d70a518` with the matching id (probably from the local server's replication). Next: decompile
 the four functions reading its records, find who sends it on the server side and what that sender waits for.
+
+### Baseline handshake (static, 2026-10-10)
+
+Read in the eboot (raw disassembly, Ghidra decompiler where the function exists). Message ids are `dword [msg+0xc]`, category
+`0x67772b37` at `+0x8`; level id `dword [msg+0x40]` is compared with `dword [ctx_sys+0x4c]`.
+
+Message `0x0d70a518` is **not** the baseline:
+- `FUN_069b3f10` (clone, copies `+0x40`), `FUN_069bd810` (factory), `FUN_069b3fa0` (static registration): type plumbing only,
+  0x48-byte message, vtable `0x0c7d3d50`. `FUN_069bff10` not decompiled (MCP timed out on it).
+- Sender A, `FUN_06825180` (`0x0682586e`): the server **level teardown**. It broadcasts the message with the current id to the
+  connection list `[[0x0d30ce60]+0x18]+0x45a8..0x45b0` (`0x0684bbd0`), then clears the server state and sets `ctx_sys+0x4c = 0`.
+- Sender B, server dispatcher `FUN_0682f1d0` (slot DATA `0x0c7bce28`), case `0x374c6ead` (`0x0682f6cb`): reply when the
+  client's level id **does not match** the server's.
+Deduced: `0x0d70a518` = "your level id is stale / level unloaded". Byte 77 = 1 is the stale path, not the expected one.
+
+Normal path for (b), **byte 75 = 0**, client handler `0x0675b8d0`, message `0x29a75d1a` (id must match):
+- `byte [msg+0x51] != 0` -> `word [obj+0x7c85] = 0` (75 = 76 = 0) at `0x0675bc6f`;
+- else 76 = 0, walk the 0x38-byte entries at `[msg+0x48]`, then at `0x0675c410`: if 75 != 0 and `dword [obj+0x7c80] == 0`,
+  75 = 0 (`0x0675c434`).
+
+Sender of `0x29a75d1a`: `FUN_06828f60(server_ghost_mgr, connection)` (`0x06829667`; batched path `FUN_0682c160`, `0x0682d169`).
+It collects the ghosts relevant to the connection (`[conn+0x640]+0xd9c` = player index bit), moves the connection from the
+waiting set `+0x7cb8` to the done set `+0x8930`, and when there is nothing to replicate sends one empty message with `+0x51 = 1`.
+
+Server ghost manager = global **`0x0d302680`** (`lea` at `0x06823ce8`; `+0x7cb8` = `0x0d30a338`, count `+0x7cc4` = `0x0d30a344`,
+`+0x893c` = `0x0d30afbc`, all cleared by the teardown `FUN_06825180`; context `+0x22d8` = `0x0d304958`, used by sender A).
+Client ghost manager = global `0x0d2f43f0` (context `0x0d2f66c8` = `+0x22d8`).
+
+Request `0x374c6ead` ("ready for baseline", id = client ghost context `+0x4c`), sent to `[[ctx + [0x0d2fe418]]+0x58]->vtable[+0x160]`:
+- by `FUN_06758490` (client ghost manager slot DATA `0x0c7b1898`; also `FUN_0615a230`, `FUN_0615b080`), caller unknown;
+- by the client message handler `FUN_06767ea0` (slot DATA `0x0c7b1ab0`, called from `FUN_02ab6f90`), message category
+  `0x8fd32fea` type `0xc8835e11` when `byte [[msg+0x18]+0x2c] == 0`: it first copies `[[msg+0x18]+0x38]` into the client
+  `ctx_sys+0x4c`, sends the request, then sets **client state 19** (`ClientState_WaitingForBaseline`).
+Server side, `FUN_0682f1d0` case `0x374c6ead` with matching id: adds the connection to `+0x7cb8`; if `qword [mgr+0x21b8] != 0`
+sends at once (`jmp FUN_06828f60` at `0x0683127a`). Otherwise `FUN_06823440` (slots DATA `0x0c591480`, `0x0c7bcc38`), a state
+machine on `dword [rsi+0x3980]` (jump table `0x0af70fe0`), sends to every waiting connection in its **case 3** (`0x06823d06`,
+case 3 -> 4 at `0x06823fcc`). It reads `rsi+0x392c` like the client spawn phase reads `M+0x392d` / `M+0x3930`.
+Deduced (not proven): `rsi` = M = `[client+0xc8]`, `M+0x3980` = server phase, `M+0x3978` = client spawn phase.
+
+Deduced chain: client sends `0x374c6ead` with the new level id -> server queues it -> server phase 3 (or `+0x21b8`) sends
+`0x29a75d1a` -> client byte 75 = 0 -> (b) passes -> spawn phase 4..6 -> `client+0x80` -> listener 0 accepts 9 -> 10.
+Our flow goes 14 -> 5 -> ... -> 9 and never reaches state 19, so the request may never be sent, or be sent with a stale id.
+
+Probe added (read-only, state 9): `M+0x3980`, level id of both ghost contexts, server `+0x7cc4`, `+0x893c`, `+0x21b8`,
+client ghost `+0x7c80`.
