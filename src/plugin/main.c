@@ -67,7 +67,7 @@ static void rs_log(const char *fmt, ...) {
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request", "request_baseline"};
+                                             "hook_level_request", "request_baseline", "enable_chunks"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1244,6 +1244,37 @@ static void request_baseline(uint64_t client) {
            (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
 }
 
+// enable_chunks=1: PlayGo reports locus 0 for every chunk on this install (run 434), so the game's enable pass
+// rs_playgo_enable_local_chunks skipped the defaultinstallpackage chunks (sub-level superbundles). Redo that pass for the
+// entries it skipped, without the locus test, with the same arguments (notes/re/runtime_playgo_chunks.md). Game thread only.
+typedef void (*enable_chunk_fn)(uint64_t, const char *, uint32_t, const char *);
+static void enable_install_chunks(void) {
+    uint64_t p = g_base + ADDR_PLAYGO_MANAGER, mgr = stall_u64(g_base + ADDR_SUPERBUNDLE_MANAGER_PTR);
+    const AddrSite *site = find_site("superbundle_enable_chunk");
+    uint64_t fn = g_base + site->offset;
+    if (stall_u64(mgr) != g_base + ADDR_SUPERBUNDLE_VTABLE || stall_u64(stall_u64(mgr) + 0x128) != fn ||
+        memcmp((const void *)fn, site->bytes, site->length) != 0 || stall_u8(g_base + ADDR_CHUNK_NAME_SUFFIX) != 0) {
+        rs_log("ReSkate PS4: enable_chunks: manager 0x%lx vtable Ghidra 0x%lx or slot +0x128 or bytes MISMATCH, nothing enabled",
+               (unsigned long)mgr, (unsigned long)ghidra(stall_u64(mgr)));
+        return;
+    }
+    uint64_t e = stall_u64(p + 8), end = stall_u64(p + 0x10);
+    for (unsigned k = 0; e < end && k < 64; e += 0xc0, k++) {
+        if (stall_u8(e + 0x3c) != 0 || stall_u8(e + 0x3d) != 0)
+            continue;
+        char name[160];
+        read_sso(e + 0x18, name, sizeof(name));
+        uint32_t type = (uint32_t)stall_u32(e + 0x38);
+        char *cut = strrchr(name, '_');
+        if (type != 0x19 && cut) // same as 0x083d1670..0x083d178e: drop the language suffix, the manager appends it
+            *cut = 0;
+        rs_log("ReSkate PS4: [+%lu ms] enable_chunks: entry %u id 0x%lx, calling vtable[+0x128]('%s', 0x%x)", elapsed_ms(), k,
+               (unsigned long)(stall_u32(e) & 0xffff), name, type);
+        ((enable_chunk_fn)fn)(mgr, name, type, (const char *)(g_base + ADDR_CHUNK_NAME_SUFFIX));
+    }
+    probe_playgo();
+}
+
 static void on_client_tick(uint64_t client) {
     static int logged_client, requested, on_splash;
     static uint32_t last_state = ~0u, last_type = ~0u;
@@ -1291,6 +1322,14 @@ static void on_client_tick(uint64_t client) {
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
     if (requested || !on_splash || (state != 13 && state != 21) || type > 1 || !cfg_enabled("level_request"))
+        return;
+    // On the splash PlayGo's own enable pass is long done; leave the manager 1 s before the request uses the chunks.
+    static unsigned long chunks_enabled_ms;
+    if (cfg_enabled("enable_chunks") && !chunks_enabled_ms) {
+        chunks_enabled_ms = elapsed_ms() | 1;
+        enable_install_chunks();
+    }
+    if (chunks_enabled_ms && elapsed_ms() - chunks_enabled_ms < 1000)
         return;
     uint64_t context = 0;
     if (!read_u64(client + ADDR_CLIENT_CONTEXT, &context) || !readable(g_base + ADDR_CONTEXT_BUS_OFFSET, 4, NULL, NULL))

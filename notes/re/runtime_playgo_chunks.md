@@ -100,3 +100,19 @@ Deduced:
   install does not report these chunk ids as local (ids unknown to the package `playgo-chunk.dat`, or the call failed and left
   the array at 0). Not checked: the return value of `scePlayGoGetLocus` is not logged.
 - `+0x3c` behaves as "already enabled" (set on the entries enabled at boot).
+
+## Fix under test: `enable_chunks=1` (redo the enable pass without the locus test)
+
+Addresses added to `src/build/ps4-1.25/addr.h` (confidence `probable`, not tested):
+- site `superbundle_enable_chunk` `0x0841fd30`, 32 bytes `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 18 4c 8b bf 30 01 00 00
+  41 89 d4 49 89 f5 48 8d` (read from `input/eboot.bin` at file offset Ghidra − 0x1000000 + 0x4000).
+- `ADDR_SUPERBUNDLE_VTABLE` `0x0c89be08` (run 434 log: manager vtable Ghidra `0xc89be08`), slot `+0x128` = `0x0841fd30`
+  (`get_xrefs_from 0x0c89bf30`).
+- `ADDR_CHUNK_NAME_SUFFIX` `0x0b05b8b6`: the 4th argument of both calls in `0x083d1560` (`lea rcx,[0xb05b8b6]` at
+  `0x083d15e2` and `0x083d17b6`); the byte there is `00` (empty string, followed by `language`).
+
+Call, as the game does it (disassembly of `0x083d1560`): `rdi` = `[0x0d47d008]`, `rsi` = entry name, unchanged for type `0x19`,
+else cut before its last `_` (`0x083d1670..0x083d178e`); `edx` = entry type `+0x38`; `rcx` = suffix. Only entries with
+`+0x3c == 0 && +0x3d == 0`. Done once from the client tick, on the splash at state 13/21 before our level request, which
+waits 1 s more. The plugin checks the manager vtable, the slot, the 32 bytes and the suffix byte first; on mismatch nothing
+is called. `probe_playgo` runs right after to log `+0x168`.
