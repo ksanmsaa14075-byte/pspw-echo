@@ -1,6 +1,10 @@
 # Offline mode inventory (phase 1)
 
-Source: `reference/ReSkate` at `v1.1.3` (commit `2cdc5ee`).
+Source: `reference/ReSkate` at `v1.1.3` (commit `2cdc5ee`), re-checked against **v2.0.2** (commit `8452f88`, PR #4) on 2026-10-10:
+still a single `Engine/Game/Build/20260929` (only added/extended headers, no removed or changed entry), `supported_build.h` unchanged, and
+`offline_boot.cpp`, `menu_entry_hook.cpp`, `menu_entry.h`, `progression_service_guard.cpp`, `entitlement_request_hook.cpp`, `level_requests.cpp` unchanged.
+`client_tick.cpp` and `runtime_init.cpp` changed only for features unrelated to these notes. The `addr::` correspondences in `notes/re/` stay valid.
+New in v2.0.2: `Extension/Boot/ea_service_block.cpp` (see `runtime_ea_service_block.md`).
 
 Address headers: `Engine/Game/Build/20260929/` (`addr = game::build::v20260929`, Steam build `25414733`,
 probably PC patch 0.32.2 of 2026-09-29). PS4 is 1.25 (July 2026): functions may differ between the two.

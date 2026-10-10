@@ -3,7 +3,7 @@
 Goal: the PS4 plugin reads and writes **exactly** the ReSkate PC profile format, so that a profile file
 can be copied between PC and PS4 as is.
 
-Source: `reference/ReSkate` v1.1.3. Files: `Extension/Profile/local_profile.cpp`, `database_schema.cpp`,
+Source: `reference/ReSkate` v1.1.3 (profile files changed in v2.0.2: `local_profile_store.cpp` +98 lines, `local_profile_preferences.cpp` +117, `local_profile.h`, `local_profile_world.cpp`; this note was **not** re-read against them). Files: `Extension/Profile/local_profile.cpp`, `database_schema.cpp`,
 `database_codec.cpp`, `Engine/Core/Storage/save_database.cpp`.
 
 ## Files
