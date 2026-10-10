@@ -77,3 +77,12 @@ First 16 bytes `55 48 89 e5 41 56 53 48 83 ec 20 4c 8b 35 6e 1e` (unique).
 
 Offsets `+0x1e0/+0x1e8/+0x220/+0x238` are unchanged. The `entitlements_ready` function disappeared by
 inlining, not because of the version.
+
+## Port: `local_entitlements=1` (2026-10-10, not tested)
+
+ReSkate `entitlements_ready_hook` returns true once the local profile is active (readiness, not ownership; unknown ids still
+use the native lookup). PS4 equivalent: the client tick (game thread), once the manager is present (`+0x238 == 1`) and not
+ready, writes `mgr+0x220 = 1` once, the value `rs_entitlements_on_response` would write. Manager = `[client+8] + [0x0d168dd0]`
+(same reading as the state 9 probe, which logged present 1 / ready 0 in runs 434 and 437). `has_entitlement` is not hooked
+yet (native lookup on an empty list: every id unowned). The request (`rs_entitlements_request` `0x02ef4530`) is not hooked:
+the console is offline, no response can arrive.

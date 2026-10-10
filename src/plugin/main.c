@@ -67,7 +67,7 @@ static void rs_log(const char *fmt, ...) {
 // Missing file, missing key or any other value = off.
 static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request", "request_baseline", "enable_chunks"};
+                                             "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1349,6 +1349,19 @@ static void enable_install_chunks(void) {
     probe_playgo();
 }
 
+// local_entitlements=1: ReSkate's entitlements_ready_hook answers true once the local profile is active. On PS4 that
+// function is inlined (5 reads of mgr+0x220, notes/re/profile_entitlements.md), so set the field the server response
+// would set (rs_entitlements_on_response 0x02f13680 writes 1). Unknown ids keep the native lookup. Game thread only.
+static void local_entitlements_ready(uint64_t client) {
+    static int done;
+    uint64_t mgr = stall_u64(client + ADDR_CLIENT_CONTEXT) + stall_u32(g_base + ADDR_CONTEXT_ENTITLEMENTS_OFFSET);
+    if (done || stall_u8(mgr + ADDR_ENTITLEMENTS_PRESENT) != 1 || stall_u8(mgr + ADDR_ENTITLEMENTS_READY) != 0)
+        return;
+    done = 1;
+    *(volatile uint8_t *)(mgr + ADDR_ENTITLEMENTS_READY) = 1;
+    rs_log("ReSkate PS4: [+%lu ms] local_entitlements: manager 0x%lx, +0x220 set to 1 (was 0)", elapsed_ms(), (unsigned long)mgr);
+}
+
 static void on_client_tick(uint64_t client) {
     static int logged_client, requested, on_splash;
     static uint32_t last_state = ~0u, last_type = ~0u;
@@ -1367,6 +1380,8 @@ static void on_client_tick(uint64_t client) {
     }
     if (!ours)
         return;
+    if (cfg_enabled("local_entitlements"))
+        local_entitlements_ready(client);
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
