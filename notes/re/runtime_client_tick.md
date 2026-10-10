@@ -155,3 +155,32 @@ Test probe (watcher thread, every 5 s while state == 9, read-only, logs changes 
 target (Ghidra), client `+0x408`, `+0x440`, `+0x1c4`, pending-state count, entitlement manager present/ready (`ctx+[0x0d168dd0]`,
 `+0x238`/`+0x220`), play-event manager present/ready (`ctx+[0x0d184828]`, `+0xc0`/`+0xb8`), loadout manager array count
 (`[[0x0d1afa40]+8]`, count at `-4`). `async_prepare_character` keeps no readable state (promise completed in place): not probed.
+
+## Console probe of state 9 (artifact 420, commit `430e731`, 2026-10-10)
+
+Same run as before up to the request (+39 s), then 14 → 5 → 7 → 8 → **9 at +67.8 s**, still loading at the user's check. Probe at +70 s:
+```
+connection = 0x1043db8c70, vtable (Ghidra) = 0x0c7b3fc8, busy fn [+0x48] (Ghidra) = 0x067923b0
+client +0x408 = 0, +0x440 = 0, +0x1c4 = 1, pending states = 1
+entitlements present = 1, ready (+0x220) = 0
+play-events present = 1, ready (+0xb8) = 0
+loadout array count = 0
+```
+(no change logged afterwards: all values constant.)
+
+- Connection `+0x48` (`0x067923b0`, raw disassembly): `cmp dword [rdi+0x120], 0 ; sete al ; ret`.
+  **State 9 stays while `connection+0x120 == 0`.** `+0x408`/`+0x440` = 0 and `+0x1c4` = 1 rule out the 14 and 11 exits.
+- `connection+0x120` is a status word, written only in the connection code (`0x06787000..0x06790000`):
+  `2` (with a 32-bit id at `+0x124`) in `0x067876e0` (vtable slot `+0x38`, a connect function: `mov qword [r14+0x120], 0x102cbecd00000002`
+  at `0x06787aa2`); `3` at `0x0678883f`; `4` in several slots (`0x067882a0` …); `0` in slot `+0x30` (`0x06787660`: status 4 →
+  `call 0x067874f0`, status ← 0; status 3 → 4 when `[+0x50]` is null or `byte [[+0x50]+0x45a0] == 0`).
+  Interpretation (`probable`): 0 = not connected, 2 = connecting, 3/4 = closing. **The client is not connected to the hosted local
+  server of the new level.** On the splash the same step took 0.1 s.
+- Entitlements / play-events / loadout are not ready (0), as expected offline, but **the state 9 handler does not read them**.
+  They do not gate 9 → 10 directly. They may still gate the local server side (not checked).
+- Conclusion so far: the stall is **not a data load (files/bundles/PlayGo) in the client state machine** and not one of the
+  profile flags; it is the client connection to the local hosted server never starting (status stays 0). Whether the server side
+  is stuck on an online service is the next question.
+
+Next (read-only): the local server object (PC `engine::game_server` / `server_vtable`, its state) and who calls the connection's
+connect slot `+0x38` (`0x067876e0`).
