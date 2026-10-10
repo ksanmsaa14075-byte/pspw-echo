@@ -69,7 +69,7 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
                                              "starter_loadout", "expr_trace", "log_event_send",
-                                             "patch_readiness"};
+                                             "patch_readiness", "notify_entitlements"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1655,11 +1655,39 @@ static void set_ready_byte(const char *name, uint64_t mgr, uint64_t present_off,
     }
 }
 
+// The entitlement request/response end with rs_cgm_on_entitlements_ready(cgm): once ready, it clears cgm+0x358 and sends
+// the client game manager's message. The request ran at boot before the byte above was set, and offline no response comes:
+// call it as they do. Game thread only.
+typedef void (*cgm_notify_fn)(uint64_t);
+static void notify_entitlements(uint64_t ent) {
+    static int refused;
+    uint64_t cgm = stall_u64(g_base + ADDR_CLIENT_GAME_MANAGER);
+    if (refused || !cgm || cgm == ~0ull || stall_u8(ent + ADDR_ENTITLEMENTS_READY) != 1 ||
+        stall_u8(cgm + ADDR_CGM_WAIT_ENTITLEMENTS) != 1)
+        return;
+    const AddrSite *site = find_site("cgm_on_entitlements_ready");
+    uint64_t fn = g_base + site->offset;
+    if (memcmp((const void *)fn, site->bytes, site->length) != 0) {
+        refused = 1;
+        rs_log("ReSkate PS4: notify_entitlements: bytes MISMATCH, nothing called");
+        return;
+    }
+    rs_log("ReSkate PS4: [+%lu ms] notify_entitlements: cgm 0x%lx +0x358 = 1, +0x2c0 0x%lx, +0x2d8 0x%lx, calling", elapsed_ms(),
+           (unsigned long)cgm, (unsigned long)stall_u64(cgm + 0x2c0), (unsigned long)stall_u64(cgm + 0x2d8));
+    ((cgm_notify_fn)fn)(cgm);
+    refused = stall_u8(cgm + ADDR_CGM_WAIT_ENTITLEMENTS) != 0; // its own manager lookup said no: do not call every tick
+    rs_log("ReSkate PS4: [+%lu ms] notify_entitlements: returned, +0x358 = %lu%s", elapsed_ms(),
+           (unsigned long)stall_u8(cgm + ADDR_CGM_WAIT_ENTITLEMENTS), refused ? ", not called again" : "");
+}
+
 static void local_profile_ready(uint64_t client) {
     uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
-    if (cfg_enabled("local_entitlements"))
-        set_ready_byte("entitlements", ctx + stall_u32(g_base + ADDR_CONTEXT_ENTITLEMENTS_OFFSET), ADDR_ENTITLEMENTS_PRESENT,
-                       ADDR_ENTITLEMENTS_READY);
+    uint64_t ent = ctx + stall_u32(g_base + ADDR_CONTEXT_ENTITLEMENTS_OFFSET);
+    if (cfg_enabled("local_entitlements")) {
+        set_ready_byte("entitlements", ent, ADDR_ENTITLEMENTS_PRESENT, ADDR_ENTITLEMENTS_READY);
+        if (cfg_enabled("notify_entitlements"))
+            notify_entitlements(ent);
+    }
     if (cfg_enabled("local_play_events"))
         set_ready_byte("play_events", ctx + stall_u32(g_base + ADDR_CONTEXT_PLAY_EVENTS_OFFSET), ADDR_PLAY_EVENTS_PRESENT,
                        ADDR_PLAY_EVENTS_READY);

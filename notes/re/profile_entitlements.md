@@ -96,3 +96,28 @@ ready 0, loadout count 0; load screen as before. User report: the panel now stay
 
 Deduced: the same manager (`0x102e458370`) lives from boot to the level (not rebuilt per level context in this run). The
 "Configuration..." panel seen before is tied to the missing entitlement readiness (exact link not proven).
+
+## Entitlements-ready notification — `rs_cgm_on_entitlements_ready` `0x041c0bb0` (no Ghidra function) — confidence `sûr`
+
+The 5th `+0x220` reader ("not identified" above, `0x041c0c61`) is the function at `0x041c0bb0`. Its only two callers
+are the ends of `rs_entitlements_request` (`0x02ef479e`) and `rs_entitlements_on_response` (`0x02f13884`), both as
+`rdi = [0x0d1b2348]` (client game manager, `engine::client_game_manager`); `if (rdi) call 0x041c0bb0`. PC: response
+`0x1407f3344..0x1407f3353` loads `[0x1471ef898]` and calls **`0x1405a2fc0`** the same way.
+Body (objdump): entitlement manager = context(`0xbf0f9789`) + `[0x0d168dd0]` if `+0x238`; if `mgr+0x220 != 0` and
+`byte [cgm+0x358] != 0`: `byte [cgm+0x358] = 0`, `0x041b1210([cgm+0x2c0])`, `0x041b5cb0(cgm, &{0,0})`.
+`0x041b5cb0` (decompiled) sends a 0x48-byte message `0x3bc1d7e5c67d277b` (`+0x2c = 2`, `+0x40 = [cgm+0x2d8]`) through
+`[[ctx + [0x0d2fe418]] + 0x58]->vtable[+0x160]` (same sender as the baseline request in `runtime_client_tick.md`).
+Both callers then post an event: `0x05909f10([mgr+0x18], 0x0d18b128, &tmp, &{0x100000000, 0}, 0)`.
+Bytes `0x041c0bb0`: `55 48 89 e5 41 56 53 48 83 ec 20 4c 8b 35 3e a4 85 08 48 89 fb 49 8b 06 48 89 45 e8 c7 45 e4 89`
+(unique at 20).
+
+Deduced: `cgm+0x358` = "waiting for entitlements". The request runs once at boot and notifies before the plugin sets
+`+0x220` (run 440: +4.5 s), so the notification finds `+0x220 == 0` and does nothing; no response ever comes offline,
+so the client game manager never sends its message. On PC ReSkate's `entitlements_ready_hook` answers true from the start,
+so the request's own notification goes through.
+
+## Port: `notify_entitlements=1` (2026-10-10, not tested)
+
+Client tick (game thread): when the entitlement manager is ready (`+0x220 == 1`) and `byte [cgm+0x358] == 1`, check the
+32 bytes of `0x041c0bb0` and call it with `rdi = cgm`, as the request/response do. Logged before/after. The event post
+`0x05909f10` is not reproduced yet (to add if the message alone does not release the panel).

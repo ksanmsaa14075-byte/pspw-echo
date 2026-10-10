@@ -175,3 +175,7 @@ after checking their 32 bytes (`addr.h` sites `character_readiness_native/_args/
 - `0x035a2c00` → `c6 07 01 c3` (`*rdi = 1`).
 `0x02ef0930` and its `+0x99` flag stay untouched (8 callers). Async prepare character is not patched: it did not appear in
 the run 443 trace.
+
+Run 445 (artifact CI 445, commit 88c6693, `patch_readiness=1`): the 3 sites `bytes OK`, written, `read back matches`.
+Same expression graphs as run 443 (487; `897872d6` readiness graph runs once), no play event sent, load screen unchanged.
+User report: still "Chargement...", never "Configuration..." again. Deduced: character readiness was not the blocker.
