@@ -483,7 +483,7 @@ static void patch_flow(void) {
 
 #define RS_HOOK_MENU_FLAG RS_LOG_DIR "/hook_menu"
 #define RS_HOOK_EXEC_FLAG RS_LOG_DIR "/hook_exec"
-#define RS_MENU_MAX_GRAPHS 200
+#define RS_MENU_MAX_GRAPHS 2048 // 200 was reached ~59 s in, before the failure screen
 
 typedef void (*menu_expression_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, void *);
 typedef void (*menu_execute_fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
