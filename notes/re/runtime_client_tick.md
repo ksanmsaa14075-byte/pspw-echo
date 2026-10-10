@@ -597,3 +597,14 @@ Deduced:
   key is positive, so the result should match, but an empty or misread tree would also give NOT FOUND (tree size not logged).
 - The entity handle came from `FUN_083dcb00` at creation (`+0x90`), but the resource side has no (or no longer an) entry
   for it: the BAM sub-level content was never registered/loaded there.
+
+## Run 431: lm_level=FTUE_Island
+
+Read in the log (commit 7e49543, artifact 431):
+- request `Levels/Game/DingoLevel_Root/DingoLevel_Root` + `levels/game/DingoLevel_FTUE_Island/DingoLevel_FTUE_Island`, flag 1;
+- states 14 -> 5 -> 7 -> 8 -> 9 (+37457 ms) -> 10 (+52910 ms) -> 12 -> 13 (+53908 ms);
+- no state 9 probe output (state 9 lasted about 15 s, then passed).
+
+Deduced: the sub-level ghost blocking at state 9 is specific to BAM_LevelRoot.
+FTUE_Island goes through the same request path and reaches state 13.
+Next: same test with Isle_Of_Grom.
