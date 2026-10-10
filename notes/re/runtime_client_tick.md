@@ -608,3 +608,6 @@ Read in the log (commit 7e49543, artifact 431):
 Deduced: the sub-level ghost blocking at state 9 is specific to BAM_LevelRoot.
 FTUE_Island goes through the same request path and reaches state 13.
 Next: same test with Isle_Of_Grom.
+
+Screen (user, run 431): still the black screen with the skate. logo and "Chargement...",
+as with Root alone (run 430). State 13 is reached, but the loading screen stays up.
