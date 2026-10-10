@@ -509,3 +509,34 @@ inside the entity creation (`FUN_083dcb00`) or the resource check; not establish
 Probe extended: trees 0..5, creation fields of each pending ghost, deferred count `+0x7d20`, `+0x8988`, `[0x0d2fce30]`.
 Tree walk guards: one walk, <= 4096 nodes per tree, node readable before use, cycle check, stop and log at the first
 inconsistency.
+
+## Console run 429 (commit `5c63d52`, 2026-10-10): the pending ghost is the BAM_LevelRoot level ghost
+
+Read in the log (state 9 Root at +37.8 s, probe at +60 s):
+```
+pending ghost (tree 1) and (tree 5): 0x102bcd83a0 vtable Ghidra 0xc7b1cc8, id 0x1, kind 1, refs +0x18 = 0 +0x1c = 1,
+  +0x24 = 0x5db796e1, +0x30 = 0x26b1bc60, parent id 0, parent +0x38 = 0x102bcd7ec0, +0x50 = 0, +0x6c = 1, +0x74 = 0,
+  +0x78 = 0x0a, entity +0x90 = 0x3fb6365f, type +0x94 = 6, ghost +0x8 -> 'levels/game/BAM_LevelRoot/BAM_LevelRoot'
+client ghosts walked: 3, pending: 2 shown (the same ghost, in trees 1 and 5)
+deferred +0x7d20 = 0, in progress +0x8988 = 0xffff, [0x0d2fce30] = our client
+flags 0x100, spawn phase 3, client ghost +0x7c80 = 1
+```
+No walk inconsistency was logged.
+Deduced: one ghost only, the **BAM_LevelRoot** sub-level (`lm_level` of our request), child of ghost 0 (probably Root).
+It was created (bit `0x08`, entity handle `+0x90`) but never moved from tree 1 to "ready", so `FUN_06759e00` never
+decremented `+0x7c80`. Not the skater; the deferred set is empty.
+
+### Tree 1 -> ready: `FUN_0615f6d0` (static)
+
+For each ghost of tree 1 (`mgr+0x58`), in order; any failure leaves it in tree 1 for the next pass:
+1. refs `+0x18 + +0x1c == 0` -> released (not our case, `+0x1c = 1`);
+2. `FUN_083ddea0(mgr[0x45d], ghost+0x90, ..., ghost+0xa0)` must return true (entity state from the resource side);
+3. if `+0x74 == 0`: no other ghost with the same `+0x24` in `mgr+0x21f8` that is kind > 3 or flagged;
+4. slot `+0xe0` = `FUN_0691ec60(mgr, ghost)` must return true;
+5. if `+0x74 == 0`: slot `+0x60` = `0x060da1e0` (`mov al,1; ret`, always true);
+then the ghost goes to the ready list and slot `+0x80` (`FUN_06759aa0`) -> `FUN_06759e00` -> `+0x7c80 - 1`.
+`FUN_0691ec60`: returns 1 unless `+0x74 == 0 && dword [mgr+0x22e0] == 1` and `FUN_0691ece0(mgr, ghost) != 0`
+(lookup of `+0x24` in `mgr+0x2228`, then the type table `0x0d47d070[+0x94]`); then
+`sys = [0x0d3a5c80 + 8 * ctx[[0x0d10e1a8]]]` (index 0 or 1) and the result is `sys->vtable[+0x88](sys, x)` when
+`sys->vtable[+0x80]()` is true.
+Not decided: which of (2) and (4) holds the BAM ghost. Next probe: `mgr+0x22e0`, the index, `sys` and its slots `+0x80`/`+0x88`.
