@@ -198,3 +198,14 @@ function then failed: `async_prepare: function bytes MISMATCH, nothing patched` 
 graph native call), 370 ms after the starter loadout (+84281 ms); one call only until +206 s. Failure graph skipped at +43407 ms,
 BAM state 13 at +67010 ms. Deduced: the native is called once in the BAM front-end and, unpatched, waits for AMP. Fix: patch
 before hooking (the patch does not touch the first 32 bytes).
+
+Run 452 (artifact CI 452, commit 60c90c8, `async_prepare=1`): the 3 patches written and read back, then the hook installed.
+Read in the log: **last line +8440 ms (splash, client state 8)**; no `call #1` line, no `watcher started` (+60 s). User report: title
+screen, "Démarrer", then a black loading screen that never ends. Deduced: from ≈8.4 s the plugin wrote nothing (client tick and
+watcher), while the UI kept running; the patched function was never logged as called. Cause not established.
+
+Run 453 (same build, `async_prepare=0`): normal log (failure graph skipped +37388 ms, BAM state 13 +61527 ms, loadout 3
++81040 ms, watcher +60012 ms, log to +136 s). User report: the world shows, then a front-end "Démarrer" screen comes back
+(the client stays on BAM in the log); "Démarrer" again → the purple "Configuration..." screen. Deduced: the run 452 stall
+does not occur without `async_prepare`; one run each side, so a coincidence is not excluded. To repeat once with
+`async_prepare=1` before analysing the patch further.
