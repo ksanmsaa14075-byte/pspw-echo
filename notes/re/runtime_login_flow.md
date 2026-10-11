@@ -93,3 +93,19 @@ vtable-like data block at `0x0c584380`).
 - `patch_flow`: the 4 `getIsOnlineEnabled` Flow adapters return false (imm8 `01`→`00`). Bytes verified first.
 - `scan_menu` (needs `watch`): read-only scan, from +60 s every 30 s, for the 40-byte splash failure header of `menu_entry.h` in CPU RW regions
   outside the main module; logs the address of the first hit.
+
+## 7. Login state field (2026-10-11, static, read only) — confidence `sûr`
+
+- State names: strings `0x0ae5c234` `"Idle"`, `0x0ae5c239` `"WaitForPlatformLogin"`, … `0x0ae5c297` `"WaitForBlazeLogin"`, held in a
+  table of 10 pointers at **`0x0c584378`** (`get_xrefs_from 0x0c584378` → `0x0ae5c234`; `0x0c584380` → `WaitForPlatformLogin`,
+  `0x0c584390` → `WaitForAmpLogin`). Its only users are in `FUN_0418aff0` (`0x0418b103..0x0418b280`).
+- `FUN_0418aff0(this, target, ...)`: `if ([this+0x68] != target)` builds `"Current state " + name[[this+0x68]] + " does not match
+  target: " + name[target]` (index `< 10`, else `"Unknown"`), raises error `0xc5365a61` through `FUN_0418b5e0`, returns
+  `[this+0x68] == target`. So **`u32 [this+0x68]` is the login state** (index into the table).
+- `rs_dingo_login_manager_ctor` `0x041899f0`: `rbx = rdi` (`0x04189a15`), `dword [rbx+0x68] = 0` (`0x04189a3d`, Idle),
+  `[rbx] = 0x0c665ac0` (`lea rsi` `0x04189a68`, store `0x04189aab`): the object starts with vtable `0x0c665ac0`
+  (2 code references, ctor and dtor, as noted in §1).
+- Note: `0xc5365a61` is the code shown with `patch_login` (§4); this check is one of its sources.
+
+Plugin probe (watcher, from +60 s, every 5 s): finds the object by its first word (vtable), logs `+0x68` and its name read
+from the game's table whenever it changes.

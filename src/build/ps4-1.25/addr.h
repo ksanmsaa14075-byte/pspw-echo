@@ -232,3 +232,9 @@ static const uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[139] = {
 // Load screen object (PC RimeLoadScreen): primary vtable Ghidra 0x0c8a7d58, secondary at +8 = 0x0c8a7df0 (stored by its
 // constructor FUN_0858e050). notes/re/runtime_load_screen.md. Read-only diagnostics.
 #define ADDR_LOAD_SCREEN_VTABLE 0xb8a7d58ull
+// Login manager (notes/re/runtime_login_flow.md): vtable Ghidra 0x0c665ac0 stored at [this] by rs_dingo_login_manager_ctor
+// (0x04189a68/0x04189aab), state u32 +0x68 (set to 0 at 0x04189a3d, compared and named in FUN_0418aff0), state name table
+// Ghidra 0x0c584378 (10 char *, "Idle", "WaitForPlatformLogin", ...). Read-only diagnostics.
+#define ADDR_LOGIN_MANAGER_VTABLE 0xb665ac0ull
+#define ADDR_LOGIN_STATE 0x68
+#define ADDR_LOGIN_STATE_NAMES 0xb584378ull

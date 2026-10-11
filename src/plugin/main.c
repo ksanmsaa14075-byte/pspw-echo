@@ -632,6 +632,44 @@ static void probe_playgo(void) {
 
 // Read-only: the load screen object (notes/re/runtime_load_screen.md). Found once by scanning RW memory for its primary
 // vtable, then its first 0xb8 bytes and last info entry are logged whenever they change. Watcher thread only.
+// First object outside the module whose first word is vt (and whose second is vt2, when non-zero). Full RW scan.
+static uint64_t find_object(uint64_t vt, uint64_t vt2) {
+    for (uintptr_t addr = 0;;) {
+        OrbisKernelVirtualQueryInfo info;
+        memset(&info, 0, sizeof(info));
+        if (sceKernelVirtualQuery((const void *)addr, 1, &info, sizeof(info)) != 0)
+            return 0;
+        uintptr_t start = (uintptr_t)info.unk01, end = (uintptr_t)info.unk02;
+        if (end <= start || end <= addr)
+            return 0;
+        addr = end;
+        if (info.unk04 != 3 || (start >= g_base && start < g_seg_end))
+            continue;
+        for (uintptr_t q = (start + 7) & ~(uintptr_t)7; q + 0xb8 <= end; q += 8)
+            if (*(const volatile uint64_t *)q == vt && (!vt2 || *(const volatile uint64_t *)(q + 8) == vt2))
+                return q;
+    }
+}
+
+// Login manager state (notes/re/runtime_login_flow.md): object found by its vtable, state u32 +0x68, names from the game's
+// own table (10 entries). Logs every change. Watcher thread, read only.
+static void probe_login(void) {
+    static uint64_t obj, last = ~0ull;
+    if (obj && stall_u64(obj) != g_base + ADDR_LOGIN_MANAGER_VTABLE)
+        obj = 0, last = ~0ull;
+    if (!obj && !(obj = find_object(g_base + ADDR_LOGIN_MANAGER_VTABLE, 0)))
+        return;
+    uint64_t state = stall_u32(obj + ADDR_LOGIN_STATE);
+    if (state == last)
+        return;
+    last = state;
+    char name[40] = "?";
+    if (state < 10)
+        read_cstr(stall_u64(g_base + ADDR_LOGIN_STATE_NAMES + 8 * state), name, sizeof(name));
+    rs_log("ReSkate PS4: [+%lu ms] login manager 0x%lx: state +0x68 = %lu (%s), client state %lu", elapsed_ms(),
+           (unsigned long)obj, (unsigned long)state, name, (unsigned long)(g_client ? stall_u32(g_client + ADDR_CLIENT_STATE) : ~0ull));
+}
+
 static void probe_load_screen(void) {
     static uint64_t obj, last_sum;
     uint64_t vt = g_base + ADDR_LOAD_SCREEN_VTABLE;
@@ -641,24 +679,8 @@ static void probe_load_screen(void) {
     }
     if (!obj && (!g_client || stall_u32(g_client + ADDR_CLIENT_STATE) != 13))
         return;
-    for (uintptr_t addr = 0; !obj;) { // ponytail: full RW scan every 5 s in state 13 until found
-        OrbisKernelVirtualQueryInfo info;
-        memset(&info, 0, sizeof(info));
-        if (sceKernelVirtualQuery((const void *)addr, 1, &info, sizeof(info)) != 0)
-            break;
-        uintptr_t start = (uintptr_t)info.unk01, end = (uintptr_t)info.unk02;
-        if (end <= start || end <= addr)
-            break;
-        addr = end;
-        if (info.unk04 != 3 || (start >= g_base && start < g_seg_end))
-            continue;
-        for (uintptr_t q = (start + 7) & ~(uintptr_t)7; q + 0xb8 <= end; q += 8)
-            if (*(const volatile uint64_t *)q == vt && *(const volatile uint64_t *)(q + 8) == vt + 0x98) {
-                obj = q;
-                rs_log("ReSkate PS4: [+%lu ms] load screen object at 0x%lx", elapsed_ms(), (unsigned long)q);
-                break;
-            }
-    }
+    if (!obj && (obj = find_object(vt, vt + 0x98))) // ponytail: full RW scan every 5 s in state 13 until found
+        rs_log("ReSkate PS4: [+%lu ms] load screen object at 0x%lx", elapsed_ms(), (unsigned long)obj);
     if (!obj)
         return;
     uint64_t sum = 0, b = stall_u64(obj + 0x20), e = stall_u64(obj + 0x28);
@@ -968,6 +990,7 @@ static void *watch_thread(void *arg) {
             last_stall = elapsed_ms();
             probe_state9();
             probe_load_screen();
+            probe_login();
             if (g_trace_on)
                 probe_expressions();
         }
