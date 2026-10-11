@@ -187,3 +187,19 @@ Result (user: failure screen 5–10 s after the menu appears):
 Confidence: failure graph detection **validé console** (header seen in memory through the `execute` hook, run 413). Hook point to replace the
 screen: not decided. Replacing it needs the PS4 equivalents of `queue_menu_bam` / `local_level_request` (`Runtime/level_requests.cpp`,
 `addr::runtime::local_level_request` = client vtable `+0x70`, `level_description_init/destroy`, `string_assign`): not found yet.
+
+## Run 448b (artifact CI 448, `level_request=0`, all local-profile keys on) — user report (2026-10-11)
+
+User report: the title screen with the background and "Démarrer" is back (no automatic load); after "Démarrer" the panel shows
+"Configuration...", then the dialog "Impossible de rejoindre la session sélectionnée". Deduced: "Configuration..." is the
+front-end's session-join step, the step ReSkate PC replaces with the BAM load (`menu_entry_hook`). Our startup request from the
+client tick (runs 436–448) loads the level behind the front-end's back, which then stays on its own "Chargement..." panel.
+
+## Port: `session_fail_bam=1` (2026-10-11, not tested)
+
+Hook on `rs_menu_expression_execute` `0x064e60d0` (site `menu_execute`, same detour as `hook_exec`, 17 bytes displaced): while the
+client is on the splash and no request was made, a graph whose `[graph+0x38]` block has the 40-byte failure header at `+0x10`
+(hash `0x59a08847` tested first) is not executed; the next client tick (state 13 on the splash) enables the chunks and calls
+`request_menu_bam` (Root + `lm_level`), with `level_request=0`. Difference with PC: ReSkate skips the whole `menu_expression`
+(no publish); on PS4 the caller `FUN_06532f70` has it inlined, so `rs_menu_expression_publish` still runs after the skipped
+execute (`à vérifier`, effect on a void OnBegin graph unknown).

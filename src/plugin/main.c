@@ -69,7 +69,8 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_menu", "hook_exec", "client_tick", "level_request",
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
                                              "starter_loadout", "expr_trace", "log_event_send",
-                                             "patch_readiness", "notify_entitlements"};
+                                             "patch_readiness", "notify_entitlements",
+                                             "session_fail_bam"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1302,12 +1303,35 @@ static void hook_menu_expression(void) {
                          displaced, sizeof(displaced), &g_menu_hook_installed);
 }
 
+// session_fail_bam=1, ReSkate's menu_entry_hook (inventory #6, notes/re/runtime_menu_session_failure.md): on the splash, the
+// Flow_Splash OnBegin graph that shows ID_SESSION_JOIN_FAIL (40-byte header at [graph+0x38]+0x10, seen through
+// rs_menu_expression_execute in run 413) is not run; the client tick requests DingoLevel_Root + BAM_LevelRoot instead.
+static volatile int g_on_splash, g_session_fail_seen;
+
+static void session_fail_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
+    if (g_on_splash && graph) {
+        uint64_t block = *(const volatile uint64_t *)(graph + 0x38);
+        if (block && *(const volatile uint32_t *)(block + 0x10) == 0x59a08847u &&
+            memcmp((const void *)(block + 0x10), ADDR_MENU_SESSION_FAILURE_HEADER, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0) {
+            if (__sync_bool_compare_and_swap(&g_session_fail_seen, 0, 1))
+                rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: session-join failure graph 0x%lx skipped, BAM requested from the tick",
+                       elapsed_ms(), (unsigned long)graph);
+            return;
+        }
+    }
+    ((menu_execute_fn)g_exec_detour.StubPtr)(graph, a2, a3, a4, a5);
+}
+
 static void hook_menu_execute(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x38  (17 bytes, no RIP use)
     static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
                                           0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38};
-    install_logging_hook("hook_exec", "menu_execute", &g_exec_detour, (void *)menu_execute_hook, displaced,
-                         sizeof(displaced), &g_exec_hook_installed);
+    if (cfg_enabled("session_fail_bam") && !cfg_enabled("hook_exec")) // same detour: one or the other
+        install_logging_hook("session_fail_bam", "menu_execute", &g_exec_detour, (void *)session_fail_execute_hook, displaced,
+                             sizeof(displaced), &g_exec_hook_installed);
+    else
+        install_logging_hook("hook_exec", "menu_execute", &g_exec_detour, (void *)menu_execute_hook, displaced,
+                             sizeof(displaced), &g_exec_hook_installed);
 }
 
 // --- Starter loadout (notes/re/profile_onboarding_starter.md), as ReSkate's initialize_starter_from_expression. ---
@@ -1745,6 +1769,7 @@ static void on_client_tick(uint64_t client) {
         read_cstr(asset, level, sizeof(level));
         read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
         on_splash = ieq(level, RS_SPLASH_LEVEL);
+        g_on_splash = on_splash && !requested;
         rs_log("ReSkate PS4: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
         if (on_splash && state == 13 && !requested) { // the game's own splash description, to compare with our request
             rs_log("ReSkate PS4: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
@@ -1768,7 +1793,8 @@ static void on_client_tick(uint64_t client) {
     }
     // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
     // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
-    if (requested || !on_splash || (state != 13 && state != 21) || type > 1 || !cfg_enabled("level_request"))
+    if (requested || !on_splash || (state != 13 && state != 21) || type > 1 ||
+        !(cfg_enabled("level_request") || g_session_fail_seen))
         return;
     // On the splash PlayGo's own enable pass is long done; leave the manager 1 s before the request uses the chunks.
     static unsigned long chunks_enabled_ms;
@@ -1785,6 +1811,7 @@ static void on_client_tick(uint64_t client) {
     if (!readable(active, 1, NULL, NULL) || !*(const volatile uint8_t *)active)
         return; // rs_local_level_request would post to address 0x20
     requested = 1; // once per process, as ReSkate's startup load
+    g_on_splash = 0;
     request_menu_bam(client);
 }
 
@@ -1825,7 +1852,7 @@ static void hook_client_update(void) {
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x04, 0x00, 0x00};
     static const char *const callees[] = {"local_level_request", "string_assign", "level_description_destroy"};
-    if (cfg_enabled("level_request"))
+    if (cfg_enabled("level_request") || cfg_enabled("session_fail_bam"))
         for (size_t i = 0; i < sizeof(callees) / sizeof(callees[0]); i++) {
             const AddrSite *site = find_site(callees[i]);
             uintptr_t at = g_base + site->offset;
