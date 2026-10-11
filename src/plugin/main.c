@@ -70,7 +70,7 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
                                              "starter_loadout", "expr_trace", "log_event_send",
                                              "patch_readiness", "notify_entitlements",
-                                             "session_fail_bam"};
+                                             "session_fail_bam", "async_prepare"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1155,6 +1155,37 @@ static void patch_readiness(void) {
     }
 }
 
+// async_prepare=1: ReSkate's async prepare character, "Missing DingoAmpCharacterLoadout" -> success when OnlineEnabled is false.
+// On PC offline the AMP services are not registered, so the loadout is missing; on PS4 they are, so the loadout object exists
+// but is never ready (+0x98) and the native waits for AMP. Send the three branches to the game's own success path 0x02ef04d4
+// (notes/re/global_offline_online_enabled.md, site "async prepare character").
+static void patch_async_prepare(void) {
+    static const uint8_t je_backend[6] = {0x0f, 0x84, 0x1e, 0x00, 0x00, 0x00}; // 0x02ef04b0: je 0x02ef04d4
+    static const uint8_t je_loadout[6] = {0x0f, 0x84, 0x0d, 0x00, 0x00, 0x00}; // 0x02ef04c1: je 0x02ef04d4
+    static const uint8_t nop6[6] = {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00};        // 0x02ef04ce: fall through to 0x02ef04d4
+    static const struct {
+        const char *site;
+        const uint8_t *patch;
+    } targets[] = {
+        {"async_prepare_je_backend", je_backend},
+        {"async_prepare_je_loadout", je_loadout},
+        {"async_prepare_je_pending", nop6},
+    };
+    const AddrSite *fn = find_site("async_prepare_character");
+    if (cfg_enabled("async_prepare") &&
+        (!fn || memcmp((const void *)(g_base + fn->offset), fn->bytes, fn->length) != 0)) {
+        rs_log("ReSkate PS4: async_prepare: function bytes MISMATCH, nothing patched");
+        return;
+    }
+    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+        const AddrSite *site = find_site(targets[i].site);
+        if (!site)
+            continue;
+        uintptr_t at = g_base + site->offset;
+        apply_patch(targets[i].site, "async_prepare", at, site->bytes, site->length, at, targets[i].patch, 6);
+    }
+}
+
 #define RS_MENU_MAX_GRAPHS 2048 // 200 was reached ~59 s in, before the failure screen
 
 typedef void (*menu_expression_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, void *);
@@ -1293,6 +1324,26 @@ static void install_logging_hook(const char *name, const char *site_name, Detour
            det->StubSize - 14);
     dump_bytes("trampoline (stub)", (uintptr_t)stub, det->StubSize);
     dump_bytes("patched function start", at, 16);
+}
+
+typedef void (*async_prepare_fn)(uint64_t, uint64_t);
+static Detour g_async_detour;
+static volatile int g_async_hook_installed;
+static void async_prepare_hook(uint64_t a1, uint64_t a2) {
+    static volatile uint32_t calls;
+    uint32_t n = __sync_add_and_fetch(&calls, 1);
+    if (n <= 10)
+        rs_log("ReSkate PS4: [+%lu ms] async_prepare: rs_flow_async_prepare_character call #%u from Ghidra 0x%lx", elapsed_ms(), n,
+               (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
+    ((async_prepare_fn)g_async_detour.StubPtr)(a1, a2);
+}
+
+static void hook_async_prepare(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0xa8  (20 bytes, no RIP use)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00};
+    install_logging_hook("async_prepare", "async_prepare_character", &g_async_detour, (void *)async_prepare_hook, displaced,
+                         sizeof(displaced), &g_async_hook_installed);
 }
 
 static void hook_menu_expression(void) {
@@ -1902,6 +1953,8 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     patch_login_manager();
     patch_flow();
     patch_readiness();
+    hook_async_prepare(); // checks the function's 32 bytes, before the patches below change bytes 0x30..0x53
+    patch_async_prepare();
     hook_menu_expression();
     hook_menu_execute();
     hook_client_update();

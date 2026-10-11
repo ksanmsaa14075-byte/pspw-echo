@@ -219,3 +219,16 @@ Deduced: the failure graph is detected and replaced by the BAM load through the 
 the load (screen A, then screen B) instead of staying on "Chargement...". Open: (1) the dialog is still shown although the graph
 was skipped at the same moment: it comes from another path (second header copy, native code, or the `publish` still run by the
 inlined caller); (2) what screen B waits for.
+
+## Run 450 (artifact CI 450, commit c5f55ec) — console log, video and photo
+
+Read in the log: one pass of the failure graph only: `+36165 ms pass #1 graph 0x10121bf900 block 0x1201868580 header full,
+splash 1, SKIPPED, from Ghidra 0x65330d3`; none afterwards (last line +135758 ms). Then Root + BAM: state 13 at +58747 ms, login
+`Idle`, loadout 3 at +76560 ms, RimeLoadScreen unchanged.
+
+Video (user, 79 s, frames every 4 s) and photo: black, white "skate." logo, title screen with background, "Configuration..." on it,
+black "skate." with "Chargement..." (≈20 s), black, sky and mountains (BAM world seen by a camera), then a black "skate. ACCÈS
+ANTICIPÉ" screen with "Configuration..." (photo, "© 2025 ELECTRONIC ARTS INC.", FPS 29.93), where it stays.
+
+Deduced: the dialog is not produced by a second run of the failure graph. The final screen is a front-end screen shown over the
+loaded level, configuring the character: see `global_offline_online_enabled.md`, `async_prepare=1`.

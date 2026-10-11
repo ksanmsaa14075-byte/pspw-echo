@@ -179,3 +179,14 @@ the run 443 trace.
 Run 445 (artifact CI 445, commit 88c6693, `patch_readiness=1`): the 3 sites `bytes OK`, written, `read back matches`.
 Same expression graphs as run 443 (487; `897872d6` readiness graph runs once), no play event sent, load screen unchanged.
 User report: still "Chargement...", never "Configuration..." again. Deduced: character readiness was not the blocker.
+
+## Port: `async_prepare=1` (2026-10-11, not tested)
+
+Third branch of `rs_flow_async_prepare_character`, not in the section above: `0x02ef04c7 cmp byte [rax+0x98],0` /
+`0x02ef04ce 0f 84 79 02 00 00 je 0x02ef074d` (loadout object present but not ready → `0x02d756a0`, asynchronous wait with
+callbacks `0x02f10890`/`0x02f108f0`). PC has the same test: `0x1407fdfcd cmp byte [rax+0x98],0; jne 0x1407fe23d` (success).
+On PC offline `p` (`0x140526a00`, PS4 `0x02ef0930`) is null because ReSkate's OnlineEnabled=false keeps the AMP services out,
+so "Missing DingoAmpCharacterLoadout" → success. On PS4 the services exist, so the object is expected non-null and never ready:
+the native waits for AMP forever (deduced, not seen in a log). Port: the three branches go to `0x02ef04d4` (success):
+`0x02ef04b0` → `0f 84 1e 00 00 00`, `0x02ef04c1` → `0f 84 0d 00 00 00`, `0x02ef04ce` → `66 0f 1f 44 00 00` (6-byte nop, falls
+through to `0x02ef04d4`). Plus a logging hook on the entry (10 first calls, caller), installed before the patches.
