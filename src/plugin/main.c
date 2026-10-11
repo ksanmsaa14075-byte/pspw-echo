@@ -70,7 +70,7 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
                                              "starter_loadout", "expr_trace", "log_event_send",
                                              "patch_readiness", "notify_entitlements",
-                                             "session_fail_bam", "async_prepare"};
+                                             "session_fail_bam", "async_prepare", "log_async_prepare"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1342,7 +1342,7 @@ static void hook_async_prepare(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0xa8  (20 bytes, no RIP use)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00};
-    install_logging_hook("async_prepare", "async_prepare_character", &g_async_detour, (void *)async_prepare_hook, displaced,
+    install_logging_hook("log_async_prepare", "async_prepare_character", &g_async_detour, (void *)async_prepare_hook, displaced,
                          sizeof(displaced), &g_async_hook_installed);
 }
 
