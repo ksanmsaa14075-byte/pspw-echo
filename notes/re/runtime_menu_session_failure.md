@@ -232,3 +232,7 @@ ANTICIPÉ" screen with "Configuration..." (photo, "© 2025 ELECTRONIC ARTS INC."
 
 Deduced: the dialog is not produced by a second run of the failure graph. The final screen is a front-end screen shown over the
 loaded level, configuring the character: see `global_offline_online_enabled.md`, `async_prepare=1`.
+
+Run 454: `session_fail_bam` + `async_prepare` → the game leaves the front-end and the level closes its load screen
+(`global_offline_online_enabled.md`, run 454). Detection on `rs_menu_expression_execute` and the BAM request from the tick:
+**`validé console`**. The session-join error dialog still flashes before the load (not addressed yet).

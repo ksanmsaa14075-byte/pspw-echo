@@ -209,3 +209,15 @@ Run 453 (same build, `async_prepare=0`): normal log (failure graph skipped +3738
 (the client stays on BAM in the log); "Démarrer" again → the purple "Configuration..." screen. Deduced: the run 452 stall
 does not occur without `async_prepare`; one run each side, so a coincidence is not excluded. To repeat once with
 `async_prepare=1` before analysing the patch further.
+
+## Run 454 (artifact CI 453, commit e382640, `async_prepare=1`, `log_async_prepare=0`) — console log and user report
+
+Read in the log: the 3 async_prepare patches written and read back; failure graph skipped +35827 ms; Root + BAM requested
++36860 ms; state 13 +59246 ms; loadout 3 +76648 ms; **+125557 ms load screen `infos 0`, `reason +0x88 = 0xaa041e8a`
+(ExitFromEntity)**: the level entity closed RimeLoadScreen by its own flow (event `0x7c7c4365`, `runtime_load_screen.md`);
+log continues to the watcher's 10 min stop. User report: "ça marche".
+
+Deduced: the run 452 stall came from the logging hook on `0x02ef0480` (not installed here), not from the patch. The async
+prepare character patch (3 branches → `0x02ef04d4`) is the step the front-end "Configuration..." screen waited for.
+Status of the async prepare character sites (`0x02ef04b0`, `0x02ef04c1`, `0x02ef04ce`, target `0x02ef04d4`): **`validé console`**
+(run 454, user test). The logging hook `log_async_prepare` must not be enabled (stall, cause not analysed).
