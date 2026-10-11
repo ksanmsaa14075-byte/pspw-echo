@@ -203,3 +203,19 @@ client is on the splash and no request was made, a graph whose `[graph+0x38]` bl
 `request_menu_bam` (Root + `lm_level`), with `level_request=0`. Difference with PC: ReSkate skips the whole `menu_expression`
 (no publish); on PS4 the caller `FUN_06532f70` has it inlined, so `rs_menu_expression_publish` still runs after the skipped
 execute (`à vérifier`, effect on a void OnBegin graph unknown).
+
+## Run 449 (artifact CI 449, commit 01f5cab, `session_fail_bam=1`, `level_request=0`, `lm_level=bam`) — console log and user report
+
+Read in the log: `session_fail_bam installed at …0x58e60d0 … displaced 17 bytes`; splash state 13 at +21344 ms; **+36803 ms
+`session-join failure graph 0x10121bfd00 skipped, BAM requested from the tick`**; +37870 ms request Root + BAM; states 14, 5, 7, 8,
+9 (+50869 ms), 13 at +63179 ms; login manager `Idle`; RimeLoadScreen as before (`reason 0x888264fd`); loadout 3 at +82929 ms;
+last line +111328 ms. Expression graphs after state 13: same set as run 448 (486 vs 487, none new).
+
+User report, in order: title screen with background, "Démarrer" pressed, the session-join error dialog still appears and goes away
+by itself; then a "skate" screen on a black background with "Configuration..." (screen A); 5–10 s of world textures loading;
+then a different screen, "skate accès anticipé" with a background and "Configuration..." (screen B), where it stays.
+
+Deduced: the failure graph is detected and replaced by the BAM load through the front-end's own flow: the front-end now follows
+the load (screen A, then screen B) instead of staying on "Chargement...". Open: (1) the dialog is still shown although the graph
+was skipped at the same moment: it comes from another path (second header copy, native code, or the `publish` still run by the
+inlined caller); (2) what screen B waits for.
