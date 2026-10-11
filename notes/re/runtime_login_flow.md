@@ -109,3 +109,12 @@ vtable-like data block at `0x0c584380`).
 
 Plugin probe (watcher, from +60 s, every 5 s): finds the object by its first word (vtable), logs `+0x68` and its name read
 from the game's table whenever it changes.
+
+## Run 448 (artifact CI 448, commit d8a398b, probe_login) — console log
+
+Read in the log: BAM state 13 at +48682 ms; watcher +60034 ms; **+60267 ms `login manager 0x1045ee8550: state +0x68 = 0 (Idle)`**;
+no change logged until the last line (+191492 ms). Load screen unchanged. The name came from the game's table, so the
+object, the field and the table are consistent (`validé console` for this read path).
+
+Deduced: the login state machine never leaves `Idle` in our flow (the splash front-end that would start it is left when our
+level request runs). The "Chargement..." panel is not waiting on a `WaitFor*Login` state.
