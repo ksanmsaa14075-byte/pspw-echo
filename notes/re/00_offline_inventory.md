@@ -72,3 +72,19 @@ Design of the common module: `design_local_backend.md`.
 Key PS4 globals: `engine::backend_services` = `0x0d1a41e8`, client game manager = `0x0d1b2348`,
 entitlement-manager system offset = `0x0d168dd0`, onboarding system offset = `0x0d1702b0`, loadout manager = `0x0d1afa40`, play-event system offset = `0x0d184828`, play-event setting cache = `0x0d136db0`,
 context map root = `0x0d10d4f8` (hash `0xbf0f9789` lookups inlined).
+
+## Phase 1 status — first offline game session (2026-10-11, run 454, artifact CI 453, commit e382640)
+
+User test: after "Démarrer" the game loads San Vansterdam (Root + `BAM_LevelRoot`), starts the base tutorial (robot mascot),
+the skater is controllable and moves through the city; stable. The session-join error dialog still flashes on the title screen
+before the load. Working `config.ini` saved as `work/config.ini.run454_working`.
+
+Keys that make it work (all `validé console` together in run 454):
+`patch_flow` (#1 Flow adapters), `client_tick`, `enable_chunks` (PlayGo, `runtime_playgo_chunks.md`), `local_entitlements` (#5),
+`local_play_events` (#4 readiness), `starter_loadout` (#7 starter loadout), `session_fail_bam` (#6, with `level_request=0`,
+`lm_level=bam`), `async_prepare` (#1 async prepare character).
+Not shown to be needed (kept from earlier experiments): `patch_readiness`, `notify_entitlements`, `expr_trace`, `log_event_send`,
+`hook_level_request`. Must stay off: `log_async_prepare` (stalls the game, run 452).
+
+Still open for phase 1: hide the session-join dialog; save the profile and progression in `/data/ReSkate/` (play events send/load,
+onboarding replay #7, cosmetics/loadout #10, settings #9, progression #11); trim the diagnostic keys.
