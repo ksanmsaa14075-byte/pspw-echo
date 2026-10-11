@@ -132,3 +132,18 @@ showed "Chargement").
 Deduced: the defaultinstallpackage chunk was the state 9 blocker; the sub-level bundle loaded in ~15 s once the chunk was
 enabled. Confidence of the four addresses of this note: `validé console` for the enable path (vtable, slot `+0x128`,
 `0x0841fd30`, suffix) — they were called and had the expected effect.
+
+## Installed `sce_sys` and the "all local" flag (2026-10-11)
+
+Read in `game/` (read only): `Update/Image0/sce_sys` is the 1.23 one (user: the 1.25 `sce_sys` could not be dumped), identical
+to `Base/Image0/sce_sys` for `param.sfo` (`VERSION 01.23`, `APP_VER 01.00`, `SYSTEM_VER 4.70`), `playgo-chunk.dat`,
+`playgo-manifest.xml` (`chunk_count="1"`, one scenario, chunk 0), `npbind.dat`, `nptitle.dat`. The game's own PlayGo ids
+(`0x1b..0x28`) are not in it: run 446 probe, 5 queried chunks (`0x23`, `0x25..0x28`) all locus 0, `+0x518 = 0`,
+`+0x508 = 5`. This is the origin of the locus 0 handled by `enable_chunks`.
+
+Who reads `+0x518`: `rs_playgo_init`/`rs_playgo_poll` (writes `0x083d0b1f`, `0x083d0b52`, read `0x083d0d79`) and the accessor
+`0x083f9c90` (`movzx eax,[rdi+0x518]; ret`) = vtable `0x0c89b788` slot `+0x28` (`0x0c89b7b0`, only DATA ref). Neighbour slots:
+`+0x20` = `0x083f9c80` (`return 1`), `+0x30` = `0x083f9ca0` (`return 0`), `+0x38` = `FUN_083f9cb0`. The manager is published at
+`[0x0d47b828]` (`0x08c9394e`); of its 32 loads, the calls through it within 14 instructions use `+0x20` (3), `+0x30` (1),
+`+0x38` (3), `+0x40` (1), **never `+0x28`**. Deduced: no direct consumer of the "all local" flag found; the incomplete
+install seen by PlayGo is not shown to be what keeps the panel (`probable`, a call through a copied pointer is not excluded).
