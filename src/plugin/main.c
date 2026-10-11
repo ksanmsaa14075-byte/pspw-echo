@@ -1953,8 +1953,8 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     patch_login_manager();
     patch_flow();
     patch_readiness();
-    hook_async_prepare(); // checks the function's 32 bytes, before the patches below change bytes 0x30..0x53
-    patch_async_prepare();
+    patch_async_prepare(); // checks the function's first 32 bytes, before the hook below displaces 20 of them (run 451)
+    hook_async_prepare();
     hook_menu_expression();
     hook_menu_execute();
     hook_client_update();

@@ -190,3 +190,11 @@ so "Missing DingoAmpCharacterLoadout" → success. On PS4 the services exist, so
 the native waits for AMP forever (deduced, not seen in a log). Port: the three branches go to `0x02ef04d4` (success):
 `0x02ef04b0` → `0f 84 1e 00 00 00`, `0x02ef04c1` → `0f 84 0d 00 00 00`, `0x02ef04ce` → `66 0f 1f 44 00 00` (6-byte nop, falls
 through to `0x02ef04d4`). Plus a logging hook on the entry (10 first calls, caller), installed before the patches.
+
+Run 451 (artifact CI 451, commit 3d3d1fb, `async_prepare=1`): sites `async_prepare_character`, `_je_backend`, `_je_loadout`,
+`_je_pending` all `bytes OK`; the logging hook was installed first (20 bytes displaced), so the patch's own 32-byte check of the
+function then failed: `async_prepare: function bytes MISMATCH, nothing patched` (nothing written, by design). Read in the log:
+**`+84651 ms rs_flow_async_prepare_character call #1 from Ghidra 0x22b11f3`** (inside `rs_execute_expression`, i.e. an expression
+graph native call), 370 ms after the starter loadout (+84281 ms); one call only until +206 s. Failure graph skipped at +43407 ms,
+BAM state 13 at +67010 ms. Deduced: the native is called once in the BAM front-end and, unpatched, waits for AMP. Fix: patch
+before hooking (the patch does not touch the first 32 bytes).
