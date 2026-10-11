@@ -1309,13 +1309,21 @@ static void hook_menu_expression(void) {
 static volatile int g_on_splash, g_session_fail_seen;
 
 static void session_fail_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
-    if (g_on_splash && graph) {
-        uint64_t block = *(const volatile uint64_t *)(graph + 0x38);
-        if (block && *(const volatile uint32_t *)(block + 0x10) == 0x59a08847u &&
-            memcmp((const void *)(block + 0x10), ADDR_MENU_SESSION_FAILURE_HEADER, sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0) {
+    static volatile uint32_t matches;
+    uint64_t block = graph ? *(const volatile uint64_t *)(graph + 0x38) : 0;
+    if (block && *(const volatile uint32_t *)(block + 0x10) == 0x59a08847u) {
+        int full = memcmp((const void *)(block + 0x10), ADDR_MENU_SESSION_FAILURE_HEADER,
+                          sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0;
+        int skip = full && g_on_splash;
+        uint32_t n = __sync_add_and_fetch(&matches, 1);
+        if (n <= 20) // diagnostic: every pass of the failure graph (or a same-hash variant), once the 20 first
+            rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: failure graph pass #%u graph 0x%lx block 0x%lx header %s, splash %d, %s, "
+                   "from Ghidra 0x%lx (a2 0x%lx a3 0x%lx a4 0x%lx)", elapsed_ms(), n, (unsigned long)graph, (unsigned long)block,
+                   full ? "full" : "hash only", g_on_splash, skip ? "SKIPPED" : "run", (unsigned long)ghidra((uint64_t)__builtin_return_address(0)),
+                   (unsigned long)a2, (unsigned long)a3, (unsigned long)a4);
+        if (skip) {
             if (__sync_bool_compare_and_swap(&g_session_fail_seen, 0, 1))
-                rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: session-join failure graph 0x%lx skipped, BAM requested from the tick",
-                       elapsed_ms(), (unsigned long)graph);
+                rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: BAM requested from the tick", elapsed_ms());
             return;
         }
     }
