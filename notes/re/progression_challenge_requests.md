@@ -1,0 +1,41 @@
+# Challenge begin / end requests (Update 1.29)
+
+- Reference: `addr::profile::challenge_begin_contract` (PC RVA `0x7ab040`), `addr::profile::challenge_end_contract`
+  (PC RVA `0x7ab290`).
+- ReSkate: `Extension/Progression/local_challenge_runtime.cpp` (`challenge_begin_hook`, `challenge_end_hook`,
+  `challenge_request`): answer locally, save `challenge_progress` / `challenge_receipts`, deliver the callback on the
+  client update thread.
+- Method: PC strings → same strings in the eboot → their only users. IDA ea = module offset + `0x400000`.
+
+## Anchors
+
+PC begin and end both load `"Couldn't get RealmAmpHub"` (`0x1460dbf18`) and `"Couldn't get DingoAmpChallengesV2Manager"`
+(`0x1460dbf38`) with error code `0xc5365a61` (objdump: begin `0x1407ab081`/`0x1407ab0d6`, end `0x1407ab380`/`0x1407ab3d3`).
+In the 1.29 eboot the same strings (`0xa5641dc`, `0xa5641f5`) each have exactly 2 users, the two functions below. Both
+pass `3308673633` (= `0xc5365a61`) to the error constructor `0x2561d70`.
+
+## rs_challenge_begin — IDA `0x2440980`, offset `0x2040980` — confidence `sûr`
+
+- 32 bytes (unique at 32, not at 24): `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec c8 00 00 00 48 8b 05 95 50 e0 09 48 89 8d 10 ff`.
+- Size `0x606` (smaller of the two, like PC begin `0x250` vs end). 5 arguments, System V:
+  `rdi = out` (request reference, written 0 on failure), `rsi = id`, `rdx = player`, `rcx = values`, `r8 = callback`
+  (PC: `rcx, rdx, r8, r9`, stack). Returns `out`.
+- Body: context from TLS; if its hash (`[ctx + [0xc9fef48]]`) is `0xbf0f9789` the hub is `backend_services`
+  (`0xcaa09c8`), if `0x98bdf455` it is `[0xca30e98]`; else error "RealmAmpHub". Then `0x23db2e0(hub)` → challenge
+  manager, else error "DingoAmpChallengesV2Manager". On error: builds the error, calls the callback (`[*r8]` vtable
+  `+0x40`, or `+0x30` path), `*out = 0`.
+- 6 callers: `0x2440f90`, `0x2440fb0` (thunks) and `0x29b6100`, `0x29b6170`, `0x29b61e0`, `0x29b6250` (Flow adapters).
+
+## rs_challenge_end — IDA `0x2440fd0`, offset `0x2040fd0` — confidence `sûr`
+
+- 32 bytes (unique at 32): `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 e4 e0 48 81 ec 40 01 00 00 48 8b 05 41 4a e0 09 48`.
+- Size `0xea7`, iterates the participant array (`{player, goals[]}` 16-byte entries, ReSkate). Same 5 arguments.
+- 6 callers: `0x2441e80`, `0x2441ea0` and `0x29b62c0`, `0x29b6330`, `0x29b63a0`, `0x29b6410`.
+
+Version notes: same arguments and error strings as PC 0.32.2; the 1.25 addresses were never located.
+
+## Port step 1: `log_challenges=1` (2026-10-13, not tested)
+
+Detour on both (displaced: begin 20 bytes, end 17 bytes incl. `and rsp,-0x20`, no RIP-relative operand), call the
+original, then log id, player, values, callback, the returned request reference and the caller. Nothing is changed.
+Purpose: see whether the game asks for challenges offline, with which ids, and whether the native call fails.

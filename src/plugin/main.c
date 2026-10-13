@@ -80,7 +80,7 @@ static struct {
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
-    {"log_event_send", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
+    {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
     {"unlock_slots", 0},    {"save_db", 1},
 };
@@ -1771,6 +1771,49 @@ static void hook_play_event_send(void) {
                          sizeof(displaced), &g_send_hook_installed);
 }
 
+// log_challenges=1: read-only log of the challenge begin/end requests (ReSkate challenge_begin_hook / challenge_end_hook
+// answer them locally and save challenge_progress / challenge_receipts). Logs id, player, caller and the request reference
+// the native code returned (0: it failed and already called the callback with an error), then nothing else.
+// notes/re/progression_challenge_requests.md
+typedef uint64_t *(*challenge_request_fn)(uint64_t *, const char *const *, const char *const *, uint64_t, uint64_t);
+static Detour g_challenge_detour[2];
+static volatile int g_challenge_hook_installed[2];
+
+static uint64_t *challenge_request_log(int ending, uint64_t caller, uint64_t *out, const char *const *id,
+                                       const char *const *player, uint64_t values, uint64_t callback) {
+    char id_text[96], player_text[64];
+    read_cstr(id ? (uint64_t)*id : 0, id_text, sizeof(id_text));
+    read_cstr(player ? (uint64_t)*player : 0, player_text, sizeof(player_text));
+    uint64_t *r = ((challenge_request_fn)g_challenge_detour[ending].StubPtr)(out, id, player, values, callback);
+    rs_log("OrbiSkate: [+%lu ms] challenge %s '%s' player '%s' values 0x%lx callback 0x%lx -> request 0x%lx, from Ghidra 0x%lx",
+           elapsed_ms(), ending ? "end" : "begin", id_text, player_text, (unsigned long)values, (unsigned long)callback,
+           (unsigned long)(out ? *out : 0), (unsigned long)ghidra(caller));
+    return r;
+}
+
+static uint64_t *challenge_begin_hook(uint64_t *out, const char *const *id, const char *const *player, uint64_t values,
+                                      uint64_t callback) {
+    return challenge_request_log(0, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
+}
+
+static uint64_t *challenge_end_hook(uint64_t *out, const char *const *id, const char *const *player, uint64_t values,
+                                    uint64_t callback) {
+    return challenge_request_log(1, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
+}
+
+static void hook_challenge_requests(void) {
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xc8  (20 bytes, no RIP use)
+    static const uint8_t begin[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                      0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00};
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; and rsp,-0x20  (17 bytes, no RIP use)
+    static const uint8_t end[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                    0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xe4, 0xe0};
+    install_logging_hook("log_challenges", "challenge_begin", &g_challenge_detour[0], (void *)challenge_begin_hook, begin,
+                         sizeof(begin), &g_challenge_hook_installed[0]);
+    install_logging_hook("log_challenges", "challenge_end", &g_challenge_detour[1], (void *)challenge_end_hook, end,
+                         sizeof(end), &g_challenge_hook_installed[1]);
+}
+
 // --- Onboarding Replay (CRASOnboardingSet to unlock Customization/Skaters tab, Ent_Intro_Q02_LineChallenge for tutorial) ---
 typedef void (*register_onboarding_fn)(uint64_t, const char *const *, uint64_t);
 typedef void (*apply_onboarding_fn)(uint64_t, uint32_t, const char *, uint32_t);
@@ -2401,6 +2444,7 @@ static int32_t do_plugin_init(void) {
     hook_client_update();
     hook_expressions();
     hook_play_event_send();
+    hook_challenge_requests();
     hook_register_onboarding();
     hook_models_publish();
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
