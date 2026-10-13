@@ -1,4 +1,4 @@
-# CLAUDE.md — ReSkate PS4
+# CLAUDE.md — OrbiSkate
 
 ## Projet
 
@@ -20,7 +20,7 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 
 Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas sur la console.
 
-1. **Hors ligne** : le jeu démarre et se joue sans les serveurs EA ; profil, skater et progression sauvegardés en local (`/data/ReSkate/`).
+1. **Hors ligne** : le jeu démarre et se joue sans les serveurs EA ; profil, skater et progression sauvegardés en local (`/data/OrbiSkate/`).
 2. **Serveur custom** : connexion à ReSkateServer (réimplémentation de la couche réseau client de ReSkate, sockets classiques au lieu de Steam).
 3. **Mods** : chargement de fichiers modifiés par redirection de fichiers. La fusion des mods se fait sur PC (`pc/modmerge/`), la console ne charge que le résultat.
 4. **Maps custom.**
@@ -41,6 +41,7 @@ src/features/          # une fonctionnalité par dossier : offline/, profile/, n
 src/build/ps4-<ver>/   # TOUTES les adresses, signatures et patchs liés à un eboot
 pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
 notes/re/              # notes de reverse : une fiche par fonction identifiée
+docs/readme/fr/        # README en français (le README.md racine est en anglais)
 
 # Dossiers locaux, ignorés par git — ne jamais les commiter ni les modifier sans demande :
 1.29/                  # eboot.bin déchiffré de l'Update 1.29
@@ -93,7 +94,7 @@ Ne jamais lancer de ré-analyse complète du programme dans IDA. Pour une foncti
 **Compilation de référence : la CI Forgejo** (`.forgejo/workflows/build.yml`, `runs-on: docker`,
 conteneur `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
 Étapes : `apt-get install clang-18 lld-18`, `scripts/ci/setup-toolchain.sh`, puis `make CC=clang-18 LD_LLD=ld.lld-18`.
-Artefact : **`reskate_ps4`** (contient `reskate_ps4.prx`), à télécharger depuis la page du run :
+Artefact : **`orbiskate`** (contient `orbiskate.prx`), à télécharger depuis la page du run :
 `https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
@@ -103,7 +104,7 @@ Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scrip
 
 ```bash
 bash scripts/ci/setup-toolchain.sh   # idempotent, même script en CI et en local
-make                                 # produit build/reskate_ps4.prx (CC=clang-18 par défaut, LD_LLD=ld.lld)
+make                                 # produit build/orbiskate.prx (CC=clang-18 par défaut, LD_LLD=ld.lld)
 make clean
 ```
 
@@ -112,11 +113,11 @@ make clean
 Variable d'environnement : `PS4_IP` (IP de la console).
 
 - FTP GoldHEN, port `2121`.
-- Plugin copié dans `/data/GoldHEN/plugins/reskate_ps4.prx`.
+- Plugin copié dans `/data/GoldHEN/plugins/orbiskate.prx`.
 - Déclaré dans `/data/GoldHEN/plugins.ini` sous la section du Title ID :
   ```ini
   [CUSA37423]
-  /data/GoldHEN/plugins/reskate_ps4.prx
+  /data/GoldHEN/plugins/orbiskate.prx
   ```
 - Logs : klog GoldHEN, `nc $PS4_IP 3232` (port à confirmer).
 

@@ -1,0 +1,81 @@
+# OrbiSkate
+
+**Play skate. on a jailbroken PS4 without EA's servers.**
+
+🇫🇷 [Lire en français](docs/readme/fr/readme.md)
+
+OrbiSkate is a GoldHEN plugin (`.prx`) that ports the features of
+[ReSkate](https://github.com/Dingo-Shenanigans/ReSkate), the PC project, to skate. on PS4.
+
+> [!WARNING]
+> Work in progress. OrbiSkate is an early, experimental plugin: expect crashes, and back up your saves.
+> It is a fan project, not affiliated with Electronic Arts or Full Circle.
+
+## Roadmap
+
+Each phase starts only once the previous one works on a console.
+
+| Phase | Goal | Status |
+|---|---|---|
+| 1. Offline | The game boots and plays without EA's servers. Profile, skater and progression are saved locally in `/data/OrbiSkate/`. | In progress |
+| 2. Custom server | Connect to ReSkateServer with plain sockets instead of Steam. | Planned |
+| 3. Mods | Load modified files through file redirection. Mods are merged on PC, the console only loads the result. | Planned |
+| 4. Custom maps | | Planned |
+
+## Requirements
+
+- A PS4 running GoldHEN (developed on firmware 11.50).
+- skate. `CUSA37423` (US), **update 1.29**. Other versions are not supported: the plugin checks the game's bytes and disables itself if they do not match.
+- The console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
+
+## Installation
+
+1. Download the `orbiskate` artifact from the latest successful run on the
+   [Actions page](https://git.lbxmb.fr/interverti/orbiskate/actions).
+2. Copy `orbiskate.prx` to `/data/GoldHEN/plugins/` on the console (GoldHEN FTP, port `2121`).
+3. Declare it in `/data/GoldHEN/plugins.ini`:
+
+   ```ini
+   [CUSA37423]
+   /data/GoldHEN/plugins/orbiskate.prx
+   ```
+
+4. Create `/data/OrbiSkate/config.ini` to enable features, then start the game.
+
+## Configuration
+
+`/data/OrbiSkate/config.ini` holds one `key=1` (on) or `key=0` (off) per line. `#` starts a comment.
+A missing file, a missing key or any other value means **off**: without a config, the plugin does nothing.
+
+The keys are listed in `RS_CONFIG_KEYS` in [`src/plugin/main.c`](src/plugin/main.c). They change often while phase 1 is in progress.
+
+The plugin writes its log to `/data/OrbiSkate/orbiskate.log` and to the GoldHEN klog.
+
+## Building
+
+The reference build is the Forgejo CI ([`.forgejo/workflows/build.yml`](.forgejo/workflows/build.yml)), on every push and pull request to `main`.
+
+To build locally (Linux, `clang-18` and `ld.lld`):
+
+```bash
+bash scripts/ci/setup-toolchain.sh   # pinned OpenOrbis toolchain and GoldHEN SDK, installed into tools/
+make                                 # produces build/orbiskate.prx
+```
+
+## Repository layout
+
+```
+src/plugin/            GoldHEN plugin entry point, init and hooks
+src/build/ps4-1.29/    every address and signature tied to the 1.29 eboot
+notes/re/              reverse-engineering notes, one per identified function
+reference/ReSkate/     the PC project, as a read-only git submodule
+scripts/ci/            toolchain setup shared by the CI and local builds
+```
+
+## Credits and license
+
+OrbiSkate is derived from [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) by Dingo Shenanigans and is released
+under the [GPL-3.0](LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)
+and the [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK).
+
+skate. is a trademark of Electronic Arts. No game file is distributed with this project.

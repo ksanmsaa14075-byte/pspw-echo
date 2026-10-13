@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# ReSkate PS4 - reference build of build/reskate_ps4.prx.
+# OrbiSkate - reference build of build/orbiskate.prx.
 name: build
 
 on:
@@ -34,6 +34,6 @@ jobs:
       - name: Upload plugin
         uses: actions/upload-artifact@v3
         with:
-          name: reskate_ps4
-          path: build/reskate_ps4.prx
+          name: orbiskate
+          path: build/orbiskate.prx
           if-no-files-found: error

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// ReSkate PS4 - GoldHEN plugin porting ReSkate (https://github.com/Dingo-Shenanigans/ReSkate) to skate. on PS4.
+// OrbiSkate - GoldHEN plugin porting ReSkate (https://github.com/Dingo-Shenanigans/ReSkate) to skate. on PS4.
 // Fan project, not affiliated with or endorsed by Electronic Arts or Full Circle.
 //
 // This program is free software: you can redistribute it and/or modify it under the terms of the
@@ -29,13 +29,13 @@
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
 // Metadata read by the GoldHEN plugin loader.
-attr_public const char *g_pluginName = "reskate_ps4";
-attr_public const char *g_pluginDesc = "ReSkate PS4";
-attr_public const char *g_pluginAuth = "ReSkate PS4 contributors";
+attr_public const char *g_pluginName = "orbiskate";
+attr_public const char *g_pluginDesc = "OrbiSkate";
+attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = 0x00000001;
 
-#define RS_LOG_DIR "/data/ReSkate"
-#define RS_LOG_FILE RS_LOG_DIR "/reskate_ps4.log"
+#define RS_LOG_DIR "/data/OrbiSkate"
+#define RS_LOG_FILE RS_LOG_DIR "/orbiskate.log"
 #define RS_CONFIG_FILE RS_LOG_DIR "/config.ini"
 #define RS_MENU_COUNTER_PERIOD_MS 10000u
 #define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
@@ -101,7 +101,7 @@ static void load_config(void) {
     static char buf[4096];
     int32_t fd = sceKernelOpen(RS_CONFIG_FILE, 0, 0);
     if (fd < 0) {
-        rs_log("ReSkate PS4: no %s, every feature off", RS_CONFIG_FILE);
+        rs_log("OrbiSkate: no %s, every feature off", RS_CONFIG_FILE);
         return;
     }
     int64_t n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
@@ -117,7 +117,7 @@ static void load_config(void) {
         char *eq = strchr(line, '=');
         if (!eq) {
             if (*trim(line))
-                rs_log("ReSkate PS4: config: ignored line '%s'", trim(line));
+                rs_log("OrbiSkate: config: ignored line '%s'", trim(line));
             continue;
         }
         *eq = 0;
@@ -126,16 +126,16 @@ static void load_config(void) {
             if (*value && strlen(value) < sizeof(g_lm_level))
                 strcpy(g_lm_level, value);
             else
-                rs_log("ReSkate PS4: config: lm_level='%s' empty or too long, bam", value);
+                rs_log("OrbiSkate: config: lm_level='%s' empty or too long, bam", value);
             continue;
         }
         size_t i = 0;
         while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG_KEYS[i], key) != 0)
             i++;
         if (i == RS_CONFIG_COUNT)
-            rs_log("ReSkate PS4: config: unknown key '%s'", key);
+            rs_log("OrbiSkate: config: unknown key '%s'", key);
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
-            rs_log("ReSkate PS4: config: %s='%s' is not 0 or 1, off", key, value);
+            rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, off", key, value);
         else
             g_config[i] = value[0] == '1';
     }
@@ -148,7 +148,7 @@ static void load_config(void) {
     size_t len = 0;
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
         len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG_KEYS[i], g_config[i]);
-    rs_log("ReSkate PS4: config:%s lm_level=%s", line, g_lm_level);
+    rs_log("OrbiSkate: config:%s lm_level=%s", line, g_lm_level);
 }
 
 static void rs_notify(const char *text) {
@@ -173,7 +173,7 @@ static int find_main_module(void) {
     OrbisKernelModule handles[256];
     size_t count = 0;
     if (sceKernelGetModuleList(handles, sizeof(handles) / sizeof(handles[0]), &count) != 0) {
-        rs_log("ReSkate PS4: sceKernelGetModuleList failed");
+        rs_log("OrbiSkate: sceKernelGetModuleList failed");
         return 0;
     }
     for (size_t i = 0; i < count; i++) {
@@ -182,13 +182,13 @@ static int find_main_module(void) {
         info.size = sizeof(info);
         if (sceKernelGetModuleInfo(handles[i], &info) != 0)
             continue;
-        rs_log("ReSkate PS4: module %zu '%s' seg0=%p", i, info.name, info.segmentInfo[0].address);
+        rs_log("OrbiSkate: module %zu '%s' seg0=%p", i, info.name, info.segmentInfo[0].address);
         if (strcmp(info.name, "eboot.bin") != 0)
             continue;
         g_base = (uintptr_t)info.segmentInfo[0].address;
         for (uint32_t s = 0; s < info.segmentCount && s < 4; s++) {
             uintptr_t end = (uintptr_t)info.segmentInfo[s].address + info.segmentInfo[s].size;
-            rs_log("ReSkate PS4:   segment %u: %p size 0x%x prot 0x%x", s, info.segmentInfo[s].address,
+            rs_log("OrbiSkate:   segment %u: %p size 0x%x prot 0x%x", s, info.segmentInfo[s].address,
                    info.segmentInfo[s].size, info.segmentInfo[s].prot);
             if (end > g_seg_end)
                 g_seg_end = end;
@@ -227,26 +227,26 @@ static unsigned long elapsed_ms(void) {
 
 // Called when backend_services becomes non-null: validates the pointer, reads its vtable word.
 static void check_backend_services(uint64_t obj) {
-    rs_log("ReSkate PS4: [+%lu ms] backend_services = 0x%lx", elapsed_ms(), (unsigned long)obj);
+    rs_log("OrbiSkate: [+%lu ms] backend_services = 0x%lx", elapsed_ms(), (unsigned long)obj);
     void *s = NULL, *e = NULL;
     if (!readable(obj, 8, &s, &e)) {
-        rs_log("ReSkate PS4: object 0x%lx is NOT in a mapped readable range, vtable not read", (unsigned long)obj);
+        rs_log("OrbiSkate: object 0x%lx is NOT in a mapped readable range, vtable not read", (unsigned long)obj);
         return;
     }
-    rs_log("ReSkate PS4: object mapped in [%p, %p)", s, e);
+    rs_log("OrbiSkate: object mapped in [%p, %p)", s, e);
     uint64_t vtable = 0;
     if (!read_u64(obj, &vtable)) {
-        rs_log("ReSkate PS4: vtable word unreadable");
+        rs_log("OrbiSkate: vtable word unreadable");
         return;
     }
     uintptr_t expected = g_base + ADDR_BACKEND_SERVICES_VTABLE;
     int in_module = vtable >= g_base && vtable < g_seg_end;
-    rs_log("ReSkate PS4: vtable = 0x%lx, expected 0x%lx, in main module [0x%lx, 0x%lx): %s", (unsigned long)vtable,
+    rs_log("OrbiSkate: vtable = 0x%lx, expected 0x%lx, in main module [0x%lx, 0x%lx): %s", (unsigned long)vtable,
            (unsigned long)expected, (unsigned long)g_base, (unsigned long)g_seg_end, in_module ? "yes" : "NO");
     if (vtable == expected)
-        rs_log("ReSkate PS4: OFFSET VALIDATED (backend_services non-null, expected vtable)");
+        rs_log("OrbiSkate: OFFSET VALIDATED (backend_services non-null, expected vtable)");
     else
-        rs_log("ReSkate PS4: vtable MISMATCH: offset or vtable address is wrong");
+        rs_log("OrbiSkate: vtable MISMATCH: offset or vtable address is wrong");
 }
 
 #define RS_SCAN_START_MS 90000u // the splash failure screen is expected by then
@@ -297,14 +297,14 @@ static size_t scan_for_menu_header(void) {
             char hex[64 * 3 + 1];
             for (size_t k = 0; k < n; k++)
                 snprintf(&hex[k * 3], 4, "%02x ", ((const volatile uint8_t *)from)[k]);
-            rs_log("ReSkate PS4: [+%lu ms] menu failure header FOUND at 0x%lx, region 0x%lx-0x%lx prot %d type %d", elapsed_ms(),
+            rs_log("OrbiSkate: [+%lu ms] menu failure header FOUND at 0x%lx, region 0x%lx-0x%lx prot %d type %d", elapsed_ms(),
                    (unsigned long)p, (unsigned long)start, (unsigned long)end, info.unk04, info.unk05);
-            rs_log("ReSkate PS4:   64 bytes from 0x%lx: %s", (unsigned long)from, hex);
+            rs_log("OrbiSkate:   64 bytes from 0x%lx: %s", (unsigned long)from, hex);
         }
         scanned_mb += (end - start) >> 20;
         sceKernelUsleep(1000); // do not starve the game
     }
-    rs_log("ReSkate PS4: [+%lu ms] menu scan done: %zu hit(s) so far, %zu regions, %zu MiB scanned", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] menu scan done: %zu hit(s) so far, %zu regions, %zu MiB scanned", elapsed_ms(),
            g_scan_hit_count, regions, scanned_mb);
     return g_scan_hit_count;
 }
@@ -313,7 +313,7 @@ static size_t scan_for_menu_header(void) {
 static void dump_bytes(const char *label, uintptr_t addr, size_t n) {
     void *end = NULL;
     if (!readable(addr, 8, NULL, &end)) {
-        rs_log("ReSkate PS4:   %s 0x%lx: not readable", label, (unsigned long)addr);
+        rs_log("OrbiSkate:   %s 0x%lx: not readable", label, (unsigned long)addr);
         return;
     }
     if (addr + n > (uintptr_t)end)
@@ -324,7 +324,7 @@ static void dump_bytes(const char *label, uintptr_t addr, size_t n) {
     for (size_t k = 0; k < n; k++)
         snprintf(&hex[k * 3], 4, "%02x ", ((const volatile uint8_t *)addr)[k]);
     uint64_t first = *(const volatile uint64_t *)addr;
-    rs_log("ReSkate PS4:   %s 0x%lx (first word 0x%lx%s): %s", label, (unsigned long)addr, (unsigned long)first,
+    rs_log("OrbiSkate:   %s 0x%lx (first word 0x%lx%s): %s", label, (unsigned long)addr, (unsigned long)first,
            (first >= g_base && first < g_seg_end) ? " = IN MAIN MODULE" : "", hex);
 }
 
@@ -355,7 +355,7 @@ static void scan_for_pointers(void) {
         targets[nt++] = h;
         if (read_u64(block, &rep) && rep) {
             targets[nt++] = rep;
-            rs_log("ReSkate PS4: repeated pointer before header #%zu = 0x%lx", i, (unsigned long)rep);
+            rs_log("OrbiSkate: repeated pointer before header #%zu = 0x%lx", i, (unsigned long)rep);
             dump_bytes("repeated pointer target", rep, 64);
         }
     }
@@ -388,7 +388,7 @@ static void scan_for_pointers(void) {
             if (self || found >= 32)
                 continue;
             found++;
-            rs_log("ReSkate PS4: [+%lu ms] pointer to 0x%lx found at 0x%lx (region 0x%lx-0x%lx)%s", elapsed_ms(),
+            rs_log("OrbiSkate: [+%lu ms] pointer to 0x%lx found at 0x%lx (region 0x%lx-0x%lx)%s", elapsed_ms(),
                    (unsigned long)v, (unsigned long)q, (unsigned long)start, (unsigned long)end,
                    (q >= g_base && q < g_seg_end) ? " IN MAIN MODULE DATA" : "");
             // PC layout: graph + 0x38 = bytecode, graph + 0 = vtable. Show both readings.
@@ -397,7 +397,7 @@ static void scan_for_pointers(void) {
         }
         sceKernelUsleep(1000);
     }
-    rs_log("ReSkate PS4: [+%lu ms] pointer search done: %zu candidate(s), %zu target(s)", elapsed_ms(), found, nt);
+    rs_log("OrbiSkate: [+%lu ms] pointer search done: %zu candidate(s), %zu target(s)", elapsed_ms(), found, nt);
 }
 
 // Read-only probe of what client state 9 "Loading level" may wait for. Logs only the values that changed.
@@ -427,7 +427,7 @@ static void log_strings_in(const char *label, uint64_t obj) {
         while (str[n] >= 0x20 && str[n] < 0x7f)
             n++;
         if (n >= 4 && str[n] == 0)
-            rs_log("ReSkate PS4:     %s +0x%lx -> '%s'", label, (unsigned long)(8 * k), str);
+            rs_log("OrbiSkate:     %s +0x%lx -> '%s'", label, (unsigned long)(8 * k), str);
     }
 }
 
@@ -450,18 +450,18 @@ static void probe_state9_details(uint64_t list_begin, uint64_t list_end, uint64_
     }
     for (size_t k = 0; k < nf; k++) {
         uint64_t code = fns[k] >= 0x1000000 ? stall_u32(fns[k] - 0x1000000 + g_base) & 0xffffff : ~0ull;
-        rs_log("ReSkate PS4: [+%lu ms] listener 1 items: [+0x78] = Ghidra 0x%lx on %lu item(s)%s", elapsed_ms(), (unsigned long)fns[k],
+        rs_log("OrbiSkate: [+%lu ms] listener 1 items: [+0x78] = Ghidra 0x%lx on %lu item(s)%s", elapsed_ms(), (unsigned long)fns[k],
                (unsigned long)counts[k], code == 0xc301b0 ? " (mov al,1 ; ret)" : "  <== NOT mov al,1 ; ret");
     }
     if (other)
-        rs_log("ReSkate PS4: listener 1 items: %lu item(s) with more than 16 distinct targets, not listed", (unsigned long)other);
+        rs_log("OrbiSkate: listener 1 items: %lu item(s) with more than 16 distinct targets, not listed", (unsigned long)other);
     size_t shown = 0;
     for (uint64_t it = stall_u64(m + 0x40), n = 0; it != m + 0x40 && it != ~0ull && n < 4096; it = stall_u64(it), n++) {
         if (stall_u8(it + 0x30) != 0 || shown >= 8)
             continue;
         shown++;
         uint64_t obj = stall_u64(it + 0x20);
-        rs_log("ReSkate PS4: [+%lu ms] phase 3 (c) unresolved item %lu: node 0x%lx, object 0x%lx vtable Ghidra 0x%lx, id +0x14 = 0x%lx",
+        rs_log("OrbiSkate: [+%lu ms] phase 3 (c) unresolved item %lu: node 0x%lx, object 0x%lx vtable Ghidra 0x%lx, id +0x14 = 0x%lx",
                elapsed_ms(), (unsigned long)n, (unsigned long)it, (unsigned long)obj, (unsigned long)ghidra(stall_u64(obj)),
                (unsigned long)(stall_u32(obj + 0x14) & 0xffff));
         dump_bytes("node", it, 0x38);
@@ -501,7 +501,7 @@ static uint64_t tree_find(uint64_t header, uint64_t key_off, uint32_t key, int i
 // Conditions (1) and (2) of FUN_0615f6d0 for one ghost (addr.h, ADDR_GHOST_READY_SYSTEMS).
 static void log_ghost_readiness(uint64_t mgr, uint64_t g) {
     uint64_t res = stall_u64(mgr + 0x22e8), entry = tree_find(res + 0x38, 0x20, (uint32_t)stall_u32(g + 0x90), 1);
-    rs_log("ReSkate PS4:     (1) entity 0x%lx in res 0x%lx: %s, type +0x44 = 0x%lx, +0x7e = 0x%lx (ready if & 1)",
+    rs_log("OrbiSkate:     (1) entity 0x%lx in res 0x%lx: %s, type +0x44 = 0x%lx, +0x7e = 0x%lx (ready if & 1)",
            (unsigned long)stall_u32(g + 0x90), (unsigned long)res, entry ? "found" : "NOT FOUND",
            (unsigned long)(entry ? stall_u32(entry + 0x44) & 0xffff : ~0ull), (unsigned long)(entry ? stall_u8(entry + 0x7e) : ~0ull));
     if (entry)
@@ -509,7 +509,7 @@ static void log_ghost_readiness(uint64_t mgr, uint64_t g) {
     uint64_t mode = stall_u32(mgr + 0x22e0), dep = tree_find(mgr + 0x2228, 0x20, (uint32_t)stall_u32(g + 0x24), 0);
     uint64_t idx = stall_u32(stall_u64(mgr + 0x22d8) + stall_u32(g_base + ADDR_CONTEXT_SYS_INDEX_OFFSET));
     uint64_t sys = idx < 2 ? stall_u64(g_base + ADDR_GHOST_READY_SYSTEMS + 8 * idx) : 0, svt = stall_u64(sys);
-    rs_log("ReSkate PS4:     (2) mgr +0x22e0 = 0x%lx (checked if 1), +0x24 in mgr+0x2228: %s (value 0x%lx), index 0x%lx, "
+    rs_log("OrbiSkate:     (2) mgr +0x22e0 = 0x%lx (checked if 1), +0x24 in mgr+0x2228: %s (value 0x%lx), index 0x%lx, "
            "sys 0x%lx vtable Ghidra 0x%lx, [+0x80] Ghidra 0x%lx, [+0x88] Ghidra 0x%lx",
            (unsigned long)mode, dep ? "found" : "not found", (unsigned long)(dep ? stall_u64(dep + 0x28) : 0), (unsigned long)idx,
            (unsigned long)sys, (unsigned long)ghidra(svt), (unsigned long)ghidra(stall_u64(svt + 0x80)),
@@ -522,7 +522,7 @@ static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
     (*shown)++;
     // Fields FUN_0615dd70 checks before creating the entity (FUN_083dcb00 -> +0x90): resource +0x24/+0x48/+0x50,
     // parent id +0x34 and resolved parent +0x38, +0x30 against the set 0x0d24b120, +0x6c/+0x74.
-    rs_log("ReSkate PS4: [+%lu ms] pending ghost (tree %u): 0x%lx vtable Ghidra 0x%lx, id 0x%lx, kind +0x10 = 0x%lx, refs +0x18 = 0x%lx "
+    rs_log("OrbiSkate: [+%lu ms] pending ghost (tree %u): 0x%lx vtable Ghidra 0x%lx, id 0x%lx, kind +0x10 = 0x%lx, refs +0x18 = 0x%lx "
            "+0x1c = 0x%lx, +0x24 = 0x%lx, +0x30 = 0x%lx, parent id +0x34 = 0x%lx, parent +0x38 = 0x%lx, +0x50 = 0x%lx, +0x6c = 0x%lx, "
            "+0x74 = 0x%lx, +0x78 = 0x%lx, entity +0x90 = 0x%lx, type +0x94 = 0x%lx, +0xa8 = 0x%lx, +0xb0 = 0x%lx",
            elapsed_ms(), k, (unsigned long)g, (unsigned long)ghidra(stall_u64(g)), (unsigned long)(stall_u32(g + 0x14) & 0xffff),
@@ -582,14 +582,14 @@ static void probe_pending_ghosts(uint64_t mgr) {
         }
         total += n_seen;
         if (bad)
-            rs_log("ReSkate PS4: [+%lu ms] client ghost tree %u: walk stopped after %u node(s): %s at 0x%lx", elapsed_ms(), k,
+            rs_log("OrbiSkate: [+%lu ms] client ghost tree %u: walk stopped after %u node(s): %s at 0x%lx", elapsed_ms(), k,
                    n_seen, bad, (unsigned long)(sp < 64 ? stack[sp] : 0));
     }
-    rs_log("ReSkate PS4: [+%lu ms] client ghosts walked: %u, pending (+0x78 & 2): %u shown", elapsed_ms(), total, shown);
+    rs_log("OrbiSkate: [+%lu ms] client ghosts walked: %u, pending (+0x78 & 2): %u shown", elapsed_ms(), total, shown);
     // Deferred set +0x7d00 (count +0x7d20) filled by FUN_06759aa0 while [0x0d2fce30] has +0x80 != 0 and state 13, drained one
     // ghost at a time by FUN_06758c70 only while u16 +0x8988 == 0xffff.
     uint64_t owner = stall_u64(g_base + ADDR_GHOST_CLIENT_POINTER);
-    rs_log("ReSkate PS4: [+%lu ms] client ghost mgr: deferred +0x7d20 = 0x%lx, in progress +0x8988 = 0x%lx, [0x0d2fce30] = 0x%lx (%s)",
+    rs_log("OrbiSkate: [+%lu ms] client ghost mgr: deferred +0x7d20 = 0x%lx, in progress +0x8988 = 0x%lx, [0x0d2fce30] = 0x%lx (%s)",
            elapsed_ms(), (unsigned long)stall_u32(mgr + 0x7d20), (unsigned long)(stall_u32(mgr + 0x8988) & 0xffff),
            (unsigned long)owner, owner == g_client ? "our client" : "NOT our client");
 }
@@ -607,25 +607,25 @@ static void read_sso(uint64_t s, char *out, size_t n) {
 // Read-only: which install chunks are enabled and what PlayGo reported (notes/re/runtime_playgo_chunks.md).
 static void probe_playgo(void) {
     uint64_t p = g_base + ADDR_PLAYGO_MANAGER, n = stall_u32(p + 0x504);
-    rs_log("ReSkate PS4: [+%lu ms] playgo: vtable Ghidra 0x%lx, opened +0x519 = 0x%lx, queried +0x504 = 0x%lx, all slow +0x518 = 0x%lx, "
+    rs_log("OrbiSkate: [+%lu ms] playgo: vtable Ghidra 0x%lx, opened +0x519 = 0x%lx, queried +0x504 = 0x%lx, all slow +0x518 = 0x%lx, "
            "groups +0x508 = 0x%lx +0x50c = 0x%lx, thread +0x510 = 0x%lx",
            elapsed_ms(), (unsigned long)ghidra(stall_u64(p)), (unsigned long)stall_u8(p + 0x519), (unsigned long)n,
            (unsigned long)stall_u8(p + 0x518), (unsigned long)stall_u32(p + 0x508), (unsigned long)stall_u32(p + 0x50c),
            (unsigned long)stall_u64(p + 0x510));
     for (uint64_t k = 0; k < n && k < 100; k++)
-        rs_log("ReSkate PS4:   playgo queried %lu: chunk id 0x%lx, locus 0x%lx, group 0x%lx", (unsigned long)k,
+        rs_log("OrbiSkate:   playgo queried %lu: chunk id 0x%lx, locus 0x%lx, group 0x%lx", (unsigned long)k,
                (unsigned long)(stall_u32(p + 0x1e4 + 2 * k) & 0xffff), (unsigned long)stall_u8(p + 0x43c + k),
                (unsigned long)stall_u8(p + 0x4a0 + k));
     uint64_t e = stall_u64(p + 8), end = stall_u64(p + 0x10);
     for (unsigned k = 0; e < end && k < 64; e += 0xc0, k++) {
         char name[96];
         read_sso(e + 0x18, name, sizeof(name));
-        rs_log("ReSkate PS4:   playgo entry %u: id 0x%lx '%s' type 0x%lx, +0x3c = 0x%lx, +0x3d = 0x%lx, +0x41 = 0x%lx, group 0x%lx",
+        rs_log("OrbiSkate:   playgo entry %u: id 0x%lx '%s' type 0x%lx, +0x3c = 0x%lx, +0x3d = 0x%lx, +0x41 = 0x%lx, group 0x%lx",
                k, (unsigned long)(stall_u32(e) & 0xffff), name, (unsigned long)stall_u32(e + 0x38), (unsigned long)stall_u8(e + 0x3c),
                (unsigned long)stall_u8(e + 0x3d), (unsigned long)stall_u8(e + 0x41), (unsigned long)stall_u8(e + 0x48));
     }
     uint64_t mgr = stall_u64(g_base + ADDR_SUPERBUNDLE_MANAGER_PTR);
-    rs_log("ReSkate PS4:   superbundle manager 0x%lx vtable Ghidra 0x%lx", (unsigned long)mgr, (unsigned long)ghidra(stall_u64(mgr)));
+    rs_log("OrbiSkate:   superbundle manager 0x%lx vtable Ghidra 0x%lx", (unsigned long)mgr, (unsigned long)ghidra(stall_u64(mgr)));
     uint64_t it = stall_u64(mgr + 0x148), it_end = stall_u64(mgr + 0x150);
     for (unsigned h = 0; it < it_end && h < 16; it += 8, h++) {
         uint64_t holder = stall_u64(stall_u64(stall_u64(it) + 0x58) + 0x28);
@@ -634,7 +634,7 @@ static void probe_playgo(void) {
             uint64_t chunk = stall_u64(c);
             char name[96];
             read_sso(chunk + 0x100, name, sizeof(name));
-            rs_log("ReSkate PS4:   install chunk %u.%u: id %016lx%016lx '%s' type 0x%lx, enabled +0x168 = 0x%lx", h, k,
+            rs_log("OrbiSkate:   install chunk %u.%u: id %016lx%016lx '%s' type 0x%lx, enabled +0x168 = 0x%lx", h, k,
                    (unsigned long)__builtin_bswap64(stall_u64(chunk + 0xd8)), (unsigned long)__builtin_bswap64(stall_u64(chunk + 0xe0)),
                    name, (unsigned long)stall_u32(chunk + 0x118), (unsigned long)stall_u8(chunk + 0x168));
         }
@@ -677,7 +677,7 @@ static void probe_login(void) {
     char name[40] = "?";
     if (state < 10)
         read_cstr(stall_u64(g_base + ADDR_LOGIN_STATE_NAMES + 8 * state), name, sizeof(name));
-    rs_log("ReSkate PS4: [+%lu ms] login manager 0x%lx: state +0x68 = %lu (%s), client state %lu", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] login manager 0x%lx: state +0x68 = %lu (%s), client state %lu", elapsed_ms(),
            (unsigned long)obj, (unsigned long)state, name, (unsigned long)(g_client ? stall_u32(g_client + ADDR_CLIENT_STATE) : ~0ull));
 }
 
@@ -685,13 +685,13 @@ static void probe_load_screen(void) {
     static uint64_t obj, last_sum;
     uint64_t vt = g_base + ADDR_LOAD_SCREEN_VTABLE;
     if (obj && stall_u64(obj) != vt) {
-        rs_log("ReSkate PS4: [+%lu ms] load screen 0x%lx gone", elapsed_ms(), (unsigned long)obj);
+        rs_log("OrbiSkate: [+%lu ms] load screen 0x%lx gone", elapsed_ms(), (unsigned long)obj);
         obj = 0;
     }
     if (!obj && (!g_client || stall_u32(g_client + ADDR_CLIENT_STATE) != 13))
         return;
     if (!obj && (obj = find_object(vt, vt + 0x98))) // ponytail: full RW scan every 5 s in state 13 until found
-        rs_log("ReSkate PS4: [+%lu ms] load screen object at 0x%lx", elapsed_ms(), (unsigned long)obj);
+        rs_log("OrbiSkate: [+%lu ms] load screen object at 0x%lx", elapsed_ms(), (unsigned long)obj);
     if (!obj)
         return;
     uint64_t sum = 0, b = stall_u64(obj + 0x20), e = stall_u64(obj + 0x28);
@@ -718,12 +718,12 @@ static void probe_load_screen(void) {
     if (sum == last_sum)
         return;
     last_sum = sum;
-    rs_log("ReSkate PS4: [+%lu ms] load screen: client player +0x80 = 0x%lx, spawn phase [[client+0xc8]+0x3978] = 0x%lx",
+    rs_log("OrbiSkate: [+%lu ms] load screen: client player +0x80 = 0x%lx, spawn phase [[client+0xc8]+0x3978] = 0x%lx",
            elapsed_ms(), (unsigned long)player, (unsigned long)phase);
-    rs_log("ReSkate PS4: [+%lu ms] profile: entitlements present %lu ready (+0x220) %lu, play-events present %lu ready (+0xb8) %lu, "
+    rs_log("OrbiSkate: [+%lu ms] profile: entitlements present %lu ready (+0x220) %lu, play-events present %lu ready (+0xb8) %lu, "
            "loadout count %lu", elapsed_ms(), (unsigned long)ready[0], (unsigned long)ready[1], (unsigned long)ready[2],
            (unsigned long)ready[3], (unsigned long)ready[4]);
-    rs_log("ReSkate PS4: [+%lu ms] load screen: state +0x18 = %lu, infos %lu, last info state = 0x%lx, reason +0x88 = 0x%lx, "
+    rs_log("OrbiSkate: [+%lu ms] load screen: state +0x18 = %lu, infos %lu, last info state = 0x%lx, reason +0x88 = 0x%lx, "
            "config +0x40 = 0x%lx (+0x3c = 0x%lx), +0x70 = 0x%lx, +0x78 = 0x%lx, client state %lu",
            elapsed_ms(), (unsigned long)stall_u32(obj + 0x18), (unsigned long)(e > b ? (e - b) / 0x58 : 0),
            (unsigned long)(e > b ? stall_u32(e - 0x58) : ~0ull), (unsigned long)stall_u32(obj + 0x88),
@@ -857,7 +857,7 @@ static void probe_state9(void) {
     }
     for (int i = 0; i < N; i++)
         if (!primed || v[i] != last[i])
-            rs_log("ReSkate PS4: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
+            rs_log("OrbiSkate: [+%lu ms] state 9: %s = 0x%lx", elapsed_ms(), names[i], (unsigned long)v[i]);
     memcpy(last, v, sizeof(last));
     primed = 1;
 }
@@ -936,7 +936,7 @@ static void probe_expressions(void) {
             continue;
         t->logged = 1;
         uint64_t code = expression_code(res);
-        int l = snprintf(line, sizeof(line), "ReSkate PS4: [+%lu ms] expr new 0x%08x res 0x%lx layout %lu %lu %lu %lu entry pc %u natives:",
+        int l = snprintf(line, sizeof(line), "OrbiSkate: [+%lu ms] expr new 0x%08x res 0x%lx layout %lu %lu %lu %lu entry pc %u natives:",
                          elapsed_ms(), t->key, (unsigned long)res, (unsigned long)stall_u32(res + 0x20),
                          (unsigned long)stall_u32(res + 0x24), (unsigned long)stall_u32(res + 0x28),
                          (unsigned long)stall_u32(res + 0x2c), t->pc);
@@ -953,12 +953,12 @@ static void probe_expressions(void) {
         len += snprintf(line + len, sizeof(line) - len, " %08x:%u@%u", t->key, c - t->seen, t->pc);
         t->seen = c;
         if (++shown % 12 == 0) {
-            rs_log("ReSkate PS4: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
+            rs_log("OrbiSkate: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
             len = 0;
         }
     }
     if (len)
-        rs_log("ReSkate PS4: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
+        rs_log("OrbiSkate: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
 }
 
 static void *watch_thread(void *arg) {
@@ -968,12 +968,12 @@ static void *watch_thread(void *arg) {
     uint64_t last_id = 0;
     sceKernelUsleep(RS_WATCH_START_DELAY_US); // first build started at once and froze the game (black screen)
     g_watcher_started = 1;
-    rs_log("ReSkate PS4: [+%lu ms] watcher started", elapsed_ms());
+    rs_log("OrbiSkate: [+%lu ms] watcher started", elapsed_ms());
     probe_playgo();
     while (elapsed_ms() < RS_WATCH_MAX_MS) {
         uint64_t v = 0;
         if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &v)) {
-            rs_log("ReSkate PS4: backend_services slot unreadable, watcher stops");
+            rs_log("OrbiSkate: backend_services slot unreadable, watcher stops");
             return NULL;
         }
         if (v != 0 && !validated) {
@@ -984,7 +984,7 @@ static void *watch_thread(void *arg) {
         if (read_u64(g_base + ADDR_PLATFORM_ID_CACHE, &id) && id != last_id) {
             uint64_t null_id = 0;
             read_u64(g_base + ADDR_PLATFORM_ID_NULL, &null_id);
-            rs_log("ReSkate PS4: [+%lu ms] platform id cache = 0x%lx (null sentinel 0x%lx, fake 0x%x)", elapsed_ms(),
+            rs_log("OrbiSkate: [+%lu ms] platform id cache = 0x%lx (null sentinel 0x%lx, fake 0x%x)", elapsed_ms(),
                    (unsigned long)id, (unsigned long)null_id, RS_FAKE_NP_ACCOUNT_ID);
             last_id = id;
         }
@@ -1007,7 +1007,7 @@ static void *watch_thread(void *arg) {
         }
         if ((g_menu_hook_installed || g_exec_hook_installed) && elapsed_ms() - last_calls >= RS_MENU_COUNTER_PERIOD_MS) {
             last_calls = elapsed_ms();
-            rs_log("ReSkate PS4: [+%lu ms] menu_expression calls: %lu (graphs %zu), execute calls: %lu", last_calls,
+            rs_log("OrbiSkate: [+%lu ms] menu_expression calls: %lu (graphs %zu), execute calls: %lu", last_calls,
                    (unsigned long)g_menu_calls, (size_t)g_menu_graph_count, (unsigned long)g_exec_calls);
         }
         if (v != 0) {
@@ -1016,11 +1016,11 @@ static void *watch_thread(void *arg) {
         }
         if (elapsed_ms() - last_beat >= RS_WATCH_HEARTBEAT_MS) {
             last_beat = elapsed_ms();
-            rs_log("ReSkate PS4: [+%lu ms] backend_services still 0", last_beat);
+            rs_log("OrbiSkate: [+%lu ms] backend_services still 0", last_beat);
         }
         sceKernelUsleep(RS_WATCH_PERIOD_US);
     }
-    rs_log("ReSkate PS4: [+%lu ms] watcher stops (10 min limit)%s", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] watcher stops (10 min limit)%s", elapsed_ms(),
            validated ? "" : ", backend_services never became non-null");
     return NULL;
 }
@@ -1032,17 +1032,17 @@ static void verify_sites(void) {
         const AddrSite *site = &ADDR_SITES[i];
         uintptr_t addr = g_base + site->offset;
         if (!readable(addr, site->length, NULL, NULL)) {
-            rs_log("ReSkate PS4: site %s at 0x%lx: NOT READABLE", site->name, (unsigned long)addr);
+            rs_log("OrbiSkate: site %s at 0x%lx: NOT READABLE", site->name, (unsigned long)addr);
         } else if (memcmp((const void *)addr, site->bytes, site->length) != 0) {
             const uint8_t *b = (const uint8_t *)addr;
-            rs_log("ReSkate PS4: site %s at 0x%lx: MISMATCH (got %02x %02x %02x %02x %02x %02x ...)", site->name,
+            rs_log("OrbiSkate: site %s at 0x%lx: MISMATCH (got %02x %02x %02x %02x %02x %02x ...)", site->name,
                    (unsigned long)addr, b[0], b[1], b[2], b[3], b[4], b[5]);
         } else {
-            rs_log("ReSkate PS4: site %s at 0x%lx: bytes OK (%u)", site->name, (unsigned long)addr, site->length);
+            rs_log("OrbiSkate: site %s at 0x%lx: bytes OK (%u)", site->name, (unsigned long)addr, site->length);
             ok++;
         }
     }
-    rs_log("ReSkate PS4: %zu/%zu patch sites verified (dry run, nothing patched)", ok, total);
+    rs_log("OrbiSkate: %zu/%zu patch sites verified (dry run, nothing patched)", ok, total);
 }
 
 #define RS_PAGE_SIZE 0x4000u // PS4 page size; every patch below lies inside one page
@@ -1052,7 +1052,7 @@ static void verify_sites(void) {
 static void apply_patch(const char *name, const char *key, uintptr_t target, const uint8_t *expected,
                         size_t expected_len, uintptr_t expected_at, const uint8_t *patch, size_t patch_len) {
     if (!cfg_enabled(key)) {
-        rs_log("ReSkate PS4: %s disabled (%s=0)", name, key);
+        rs_log("OrbiSkate: %s disabled (%s=0)", name, key);
         return;
     }
 
@@ -1060,26 +1060,26 @@ static void apply_patch(const char *name, const char *key, uintptr_t target, con
     int32_t orig_prot = 0;
     if (sceKernelQueryMemoryProtection((void *)target, &region_start, &region_end, &orig_prot) != 0 ||
         !readable(expected_at, expected_len, NULL, NULL)) {
-        rs_log("ReSkate PS4: %s: 0x%lx not readable, nothing patched", name, (unsigned long)target);
+        rs_log("OrbiSkate: %s: 0x%lx not readable, nothing patched", name, (unsigned long)target);
         return;
     }
     if (memcmp((const void *)expected_at, expected, expected_len) != 0) {
         const uint8_t *b = (const uint8_t *)expected_at;
-        rs_log("ReSkate PS4: %s: bytes at 0x%lx MISMATCH (got %02x %02x %02x %02x %02x %02x ...), nothing patched", name,
+        rs_log("OrbiSkate: %s: bytes at 0x%lx MISMATCH (got %02x %02x %02x %02x %02x %02x ...), nothing patched", name,
                (unsigned long)expected_at, b[0], b[1], b[2], b[3], b[4], b[5]);
         return;
     }
     uintptr_t page = target & ~(uintptr_t)(RS_PAGE_SIZE - 1);
-    rs_log("ReSkate PS4: %s: target 0x%lx, page 0x%lx, original protection 0x%x", name, (unsigned long)target,
+    rs_log("OrbiSkate: %s: target 0x%lx, page 0x%lx, original protection 0x%x", name, (unsigned long)target,
            (unsigned long)page, orig_prot);
     int32_t r1 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, VM_PROT_ALL);
     if (r1 != 0) {
-        rs_log("ReSkate PS4: %s: mprotect(RWX) failed 0x%x, nothing patched", name, r1);
+        rs_log("OrbiSkate: %s: mprotect(RWX) failed 0x%x, nothing patched", name, r1);
         return;
     }
     memcpy((void *)target, patch, patch_len);
     int32_t r2 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, orig_prot);
-    rs_log("ReSkate PS4: %s: written, mprotect restore = 0x%x, read back %s", name, r2,
+    rs_log("OrbiSkate: %s: written, mprotect restore = 0x%x, read back %s", name, r2,
            memcmp((const void *)target, patch, patch_len) == 0 ? "matches" : "DIFFERS");
 }
 
@@ -1126,7 +1126,7 @@ static void patch_flow(void) {
         {"flow_adapter_b", 2},
     };
     if (!cfg_enabled("patch_flow")) {
-        rs_log("ReSkate PS4: patch_flow disabled (patch_flow=0)");
+        rs_log("OrbiSkate: patch_flow disabled (patch_flow=0)");
         return;
     }
     const uint8_t zero[1] = {0x00};
@@ -1184,7 +1184,7 @@ static void patch_async_prepare(void) {
     const AddrSite *fn = find_site("async_prepare_character");
     if (cfg_enabled("async_prepare") &&
         (!fn || memcmp((const void *)(g_base + fn->offset), fn->bytes, fn->length) != 0)) {
-        rs_log("ReSkate PS4: async_prepare: function bytes MISMATCH, nothing patched");
+        rs_log("OrbiSkate: async_prepare: function bytes MISMATCH, nothing patched");
         return;
     }
     for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
@@ -1252,7 +1252,7 @@ static int graph_is_new(GraphSet *set, uint64_t graph) {
 // Logs a graph seen for the first time: pointers at +0x38/+0x58/+0x60/+0x68 and whether one leads to the failure header.
 static void log_new_graph(const char *who, GraphSet *set, uint64_t graph, uintptr_t ret, uint64_t a2, uint64_t a3,
                           uint64_t a4, uint64_t a5) {
-    rs_log("ReSkate PS4: [+%lu ms] %s NEW graph #%zu: graph=0x%lx ret=0x%lx (Ghidra 0x%lx) a2=0x%lx a3=0x%lx a4=0x%lx a5=0x%lx",
+    rs_log("OrbiSkate: [+%lu ms] %s NEW graph #%zu: graph=0x%lx ret=0x%lx (Ghidra 0x%lx) a2=0x%lx a3=0x%lx a4=0x%lx a5=0x%lx",
            elapsed_ms(), who, (size_t)set->count, (unsigned long)graph, (unsigned long)ret,
            (unsigned long)(ret - g_base + 0x1000000), (unsigned long)a2, (unsigned long)a3, (unsigned long)a4,
            (unsigned long)a5);
@@ -1261,17 +1261,17 @@ static void log_new_graph(const char *who, GraphSet *set, uint64_t graph, uintpt
     for (int k = 0; k < 4; k++) {
         uint64_t p = 0;
         if (!read_u64(graph + offs[k], &p)) {
-            rs_log("ReSkate PS4:   graph+0x%x: unreadable", offs[k]);
+            rs_log("OrbiSkate:   graph+0x%x: unreadable", offs[k]);
             continue;
         }
         const char *m = points_to_header(p);
         uint64_t size = 0;
         if (offs[k] == 0x38)
             read_u64(graph + 0x40, &size);
-        rs_log("ReSkate PS4:   graph+0x%x = 0x%lx%s%s", offs[k], (unsigned long)p, m ? "  <== FAILURE HEADER via " : "",
+        rs_log("OrbiSkate:   graph+0x%x = 0x%lx%s%s", offs[k], (unsigned long)p, m ? "  <== FAILURE HEADER via " : "",
                m ? m : "");
         if (offs[k] == 0x38) {
-            rs_log("ReSkate PS4:   graph+0x40 (bytecode size?) = 0x%lx", (unsigned long)size);
+            rs_log("OrbiSkate:   graph+0x40 (bytecode size?) = 0x%lx", (unsigned long)size);
             dump_bytes("block at +0x38", (uintptr_t)p, 48); // compare with ADDR_MENU_SESSION_FAILURE_HEADER at block+0x10
         }
     }
@@ -1303,7 +1303,7 @@ static void menu_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, uint64_t
 static void install_logging_hook(const char *name, const char *site_name, Detour *det, void *hook,
                                  const uint8_t *displaced, size_t displaced_len, volatile int *installed) {
     if (!cfg_enabled(name)) {
-        rs_log("ReSkate PS4: %s disabled (%s=0)", name, name);
+        rs_log("OrbiSkate: %s disabled (%s=0)", name, name);
         return;
     }
     const AddrSite *site = find_site(site_name);
@@ -1311,26 +1311,26 @@ static void install_logging_hook(const char *name, const char *site_name, Detour
         return;
     uintptr_t at = g_base + site->offset;
     if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
-        rs_log("ReSkate PS4: %s: bytes at 0x%lx MISMATCH, nothing hooked", name, (unsigned long)at);
+        rs_log("OrbiSkate: %s: bytes at 0x%lx MISMATCH, nothing hooked", name, (unsigned long)at);
         return;
     }
     if (memcmp((const void *)at, displaced, displaced_len) != 0) {
-        rs_log("ReSkate PS4: %s: displaced prologue differs, nothing hooked", name);
+        rs_log("OrbiSkate: %s: displaced prologue differs, nothing hooked", name);
         return;
     }
     Detour_Construct(det, DetourMode_x64);
     void *stub = Detour_DetourFunction(det, (uint64_t)at, hook);
     if (!stub) {
-        rs_log("ReSkate PS4: %s: Detour_DetourFunction failed", name);
+        rs_log("OrbiSkate: %s: Detour_DetourFunction failed", name);
         return;
     }
     if (det->StubSize != displaced_len + 14) {
-        rs_log("ReSkate PS4: %s: unexpected displaced size %zu (want %zu), restoring", name, det->StubSize - 14, displaced_len);
+        rs_log("OrbiSkate: %s: unexpected displaced size %zu (want %zu), restoring", name, det->StubSize - 14, displaced_len);
         Detour_RestoreFunction(det);
         return;
     }
     *installed = 1;
-    rs_log("ReSkate PS4: %s installed at 0x%lx, hook %p, stub %p, displaced %zu bytes", name, (unsigned long)at, hook, stub,
+    rs_log("OrbiSkate: %s installed at 0x%lx, hook %p, stub %p, displaced %zu bytes", name, (unsigned long)at, hook, stub,
            det->StubSize - 14);
     dump_bytes("trampoline (stub)", (uintptr_t)stub, det->StubSize);
     dump_bytes("patched function start", at, 16);
@@ -1343,7 +1343,7 @@ static void async_prepare_hook(uint64_t a1, uint64_t a2) {
     static volatile uint32_t calls;
     uint32_t n = __sync_add_and_fetch(&calls, 1);
     if (n <= 10)
-        rs_log("ReSkate PS4: [+%lu ms] async_prepare: rs_flow_async_prepare_character call #%u from Ghidra 0x%lx", elapsed_ms(), n,
+        rs_log("OrbiSkate: [+%lu ms] async_prepare: rs_flow_async_prepare_character call #%u from Ghidra 0x%lx", elapsed_ms(), n,
                (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
     ((async_prepare_fn)g_async_detour.StubPtr)(a1, a2);
 }
@@ -1378,14 +1378,14 @@ static void session_fail_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, 
         int skip = full;
         uint32_t n = __sync_add_and_fetch(&matches, 1);
         if (n <= 20) // diagnostic: every pass of the failure graph (or a same-hash variant), once the 20 first
-            rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: failure graph pass #%u graph 0x%lx block 0x%lx header %s, splash %d, %s, "
+            rs_log("OrbiSkate: [+%lu ms] session_fail_bam: failure graph pass #%u graph 0x%lx block 0x%lx header %s, splash %d, %s, "
                    "from Ghidra 0x%lx (a2 0x%lx a3 0x%lx a4 0x%lx)", elapsed_ms(), n, (unsigned long)graph, (unsigned long)block,
                    full ? "full" : "hash only", g_on_splash, skip ? "SKIPPED" : "run", (unsigned long)ghidra((uint64_t)__builtin_return_address(0)),
                    (unsigned long)a2, (unsigned long)a3, (unsigned long)a4);
 
         if (skip) {
             if (__sync_bool_compare_and_swap(&g_session_fail_seen, 0, 1))
-                rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: BAM requested from the tick", elapsed_ms());
+                rs_log("OrbiSkate: [+%lu ms] session_fail_bam: BAM requested from the tick", elapsed_ms());
             return;
         }
     }
@@ -1432,7 +1432,7 @@ static int starter_template_ok(uint64_t res, int i, int log) {
     int ok = strcmp(name, RS_STARTER_TEMPLATES[i].name) == 0 && key == RS_STARTER_TEMPLATES[i].key &&
              version == RS_STARTER_TEMPLATES[i].version;
     if (log)
-        rs_log("ReSkate PS4:   template %d at 0x%lx: type Ghidra 0x%lx, name '%s', key %lu, version %lu: %s", i,
+        rs_log("OrbiSkate:   template %d at 0x%lx: type Ghidra 0x%lx, name '%s', key %lu, version %lu: %s", i,
                (unsigned long)res, (unsigned long)ghidra(stall_u64(res + 8)), name, (unsigned long)key,
                (unsigned long)version, ok ? "OK" : "MISMATCH");
     return ok;
@@ -1447,7 +1447,7 @@ static void starter_from_expression(uint64_t vm, uint32_t pc) {
         !__sync_bool_compare_and_swap(&g_starter_state, 0, 1))
         return;
     uint64_t instance = stall_u64(vm + ADDR_VM_INSTANCE), constants = stall_u64(instance + ADDR_INSTANCE_CONSTANTS);
-    rs_log("ReSkate PS4: [+%lu ms] starter_loadout: InitRecipeTemplates (vm 0x%lx, resource 0x%lx), instance resource 0x%lx, "
+    rs_log("OrbiSkate: [+%lu ms] starter_loadout: InitRecipeTemplates (vm 0x%lx, resource 0x%lx), instance resource 0x%lx, "
            "constants 0x%lx", elapsed_ms(), (unsigned long)vm, (unsigned long)current, (unsigned long)stall_u64(instance),
            (unsigned long)constants);
     dump_bytes("expression layout +0x20", current + ADDR_EXPRESSION_LAYOUT, 40);
@@ -1457,7 +1457,7 @@ static void starter_from_expression(uint64_t vm, uint32_t pc) {
         ok = starter_template_ok(g_starter_templates[i], i, 1);
     }
     if (!ok)
-        rs_log("ReSkate PS4: starter_loadout: templates not recognised, loadout left as is");
+        rs_log("OrbiSkate: starter_loadout: templates not recognised, loadout left as is");
     __sync_synchronize();
     g_starter_state = ok ? 2 : 3;
 }
@@ -1479,12 +1479,12 @@ static void unlock_neighborhood_boundary(uint64_t vm, uint32_t pc) {
     int hit = __sync_fetch_and_add(&s_hits, 1);
     if (readable(registers + 0x20, 16, NULL, NULL)) {
         if (hit < 6)
-            rs_log("ReSkate PS4: [+%lu ms] neighborhood_expr hit %d: vm 0x%lx regs 0x%lx r20=0x%x r28=0x%x",
+            rs_log("OrbiSkate: [+%lu ms] neighborhood_expr hit %d: vm 0x%lx regs 0x%lx r20=0x%x r28=0x%x",
                    elapsed_ms(), hit, (unsigned long)vm, (unsigned long)registers,
                    stall_u32(registers + 0x20), stall_u32(registers + 0x28));
         *(volatile uint32_t *)(registers + 0x28) = 1;
     } else if (hit < 6) {
-        rs_log("ReSkate PS4: neighborhood_expr hit %d: registers 0x%lx unreadable", hit, (unsigned long)registers);
+        rs_log("OrbiSkate: neighborhood_expr hit %d: registers 0x%lx unreadable", hit, (unsigned long)registers);
     }
 #endif
 }
@@ -1514,7 +1514,7 @@ static void hook_expressions(void) {
         (!readable(g_base + site->offset, site->length, NULL, NULL) ||
          memcmp((const void *)(g_base + site->offset), site->bytes, site->length) != 0 ||
          stall_u32(g_base + ADDR_EMPTY_ARRAY - 4) != 0)) {
-        rs_log("ReSkate PS4: starter_loadout: rs_init_starter_loadout bytes or empty array MISMATCH, nothing hooked");
+        rs_log("OrbiSkate: starter_loadout: rs_init_starter_loadout bytes or empty array MISMATCH, nothing hooked");
         return;
     }
     install_logging_hook("starter_loadout", "execute_expression", &g_expr_detour, (void *)execute_expression_hook, plain,
@@ -1530,16 +1530,16 @@ static void init_starter_loadout(void) {
     g_starter_state = 3;
     uint64_t mgr = stall_u64(g_base + ADDR_LOADOUT_MANAGER), arr = stall_u64(mgr + ADDR_LOADOUT_ARRAY);
     uint64_t count = arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff;
-    rs_log("ReSkate PS4: [+%lu ms] starter_loadout: manager 0x%lx, [mgr] 0x%lx, +0x198 0x%lx, +0x1b0 0x%lx, loadout count %lu",
+    rs_log("OrbiSkate: [+%lu ms] starter_loadout: manager 0x%lx, [mgr] 0x%lx, +0x198 0x%lx, +0x1b0 0x%lx, loadout count %lu",
            elapsed_ms(), (unsigned long)mgr, (unsigned long)stall_u32(mgr), (unsigned long)stall_u64(mgr + 0x198),
            (unsigned long)stall_u64(mgr + 0x1b0), (unsigned long)count);
     if (!mgr || mgr == ~0ull || count != 0) {
-        rs_log("ReSkate PS4: starter_loadout: no manager or loadout already set, nothing called");
+        rs_log("OrbiSkate: starter_loadout: no manager or loadout already set, nothing called");
         return;
     }
     for (int i = 0; i < 3; i++)
         if (!starter_template_ok(g_starter_templates[i], i, 0)) {
-            rs_log("ReSkate PS4: starter_loadout: template %d changed since recorded, nothing called", i);
+            rs_log("OrbiSkate: starter_loadout: template %d changed since recorded, nothing called", i);
             return;
         }
     // Engine array: capacity at p-8, count at p-4, then 16-byte {template, presets} entries. No preset: the empty array.
@@ -1555,7 +1555,7 @@ static void init_starter_loadout(void) {
     const uint64_t list = (uint64_t)definitions.entries, no_preset = 0;
     ((init_starter_loadout_fn)(g_base + find_site("init_starter_loadout")->offset))(0, &list, &no_preset);
     arr = stall_u64(mgr + ADDR_LOADOUT_ARRAY);
-    rs_log("ReSkate PS4: [+%lu ms] starter_loadout: rs_init_starter_loadout called, loadout count now %lu", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] starter_loadout: rs_init_starter_loadout called, loadout count now %lu", elapsed_ms(),
            (unsigned long)(arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff));
 }
 
@@ -1589,7 +1589,7 @@ static void maintain_skater_slots(void) {
     static int s_logged_slots = 0;
     if (count < 10) {
         ((skater_slot_resize_fn)(g_base + ADDR_SKATER_SLOT_RESIZE))(mgr, 10);
-        rs_log("ReSkate PS4: [+%lu ms] skater_slots: resized manager 0x%lx slots from %u to 10",
+        rs_log("OrbiSkate: [+%lu ms] skater_slots: resized manager 0x%lx slots from %u to 10",
                elapsed_ms(), (unsigned long)mgr, count);
     }
 
@@ -1599,11 +1599,11 @@ static void maintain_skater_slots(void) {
 #endif
     if (selected == -1) {
         ((skater_slot_select_fn)(g_base + ADDR_SKATER_SLOT_SELECT))(mgr, 0);
-        rs_log("ReSkate PS4: [+%lu ms] skater_slots: selected slot 0 on manager 0x%lx",
+        rs_log("OrbiSkate: [+%lu ms] skater_slots: selected slot 0 on manager 0x%lx",
                elapsed_ms(), (unsigned long)mgr);
     } else if (!s_logged_slots) {
         s_logged_slots = 1;
-        rs_log("ReSkate PS4: [+%lu ms] skater_slots: active, count %u, selected slot %d",
+        rs_log("OrbiSkate: [+%lu ms] skater_slots: active, count %u, selected slot %d",
                elapsed_ms(), stall_u32(mgr + 0x150), selected);
     }
 #endif
@@ -1629,7 +1629,7 @@ static void unlock_neighborhood_record(void *source) {
     if (is_district) {
         static volatile int s_district_logs;
         if (__sync_fetch_and_add(&s_district_logs, 1) < 8)
-            rs_log("ReSkate PS4: [+%lu ms] neighborhoods: district record 0x%lx unlocked=%u rank=%u", elapsed_ms(),
+            rs_log("OrbiSkate: [+%lu ms] neighborhoods: district record 0x%lx unlocked=%u rank=%u", elapsed_ms(),
                    (unsigned long)source, stall_u8((uint64_t)source + 0xbd), stall_u32((uint64_t)source + 0x74));
         *(volatile uint8_t *)((uintptr_t)source + 0xbd) = 1; // unlocked
         *(volatile uint8_t *)((uintptr_t)source + 0xbc) = 1;
@@ -1657,7 +1657,7 @@ static uint8_t models_publish_hook(uint64_t model, uint32_t context, uint64_t ty
                 s_types[n] = type;
                 uint64_t t0 = readable(type, 16, NULL, NULL) ? stall_u64(type) : 0;
                 uint32_t t8 = readable(type, 16, NULL, NULL) ? stall_u32(type + 8) : 0;
-                rs_log("ReSkate PS4: [+%lu ms] publish type#%d model 0x%lx ctx 0x%x type 0x%lx (rel 0x%lx) [0]=0x%lx [8]=0x%x src 0x%lx",
+                rs_log("OrbiSkate: [+%lu ms] publish type#%d model 0x%lx ctx 0x%x type 0x%lx (rel 0x%lx) [0]=0x%lx [8]=0x%x src 0x%lx",
                        elapsed_ms(), n, (unsigned long)model, context, (unsigned long)type,
                        (unsigned long)(type - g_base), (unsigned long)t0, t8, (unsigned long)source);
             }
@@ -1665,7 +1665,7 @@ static uint8_t models_publish_hook(uint64_t model, uint32_t context, uint64_t ty
         if (type == g_base + 0xbe1f7a8ull && source && readable((uint64_t)source, 0xc0, NULL, NULL)) {
             static volatile int s_nb;
             if (__sync_fetch_and_add(&s_nb, 1) < 8)
-                rs_log("ReSkate PS4: publish NeighborhoodRecord src 0x%lx unlocked was %u", (unsigned long)source,
+                rs_log("OrbiSkate: publish NeighborhoodRecord src 0x%lx unlocked was %u", (unsigned long)source,
                        stall_u8((uint64_t)source + 0xbd));
             *(volatile uint8_t *)((uintptr_t)source + 0xbd) = 1;
         }
@@ -1694,7 +1694,7 @@ static void unlock_active_neighborhoods(void) {
     static int s_logged_model, s_model_ticks;
     if (!s_logged_model && ++s_model_ticks > 1200) {
         s_logged_model = 1;
-        rs_log("ReSkate PS4: [+%lu ms] neighborhoods: model 0x%lx buckets 0x%lx count %u", elapsed_ms(),
+        rs_log("OrbiSkate: [+%lu ms] neighborhoods: model 0x%lx buckets 0x%lx count %u", elapsed_ms(),
                (unsigned long)model, (unsigned long)(model && model != ~0ull ? stall_u64(model + 0x80) : 0),
                model && model != ~0ull ? stall_u32(model + 0x88) : 0);
     }
@@ -1727,7 +1727,7 @@ static void unlock_active_neighborhoods(void) {
     if (unlocked_count > 0 || !s_logged_districts) {
         s_logged_districts = 1;
         if (unlocked_count > 0)
-            rs_log("ReSkate PS4: [+%lu ms] neighborhoods: unlocked %d district records in model database",
+            rs_log("OrbiSkate: [+%lu ms] neighborhoods: unlocked %d district records in model database",
                    elapsed_ms(), unlocked_count);
     }
 #endif
@@ -1761,7 +1761,7 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper) {
         }
     __sync_lock_release(&g_sent_lock);
     if (count == 1 || count == 2 || count == 10 || count == 100 || count == 1000)
-        rs_log("ReSkate PS4: [+%lu ms] play event send #%u '%s' (system 0x%lx, present +0xc0 %lu) from Ghidra 0x%lx",
+        rs_log("OrbiSkate: [+%lu ms] play event send #%u '%s' (system 0x%lx, present +0xc0 %lu) from Ghidra 0x%lx",
                elapsed_ms(), count, id, (unsigned long)sys, (unsigned long)stall_u8(sys + ADDR_PLAY_EVENTS_PRESENT),
                (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
     ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper);
@@ -1817,7 +1817,7 @@ static void apply_onboarding_event(uint64_t mgr, const char *id) {
     apply_fn(mgr, 0, buf, 1);
     snprintf(buf, sizeof(buf), "%s:complete", id);
     apply_fn(mgr, 0, buf, 1);
-    rs_log("ReSkate PS4: [+%lu ms] onboarding applied: '%s:start' and ':complete' (mgr 0x%lx)", elapsed_ms(), id,
+    rs_log("OrbiSkate: [+%lu ms] onboarding applied: '%s:start' and ':complete' (mgr 0x%lx)", elapsed_ms(), id,
            (unsigned long)mgr);
 }
 
@@ -1828,7 +1828,7 @@ static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, u
     if (!wrapper || !*wrapper || (handle >> 32) == 0)
         return;
     const char *id = *wrapper;
-    rs_log("ReSkate PS4: [+%lu ms] register_onboarding '%s' (mgr 0x%lx, handle 0x%lx)", elapsed_ms(), id,
+    rs_log("OrbiSkate: [+%lu ms] register_onboarding '%s' (mgr 0x%lx, handle 0x%lx)", elapsed_ms(), id,
            (unsigned long)mgr, (unsigned long)handle);
     apply_onboarding_event(mgr, id);
 }
@@ -1860,7 +1860,7 @@ static void replay_canonical_onboarding(uint64_t client) {
     if (stall_u8(mgr + ADDR_ONBOARDING_PRESENT) != 1 || mgr == last_mgr)
         return;
     last_mgr = mgr;
-    rs_log("ReSkate PS4: [+%lu ms] replay_canonical_onboarding: applying all %d canonical sets on manager 0x%lx",
+    rs_log("OrbiSkate: [+%lu ms] replay_canonical_onboarding: applying all %d canonical sets on manager 0x%lx",
            elapsed_ms(), (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])), (unsigned long)mgr);
     for (int i = 0; i < (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])); i++)
         apply_onboarding_event(mgr, s_canonical_onboarding[i]);
@@ -1899,17 +1899,17 @@ static void log_description(uint64_t d) {
         char str[160] = "";
         if (read_u64(d + 8 + 8 * (uint64_t)i, &sp))
             read_cstr(sp, str, sizeof(str));
-        rs_log("ReSkate PS4:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
+        rs_log("OrbiSkate:   desc %s = 0x%lx '%s'", fields[i], (unsigned long)ghidra(sp), str);
     }
     uint64_t attrs = 0;
     if (read_u64(d, &attrs)) {
         uint64_t n = stall_u32(attrs - 4) & 0x7fffffff;
-        rs_log("ReSkate PS4:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
+        rs_log("OrbiSkate:   desc attributes +0x00 = 0x%lx, count %lu", (unsigned long)ghidra(attrs), (unsigned long)n);
         for (uint64_t i = 0; i < n && i < 16; i++) {
             char k[96] = "", v[96] = "";
             read_cstr(stall_u64(attrs + 16 * i), k, sizeof(k));
             read_cstr(stall_u64(attrs + 16 * i + 8), v, sizeof(v));
-            rs_log("ReSkate PS4:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
+            rs_log("OrbiSkate:     attribute %lu: '%s' = '%s'", (unsigned long)i, k, v);
         }
     }
 }
@@ -1930,7 +1930,7 @@ static uint64_t find_level(const char *asset, int log_all) {
             continue;
         read_cstr(name_ptr, name, sizeof(name));
         if (log_all)
-            rs_log("ReSkate PS4:   level %lu: %s", (unsigned long)((it - begin) / 8), name);
+            rs_log("OrbiSkate:   level %lu: %s", (unsigned long)((it - begin) / 8), name);
         if (!found && ieq(name, asset))
             found = meta;
     }
@@ -1942,18 +1942,18 @@ static void request_menu_bam(uint64_t client) {
     uint64_t slot = 0;
     if (!read_u64(*(const volatile uint64_t *)client + ADDR_CLIENT_VTABLE_LEVEL_REQUEST, &slot) ||
         slot != g_base + find_site("local_level_request")->offset) {
-        rs_log("ReSkate PS4: level_request: client vtable +0x%x = 0x%lx, not rs_local_level_request, nothing requested",
+        rs_log("OrbiSkate: level_request: client vtable +0x%x = 0x%lx, not rs_local_level_request, nothing requested",
                ADDR_CLIENT_VTABLE_LEVEL_REQUEST, (unsigned long)slot);
         return;
     }
-    rs_log("ReSkate PS4: level registry:");
+    rs_log("OrbiSkate: level registry:");
     int lm_none = strcmp(g_lm_level, "none") == 0;
     const char *lm_path = strcmp(g_lm_level, "bam") == 0 ? RS_BAM_LEVEL : g_lm_level;
     uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = lm_none ? 0 : find_level(lm_path, 0);
     uint64_t root_name = 0, bam_name = 0;
     if (!root || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) ||
         (!lm_none && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
-        rs_log("ReSkate PS4: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
+        rs_log("OrbiSkate: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
                (unsigned long)root, lm_none ? "none" : lm_path, (unsigned long)bam);
         return;
     }
@@ -1966,11 +1966,11 @@ static void request_menu_bam(uint64_t client) {
     if (!lm_none)
         assign(&desc[4], (const char *)bam_name, (uint32_t)strlen((const char *)bam_name)); // +0x20 lm_level
     ((uint8_t *)desc)[0x2c] = flag;
-    rs_log("ReSkate PS4: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
            (const char *)root_name, lm_none ? "(no lm_level)" : (const char *)bam_name, flag, (unsigned long)client);
     ((local_level_request_fn)(g_base + find_site("local_level_request")->offset))(client, desc, NULL, 0);
     ((level_description_destroy_fn)(g_base + find_site("level_description_destroy")->offset))(desc);
-    rs_log("ReSkate PS4: [+%lu ms] level_request: returned", elapsed_ms());
+    rs_log("OrbiSkate: [+%lu ms] level_request: returned", elapsed_ms());
 }
 
 // Test B (request_baseline=1): after our level change the client sits in state 9, spawn phase 3, baseline byte 75 = 1,
@@ -1993,7 +1993,7 @@ static void request_baseline(uint64_t client) {
     if (!readable(at, sizeof(ADDR_REQUEST_BASELINE_CODE_BYTES), NULL, NULL) ||
         memcmp((const void *)at, ADDR_REQUEST_BASELINE_CODE_BYTES, sizeof(ADDR_REQUEST_BASELINE_CODE_BYTES)) != 0) {
         refused = 1;
-        rs_log("ReSkate PS4: request_baseline: bytes of rs_client_ghost_request_baseline MISMATCH, nothing sent");
+        rs_log("OrbiSkate: request_baseline: bytes of rs_client_ghost_request_baseline MISMATCH, nothing sent");
         return;
     }
     uint64_t ctx = stall_u64(cg + 0x22d8);
@@ -2001,7 +2001,7 @@ static void request_baseline(uint64_t client) {
     uint64_t send = stall_u64(stall_u64(sender) + 0x160);
     if (ctx == ~0ull || !sender || sender == ~0ull || send < g_base || send >= g_seg_end) {
         refused = 1;
-        rs_log("ReSkate PS4: request_baseline: sender 0x%lx / send 0x%lx not usable, nothing sent", (unsigned long)sender,
+        rs_log("OrbiSkate: request_baseline: sender 0x%lx / send 0x%lx not usable, nothing sent", (unsigned long)sender,
                (unsigned long)send);
         return;
     }
@@ -2012,10 +2012,10 @@ static void request_baseline(uint64_t client) {
     *(uint32_t *)(msg + 0x2c) = 2;
     *(uint32_t *)(msg + 0x40) = (uint32_t)id;
     sent = 1; // once per process
-    rs_log("ReSkate PS4: [+%lu ms] request_baseline: level id %lu, flags 0x%lx, sender 0x%lx send Ghidra 0x%lx", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] request_baseline: level id %lu, flags 0x%lx, sender 0x%lx send Ghidra 0x%lx", elapsed_ms(),
            (unsigned long)id, (unsigned long)flags, (unsigned long)sender, (unsigned long)ghidra(send));
     ((send_message_fn)send)(sender, msg);
-    rs_log("ReSkate PS4: [+%lu ms] request_baseline: returned, flags now 0x%lx", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] request_baseline: returned, flags now 0x%lx", elapsed_ms(),
            (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
 }
 
@@ -2029,7 +2029,7 @@ static void enable_install_chunks(void) {
     uint64_t fn = g_base + site->offset;
     if (stall_u64(mgr) != g_base + ADDR_SUPERBUNDLE_VTABLE || stall_u64(stall_u64(mgr) + 0x128) != fn ||
         memcmp((const void *)fn, site->bytes, site->length) != 0 || stall_u8(g_base + ADDR_CHUNK_NAME_SUFFIX) != 0) {
-        rs_log("ReSkate PS4: enable_chunks: manager 0x%lx vtable Ghidra 0x%lx or slot +0x128 or bytes MISMATCH, nothing enabled",
+        rs_log("OrbiSkate: enable_chunks: manager 0x%lx vtable Ghidra 0x%lx or slot +0x128 or bytes MISMATCH, nothing enabled",
                (unsigned long)mgr, (unsigned long)ghidra(stall_u64(mgr)));
         return;
     }
@@ -2050,7 +2050,7 @@ static void enable_install_chunks(void) {
                 char *cut = strrchr(base_name, '_');
                 if (type != 0x19 && cut)
                     *cut = 0;
-                rs_log("ReSkate PS4: [+%lu ms] enable_chunks: chunk %u.%u '%s' (base '%s') type 0x%x, calling vtable[+0x128]",
+                rs_log("OrbiSkate: [+%lu ms] enable_chunks: chunk %u.%u '%s' (base '%s') type 0x%x, calling vtable[+0x128]",
                        elapsed_ms(), h, k, name, base_name, type);
                 ((enable_chunk_fn)fn)(mgr, base_name, type, (const char *)(g_base + ADDR_CHUNK_NAME_SUFFIX));
                 *(volatile uint8_t *)(chunk + 0x168) = 1;
@@ -2058,7 +2058,7 @@ static void enable_install_chunks(void) {
             }
         }
     }
-    rs_log("ReSkate PS4: [+%lu ms] enable_chunks: %u chunk(s) enabled", elapsed_ms(), count);
+    rs_log("OrbiSkate: [+%lu ms] enable_chunks: %u chunk(s) enabled", elapsed_ms(), count);
     probe_playgo();
 }
 
@@ -2075,7 +2075,7 @@ static void set_ready_byte(const char *name, uint64_t mgr, uint64_t present_off,
     int k = name[0] == 'e';
     if (logged[k] != mgr) {
         logged[k] = mgr;
-        rs_log("ReSkate PS4: [+%lu ms] %s: manager 0x%lx, +0x%lx set to 1 (was 0)", elapsed_ms(), name, (unsigned long)mgr,
+        rs_log("OrbiSkate: [+%lu ms] %s: manager 0x%lx, +0x%lx set to 1 (was 0)", elapsed_ms(), name, (unsigned long)mgr,
                (unsigned long)ready_off);
     }
 }
@@ -2094,14 +2094,14 @@ static void notify_entitlements(uint64_t ent) {
     uint64_t fn = g_base + site->offset;
     if (memcmp((const void *)fn, site->bytes, site->length) != 0) {
         refused = 1;
-        rs_log("ReSkate PS4: notify_entitlements: bytes MISMATCH, nothing called");
+        rs_log("OrbiSkate: notify_entitlements: bytes MISMATCH, nothing called");
         return;
     }
-    rs_log("ReSkate PS4: [+%lu ms] notify_entitlements: cgm 0x%lx +0x358 = 1, +0x2c0 0x%lx, +0x2d8 0x%lx, calling", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] notify_entitlements: cgm 0x%lx +0x358 = 1, +0x2c0 0x%lx, +0x2d8 0x%lx, calling", elapsed_ms(),
            (unsigned long)cgm, (unsigned long)stall_u64(cgm + 0x2c0), (unsigned long)stall_u64(cgm + 0x2d8));
     ((cgm_notify_fn)fn)(cgm);
     refused = stall_u8(cgm + ADDR_CGM_WAIT_ENTITLEMENTS) != 0; // its own manager lookup said no: do not call every tick
-    rs_log("ReSkate PS4: [+%lu ms] notify_entitlements: returned, +0x358 = %lu%s", elapsed_ms(),
+    rs_log("OrbiSkate: [+%lu ms] notify_entitlements: returned, +0x358 = %lu%s", elapsed_ms(),
            (unsigned long)stall_u8(cgm + ADDR_CGM_WAIT_ENTITLEMENTS), refused ? ", not called again" : "");
 }
 
@@ -2130,7 +2130,7 @@ static void on_client_tick(uint64_t client) {
         g_client = client;
     if (!logged_client) {
         logged_client = 1;
-        rs_log("ReSkate PS4: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),
+        rs_log("OrbiSkate: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),
                (unsigned long)client, (unsigned long)vtable, (unsigned long)(vtable - g_base + 0x1000000),
                (unsigned long)(g_base + ADDR_ENGINE_CLIENT_VTABLE), ours ? "MATCH" : "MISMATCH");
     }
@@ -2151,15 +2151,15 @@ static void on_client_tick(uint64_t client) {
         read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
         on_splash = ieq(level, RS_SPLASH_LEVEL);
         g_on_splash = on_splash && !requested;
-        rs_log("ReSkate PS4: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
+        rs_log("OrbiSkate: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
         if (on_splash && state == 13 && !requested) { // the game's own splash description, to compare with our request
-            rs_log("ReSkate PS4: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
+            rs_log("OrbiSkate: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
     }
     if (state == 13 && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
         g_trace_on = 1; // the expression hooks are installed with starter_loadout=1
-        rs_log("ReSkate PS4: [+%lu ms] expr_trace: armed", elapsed_ms());
+        rs_log("OrbiSkate: [+%lu ms] expr_trace: armed", elapsed_ms());
     }
     if (state == 9 && requested && !on_splash) // only the state 9 after our level change (run 427 fired on the splash)
         request_baseline(client);
@@ -2168,7 +2168,7 @@ static void on_client_tick(uint64_t client) {
     if (state == 9 && requested && !on_splash && !g_watcher_started && elapsed_ms() - last_ghost_probe >= 1000) {
         uint64_t cg = g_base + ADDR_CLIENT_GHOST_MANAGER;
         last_ghost_probe = elapsed_ms();
-        rs_log("ReSkate PS4: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
+        rs_log("OrbiSkate: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
                (unsigned long)stall_u32(cg + 0x7c80), (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
         probe_pending_ghosts(cg);
     }
@@ -2207,7 +2207,7 @@ static void local_level_request_hook(uint64_t client, void *desc, void *p3, uint
     uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     uint64_t d = (uint64_t)desc, vt = 0;
     read_u64(client, &vt);
-    rs_log("ReSkate PS4: [+%lu ms] rs_local_level_request(client 0x%lx vtable Ghidra 0x%lx, desc 0x%lx, p3 0x%lx, p4 0x%x) from Ghidra 0x%lx",
+    rs_log("OrbiSkate: [+%lu ms] rs_local_level_request(client 0x%lx vtable Ghidra 0x%lx, desc 0x%lx, p3 0x%lx, p4 0x%x) from Ghidra 0x%lx",
            elapsed_ms(), (unsigned long)client, (unsigned long)ghidra(vt), (unsigned long)d, (unsigned long)(uint64_t)p3, p4,
            (unsigned long)ghidra(ret));
     log_description(d);
@@ -2243,7 +2243,7 @@ static void hook_client_update(void) {
             const AddrSite *site = find_site(callees[i]);
             uintptr_t at = g_base + site->offset;
             if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
-                rs_log("ReSkate PS4: level_request: %s bytes MISMATCH, client_tick not hooked", callees[i]);
+                rs_log("OrbiSkate: level_request: %s bytes MISMATCH, client_tick not hooked", callees[i]);
                 return;
             }
         }
@@ -2260,30 +2260,30 @@ static int32_t do_plugin_init(void) {
         return 0;
 
     g_t0_us = sceKernelGetProcessTime();
-    rs_log("ReSkate PS4 loaded (init called)");
+    rs_log("OrbiSkate loaded (init called)");
 
     // Read-only on the game: no hook, no memory write.
     if (!find_main_module()) {
-        rs_log("ReSkate PS4: main module not found");
+        rs_log("OrbiSkate: main module not found");
         return 0;
     }
-    rs_log("ReSkate PS4: main module base = 0x%lx, end = 0x%lx", (unsigned long)g_base, (unsigned long)g_seg_end);
+    rs_log("OrbiSkate: main module base = 0x%lx, end = 0x%lx", (unsigned long)g_base, (unsigned long)g_seg_end);
 
     uintptr_t sig = g_base + ADDR_SIGNATURE_OFFSET;
     if (!readable(sig, sizeof(ADDR_SIGNATURE), NULL, NULL)) {
-        rs_log("ReSkate PS4: signature address 0x%lx not readable", (unsigned long)sig);
+        rs_log("OrbiSkate: signature address 0x%lx not readable", (unsigned long)sig);
         return 0;
     }
     if (memcmp((const void *)sig, ADDR_SIGNATURE, sizeof(ADDR_SIGNATURE)) != 0) {
         const uint8_t *b = (const uint8_t *)sig;
-        rs_log("ReSkate PS4: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)", (unsigned long)sig,
+        rs_log("OrbiSkate: build non supportée (signature at 0x%lx: %02x %02x %02x %02x ...)", (unsigned long)sig,
                b[0], b[1], b[2], b[3]);
         return 0;
     }
 #if defined(PS4_VERSION_125)
-    rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
+    rs_log("OrbiSkate: build 1.25 détectée (signature OK)");
 #else
-    rs_log("ReSkate PS4: build 1.29 détectée (signature OK)");
+    rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
 #endif
     load_config();
     verify_sites();
@@ -2304,18 +2304,18 @@ static int32_t do_plugin_init(void) {
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
-        rs_log("ReSkate PS4: backend_services slot unreadable");
+        rs_log("OrbiSkate: backend_services slot unreadable");
         return 0;
     }
-    rs_log("ReSkate PS4: backend_services = 0x%lx", (unsigned long)backend_services);
+    rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
-    rs_notify("ReSkate Loaded");
-    rs_log("ReSkate PS4: ReSkate Loaded (notification sent)");
+    rs_notify("OrbiSkate Loaded");
+    rs_log("OrbiSkate: OrbiSkate Loaded (notification sent)");
 
     // The watcher thread is opt-in (watch=1): the first build with it left the game on a black screen at 0 fps.
     if (!cfg_enabled("watch")) {
-        rs_log("ReSkate PS4: watcher disabled (watch=0)");
+        rs_log("OrbiSkate: watcher disabled (watch=0)");
         return 0;
     }
     OrbisPthread th;
@@ -2325,7 +2325,7 @@ static int32_t do_plugin_init(void) {
     if (scePthreadCreate(&th, &attr, watch_thread, NULL, "rs_watch") == 0)
         scePthreadDetach(th);
     else
-        rs_log("ReSkate PS4: scePthreadCreate failed, no watcher");
+        rs_log("OrbiSkate: scePthreadCreate failed, no watcher");
     return 0;
 }
 

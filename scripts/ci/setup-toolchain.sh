@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# ReSkate PS4 - installs the pinned PS4 build dependencies into tools/ (git-ignored).
+# OrbiSkate - installs the pinned PS4 build dependencies into tools/ (git-ignored).
 # Same script for Forgejo Actions and local builds. Idempotent: skips what is already installed and verified.
 #
 #   tools/openorbis-0.5.4/OpenOrbis/PS4Toolchain   OpenOrbis PS4 Toolchain v0.5.4 (toolchain-llvm-18.tar.gz)

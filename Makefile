@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# ReSkate PS4 - build of the GoldHEN plugin build/reskate_ps4.prx.
+# OrbiSkate - build of the GoldHEN plugin build/orbiskate.prx.
 # Flags follow GoldHEN_Plugins_Repository/plugin_src/plugin_template/Makefile.
 
 OO_PS4_TOOLCHAIN ?= $(CURDIR)/tools/openorbis-0.5.4/OpenOrbis/PS4Toolchain
@@ -12,7 +12,7 @@ endif
 LD_LLD           ?= ld.lld
 export OO_PS4_TOOLCHAIN
 
-NAME     := reskate_ps4
+NAME     := orbiskate
 BUILD    := build
 OBJDIR   := $(BUILD)/obj
 SOURCES  := $(wildcard src/plugin/*.c)
