@@ -1683,7 +1683,7 @@ static void unlock_active_neighborhoods(void) {
     get_model_fn get_fn = (get_model_fn)(g_base + ADDR_MODEL_GET);
     uint64_t model = get_fn(HASH_MODEL_DATABASE);
     static int s_logged_model, s_model_ticks;
-    if (!s_logged_model && ++s_model_ticks > 1200) {
+    if (!s_logged_model && ++s_model_ticks > 40) { // calls, one per RS_TICK_MAINTENANCE_PERIOD ticks
         s_logged_model = 1;
         rs_log("OrbiSkate: [+%lu ms] neighborhoods: model 0x%lx buckets 0x%lx count %u", elapsed_ms(),
                (unsigned long)model, (unsigned long)(model && model != ~0ull ? stall_u64(model + 0x80) : 0),
@@ -2105,13 +2105,35 @@ static void local_profile_ready(uint64_t client) {
                        ADDR_PLAY_EVENTS_READY);
 }
 
+// Logs ticks slower than RS_TICK_GAP_US (at most one line a second), to timestamp stutters against the rest of the log.
+#define RS_TICK_GAP_US 50000u
+static void log_tick_gap(uint64_t client) {
+    static uint64_t last_us, last_log_us;
+    uint64_t now = sceKernelGetProcessTime();
+    uint64_t gap = last_us ? now - last_us : 0;
+    last_us = now;
+    if (gap >= RS_TICK_GAP_US && now - last_log_us >= 1000000u) {
+        last_log_us = now;
+        rs_log("OrbiSkate: [+%lu ms] slow tick: %lu ms since the previous one (client state %u)", elapsed_ms(),
+               (unsigned long)(gap / 1000), *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE));
+    }
+}
+
+// Every readable()/stall_*() is a syscall (sceKernelQueryMemoryProtection): the per-tick upkeep below made about 17 per
+// frame. It runs once every RS_TICK_MAINTENANCE_PERIOD ticks (about 0.5 s at 60 fps) instead.
+#define RS_TICK_MAINTENANCE_PERIOD 32u
+
 static void on_client_tick(uint64_t client) {
     static int logged_client, requested, on_splash;
     static uint32_t last_state = ~0u, last_type = ~0u;
-    static uint64_t last_asset = ~0ull;
-    uint64_t vtable = 0;
-    if (!readable(client, ADDR_CLIENT_DESCRIPTION + 0x30, NULL, NULL) || !read_u64(client, &vtable))
-        return;
+    static uint64_t last_asset = ~0ull, checked_client;
+    static unsigned ticks;
+    if (client != checked_client) { // the client object stays mapped: check it once
+        if (!readable(client, ADDR_CLIENT_DESCRIPTION + 0x30, NULL, NULL))
+            return;
+        checked_client = client;
+    }
+    uint64_t vtable = *(const volatile uint64_t *)client;
     int ours = vtable == g_base + ADDR_ENGINE_CLIENT_VTABLE;
     if (ours)
         g_client = client;
@@ -2123,11 +2145,14 @@ static void on_client_tick(uint64_t client) {
     }
     if (!ours)
         return;
-    local_profile_ready(client);
+    log_tick_gap(client);
     init_starter_loadout();
-    replay_canonical_onboarding(client);
-    maintain_skater_slots();
-    unlock_active_neighborhoods();
+    if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
+        local_profile_ready(client);
+        replay_canonical_onboarding(client);
+        maintain_skater_slots();
+        unlock_active_neighborhoods();
+    }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
