@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Local save database. SQLite is built from reference/ReSkate/External/sqlite/sqlite3.c with
+// SQLITE_OS_OTHER: this file supplies the OS layer (a VFS over sceKernel* file calls) and the
+// database setup, ported from ReSkate's Engine/Core/Storage/save_database.cpp.
+//
+// SQLite is built single-threaded (SQLITE_THREADSAFE=0): only the save thread may call it.
+
+#include <stdint.h>
+#include <string.h>
+
+#include <orbis/libkernel.h>
+#include <sqlite3.h>
+
+#include "features/profile/save_db.h"
+#include "plugin/log.h"
+
+#define RS_SAVE_DIR "/data/OrbiSkate"
+#define RS_SAVE_TMP RS_SAVE_DB_PATH ".new"
+#define RS_SAVE_STACK_SIZE (256u * 1024u)
+// FreeBSD open flags and sceKernel error code.
+#define RS_O_RDONLY 0x0000
+#define RS_O_RDWR 0x0002
+#define RS_O_CREAT 0x0200
+#define RS_O_EXCL 0x0800
+#define RS_SEEK_END 2
+#define RS_KERNEL_ENOENT ((int32_t)0x80020002)
+
+// ---- VFS -------------------------------------------------------------------------------------
+
+typedef struct {
+    sqlite3_file base;
+    int32_t fd;
+} RsFile;
+
+static int rs_close(sqlite3_file *f) {
+    sceKernelClose(((RsFile *)f)->fd);
+    return SQLITE_OK;
+}
+
+static int rs_read(sqlite3_file *f, void *buf, int amt, sqlite3_int64 off) {
+    int32_t fd = ((RsFile *)f)->fd;
+    int done = 0;
+    while (done < amt) {
+        int64_t n = (int64_t)sceKernelPread(fd, (char *)buf + done, (size_t)(amt - done), off + done);
+        if (n < 0)
+            return SQLITE_IOERR_READ;
+        if (n == 0)
+            break;
+        done += (int)n;
+    }
+    if (done == amt)
+        return SQLITE_OK;
+    memset((char *)buf + done, 0, (size_t)(amt - done)); // SQLite requires the unread tail zeroed
+    return SQLITE_IOERR_SHORT_READ;
+}
+
+static int rs_write(sqlite3_file *f, const void *buf, int amt, sqlite3_int64 off) {
+    int32_t fd = ((RsFile *)f)->fd;
+    int done = 0;
+    while (done < amt) {
+        int64_t n = (int64_t)sceKernelPwrite(fd, (const char *)buf + done, (size_t)(amt - done), off + done);
+        if (n <= 0)
+            return SQLITE_IOERR_WRITE;
+        done += (int)n;
+    }
+    return SQLITE_OK;
+}
+
+static int rs_truncate(sqlite3_file *f, sqlite3_int64 size) {
+    return sceKernelFtruncate(((RsFile *)f)->fd, size) < 0 ? SQLITE_IOERR_TRUNCATE : SQLITE_OK;
+}
+
+static int rs_sync(sqlite3_file *f, int flags) {
+    return sceKernelFsync(((RsFile *)f)->fd) < 0 ? SQLITE_IOERR_FSYNC : SQLITE_OK;
+}
+
+static int rs_file_size(sqlite3_file *f, sqlite3_int64 *size) {
+    off_t n = sceKernelLseek(((RsFile *)f)->fd, 0, RS_SEEK_END);
+    if (n < 0)
+        return SQLITE_IOERR_FSTAT;
+    *size = n;
+    return SQLITE_OK;
+}
+
+// ponytail: no file locking, the save thread is the only SQLite user on the console.
+static int rs_lock(sqlite3_file *f, int level) { return SQLITE_OK; }
+static int rs_check_reserved(sqlite3_file *f, int *out) {
+    *out = 0;
+    return SQLITE_OK;
+}
+static int rs_file_control(sqlite3_file *f, int op, void *arg) { return SQLITE_NOTFOUND; }
+static int rs_sector_size(sqlite3_file *f) { return 4096; }
+static int rs_device_characteristics(sqlite3_file *f) { return 0; }
+
+static const sqlite3_io_methods RS_IO = {
+    .iVersion = 1,
+    .xClose = rs_close,
+    .xRead = rs_read,
+    .xWrite = rs_write,
+    .xTruncate = rs_truncate,
+    .xSync = rs_sync,
+    .xFileSize = rs_file_size,
+    .xLock = rs_lock,
+    .xUnlock = rs_lock,
+    .xCheckReservedLock = rs_check_reserved,
+    .xFileControl = rs_file_control,
+    .xSectorSize = rs_sector_size,
+    .xDeviceCharacteristics = rs_device_characteristics,
+};
+
+static int rs_open(sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *f, int flags, int *out_flags) {
+    f->pMethods = NULL;
+    if (!name) // temporary files stay in memory (SQLITE_TEMP_STORE=3)
+        return SQLITE_CANTOPEN;
+    int32_t oflags = (flags & SQLITE_OPEN_READWRITE) ? RS_O_RDWR : RS_O_RDONLY;
+    if (flags & SQLITE_OPEN_CREATE)
+        oflags |= RS_O_CREAT;
+    if (flags & SQLITE_OPEN_EXCLUSIVE)
+        oflags |= RS_O_EXCL;
+    int32_t fd = sceKernelOpen(name, oflags, 0666);
+    if (fd < 0)
+        return SQLITE_CANTOPEN;
+    ((RsFile *)f)->fd = fd;
+    f->pMethods = &RS_IO;
+    if (out_flags)
+        *out_flags = flags;
+    return SQLITE_OK;
+}
+
+static int rs_delete(sqlite3_vfs *vfs, const char *name, int sync_dir) {
+    int32_t r = sceKernelUnlink(name);
+    if (r == RS_KERNEL_ENOENT)
+        return SQLITE_IOERR_DELETE_NOENT;
+    return r < 0 ? SQLITE_IOERR_DELETE : SQLITE_OK;
+}
+
+static int rs_access(sqlite3_vfs *vfs, const char *name, int what, int *out) {
+    int32_t fd = sceKernelOpen(name, what == SQLITE_ACCESS_READWRITE ? RS_O_RDWR : RS_O_RDONLY, 0);
+    *out = fd >= 0;
+    if (fd >= 0)
+        sceKernelClose(fd);
+    return SQLITE_OK;
+}
+
+static int rs_full_pathname(sqlite3_vfs *vfs, const char *name, int n, char *out) {
+    sqlite3_snprintf(n, out, "%s", name); // every path we pass is absolute
+    return SQLITE_OK;
+}
+
+static int rs_randomness(sqlite3_vfs *vfs, int n, char *out) {
+    uint64_t x = sceKernelGetProcessTime() | 1;
+    for (int i = 0; i < n; i++) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        out[i] = (char)x;
+    }
+    return n;
+}
+
+static int rs_sleep(sqlite3_vfs *vfs, int us) {
+    sceKernelUsleep((uint32_t)us);
+    return us;
+}
+
+static int rs_current_time(sqlite3_vfs *vfs, double *out) {
+    OrbisKernelTimeval tv;
+    sceKernelGettimeofday(&tv);
+    *out = 2440587.5 + ((double)tv.tv_sec + tv.tv_usec / 1e6) / 86400.0; // Julian day
+    return SQLITE_OK;
+}
+
+// No xDl* entries: extension loading is compiled out (SQLITE_OMIT_LOAD_EXTENSION).
+static sqlite3_vfs RS_VFS = {
+    .iVersion = 1,
+    .szOsFile = sizeof(RsFile),
+    .mxPathname = 512,
+    .zName = "orbis",
+    .xOpen = rs_open,
+    .xDelete = rs_delete,
+    .xAccess = rs_access,
+    .xFullPathname = rs_full_pathname,
+    .xRandomness = rs_randomness,
+    .xSleep = rs_sleep,
+    .xCurrentTime = rs_current_time,
+};
+
+int sqlite3_os_init(void) { return sqlite3_vfs_register(&RS_VFS, 1); }
+int sqlite3_os_end(void) { return SQLITE_OK; }
+
+// ---- Schema ----------------------------------------------------------------------------------
+
+// Verbatim from reference/ReSkate/Extension/Profile/database_schema.cpp (profile_definitions)
+// and Engine/Core/Storage/save_database.cpp (metadata, application_id, user_version).
+static const char *const RS_PROFILE_TABLES[] = {
+    "CREATE TABLE profile_meta(id INTEGER PRIMARY KEY CHECK(id=1),revision TEXT NOT NULL,defaults_version INTEGER NOT NULL CHECK(defaults_version BETWEEN 0 AND 4294967295),neighborhood_rank_cap INTEGER NOT NULL CHECK(neighborhood_rank_cap BETWEEN 1 AND 10000),document_schema INTEGER NOT NULL CHECK(document_schema=1)) STRICT;",
+    "CREATE TABLE player_settings(scope TEXT NOT NULL,name TEXT NOT NULL,value_json TEXT NOT NULL CHECK(json_valid(value_json)),PRIMARY KEY(scope,name)) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE inventory(kind TEXT NOT NULL CHECK(kind IN ('cosmetic','object')),item_id TEXT NOT NULL,owned INTEGER NOT NULL CHECK(owned IN (0,1)),PRIMARY KEY(kind,item_id)) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE cosmetic_loadouts(preset_id TEXT PRIMARY KEY NOT NULL,recipe_format INTEGER NOT NULL CHECK(recipe_format=1),recipes_json TEXT NOT NULL CHECK(json_valid(recipes_json)),extensions_json TEXT NOT NULL CHECK(json_valid(extensions_json))) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE player_card(id INTEGER PRIMARY KEY CHECK(id=1),recipe_format INTEGER NOT NULL CHECK(recipe_format=1),recipes_json TEXT NOT NULL CHECK(json_valid(recipes_json)),extensions_json TEXT NOT NULL CHECK(json_valid(extensions_json))) STRICT;",
+    "CREATE TABLE quests(quest_id TEXT PRIMARY KEY NOT NULL,state INTEGER NOT NULL CHECK(state BETWEEN 0 AND 6)) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE play_events(event_id TEXT PRIMARY KEY NOT NULL,context TEXT NOT NULL,timestamp TEXT NOT NULL,event_count INTEGER NOT NULL CHECK(event_count BETWEEN 0 AND 2147483647)) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE entitlements(entitlement_id TEXT PRIMARY KEY NOT NULL,owned INTEGER NOT NULL CHECK(owned IN (0,1))) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE neighborhood_ranks(neighborhood_id TEXT PRIMARY KEY NOT NULL,rank INTEGER NOT NULL CHECK(rank BETWEEN 0 AND 10000)) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE rip_score(id INTEGER PRIMARY KEY CHECK(id=1),score INTEGER NOT NULL CHECK(score>=0),cap INTEGER NOT NULL CHECK(cap BETWEEN 1 AND 1000000000 AND score<=cap),level INTEGER NOT NULL CHECK(level BETWEEN 1 AND 10000),extensions_json TEXT NOT NULL CHECK(json_valid(extensions_json))) STRICT;",
+    "CREATE TABLE challenge_progress(challenge_id TEXT PRIMARY KEY NOT NULL,attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 4294967295),extensions_json TEXT NOT NULL CHECK(json_valid(extensions_json))) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE challenge_goals(challenge_id TEXT NOT NULL,goal_id TEXT NOT NULL,sort_order INTEGER NOT NULL CHECK(sort_order BETWEEN 0 AND 255),PRIMARY KEY(challenge_id,goal_id),FOREIGN KEY(challenge_id) REFERENCES challenge_progress(challenge_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE challenge_receipts(challenge_id TEXT PRIMARY KEY NOT NULL,attempt INTEGER NOT NULL CHECK(attempt BETWEEN 1 AND 4294967295),status TEXT NOT NULL CHECK(status='committed'),goals_json TEXT NOT NULL CHECK(json_valid(goals_json)),grants_json TEXT NOT NULL CHECK(json_valid(grants_json)),extensions_json TEXT NOT NULL CHECK(json_valid(extensions_json)),FOREIGN KEY(challenge_id) REFERENCES challenge_progress(challenge_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE catalog_entries(catalog TEXT NOT NULL CHECK(catalog IN ('cosmetic','object','challenge')),item_id TEXT NOT NULL,definition_json TEXT NOT NULL CHECK(json_valid(definition_json)),PRIMARY KEY(catalog,item_id)) STRICT, WITHOUT ROWID;",
+    "CREATE TABLE profile_extensions(section TEXT PRIMARY KEY NOT NULL,value_json TEXT NOT NULL CHECK(json_valid(value_json))) STRICT, WITHOUT ROWID;",
+};
+#define RS_PROFILE_TABLE_COUNT (int)(sizeof(RS_PROFILE_TABLES) / sizeof(RS_PROFILE_TABLES[0]))
+#define RS_APPLICATION_ID 0x52534b54 // "RSKT", as ReSkate
+
+// ---- Database --------------------------------------------------------------------------------
+
+static int exec(sqlite3 *db, const char *sql) {
+    char *err = NULL;
+    int rc = sqlite3_exec(db, sql, NULL, NULL, &err);
+    if (rc != SQLITE_OK)
+        rs_log("OrbiSkate: save db: %s (%.60s)", err ? err : sqlite3_errstr(rc), sql);
+    sqlite3_free(err);
+    return rc == SQLITE_OK;
+}
+
+// Runs a one-row, one-column query. Returns its integer (or 1 if text equals `text`), -1 on error.
+static int64_t query(sqlite3 *db, const char *sql, const char *text) {
+    sqlite3_stmt *st = NULL;
+    int64_t v = -1;
+    if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) == SQLITE_OK && sqlite3_step(st) == SQLITE_ROW)
+        v = text ? strcmp((const char *)sqlite3_column_text(st, 0) ?: "", text) == 0 : sqlite3_column_int64(st, 0);
+    else
+        rs_log("OrbiSkate: save db: %s (%s)", sqlite3_errmsg(db), sql);
+    sqlite3_finalize(st);
+    return v;
+}
+
+static sqlite3 *open_db(const char *path, int flags) {
+    sqlite3 *db = NULL;
+    if (sqlite3_open_v2(path, &db, flags, NULL) != SQLITE_OK) {
+        rs_log("OrbiSkate: save db: cannot open %s: %s", path, db ? sqlite3_errmsg(db) : "out of memory");
+        sqlite3_close(db);
+        return NULL;
+    }
+    sqlite3_extended_result_codes(db, 1);
+    return db;
+}
+
+// Builds an empty database next to the target, then renames it, as ReSkate's initialize().
+// A crash leaves only RS_SAVE_TMP, which the next attempt deletes.
+static int create_db(void) {
+    sceKernelUnlink(RS_SAVE_TMP);
+    sceKernelUnlink(RS_SAVE_TMP "-journal");
+    sqlite3 *db = open_db(RS_SAVE_TMP, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+    if (!db)
+        return 0;
+    int ok = exec(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;"
+                      "BEGIN IMMEDIATE; PRAGMA application_id=1381190484; PRAGMA user_version=1;"
+                      "CREATE TABLE metadata(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL) STRICT, WITHOUT ROWID;"
+                      "INSERT INTO metadata VALUES('kind','profile');");
+    for (int i = 0; ok && i < RS_PROFILE_TABLE_COUNT; i++)
+        ok = exec(db, RS_PROFILE_TABLES[i]);
+    ok = ok && exec(db, "COMMIT");
+    sqlite3_close(db);
+    if (ok && sceKernelRename(RS_SAVE_TMP, RS_SAVE_DB_PATH) < 0) {
+        rs_log("OrbiSkate: save db: cannot rename %s", RS_SAVE_TMP);
+        ok = 0;
+    }
+    return ok;
+}
+
+// Same checks as ReSkate's verify(), plus the table count.
+static int verify_db(void) {
+    sqlite3 *db = open_db(RS_SAVE_DB_PATH, SQLITE_OPEN_READWRITE);
+    if (!db)
+        return 0;
+    int64_t app = query(db, "PRAGMA application_id", NULL);
+    int64_t ver = query(db, "PRAGMA user_version", NULL);
+    int64_t kind = query(db, "SELECT value FROM metadata WHERE key='kind'", "profile");
+    int64_t check = query(db, "PRAGMA quick_check(1)", "ok");
+    int64_t tables = query(db, "SELECT count(*) FROM sqlite_schema WHERE type='table'", NULL);
+    sqlite3_close(db);
+    int ok = app == RS_APPLICATION_ID && ver == 1 && kind == 1 && check == 1 && tables == RS_PROFILE_TABLE_COUNT + 1;
+    rs_log("OrbiSkate: save db: %s application_id=0x%lx user_version=%ld kind=%ld quick_check=%ld tables=%ld",
+           ok ? "OK" : "INVALID, left untouched", (long)app, (long)ver, (long)kind, (long)check, (long)tables);
+    return ok;
+}
+
+static void *save_thread(void *arg) {
+    sceKernelMkdir(RS_SAVE_DIR, 0777);
+    int32_t fd = sceKernelOpen(RS_SAVE_DB_PATH, RS_O_RDONLY, 0);
+    if (fd >= 0) {
+        sceKernelClose(fd);
+        rs_log("OrbiSkate: save db: reopening %s (SQLite %s)", RS_SAVE_DB_PATH, sqlite3_libversion());
+    } else {
+        rs_log("OrbiSkate: save db: creating %s (SQLite %s)", RS_SAVE_DB_PATH, sqlite3_libversion());
+        if (!create_db())
+            return NULL;
+    }
+    verify_db();
+    return NULL;
+}
+
+int save_db_start(void) {
+    OrbisPthread th;
+    OrbisPthreadAttr attr;
+    scePthreadAttrInit(&attr);
+    scePthreadAttrSetstacksize(&attr, RS_SAVE_STACK_SIZE);
+    if (scePthreadCreate(&th, &attr, save_thread, NULL, "rs_save") != 0)
+        return 0;
+    scePthreadDetach(th);
+    return 1;
+}

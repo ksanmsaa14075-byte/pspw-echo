@@ -19,6 +19,9 @@
 #include <Common.h>
 #include <orbis/libkernel.h>
 
+#include "features/profile/save_db.h"
+#include "plugin/log.h"
+
 #if defined(PS4_VERSION_125)
 #include "build/ps4-1.25/addr.h"
 #else
@@ -45,7 +48,7 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 #define RS_O_CREAT 0x0200
 
 // Log to klog and append to RS_LOG_FILE (klog loses lines; the file does not).
-static void rs_log(const char *fmt, ...) {
+void rs_log(const char *fmt, ...) {
     char line[512];
     va_list ap;
     va_start(ap, fmt);
@@ -79,7 +82,7 @@ static struct {
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
     {"log_event_send", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
-    {"unlock_slots", 0},
+    {"unlock_slots", 0},    {"save_db", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -2270,6 +2273,9 @@ static int32_t do_plugin_init(void) {
     rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
 #endif
     load_config();
+    // File I/O only, on its own thread: never touches the game.
+    if (cfg_enabled("save_db") && !save_db_start())
+        rs_log("OrbiSkate: save db: scePthreadCreate failed");
     verify_sites();
     patch_np_account_id();
     patch_login_manager();

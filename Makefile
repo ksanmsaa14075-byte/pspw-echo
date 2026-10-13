@@ -15,15 +15,21 @@ export OO_PS4_TOOLCHAIN
 NAME     := orbiskate
 BUILD    := build
 OBJDIR   := $(BUILD)/obj
-SOURCES  := $(wildcard src/plugin/*.c)
+SOURCES  := $(wildcard src/plugin/*.c src/features/*/*.c)
 OBJS     := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 # GoldHEN SDK sources used by the plugin: Detour (hooks) and its instruction-length decoder.
 SDK_SRC  := Detour HDE64
 OBJS     += $(patsubst %,$(OBJDIR)/sdk/%.o,$(SDK_SRC))
+# SQLite, built from the ReSkate submodule. The OS layer (VFS) is in src/features/profile/save_db.c.
+SQLITE   := reference/ReSkate/External/sqlite
+OBJS     += $(OBJDIR)/sqlite3.o
+SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
+            -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
+            -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
 CRT      := $(OBJDIR)/crtprx.o
 
 CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra -Wno-unused-parameter \
-            -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc
+            -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc -I$(SQLITE)
 LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
             -L$(OO_PS4_TOOLCHAIN)/lib -lSceLibcInternal -lkernel
 
@@ -37,6 +43,14 @@ $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
 $(OBJDIR)/%.o: src/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR)/sqlite3.o: $(SQLITE)/sqlite3.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SQLITE_DEFS) -w -c $< -o $@
+
+$(OBJDIR)/features/%.o: src/features/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(SQLITE_DEFS) -c $< -o $@
 
 $(OBJDIR)/sdk/%.o: $(GOLDHEN_SDK)/source/%.c
 	@mkdir -p $(dir $@)

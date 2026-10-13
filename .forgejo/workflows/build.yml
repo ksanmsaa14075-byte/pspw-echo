@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: true # SQLite is built from reference/ReSkate/External/sqlite
 
       - name: Install clang-18 and lld
         run: |
