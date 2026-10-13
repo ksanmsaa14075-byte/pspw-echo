@@ -76,7 +76,7 @@ static struct {
     const char *key;
     int on;
 } RS_CONFIG[] = {
-    {"watch", 0},           {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
+    {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
@@ -871,7 +871,6 @@ static void probe_state9(void) {
 }
 
 #define RS_WATCH_START_DELAY_US (60u * 1000u * 1000u) // stay silent while the game initializes
-#define RS_WATCH_STACK_SIZE (64u * 1024u)
 #define RS_WATCH_PERIOD_US 500000u
 #define RS_WATCH_MAX_MS (10u * 60u * 1000u)
 #define RS_WATCH_HEARTBEAT_MS 30000u
@@ -969,7 +968,10 @@ static void probe_expressions(void) {
         rs_log("OrbiSkate: [+%lu ms] expr ran (key:runs@last pc):%s", elapsed_ms(), line);
 }
 
-static void *watch_thread(void *arg) {
+// Diagnostic only, never started: its probes (probe_login, probe_load_screen) scan all RW memory every 5 s until found,
+// a stutter every ~5.5 s in game, and the first build with it left the game on a black screen at 0 fps.
+// Start it from do_plugin_init by hand when debugging.
+__attribute__((unused)) static void *watch_thread(void *arg) {
     unsigned long last_beat = 0, last_scan = 0, last_calls = 0, last_stall = 0;
     int validated = 0;
     int scan_enabled = cfg_enabled("scan_menu");
@@ -2328,20 +2330,6 @@ static int32_t do_plugin_init(void) {
     rs_notify("OrbiSkate Loaded");
     rs_log("OrbiSkate: OrbiSkate Loaded (notification sent)");
 
-    // The watcher thread is opt-in (watch=1): the first build with it left the game on a black screen at 0 fps, and its
-    // probes (probe_login, probe_load_screen) scan all RW memory every 5 s until found, a stutter every ~5.5 s in game.
-    if (!cfg_enabled("watch")) {
-        rs_log("OrbiSkate: watcher disabled (watch=0)");
-        return 0;
-    }
-    OrbisPthread th;
-    OrbisPthreadAttr attr;
-    scePthreadAttrInit(&attr);
-    scePthreadAttrSetstacksize(&attr, RS_WATCH_STACK_SIZE);
-    if (scePthreadCreate(&th, &attr, watch_thread, NULL, "rs_watch") == 0)
-        scePthreadDetach(th);
-    else
-        rs_log("OrbiSkate: scePthreadCreate failed, no watcher");
     return 0;
 }
 
