@@ -19,7 +19,11 @@
 #include <Common.h>
 #include <orbis/libkernel.h>
 
+#if defined(PS4_VERSION_125)
 #include "build/ps4-1.25/addr.h"
+#else
+#include "build/ps4-1.29/addr.h"
+#endif
 
 #define attr_public __attribute__((visibility("default")))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
@@ -70,7 +74,8 @@ static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_lo
                                              "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
                                              "starter_loadout", "expr_trace", "log_event_send",
                                              "patch_readiness", "notify_entitlements",
-                                             "session_fail_bam", "async_prepare", "log_async_prepare"};
+                                             "session_fail_bam", "async_prepare", "log_async_prepare",
+                                             "replay_onboarding", "unlock_neighborhoods", "unlock_slots"};
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
 static int g_config[RS_CONFIG_COUNT];
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -134,7 +139,12 @@ static void load_config(void) {
         else
             g_config[i] = value[0] == '1';
     }
-    char line[256];
+    if (!cfg_enabled("replay_onboarding") && cfg_enabled("local_play_events")) {
+        for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
+            if (strcmp(RS_CONFIG_KEYS[i], "replay_onboarding") == 0)
+                g_config[i] = 1;
+    }
+    char line[512];
     size_t len = 0;
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
         len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG_KEYS[i], g_config[i]);
@@ -1365,13 +1375,14 @@ static void session_fail_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, 
     if (block && *(const volatile uint32_t *)(block + 0x10) == 0x59a08847u) {
         int full = memcmp((const void *)(block + 0x10), ADDR_MENU_SESSION_FAILURE_HEADER,
                           sizeof(ADDR_MENU_SESSION_FAILURE_HEADER)) == 0;
-        int skip = full && g_on_splash;
+        int skip = full;
         uint32_t n = __sync_add_and_fetch(&matches, 1);
         if (n <= 20) // diagnostic: every pass of the failure graph (or a same-hash variant), once the 20 first
             rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: failure graph pass #%u graph 0x%lx block 0x%lx header %s, splash %d, %s, "
                    "from Ghidra 0x%lx (a2 0x%lx a3 0x%lx a4 0x%lx)", elapsed_ms(), n, (unsigned long)graph, (unsigned long)block,
                    full ? "full" : "hash only", g_on_splash, skip ? "SKIPPED" : "run", (unsigned long)ghidra((uint64_t)__builtin_return_address(0)),
                    (unsigned long)a2, (unsigned long)a3, (unsigned long)a4);
+
         if (skip) {
             if (__sync_bool_compare_and_swap(&g_session_fail_seen, 0, 1))
                 rs_log("ReSkate PS4: [+%lu ms] session_fail_bam: BAM requested from the tick", elapsed_ms());
@@ -1451,14 +1462,43 @@ static void starter_from_expression(uint64_t vm, uint32_t pc) {
     g_starter_state = ok ? 2 : 3;
 }
 
+static void unlock_neighborhood_boundary(uint64_t vm, uint32_t pc) {
+#if defined(HASH_EXPR_NEIGHBORHOOD_UNLOCK)
+    if (pc)
+        return;
+    uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
+    if (!current || !readable(current + ADDR_EXPRESSION_KEY, 4, NULL, NULL))
+        return;
+    if (*(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) != HASH_EXPR_NEIGHBORHOOD_UNLOCK)
+        return;
+
+    uint32_t r14d = stall_u32(current + 0x20);
+    r14d = (r14d + 0xf) & ~0xf;
+    uint64_t registers = r14d + stall_u64(vm + 0x30);
+    static volatile int s_hits;
+    int hit = __sync_fetch_and_add(&s_hits, 1);
+    if (readable(registers + 0x20, 16, NULL, NULL)) {
+        if (hit < 6)
+            rs_log("ReSkate PS4: [+%lu ms] neighborhood_expr hit %d: vm 0x%lx regs 0x%lx r20=0x%x r28=0x%x",
+                   elapsed_ms(), hit, (unsigned long)vm, (unsigned long)registers,
+                   stall_u32(registers + 0x20), stall_u32(registers + 0x28));
+        *(volatile uint32_t *)(registers + 0x28) = 1;
+    } else if (hit < 6) {
+        rs_log("ReSkate PS4: neighborhood_expr hit %d: registers 0x%lx unreadable", hit, (unsigned long)registers);
+    }
+#endif
+}
+
 static void execute_expression_hook(uint64_t vm, uint32_t pc) {
     starter_from_expression(vm, pc);
+    unlock_neighborhood_boundary(vm, pc);
     trace_expression(vm, pc);
     ((execute_expression_fn)g_expr_detour.StubPtr)(vm, pc);
 }
 
 static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t profiler) {
     starter_from_expression(vm, pc);
+    unlock_neighborhood_boundary(vm, pc);
     trace_expression(vm, pc);
     ((execute_profiled_expression_fn)g_expr_profiled_detour.StubPtr)(vm, pc, profiler);
 }
@@ -1519,6 +1559,181 @@ static void init_starter_loadout(void) {
            (unsigned long)(arr == ~0ull ? ~0ull : stall_u32(arr - 4) & 0x7fffffff));
 }
 
+typedef void (*skater_slot_resize_fn)(uint64_t, uint32_t);
+typedef void (*skater_slot_select_fn)(uint64_t, uint32_t);
+typedef int32_t (*skater_slot_selected_fn)(uint64_t);
+
+static void maintain_skater_slots(void) {
+#if defined(ADDR_SKATER_SLOT_RESIZE) && defined(ADDR_SKATER_SLOT_SELECT) && defined(ADDR_LOADOUT_SETTINGS_PTR)
+    // Disabled path: ADDR_SKATER_SLOT_SELECTED (0x1b70ded) is not a real function entry and the
+    // resize/select sequence crashed the game right after boot. Only runs if explicitly enabled.
+    if (!cfg_enabled("unlock_slots"))
+        return;
+
+    uint64_t settings = stall_u64(g_base + ADDR_LOADOUT_SETTINGS_PTR);
+    if (settings && settings != ~0ull && readable(settings, 0x60, NULL, NULL)) {
+        *(volatile uint32_t *)(settings + 0x48) = 10; // MinSkaterLoadoutCount
+        *(volatile uint32_t *)(settings + 0x4c) = 10; // MaxSkaterLoadoutCount
+        *(volatile uint8_t *)(settings + 0x53) = 1;  // ForceOwnMaxSlots
+    }
+
+    uint64_t mgr = stall_u64(g_base + ADDR_LOADOUT_MANAGER);
+    if (!mgr || mgr == ~0ull || !readable(mgr, 0x1b8, NULL, NULL))
+        return;
+    uint64_t model = stall_u64(mgr + 0x198);
+    uint64_t slots = stall_u64(mgr + 0x1a8);
+    if (!model || !slots || model == ~0ull || slots == ~0ull)
+        return;
+
+    uint32_t count = stall_u32(mgr + 0x150);
+    static int s_logged_slots = 0;
+    if (count < 10) {
+        ((skater_slot_resize_fn)(g_base + ADDR_SKATER_SLOT_RESIZE))(mgr, 10);
+        rs_log("ReSkate PS4: [+%lu ms] skater_slots: resized manager 0x%lx slots from %u to 10",
+               elapsed_ms(), (unsigned long)mgr, count);
+    }
+
+    int32_t selected = -1;
+#if defined(ADDR_SKATER_SLOT_SELECTED)
+    selected = ((skater_slot_selected_fn)(g_base + ADDR_SKATER_SLOT_SELECTED))(mgr);
+#endif
+    if (selected == -1) {
+        ((skater_slot_select_fn)(g_base + ADDR_SKATER_SLOT_SELECT))(mgr, 0);
+        rs_log("ReSkate PS4: [+%lu ms] skater_slots: selected slot 0 on manager 0x%lx",
+               elapsed_ms(), (unsigned long)mgr);
+    } else if (!s_logged_slots) {
+        s_logged_slots = 1;
+        rs_log("ReSkate PS4: [+%lu ms] skater_slots: active, count %u, selected slot %d",
+               elapsed_ms(), stall_u32(mgr + 0x150), selected);
+    }
+#endif
+}
+
+static void unlock_neighborhood_record(void *source) {
+    if (!source || !readable((uint64_t)source, 0xc0, NULL, NULL))
+        return;
+    static const uint16_t str_offsets[] = {0x88, 0x80, 0x30, 0x20};
+    int is_district = 0;
+    for (int i = 0; i < 4; i++) {
+        uint64_t p = 0;
+        if (read_u64((uint64_t)source + str_offsets[i], &p) && p > 0x10000 && readable(p, 8, NULL, NULL)) {
+            char name[64] = {0};
+            read_cstr(p, name, sizeof(name));
+            if (strstr(name, "neighbourhood") || strstr(name, "entertainment") ||
+                strstr(name, "financial") || strstr(name, "historic") || strstr(name, "stadium")) {
+                is_district = 1;
+                break;
+            }
+        }
+    }
+    if (is_district) {
+        static volatile int s_district_logs;
+        if (__sync_fetch_and_add(&s_district_logs, 1) < 8)
+            rs_log("ReSkate PS4: [+%lu ms] neighborhoods: district record 0x%lx unlocked=%u rank=%u", elapsed_ms(),
+                   (unsigned long)source, stall_u8((uint64_t)source + 0xbd), stall_u32((uint64_t)source + 0x74));
+        *(volatile uint8_t *)((uintptr_t)source + 0xbd) = 1; // unlocked
+        *(volatile uint8_t *)((uintptr_t)source + 0xbc) = 1;
+        *(volatile uint8_t *)((uintptr_t)source + 0x3c) = 1;
+        *(volatile uint32_t *)((uintptr_t)source + 0x74) = 10; // max rank
+        *(volatile uint32_t *)((uintptr_t)source + 0x68) = 10; // max xp rank
+        *(volatile uint8_t *)((uintptr_t)source + 0x78) = 1;  // at_max
+    }
+}
+
+static Detour g_publish_detour;
+static volatile int g_publish_hook_installed;
+typedef uint8_t (*models_publish_fn)(uint64_t, uint32_t, uint64_t, void *);
+
+static uint8_t models_publish_hook(uint64_t model, uint32_t context, uint64_t type, void *source) {
+    if (cfg_enabled("unlock_neighborhoods")) {
+        static volatile uint64_t s_types[64];
+        static volatile int s_ntypes;
+        int known = 0;
+        for (int i = 0; i < s_ntypes && i < 64; i++)
+            if (s_types[i] == type) { known = 1; break; }
+        if (!known && s_ntypes < 64) {
+            int n = __sync_fetch_and_add(&s_ntypes, 1);
+            if (n < 64) {
+                s_types[n] = type;
+                uint64_t t0 = readable(type, 16, NULL, NULL) ? stall_u64(type) : 0;
+                uint32_t t8 = readable(type, 16, NULL, NULL) ? stall_u32(type + 8) : 0;
+                rs_log("ReSkate PS4: [+%lu ms] publish type#%d model 0x%lx ctx 0x%x type 0x%lx (rel 0x%lx) [0]=0x%lx [8]=0x%x src 0x%lx",
+                       elapsed_ms(), n, (unsigned long)model, context, (unsigned long)type,
+                       (unsigned long)(type - g_base), (unsigned long)t0, t8, (unsigned long)source);
+            }
+        }
+        if (type == g_base + 0xbe1f7a8ull && source && readable((uint64_t)source, 0xc0, NULL, NULL)) {
+            static volatile int s_nb;
+            if (__sync_fetch_and_add(&s_nb, 1) < 8)
+                rs_log("ReSkate PS4: publish NeighborhoodRecord src 0x%lx unlocked was %u", (unsigned long)source,
+                       stall_u8((uint64_t)source + 0xbd));
+            *(volatile uint8_t *)((uintptr_t)source + 0xbd) = 1;
+        }
+        unlock_neighborhood_record(source);
+    }
+    return ((models_publish_fn)g_publish_detour.StubPtr)(model, context, type, source);
+}
+
+static void hook_models_publish(void) {
+#if defined(ADDR_MODEL_PUBLISH)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00};
+    install_logging_hook("unlock_neighborhoods", "models_publish", &g_publish_detour,
+                         (void *)models_publish_hook, displaced, sizeof(displaced),
+                         &g_publish_hook_installed);
+#endif
+}
+
+typedef uint64_t (*get_model_fn)(uint32_t);
+static void unlock_active_neighborhoods(void) {
+#if defined(ADDR_MODEL_GET) && defined(HASH_MODEL_DATABASE)
+    if (!cfg_enabled("unlock_neighborhoods"))
+        return;
+    get_model_fn get_fn = (get_model_fn)(g_base + ADDR_MODEL_GET);
+    uint64_t model = get_fn(HASH_MODEL_DATABASE);
+    static int s_logged_model, s_model_ticks;
+    if (!s_logged_model && ++s_model_ticks > 1200) {
+        s_logged_model = 1;
+        rs_log("ReSkate PS4: [+%lu ms] neighborhoods: model 0x%lx buckets 0x%lx count %u", elapsed_ms(),
+               (unsigned long)model, (unsigned long)(model && model != ~0ull ? stall_u64(model + 0x80) : 0),
+               model && model != ~0ull ? stall_u32(model + 0x88) : 0);
+    }
+    if (!model || model == ~0ull || !readable(model, 0x90, NULL, NULL))
+        return;
+    uint64_t buckets = stall_u64(model + 0x80);
+    uint32_t bucket_count = stall_u32(model + 0x88);
+    if (!buckets || buckets == ~0ull || bucket_count == 0 || bucket_count > 0x100000)
+        return;
+    if (!readable(buckets, (size_t)bucket_count * 8, NULL, NULL))
+        return;
+
+    static int s_logged_districts = 0;
+    int unlocked_count = 0;
+    for (uint32_t b = 0; b < bucket_count; b++) {
+        uint64_t node = stall_u64(buckets + b * 8);
+        while (node && node != ~0ull && readable(node, 0x18, NULL, NULL)) {
+            uint64_t rec = stall_u64(node + 8);
+            if (rec && rec != ~0ull) {
+                if (readable(rec, 0xc0, NULL, NULL)) {
+                    uint8_t prior = stall_u8(rec + 0xbd);
+                    unlock_neighborhood_record((void *)rec);
+                    if (prior == 0 && stall_u8(rec + 0xbd) == 1)
+                        unlocked_count++;
+                }
+            }
+            node = stall_u64(node + 0x10);
+        }
+    }
+    if (unlocked_count > 0 || !s_logged_districts) {
+        s_logged_districts = 1;
+        if (unlocked_count > 0)
+            rs_log("ReSkate PS4: [+%lu ms] neighborhoods: unlocked %d district records in model database",
+                   elapsed_ms(), unlocked_count);
+    }
+#endif
+}
+
+
 // log_event_send=1: read-only log of the play events the game sends (ReSkate's send_event_hook records them locally
 // instead; on PS4 offline they go to the progression service). Logs each id at its 1st, 2nd, 10th, 100th, 1000th send,
 // then calls the original unchanged. notes/re/progression_service_guard.md
@@ -1553,12 +1768,104 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper) {
 }
 
 static void hook_play_event_send(void) {
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x118  (20 bytes, no RIP use)
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x118 (1.25) / 0x138 (1.29)  (20 bytes, no RIP use)
+#if defined(PS4_VERSION_125)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00};
+#else
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00};
+#endif
     install_logging_hook("log_event_send", "play_event_send", &g_send_detour, (void *)play_event_send_hook, displaced,
                          sizeof(displaced), &g_send_hook_installed);
 }
+
+// --- Onboarding Replay (CRASOnboardingSet to unlock Customization/Skaters tab, Ent_Intro_Q02_LineChallenge for tutorial) ---
+typedef void (*register_onboarding_fn)(uint64_t, const char *const *, uint64_t);
+typedef void (*apply_onboarding_fn)(uint64_t, uint32_t, const char *, uint32_t);
+static Detour g_onboarding_detour;
+static volatile int g_onboarding_hook_installed;
+
+static const char *const s_canonical_onboarding[] = {
+    "Ent_Intro_Q01_Set",
+    "Ent_Intro_Q02_Set",
+    "Ent_Intro_Q02_LineChallenge",
+    "StoreOnboardingSet",
+    "CRASOnboardingSet",
+    "QuestSelectionOnboardingSet",
+    "FirstQuestCompletedOnboardingSet",
+    "SecondQuestCompletedOnboardingSet",
+    "RankUp_1_OnboardingSet",
+    "RankUpOnboardingSet",
+    "RankUnlockedOnboardingSet",
+    "SteeringCourse",
+    "OllieCourse",
+    "GrindCourse",
+    "FlipTrickCourse",
+    "GoToCity",
+};
+
+static void apply_onboarding_event(uint64_t mgr, const char *id) {
+    if (!mgr || !id || !id[0])
+        return;
+    const AddrSite *site = find_site("apply_onboarding");
+    if (!site || memcmp((const void *)(g_base + site->offset), site->bytes, site->length) != 0)
+        return;
+    apply_onboarding_fn apply_fn = (apply_onboarding_fn)(g_base + site->offset);
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s:start", id);
+    apply_fn(mgr, 0, buf, 1);
+    snprintf(buf, sizeof(buf), "%s:complete", id);
+    apply_fn(mgr, 0, buf, 1);
+    rs_log("ReSkate PS4: [+%lu ms] onboarding applied: '%s:start' and ':complete' (mgr 0x%lx)", elapsed_ms(), id,
+           (unsigned long)mgr);
+}
+
+static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, uint64_t handle) {
+    ((register_onboarding_fn)g_onboarding_detour.StubPtr)(mgr, wrapper, handle);
+    if (!cfg_enabled("replay_onboarding"))
+        return;
+    if (!wrapper || !*wrapper || (handle >> 32) == 0)
+        return;
+    const char *id = *wrapper;
+    rs_log("ReSkate PS4: [+%lu ms] register_onboarding '%s' (mgr 0x%lx, handle 0x%lx)", elapsed_ms(), id,
+           (unsigned long)mgr, (unsigned long)handle);
+    apply_onboarding_event(mgr, id);
+}
+
+static void hook_register_onboarding(void) {
+#if defined(PS4_VERSION_125)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00};
+#else
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00};
+#endif
+    install_logging_hook("replay_onboarding", "register_onboarding", &g_onboarding_detour,
+                         (void *)register_onboarding_hook, displaced, sizeof(displaced),
+                         &g_onboarding_hook_installed);
+}
+
+static void replay_canonical_onboarding(uint64_t client) {
+    static uint64_t last_mgr = 0;
+    if (!cfg_enabled("replay_onboarding"))
+        return;
+    uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
+    if (!ctx || ctx == ~0ull)
+        return;
+    uint32_t off = stall_u32(g_base + ADDR_CONTEXT_ONBOARDING_OFFSET);
+    if (!off || off > 0x1000000)
+        return;
+    uint64_t mgr = ctx + off;
+    if (stall_u8(mgr + ADDR_ONBOARDING_PRESENT) != 1 || mgr == last_mgr)
+        return;
+    last_mgr = mgr;
+    rs_log("ReSkate PS4: [+%lu ms] replay_canonical_onboarding: applying all %d canonical sets on manager 0x%lx",
+           elapsed_ms(), (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])), (unsigned long)mgr);
+    for (int i = 0; i < (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])); i++)
+        apply_onboarding_event(mgr, s_canonical_onboarding[i]);
+}
+
 
 // --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
 // Game functions are called only from here (CLAUDE.md).
@@ -1717,7 +2024,7 @@ static void request_baseline(uint64_t client) {
 // entries it skipped, without the locus test, with the same arguments (notes/re/runtime_playgo_chunks.md). Game thread only.
 typedef void (*enable_chunk_fn)(uint64_t, const char *, uint32_t, const char *);
 static void enable_install_chunks(void) {
-    uint64_t p = g_base + ADDR_PLAYGO_MANAGER, mgr = stall_u64(g_base + ADDR_SUPERBUNDLE_MANAGER_PTR);
+    uint64_t mgr = stall_u64(g_base + ADDR_SUPERBUNDLE_MANAGER_PTR);
     const AddrSite *site = find_site("superbundle_enable_chunk");
     uint64_t fn = g_base + site->offset;
     if (stall_u64(mgr) != g_base + ADDR_SUPERBUNDLE_VTABLE || stall_u64(stall_u64(mgr) + 0x128) != fn ||
@@ -1726,20 +2033,32 @@ static void enable_install_chunks(void) {
                (unsigned long)mgr, (unsigned long)ghidra(stall_u64(mgr)));
         return;
     }
-    uint64_t e = stall_u64(p + 8), end = stall_u64(p + 0x10);
-    for (unsigned k = 0; e < end && k < 64; e += 0xc0, k++) {
-        if (stall_u8(e + 0x3c) != 0 || stall_u8(e + 0x3d) != 0)
-            continue;
-        char name[160];
-        read_sso(e + 0x18, name, sizeof(name));
-        uint32_t type = (uint32_t)stall_u32(e + 0x38);
-        char *cut = strrchr(name, '_');
-        if (type != 0x19 && cut) // same as 0x083d1670..0x083d178e: drop the language suffix, the manager appends it
-            *cut = 0;
-        rs_log("ReSkate PS4: [+%lu ms] enable_chunks: entry %u id 0x%lx, calling vtable[+0x128]('%s', 0x%x)", elapsed_ms(), k,
-               (unsigned long)(stall_u32(e) & 0xffff), name, type);
-        ((enable_chunk_fn)fn)(mgr, name, type, (const char *)(g_base + ADDR_CHUNK_NAME_SUFFIX));
+    uint64_t it = stall_u64(mgr + 0x148), it_end = stall_u64(mgr + 0x150);
+    unsigned count = 0;
+    for (unsigned h = 0; it < it_end && h < 16; it += 8, h++) {
+        uint64_t holder = stall_u64(stall_u64(stall_u64(it) + 0x58) + 0x28);
+        uint64_t c = stall_u64(holder + 0x28), c_end = stall_u64(holder + 0x30);
+        for (unsigned k = 0; c < c_end && k < 64; c += 8, k++) {
+            uint64_t chunk = stall_u64(c);
+            char name[160];
+            read_sso(chunk + 0x100, name, sizeof(name));
+            uint32_t type = (uint32_t)stall_u32(chunk + 0x118);
+            if (stall_u8(chunk + 0x168) == 0) {
+                char base_name[160];
+                strncpy(base_name, name, sizeof(base_name) - 1);
+                base_name[sizeof(base_name) - 1] = 0;
+                char *cut = strrchr(base_name, '_');
+                if (type != 0x19 && cut)
+                    *cut = 0;
+                rs_log("ReSkate PS4: [+%lu ms] enable_chunks: chunk %u.%u '%s' (base '%s') type 0x%x, calling vtable[+0x128]",
+                       elapsed_ms(), h, k, name, base_name, type);
+                ((enable_chunk_fn)fn)(mgr, base_name, type, (const char *)(g_base + ADDR_CHUNK_NAME_SUFFIX));
+                *(volatile uint8_t *)(chunk + 0x168) = 1;
+                count++;
+            }
+        }
     }
+    rs_log("ReSkate PS4: [+%lu ms] enable_chunks: %u chunk(s) enabled", elapsed_ms(), count);
     probe_playgo();
 }
 
@@ -1819,6 +2138,9 @@ static void on_client_tick(uint64_t client) {
         return;
     local_profile_ready(client);
     init_starter_loadout();
+    replay_canonical_onboarding(client);
+    maintain_skater_slots();
+    unlock_active_neighborhoods();
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
@@ -1835,7 +2157,7 @@ static void on_client_tick(uint64_t client) {
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
     }
-    if (state == 13 && requested && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
+    if (state == 13 && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
         g_trace_on = 1; // the expression hooks are installed with starter_loadout=1
         rs_log("ReSkate PS4: [+%lu ms] expr_trace: armed", elapsed_ms());
     }
@@ -1907,9 +2229,14 @@ static void client_update_hook(uint64_t client, uint64_t update) {
 }
 
 static void hook_client_update(void) {
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x4a8  (20 bytes, no RIP use)
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x4a8 (1.25) / 0x1c8 (1.29)  (20 bytes, no RIP use)
+#if defined(PS4_VERSION_125)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x04, 0x00, 0x00};
+#else
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x01, 0x00, 0x00};
+#endif
     static const char *const callees[] = {"local_level_request", "string_assign", "level_description_destroy"};
     if (cfg_enabled("level_request") || cfg_enabled("session_fail_bam"))
         for (size_t i = 0; i < sizeof(callees) / sizeof(callees[0]); i++) {
@@ -1920,13 +2247,20 @@ static void hook_client_update(void) {
                 return;
             }
         }
-    install_logging_hook("client_tick", "client_update", &g_update_detour, (void *)client_update_hook, displaced,
+    const char *key = (cfg_enabled("session_fail_bam") || cfg_enabled("level_request")) ?
+                      (cfg_enabled("client_tick") ? "client_tick" : "session_fail_bam") : "client_tick";
+    install_logging_hook(key, "client_update", &g_update_detour, (void *)client_update_hook, displaced,
                          sizeof(displaced), &g_update_hook_installed);
 }
 
-int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
+static volatile int g_plugin_inited = 0;
+
+static int32_t do_plugin_init(void) {
+    if (__sync_lock_test_and_set(&g_plugin_inited, 1))
+        return 0;
+
     g_t0_us = sceKernelGetProcessTime();
-    rs_log("ReSkate PS4 loaded (plugin_load called)");
+    rs_log("ReSkate PS4 loaded (init called)");
 
     // Read-only on the game: no hook, no memory write.
     if (!find_main_module()) {
@@ -1946,7 +2280,11 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
                b[0], b[1], b[2], b[3]);
         return 0;
     }
+#if defined(PS4_VERSION_125)
     rs_log("ReSkate PS4: build 1.25 détectée (signature OK)");
+#else
+    rs_log("ReSkate PS4: build 1.29 détectée (signature OK)");
+#endif
     load_config();
     verify_sites();
     patch_np_account_id();
@@ -1960,6 +2298,8 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     hook_client_update();
     hook_expressions();
     hook_play_event_send();
+    hook_register_onboarding();
+    hook_models_publish();
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
 
     uint64_t backend_services = 0;
@@ -1989,14 +2329,27 @@ int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
     return 0;
 }
 
+int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
+    return do_plugin_init();
+}
+
+int32_t attr_public plugin_start(int32_t argc, const char *argv[]) {
+    return do_plugin_init();
+}
+
+int32_t attr_public module_start(int64_t argc, const void *args) {
+    return do_plugin_init();
+}
+
 int32_t attr_public plugin_unload(int32_t argc, const char *argv[]) {
     return 0;
 }
 
-int32_t attr_module_hidden module_start(int64_t argc, const void *args) {
+int32_t attr_public plugin_stop(int32_t argc, const char *argv[]) {
     return 0;
 }
 
-int32_t attr_module_hidden module_stop(int64_t argc, const void *args) {
+int32_t attr_public module_stop(int64_t argc, const void *args) {
     return 0;
 }
+
