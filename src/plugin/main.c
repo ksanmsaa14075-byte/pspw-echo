@@ -76,7 +76,7 @@ static struct {
     {"watch", 1},           {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
-    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 1},
+    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
     {"log_event_send", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
     {"unlock_slots", 0},
@@ -1469,12 +1469,15 @@ static void starter_from_expression(uint64_t vm, uint32_t pc) {
 
 static void unlock_neighborhood_boundary(uint64_t vm, uint32_t pc) {
 #if defined(HASH_EXPR_NEIGHBORHOOD_UNLOCK)
-    if (pc)
+    // Runs for every expression on every thread: no syscall before the key test (readable() here stuttered the game).
+    // The key read is the same as starter_from_expression's, a field the VM itself reads next.
+    static int on = -1;
+    if (on < 0)
+        on = cfg_enabled("unlock_neighborhoods");
+    if (pc || !on)
         return;
     uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
-    if (!current || !readable(current + ADDR_EXPRESSION_KEY, 4, NULL, NULL))
-        return;
-    if (*(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) != HASH_EXPR_NEIGHBORHOOD_UNLOCK)
+    if (!current || *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) != HASH_EXPR_NEIGHBORHOOD_UNLOCK)
         return;
 
     uint32_t r14d = stall_u32(current + 0x20);
