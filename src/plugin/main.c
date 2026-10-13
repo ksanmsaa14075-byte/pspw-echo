@@ -67,24 +67,28 @@ static void rs_log(const char *fmt, ...) {
     }
 }
 
-// Feature switches read once from RS_CONFIG_FILE: one `key=1` (on) or `key=0` (off) per line, `#` starts a comment.
-// Missing file, missing key or any other value = off.
-static const char *const RS_CONFIG_KEYS[] = {"watch",     "patch_np",  "patch_login", "patch_flow",   "scan_menu",
-                                             "hook_menu", "hook_exec", "client_tick", "level_request",
-                                             "hook_level_request", "request_baseline", "enable_chunks", "local_entitlements", "local_play_events",
-                                             "starter_loadout", "expr_trace", "log_event_send",
-                                             "patch_readiness", "notify_entitlements",
-                                             "session_fail_bam", "async_prepare", "log_async_prepare",
-                                             "replay_onboarding", "unlock_neighborhoods", "unlock_slots"};
-#define RS_CONFIG_COUNT (sizeof(RS_CONFIG_KEYS) / sizeof(RS_CONFIG_KEYS[0]))
-static int g_config[RS_CONFIG_COUNT];
+// Feature switches, on by default as below. RS_CONFIG_FILE is optional and only overrides: one `key=1` (on) or
+// `key=0` (off) per line, `#` starts a comment.
+static struct {
+    const char *key;
+    int on;
+} RS_CONFIG[] = {
+    {"watch", 1},           {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
+    {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
+    {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
+    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 1},
+    {"log_event_send", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
+    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
+    {"unlock_slots", 0},
+};
+#define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
 static char g_lm_level[160] = "bam";
 
 static int cfg_enabled(const char *key) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
-        if (strcmp(RS_CONFIG_KEYS[i], key) == 0)
-            return g_config[i];
+        if (strcmp(RS_CONFIG[i].key, key) == 0)
+            return RS_CONFIG[i].on;
     return 0;
 }
 
@@ -100,12 +104,13 @@ static char *trim(char *s) {
 static void load_config(void) {
     static char buf[4096];
     int32_t fd = sceKernelOpen(RS_CONFIG_FILE, 0, 0);
+    int64_t n = 0;
     if (fd < 0) {
-        rs_log("OrbiSkate: no %s, every feature off", RS_CONFIG_FILE);
-        return;
+        rs_log("OrbiSkate: no %s, built-in defaults", RS_CONFIG_FILE);
+    } else {
+        n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
+        sceKernelClose(fd);
     }
-    int64_t n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
-    sceKernelClose(fd);
     buf[n > 0 ? n : 0] = 0;
     for (char *line = buf, *next; line; line = next) {
         next = strchr(line, '\n');
@@ -130,24 +135,24 @@ static void load_config(void) {
             continue;
         }
         size_t i = 0;
-        while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG_KEYS[i], key) != 0)
+        while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG[i].key, key) != 0)
             i++;
         if (i == RS_CONFIG_COUNT)
             rs_log("OrbiSkate: config: unknown key '%s'", key);
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
-            rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, off", key, value);
+            rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
         else
-            g_config[i] = value[0] == '1';
+            RS_CONFIG[i].on = value[0] == '1';
     }
     if (!cfg_enabled("replay_onboarding") && cfg_enabled("local_play_events")) {
         for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
-            if (strcmp(RS_CONFIG_KEYS[i], "replay_onboarding") == 0)
-                g_config[i] = 1;
+            if (strcmp(RS_CONFIG[i].key, "replay_onboarding") == 0)
+                RS_CONFIG[i].on = 1;
     }
     char line[512];
     size_t len = 0;
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
-        len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG_KEYS[i], g_config[i]);
+        len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG[i].key, RS_CONFIG[i].on);
     rs_log("OrbiSkate: config:%s lm_level=%s", line, g_lm_level);
 }
 

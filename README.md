@@ -40,14 +40,15 @@ Each phase starts only once the previous one works on a console.
    /data/GoldHEN/plugins/orbiskate.prx
    ```
 
-4. Create `/data/OrbiSkate/config.ini` to enable features, then start the game.
+4. Start the game. No configuration is needed.
 
 ## Configuration
 
-`/data/OrbiSkate/config.ini` holds one `key=1` (on) or `key=0` (off) per line. `#` starts a comment.
-A missing file, a missing key or any other value means **off**: without a config, the plugin does nothing.
+Every feature has a built-in default: the plugin works without any config file.
+The keys and their defaults are listed in `RS_CONFIG` in [`src/plugin/main.c`](src/plugin/main.c). They change often while phase 1 is in progress.
 
-The keys are listed in `RS_CONFIG_KEYS` in [`src/plugin/main.c`](src/plugin/main.c). They change often while phase 1 is in progress.
+To override a default, for testing, create `/data/OrbiSkate/config.ini` with one `key=1` (on) or `key=0` (off) per line.
+`#` starts a comment. Keys not in the file keep their default.
 
 The plugin writes its log to `/data/OrbiSkate/orbiskate.log` and to the GoldHEN klog.
 

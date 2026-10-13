@@ -40,14 +40,15 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
    /data/GoldHEN/plugins/orbiskate.prx
    ```
 
-4. Créez `/data/OrbiSkate/config.ini` pour activer les fonctionnalités, puis lancez le jeu.
+4. Lancez le jeu. Aucune configuration n'est nécessaire.
 
 ## Configuration
 
-`/data/OrbiSkate/config.ini` contient une ligne `clé=1` (activé) ou `clé=0` (désactivé) par option. `#` commence un commentaire.
-Fichier absent, clé absente ou toute autre valeur : **désactivé**. Sans configuration, le plugin ne fait rien.
+Chaque fonctionnalité a une valeur par défaut intégrée : le plugin fonctionne sans fichier de configuration.
+Les clés et leurs valeurs par défaut sont listées dans `RS_CONFIG` dans [`src/plugin/main.c`](../../../src/plugin/main.c). Elles changent souvent tant que la phase 1 est en cours.
 
-Les clés sont listées dans `RS_CONFIG_KEYS` dans [`src/plugin/main.c`](../../../src/plugin/main.c). Elles changent souvent tant que la phase 1 est en cours.
+Pour changer une valeur, pour un test, créez `/data/OrbiSkate/config.ini` avec une ligne `clé=1` (activé) ou `clé=0` (désactivé) par option.
+`#` commence un commentaire. Les clés absentes du fichier gardent leur valeur par défaut.
 
 Le plugin écrit son log dans `/data/OrbiSkate/orbiskate.log` et dans le klog de GoldHEN.
 
