@@ -173,3 +173,12 @@ Call contract read in the decompiled body (`rdi = &error, rsi = &list, rdx = &ma
 
 Port (`local_play_events=1`, not tested): the client tick calls `on_load` with the events saved in `profile.sqlite3`
 (empty list if none), instead of writing `+0xb8`, and again with the full list after each send (table revision change).
+
+### Run (CI build of ba7d02c, 2026-10-13) — console log — `validé console`
+
+Read in the log: `site play_event_on_load at 0x25a7910: bytes OK (32)`; `save db: 2 play event(s) loaded`; +10054 ms
+`play_events: manager 0x102e4226d0, 2 saved event(s) loaded (revision 0), +0xb8 1 (was 0)`; +31084 ms same manager,
+`+0xb8` back to 0, loaded again; +70.7 s sends of `unlock_quickdrop:singular` and `CompleteFTUE:singular`, then
+`(revision 2)` reload and `save db: 2 play event(s) saved ... count 2`. No crash. Database: both events at count 2.
+
+Deduced: the game sends both events again at each boot even though they are loaded with count 1 (sender not checked).
