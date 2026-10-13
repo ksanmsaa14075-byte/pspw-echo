@@ -76,7 +76,7 @@ static struct {
     const char *key;
     int on;
 } RS_CONFIG[] = {
-    {"watch", 1},           {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
+    {"watch", 0},           {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
@@ -2328,7 +2328,8 @@ static int32_t do_plugin_init(void) {
     rs_notify("OrbiSkate Loaded");
     rs_log("OrbiSkate: OrbiSkate Loaded (notification sent)");
 
-    // The watcher thread is opt-in (watch=1): the first build with it left the game on a black screen at 0 fps.
+    // The watcher thread is opt-in (watch=1): the first build with it left the game on a black screen at 0 fps, and its
+    // probes (probe_login, probe_load_screen) scan all RW memory every 5 s until found, a stutter every ~5.5 s in game.
     if (!cfg_enabled("watch")) {
         rs_log("OrbiSkate: watcher disabled (watch=0)");
         return 0;
