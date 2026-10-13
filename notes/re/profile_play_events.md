@@ -152,3 +152,24 @@ screen unchanged (`reason 0x888264fd`, spawn phase 6). Last line at +60044 ms: n
 
 Deduced: play-event readiness alone does not release the panel. No second write logged, so the manager built on the splash
 is the one still present in state 13. Remaining visible gap: loadout count 0 (#7, `profile_onboarding_starter.md`).
+
+## Update 1.29 — `rs_play_event_on_load` (2026-10-13) — confidence `sûr` for the address, call `à vérifier`
+
+IDA `eboot_129.i64` (IDA ea = module offset + `0x400000`):
+
+| Name (renamed in IDA) | IDA ea | Offset (`addr.h`) | Evidence |
+|---|---|---|---|
+| `rs_play_event_on_load` | `0x25a7910` | `0x21a7910` | Only function with `mov byte [rax+0xb8],1` (`0x25a79e7`) after `cmp dword [rdi+0x20],0`; djb2 loop (`5381`, `*33 ^ c`) then `rs_play_event_map_insert(&out, mgr+0x58, &id, hash)`; copies node `+0x40` (timestamp) and `+0x48` (count). Same body as 1.25 `0x02fa2950`. |
+| `rs_play_event_load` | `0x2590300` | `0x2190300` | Only caller of `on_load` (functor invoker stored at `0x259033a`), reads `backend_services` `0xcaa09c8` (= `ADDR_ENGINE_BACKEND_SERVICES` `0xc6a09c8`), functor `this = manager`. |
+| `rs_play_event_map_insert` | `0x25a7fb0` | — | find-or-insert into `mgr+0x58`. |
+
+First 32 bytes of `on_load` (unique from 24 B): `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 58 4c 8b 3d 08 e1 c9 09 48 8d 0d 19 4a 31 0a c5`.
+
+Call contract read in the decompiled body (`rdi = &error, rsi = &list, rdx = &manager`):
+- `error`: `[+0]` message `char*`, replaced by the sentinel `0xc8bc348` and freed afterwards unless it is null or the sentinel; `dword [+0x20]` code, 0 = success.
+- `list`: `{sentinel*, control block*}`, both zeroed by the handler. The control block (refcounts at `+8`/`+0xc`) is the only thing it releases: with a null block it frees nothing. The sentinel's `[0]` is the first node; nodes are circular back to the sentinel.
+- node: `[next][prev]` then the ReSkate `NativeEvent` at `+0x10` (table above, unchanged). Strings are only read: the id is copied into a game allocation for the hash, the map entry strings are assigned by copy, and `0x25906d0([mgr+0x18], node+0x10)` copies the id again before posting its graph event.
+- after the loop: graph event post on `[mgr+0x18]`, then each 0x40-byte pending record `[mgr+0x38, mgr+0x40)` goes through `0x26f3d60`.
+
+Port (`local_play_events=1`, not tested): the client tick calls `on_load` with the events saved in `profile.sqlite3`
+(empty list if none), instead of writing `+0xb8`, and again with the full list after each send (table revision change).

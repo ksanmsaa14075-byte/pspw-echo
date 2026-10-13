@@ -2071,6 +2071,91 @@ static void set_ready_byte(const char *name, uint64_t mgr, uint64_t present_off,
     }
 }
 
+// Saved play events, as ReSkate's load_events_hook / send_event_hook (hydrate, cache_event, refresh_graphs): hand them to
+// rs_play_event_on_load (the getPlayEvents response handler) as a successful response. It inserts each event into the
+// manager's map, refreshes the graph and sets +0xb8 = 1. Called again with the full list whenever the saved table changes
+// (a send) or the manager is rebuilt. The handler only reads the list and copies the strings; the nodes are ours.
+// notes/re/profile_play_events.md (1.29 section). Game thread only.
+typedef struct {
+    uint64_t w[2];
+    uint64_t allocator;
+} NativeString; // Engine/Game/Abi/native_string.h
+typedef struct EventNode {
+    struct EventNode *next, *prev;
+    NativeString id, context;
+    uint64_t timestamp;
+    int32_t count, pad;
+} EventNode;
+_Static_assert(sizeof(EventNode) == 0x50 && __builtin_offsetof(EventNode, id) == 0x10 &&
+                   __builtin_offsetof(EventNode, context) == 0x28 && __builtin_offsetof(EventNode, count) == 0x48,
+               "ReSkate NativeEvent at node +0x10");
+typedef void (*play_event_on_load_fn)(void *error, uint64_t *list, uint64_t *manager);
+
+static void native_string(NativeString *s, const char *text) {
+    size_t n = strlen(text);
+    memset(s, 0, sizeof(*s));
+    if (n < 16) {
+        memcpy(s, text, n);
+        ((uint8_t *)s)[15] = (uint8_t)(15 - n);
+    } else {
+        s->w[0] = (uint64_t)text;
+        s->w[1] = (uint64_t)n | ((uint64_t)(n | 0x80000000u) << 32);
+    }
+}
+
+static void hydrate_play_events(uint64_t mgr) {
+    static SaveDbEvent events[SAVE_DB_MAX_EVENTS];
+    static EventNode nodes[SAVE_DB_MAX_EVENTS];
+    static uint64_t done_mgr;
+    static uint32_t done_rev;
+    static int refused;
+    if (stall_u8(mgr + ADDR_PLAY_EVENTS_PRESENT) != 1)
+        return;
+    uint8_t ready = stall_u8(mgr + ADDR_PLAY_EVENTS_READY);
+    uint32_t rev = 0;
+    int n = cfg_enabled("save_db") ? save_db_play_events(events, SAVE_DB_MAX_EVENTS, &rev) : 0;
+    if (n < 0 || (ready && mgr == done_mgr && rev == done_rev))
+        return; // save thread still loading (ready stays 0 until then), or nothing new
+    const AddrSite *site = find_site("play_event_on_load");
+    uint64_t fn = g_base + site->offset;
+    if (!refused && memcmp((const void *)fn, site->bytes, site->length) != 0) {
+        refused = 1;
+        rs_log("OrbiSkate: play_events: rs_play_event_on_load bytes MISMATCH, saved events not loaded");
+    }
+    if (refused) {
+        set_ready_byte("play_events", mgr, ADDR_PLAY_EVENTS_PRESENT, ADDR_PLAY_EVENTS_READY);
+        done_mgr = mgr;
+        done_rev = rev;
+        return;
+    }
+    EventNode head = {.next = &head, .prev = &head};
+    for (int i = 0; i < n; i++) {
+        EventNode *e = &nodes[i];
+        native_string(&e->id, events[i].id);
+        native_string(&e->context, events[i].context);
+        e->timestamp = events[i].timestamp;
+        e->count = events[i].count;
+        e->pad = 0;
+        e->prev = head.prev;
+        e->next = &head;
+        head.prev->next = e;
+        head.prev = e;
+    }
+    struct {
+        uint64_t message; // null: nothing to free
+        uint64_t unused[3];
+        int32_t code; // +0x20, 0 = success
+        int32_t pad;
+    } error = {0};
+    uint64_t list[2] = {(uint64_t)&head, 0}; // no control block: the handler frees nothing
+    uint64_t manager = mgr;
+    ((play_event_on_load_fn)fn)(&error, list, &manager);
+    rs_log("OrbiSkate: [+%lu ms] play_events: manager 0x%lx, %d saved event(s) loaded (revision %u), +0xb8 %lu (was %u)",
+           elapsed_ms(), (unsigned long)mgr, n, rev, (unsigned long)stall_u8(mgr + ADDR_PLAY_EVENTS_READY), ready);
+    done_mgr = mgr;
+    done_rev = rev;
+}
+
 // The entitlement request/response end with rs_cgm_on_entitlements_ready(cgm): once ready, it clears cgm+0x358 and sends
 // the client game manager's message. The request ran at boot before the byte above was set, and offline no response comes:
 // call it as they do. Game thread only.
@@ -2105,8 +2190,7 @@ static void local_profile_ready(uint64_t client) {
             notify_entitlements(ent);
     }
     if (cfg_enabled("local_play_events"))
-        set_ready_byte("play_events", ctx + stall_u32(g_base + ADDR_CONTEXT_PLAY_EVENTS_OFFSET), ADDR_PLAY_EVENTS_PRESENT,
-                       ADDR_PLAY_EVENTS_READY);
+        hydrate_play_events(ctx + stall_u32(g_base + ADDR_CONTEXT_PLAY_EVENTS_OFFSET));
 }
 
 // Logs ticks slower than RS_TICK_GAP_US (at most one line a second), to timestamp stutters against the rest of the log.
