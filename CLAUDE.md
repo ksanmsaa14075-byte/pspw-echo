@@ -11,8 +11,9 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 ### Infos du jeu
 
 - Title ID : `CUSA37423` (région US, éditeur `UP0006`)
-- Version du jeu : `01.25` (patch PSN daté du 2026-07-07)
-- Eboot analysé (`input/eboot.bin`) = eboot de l'Update 1.25 (`game/Update/Image0/eboot.bin`) : code identique, seuls 7 octets d'en-tête de sections ELF diffèrent. Le `param.sfo` de `game/Update` est une copie de celui de la base, à ignorer. Détails : `notes/re/00_build_identity.md`.
+- Version du jeu : **`01.29`**. On travaille maintenant uniquement sur la 1.29 : les versions 1.00 et 1.25 sont abandonnées (fichiers du jeu supprimés, `src/build/ps4-1.25/` retiré).
+- Eboot de travail : `1.29/eboot.bin` (Update 1.29 déchiffrée). Adresses : `src/build/ps4-1.29/addr.h`.
+- Le projet Ghidra `projects/SkatePS4.gpr` a été analysé sur l'eboot **1.25** : ses adresses ne valent pas pour la 1.29, les revérifier sur l'eboot 1.29. Les fiches `notes/re/` antérieures décrivent la 1.25 (`notes/re/00_build_identity.md`).
 - Firmware console : `11.50` actuellement + GoldHEN
 
 ### Objectifs, dans l'ordre
@@ -26,7 +27,7 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 
 ## Git
 
-- Remote `origin` : `https://git.lbxmb.fr/interverti/reskate-ps4`
+- Remote `origin` : `https://git.lbxmb.fr/interverti/orbiskate`
 - Sous-module de référence : `reference/ReSkate` → `https://github.com/Dingo-Shenanigans/ReSkate`
 - Ne jamais `git push` sans que je le demande explicitement.
 - Ne jamais commiter de fichiers du jeu : eboot, `.prx`/`.sprx` du jeu, dumps, `.pkg`, projets Ghidra (`*.gpr`, `*.rep/`). Ils doivent rester dans `.gitignore`.
@@ -43,8 +44,9 @@ notes/re/              # notes de reverse : une fiche par fonction identifiée
 scripts/ghidra/        # scripts Ghidra du projet (Java, lancés depuis le Script Manager)
 
 # Dossiers locaux, ignorés par git — ne jamais les commiter ni les modifier sans demande :
-input/                 # eboot.bin déchiffré et fichiers du jeu
-game/                  # jeu PS4 extrait : Base/Image0 et Update/Image0 (1.25), données Frostbite
+1.29/                  # eboot.bin déchiffré de l'Update 1.29
+input/                 # fichiers du jeu (vide depuis l'abandon de la 1.25)
+game/                  # jeu PS4 extrait (vide depuis l'abandon de 1.00/1.25)
 projects/              # projet Ghidra analysé (SkatePS4.gpr + SkatePS4.rep)
 tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 ```
@@ -76,7 +78,7 @@ tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 
 - L'eboot est en x86-64 mais compilé avec Clang, convention **System V** (arguments dans `rdi, rsi, rdx, rcx, r8, r9`), pas Windows x64 (`rcx, rdx, r8, r9`) comme le `Skate.exe` de référence. Le décompilé de référence et celui de la console ne se lisent pas pareil.
 - La disposition des structures et des vtables peut différer : ne jamais recopier un offset de champ depuis la référence sans le vérifier dans le décompilé console.
-- Versions différentes : les adresses de référence (`Build/20260929/`) correspondent probablement au patch PC **0.32.2** (29 septembre 2026), alors que la PS4 est en **1.25** (patch de juillet 2026). Des fonctions ont pu changer, apparaître ou disparaître entre les deux : une correspondance introuvable peut venir de l'inlining Clang **ou** d'une différence de version, le préciser dans la fiche.
+- Versions différentes : les adresses de référence (`Build/20260929/`) correspondent probablement au patch PC **0.32.2** (29 septembre 2026), alors que la PS4 est en **1.29**. Des fonctions ont pu changer, apparaître ou disparaître entre les deux : une correspondance introuvable peut venir de l'inlining Clang **ou** d'une différence de version, le préciser dans la fiche.
 - Pas de Detours, pas de Win32, pas de Steam, pas de D3D12 : utiliser les hooks du SDK de plugins GoldHEN et les API Orbis.
 
 ## Méthode de reverse (MCP Ghidra)
@@ -98,7 +100,7 @@ Ne jamais lancer de ré-analyse complète du programme dans Ghidra. Pour une fon
 conteneur `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
 Étapes : `apt-get install clang-18 lld-18`, `scripts/ci/setup-toolchain.sh`, puis `make CC=clang-18 LD_LLD=ld.lld-18`.
 Artefact : **`reskate_ps4`** (contient `reskate_ps4.prx`), à télécharger depuis la page du run :
-`https://git.lbxmb.fr/interverti/reskate-ps4/actions` → run → *Artifacts*.
+`https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
 Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scripts/ci/setup-toolchain.sh`) :
