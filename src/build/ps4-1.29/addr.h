@@ -115,6 +115,8 @@ static const AddrSite ADDR_SITES[] = {
 #define ADDR_MODEL_PUBLISH 0x2308ce0ull
 #define HASH_MODEL_DATABASE 0xbf0f9789u
 #define HASH_EXPR_NEIGHBORHOOD_UNLOCK 0x22cc3916u
+// Neighborhood record TypeInfo, the `type` argument of models_publish (notes/re/progression_neighborhood_record_type.md).
+#define ADDR_NEIGHBORHOOD_RECORD_TYPE 0xc692f48ull
 
 // sceNpGetAccountIdA import stub.
 #define ADDR_NP_GET_ACCOUNT_ID_A_STUB 0xa03fbf0ull

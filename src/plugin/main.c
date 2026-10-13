@@ -1645,32 +1645,9 @@ static volatile int g_publish_hook_installed;
 typedef uint8_t (*models_publish_fn)(uint64_t, uint32_t, uint64_t, void *);
 
 static uint8_t models_publish_hook(uint64_t model, uint32_t context, uint64_t type, void *source) {
-    if (cfg_enabled("unlock_neighborhoods")) {
-        static volatile uint64_t s_types[64];
-        static volatile int s_ntypes;
-        int known = 0;
-        for (int i = 0; i < s_ntypes && i < 64; i++)
-            if (s_types[i] == type) { known = 1; break; }
-        if (!known && s_ntypes < 64) {
-            int n = __sync_fetch_and_add(&s_ntypes, 1);
-            if (n < 64) {
-                s_types[n] = type;
-                uint64_t t0 = readable(type, 16, NULL, NULL) ? stall_u64(type) : 0;
-                uint32_t t8 = readable(type, 16, NULL, NULL) ? stall_u32(type + 8) : 0;
-                rs_log("OrbiSkate: [+%lu ms] publish type#%d model 0x%lx ctx 0x%x type 0x%lx (rel 0x%lx) [0]=0x%lx [8]=0x%x src 0x%lx",
-                       elapsed_ms(), n, (unsigned long)model, context, (unsigned long)type,
-                       (unsigned long)(type - g_base), (unsigned long)t0, t8, (unsigned long)source);
-            }
-        }
-        if (type == g_base + 0xbe1f7a8ull && source && readable((uint64_t)source, 0xc0, NULL, NULL)) {
-            static volatile int s_nb;
-            if (__sync_fetch_and_add(&s_nb, 1) < 8)
-                rs_log("OrbiSkate: publish NeighborhoodRecord src 0x%lx unlocked was %u", (unsigned long)source,
-                       stall_u8((uint64_t)source + 0xbd));
-            *(volatile uint8_t *)((uintptr_t)source + 0xbd) = 1;
-        }
+    // Only neighborhood records: readable() is a syscall, and the game publishes UI models all the time.
+    if (type == g_base + ADDR_NEIGHBORHOOD_RECORD_TYPE && cfg_enabled("unlock_neighborhoods"))
         unlock_neighborhood_record(source);
-    }
     return ((models_publish_fn)g_publish_detour.StubPtr)(model, context, type, source);
 }
 
@@ -1687,7 +1664,10 @@ static void hook_models_publish(void) {
 typedef uint64_t (*get_model_fn)(uint32_t);
 static void unlock_active_neighborhoods(void) {
 #if defined(ADDR_MODEL_GET) && defined(HASH_MODEL_DATABASE)
-    if (!cfg_enabled("unlock_neighborhoods"))
+    // One full scan once the database is ready: models_publish_hook covers records published later. Scanning on every
+    // tick lags the game. Game thread only, so a plain flag is enough.
+    static int s_done;
+    if (s_done || !cfg_enabled("unlock_neighborhoods"))
         return;
     get_model_fn get_fn = (get_model_fn)(g_base + ADDR_MODEL_GET);
     uint64_t model = get_fn(HASH_MODEL_DATABASE);
@@ -1707,7 +1687,6 @@ static void unlock_active_neighborhoods(void) {
     if (!readable(buckets, (size_t)bucket_count * 8, NULL, NULL))
         return;
 
-    static int s_logged_districts = 0;
     int unlocked_count = 0;
     for (uint32_t b = 0; b < bucket_count; b++) {
         uint64_t node = stall_u64(buckets + b * 8);
@@ -1724,12 +1703,9 @@ static void unlock_active_neighborhoods(void) {
             node = stall_u64(node + 0x10);
         }
     }
-    if (unlocked_count > 0 || !s_logged_districts) {
-        s_logged_districts = 1;
-        if (unlocked_count > 0)
-            rs_log("OrbiSkate: [+%lu ms] neighborhoods: unlocked %d district records in model database",
-                   elapsed_ms(), unlocked_count);
-    }
+    s_done = 1;
+    rs_log("OrbiSkate: [+%lu ms] neighborhoods: one-time scan of %u buckets done, %d district records unlocked",
+           elapsed_ms(), bucket_count, unlocked_count);
 #endif
 }
 
