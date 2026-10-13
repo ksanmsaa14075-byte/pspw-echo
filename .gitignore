@@ -4,7 +4,7 @@
 eboot.bin
 dumps/
 
-# Dossiers de travail Ghidra (fichiers du jeu et projet analysé)
+# Dossiers de travail (fichiers du jeu)
 input/
 game/
 work/
@@ -12,9 +12,16 @@ logs/
 projects/
 *.tar.gz
 
-# Outils (Ghidra, extensions, MCP)
+# Outils (toolchain, base IDA)
 tools/
 *.zip
 
 # Build output
 /build/
+*.i64
+*.idb
+*.id0
+*.id1
+*.id2
+*.nam
+*.til

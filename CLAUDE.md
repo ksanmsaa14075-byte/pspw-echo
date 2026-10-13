@@ -13,7 +13,7 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 - Title ID : `CUSA37423` (région US, éditeur `UP0006`)
 - Version du jeu : **`01.29`**. On travaille maintenant uniquement sur la 1.29 : les versions 1.00 et 1.25 sont abandonnées (fichiers du jeu supprimés, `src/build/ps4-1.25/` retiré).
 - Eboot de travail : `1.29/eboot.bin` (Update 1.29 déchiffrée). Adresses : `src/build/ps4-1.29/addr.h`.
-- Le projet Ghidra `projects/SkatePS4.gpr` a été analysé sur l'eboot **1.25** : ses adresses ne valent pas pour la 1.29, les revérifier sur l'eboot 1.29. Les fiches `notes/re/` antérieures décrivent la 1.25 (`notes/re/00_build_identity.md`).
+- Les fiches `notes/re/` antérieures à la 1.29 décrivent la 1.25 : leurs adresses ne valent pas pour la 1.29, les revérifier dans IDA.
 - Firmware console : `11.50` actuellement + GoldHEN
 
 ### Objectifs, dans l'ordre
@@ -30,7 +30,7 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 - Remote `origin` : `https://git.lbxmb.fr/interverti/orbiskate`
 - Sous-module de référence : `reference/ReSkate` → `https://github.com/Dingo-Shenanigans/ReSkate`
 - Ne jamais `git push` sans que je le demande explicitement.
-- Ne jamais commiter de fichiers du jeu : eboot, `.prx`/`.sprx` du jeu, dumps, `.pkg`, projets Ghidra (`*.gpr`, `*.rep/`). Ils doivent rester dans `.gitignore`.
+- Ne jamais commiter de fichiers du jeu : eboot, `.prx`/`.sprx` du jeu, dumps, `.pkg`, bases IDA (`*.i64`, `*.idb`). Ils doivent rester dans `.gitignore`.
 
 ## Arborescence
 
@@ -41,30 +41,24 @@ src/features/          # une fonctionnalité par dossier : offline/, profile/, n
 src/build/ps4-<ver>/   # TOUTES les adresses, signatures et patchs liés à un eboot
 pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
 notes/re/              # notes de reverse : une fiche par fonction identifiée
-scripts/ghidra/        # scripts Ghidra du projet (Java, lancés depuis le Script Manager)
 
 # Dossiers locaux, ignorés par git — ne jamais les commiter ni les modifier sans demande :
 1.29/                  # eboot.bin déchiffré de l'Update 1.29
 input/                 # fichiers du jeu (vide depuis l'abandon de la 1.25)
 game/                  # jeu PS4 extrait (vide depuis l'abandon de 1.00/1.25)
-projects/              # projet Ghidra analysé (SkatePS4.gpr + SkatePS4.rep)
-tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
+tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself) et base IDA (ida/eboot_129.i64)
 ```
 
-## Environnement Ghidra
+## Environnement IDA
 
-- Ghidra **11.3.2**, Java 21 (Temurin), projet `projects/SkatePS4.gpr`.
-- Extensions : GhidraOrbis (commit `040eba0`, loader `Orbis ELF`) et GhidraMCP **1.4**. Ghidra-Cpp-Class-Analyzer n'est **pas** installé (ne compile pas sur 11.x).
-- Le projet est **déjà entièrement analysé** (environ 4 h 45). Ne jamais relancer d'auto-analyse complète.
-- Accès via le MCP `ghidra` (bridge `tools/mcp/GhidraMCP-release-1-4/bridge_mcp_ghidra.py`, `mcp<2`). Ghidra doit être ouvert sur le projet avec GhidraMCPPlugin actif. Si le MCP ne répond pas, demande-moi de vérifier Ghidra au lieu de contourner.
-- L'analyse a produit des erreurs `VarnodeContext` sur les registres XMM/ZMM : le décompilé de certaines fonctions SIMD peut être faux, à vérifier dans le désassemblage.
-- GhidraMCP 1.4 ne sait pas créer de fonction : pour une ré-analyse locale, écrire un script Ghidra (Java) dans `scripts/ghidra/` et me demander de le lancer depuis le Script Manager.
-- Avant de lancer un script Ghidra en headless (`tools/ghidra_11.3.2_PUBLIC/support/analyzeHeadless … -noanalysis`) sur `projects/`, demande-moi de fermer Ghidra et attends ma confirmation. Après exécution, montre-moi la sortie du script.
+- IDA **9.4**, base `tools/ida/eboot_129.i64` (eboot 1.29, **déjà entièrement analysée**). Ne jamais relancer d'auto-analyse complète.
+- Accès via le MCP `ida` (plugin `ida-mcp`, installé dans Claude) : décompilé, désassemblage, xrefs, strings, renommage, et `execute_python` pour l'IDAPython. Si le MCP ne répond pas, demande-moi de vérifier IDA au lieu de contourner.
+- Ghidra est abandonné (projet, outils et scripts supprimés).
 - Binaire PC de référence (**lecture seule, jamais copié dans le dépôt**) : `/run/media/riwen/zizicaca/bottles-data/data/bottles/bottles/ReSkate/ReSkate/Skate.exe`, SHA-256 `fbce74d5e28ef525dbba2cb4adbebc13405bdbd88f31bc940bca45e4ae88b8f9`, identique au build `20260929` (`supported_build::game_sha256`). Désassemblage avec `objdump` autorisé (image base `0x140000000`).
 
 ## Règles absolues
 
-- **Ne jamais inventer une adresse, un offset ou une signature.** Toute adresse ajoutée dans `src/build/` vient du MCP Ghidra et a sa fiche dans `notes/re/` avec la preuve.
+- **Ne jamais inventer une adresse, un offset ou une signature.** Toute adresse ajoutée dans `src/build/` vient du MCP IDA et a sa fiche dans `notes/re/` avec la preuve.
 - **Aucune adresse dans le code des fonctionnalités.** Uniquement via `addr::<zone>::<nom>`, comme dans ReSkate.
 - **Les fonctions du jeu (`local_level_request`, etc.) ne s'appellent que depuis le hook de `client_tick`, sur le thread du jeu.** Jamais depuis le thread de surveillance du plugin ni depuis `plugin_load`.
 - **Vérifier les octets avant chaque hook ou patch.** Si les octets lus ne correspondent pas à ceux attendus : ne rien patcher, logger une erreur claire, continuer sans la fonctionnalité.
@@ -81,18 +75,18 @@ tools/                 # Ghidra 11.3.2, extensions, bridge MCP et son venv
 - Versions différentes : les adresses de référence (`Build/20260929/`) correspondent probablement au patch PC **0.32.2** (29 septembre 2026), alors que la PS4 est en **1.29**. Des fonctions ont pu changer, apparaître ou disparaître entre les deux : une correspondance introuvable peut venir de l'inlining Clang **ou** d'une différence de version, le préciser dans la fiche.
 - Pas de Detours, pas de Win32, pas de Steam, pas de D3D12 : utiliser les hooks du SDK de plugins GoldHEN et les API Orbis.
 
-## Méthode de reverse (MCP Ghidra)
+## Méthode de reverse (MCP IDA)
 
 Pour chaque fonction à porter :
 
 1. Lire l'implémentation dans `reference/ReSkate/Extension/` et `Engine/Game/`, et l'entrée `addr::` correspondante dans `reference/ReSkate/Engine/Game/Build/20260929/` (namespace `addr = game::build::v20260929`, build Steam `25414733`).
 2. Repérer ce qui est stable entre plateformes : strings, noms de types Frostbite (EBX), constantes, hashes, ordre des appels.
-3. Retrouver la fonction équivalente dans l'eboot via le MCP Ghidra (strings, xrefs, décompilé).
-4. La renommer dans Ghidra avec le préfixe `rs_` et ajouter en commentaire l'entrée `addr::` de référence.
+3. Retrouver la fonction équivalente dans l'eboot via le MCP IDA (strings, xrefs, décompilé).
+4. La renommer dans IDA avec le préfixe `rs_` et ajouter en commentaire l'entrée `addr::` de référence.
 5. Créer la fiche `notes/re/<zone>_<nom>.md` : adresse, 16 premiers octets attendus, preuve, niveau de confiance (`à vérifier` / `probable` / `sûr` / `validé console`). `validé console` est réservé aux adresses testées sur la PS4 : rien ne peut l'obtenir sans mon retour de test.
 6. Seulement ensuite, l'ajouter dans `src/build/ps4-<ver>/`. Une adresse `à vérifier` n'est jamais patchée sans test validé.
 
-Ne jamais lancer de ré-analyse complète du programme dans Ghidra. Pour une fonction mal analysée, une ré-analyse locale (désassembler ou créer la fonction à l'adresse) est acceptable, en me le signalant.
+Ne jamais lancer de ré-analyse complète du programme dans IDA. Pour une fonction mal analysée, une ré-analyse locale (désassembler ou créer la fonction à l'adresse) est acceptable, en me le signalant.
 
 ## Build
 
