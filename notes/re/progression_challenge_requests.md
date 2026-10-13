@@ -39,3 +39,14 @@ Version notes: same arguments and error strings as PC 0.32.2; the 1.25 addresses
 Detour on both (displaced: begin 20 bytes, end 17 bytes incl. `and rsp,-0x20`, no RIP-relative operand), call the
 original, then log id, player, values, callback, the returned request reference and the caller. Nothing is changed.
 Purpose: see whether the game asks for challenges offline, with which ids, and whether the native call fails.
+
+### Run (CI build of 9a8251e, 2026-10-13) — console log
+
+Read in the log: both sites `bytes OK (32)`, both detours installed (20 / 17 bytes displaced); **no `challenge begin` or
+`challenge end` line** up to +488 s. User photo of the pause map: no challenge icon; Brickswich, Hedgemont and Market Mile
+locked (Brickswich tooltip "En chantier – Activités palpitantes en cours de préparation !"), Gullcrest Village open.
+
+Deduced: offline the native challenge catalog stays empty (on retail it comes from the backend), so nothing asks to begin a
+challenge. ReSkate fills the catalog itself from its PC content cache (`content_cache::catalogs().challenges`) before any
+begin/end. Next: catalog source and the native catalog functions (`challenge_insert`, `index_insert`, `dispatch`, model
+types in `addr::local_challenge`), not located on PS4 yet.
