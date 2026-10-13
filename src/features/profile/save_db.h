@@ -8,3 +8,7 @@
 // Starts the save thread: it creates the database if missing, then reopens and verifies it.
 // Never touches the game. Returns 0 if the thread could not be created.
 int save_db_start(void);
+
+// Queues one send of a play event for the save thread (thread-safe, never blocks on SQLite).
+// Ignored until the database is open and verified.
+void save_db_record_play_event(const char *id);

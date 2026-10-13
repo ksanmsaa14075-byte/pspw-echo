@@ -1753,6 +1753,8 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper) {
         rs_log("OrbiSkate: [+%lu ms] play event send #%u '%s' (system 0x%lx, present +0xc0 %lu) from Ghidra 0x%lx",
                elapsed_ms(), count, id, (unsigned long)sys, (unsigned long)stall_u8(sys + ADDR_PLAY_EVENTS_PRESENT),
                (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
+    if (cfg_enabled("save_db"))
+        save_db_record_play_event(id);
     ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper);
 }
 

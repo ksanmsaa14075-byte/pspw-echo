@@ -285,6 +285,76 @@ static int verify_db(void) {
     return ok;
 }
 
+// ---- Play events -----------------------------------------------------------------------------
+// The send hook runs on the game thread and must not touch SQLite: it only adds to this pending
+// table, which the save thread empties once per second into play_events (ReSkate record_play_event:
+// count + 1, empty context, timestamp 0 for a new row).
+
+#define RS_PENDING_EVENTS 64
+static struct {
+    char id[96];
+    int32_t count;
+} g_pending[RS_PENDING_EVENTS];
+static volatile int g_pending_lock;
+static volatile int g_save_ready;
+
+static void pending_lock(void) {
+    while (__sync_lock_test_and_set(&g_pending_lock, 1))
+        ;
+}
+
+void save_db_record_play_event(const char *id) {
+    if (!g_save_ready || !id[0])
+        return;
+    for (const char *c = id; *c; c++)
+        if ((unsigned char)*c < 32 || *c == 127)
+            return; // same rule as ReSkate identifier()
+    int dropped = 1;
+    pending_lock();
+    for (int i = 0; i < RS_PENDING_EVENTS; i++)
+        if (!g_pending[i].id[0] || strcmp(g_pending[i].id, id) == 0) {
+            if (!g_pending[i].id[0])
+                strncpy(g_pending[i].id, id, sizeof(g_pending[i].id) - 1);
+            g_pending[i].count++;
+            dropped = 0;
+            break;
+        }
+    __sync_lock_release(&g_pending_lock);
+    if (dropped)
+        rs_log("OrbiSkate: save db: pending table full, play event '%s' not saved", id);
+}
+
+static void flush_play_events(sqlite3 *db) {
+    static __typeof__(g_pending) batch;
+    pending_lock();
+    memcpy(batch, g_pending, sizeof(batch));
+    memset(g_pending, 0, sizeof(g_pending));
+    __sync_lock_release(&g_pending_lock);
+    if (!batch[0].id[0])
+        return;
+    sqlite3_stmt *st = NULL;
+    int ok = exec(db, "BEGIN IMMEDIATE") &&
+             sqlite3_prepare_v2(db,
+                                "INSERT INTO play_events VALUES(?1,'','0',?2) ON CONFLICT(event_id) DO UPDATE "
+                                "SET event_count=min(event_count+?2,2147483647)",
+                                -1, &st, NULL) == SQLITE_OK;
+    int n = 0;
+    for (; ok && n < RS_PENDING_EVENTS && batch[n].id[0]; n++) {
+        sqlite3_bind_text(st, 1, batch[n].id, -1, SQLITE_STATIC);
+        sqlite3_bind_int(st, 2, batch[n].count);
+        ok = sqlite3_step(st) == SQLITE_DONE;
+        sqlite3_reset(st);
+    }
+    sqlite3_finalize(st);
+    ok = ok && exec(db, "COMMIT");
+    if (!ok) {
+        rs_log("OrbiSkate: save db: play events not saved: %s", sqlite3_errmsg(db));
+        exec(db, "ROLLBACK");
+        return;
+    }
+    rs_log("OrbiSkate: save db: %d play event id(s) saved, first '%s' +%d", n, batch[0].id, (int)batch[0].count);
+}
+
 static void *save_thread(void *arg) {
     sceKernelMkdir(RS_SAVE_DIR, 0777);
     int32_t fd = sceKernelOpen(RS_SAVE_DB_PATH, RS_O_RDONLY, 0);
@@ -296,8 +366,16 @@ static void *save_thread(void *arg) {
         if (!create_db())
             return NULL;
     }
-    verify_db();
-    return NULL;
+    if (!verify_db())
+        return NULL;
+    sqlite3 *db = open_db(RS_SAVE_DB_PATH, SQLITE_OPEN_READWRITE);
+    if (!db || !exec(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;"))
+        return NULL;
+    g_save_ready = 1;
+    for (;;) {
+        sceKernelUsleep(1000000);
+        flush_play_events(db);
+    }
 }
 
 int save_db_start(void) {
