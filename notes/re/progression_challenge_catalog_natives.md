@@ -4,7 +4,8 @@
   `addr::local_challenge::*` (`Engine/Game/Build/20260929/local_challenge.h`), contracts in `profile.h`.
 - Tool: IDA 9.4, `tools/ida/eboot_129.i64` (IDA ea = module offset + `0x400000`). PC: objdump / byte reads of the
   reference `Skate.exe` (image base `0x140000000`).
-- Not in `addr.h` yet: nothing patched or called. Confidence per table.
+- In `addr.h` since 2026-10-14 (`ADDR_*_TYPE`, `ADDR_CHALLENGE_SITES`): called by `hydrate_challenges` (main.c),
+  `local_challenges=1`. Not tested on the console yet. Confidence per table.
 
 ## TypeInfos — confidence `sûr` (same TypeInfoData hash and size as PC)
 
@@ -67,4 +68,41 @@ PC calls `challenge_index_insert` (`0x780910`) and `challenge_index_append` (`0x
 both are inlined: node allocated with `off_C5FA468(allocator, 48, 8, 0, 0)`, layout `{char *key, u64 *begin, *end,
 *capacity, allocator, next}` (next at `+40`), djb2 hash, rehash through the prime table `qword_A645FC0`, then
 `sub_2260110(result, owner+0x100, &key, hash)` (find) and an inlined vector push_back. No out-of-line copy found yet.
-ActivityData field indexes used here (5, 14, 17) do not all match ReSkate's (7, 12, 14): check before any write.
+ActivityData field indexes: resolved below, no conflict (the game writes other fields than ReSkate).
+
+## Reflected field records — confidence `sûr` (identical on PS4 and PC)
+
+TypeInfo data `+0x60` points to an array of `{u64 name hash, u64 offset, TypeInfo *type}` (PS4: unrelocated module
+offset, IDA ea = value + `0x400000`). Dumped with IDAPython on PS4 and from the reference `Skate.exe` file on PC:
+every record of ActivityData (18), ActivityKind (2), CriterionGroup (4) and Criterion (12) has the same hash, offset
+and type on both (primitive types map to `rs_string_type` / `rs_bool_type` / `rs_uint64_type`, which raises those three
+to `sûr`). ActivityData index → offset: 0 `+0x10` id, 1 `+0x38` title, 2 `+0x40` description, 3 `+0x0` array,
+4 `+0x48` neighborhood, 5 `+0x59` bool, 6 `+0x57`, 7 `+0x58` available, 8 `+0x18` season, 9 `+0x55`, 10 `+0x20` int64,
+11 `+0x50` u32 priority, 12 `+0x56` visible, 13 `+0x8` kind handle, 14 `+0x30` criterion group, 15 `+0x5a`,
+16 `+0x28` array, 17 `+0x54` bool. The game's own writes (5, 14, 17 → `+0x59`, `+0x30`, `+0x54`) and ReSkate's (7, 12, 14)
+are different fields of the same layout: ReSkate's `Data` / `ChallengeCriterionValue` / group / kind structures apply
+unchanged.
+
+Other checks (IDA, 2026-10-14):
+- Each TypeInfo `+0` is set by its static initializer to its data record (`lea rax, data` / `mov cs:typeinfo, rax`,
+  e.g. `0x2bf6535`, `0x2bf7b2e`): the plugin checks `[typeinfo] == data` and the data hash before any call.
+- `rs_challenge_add_kind`: kind value `{char *name, u32 kind}`, `rs_model_create(mgr = [owner+0x1b0], &type, -1, -1, 0, 1)`,
+  `rs_challenge_map_insert(&result, owner+0x60, &key, &handle)`.
+- Dispatch in `rs_challenge_catalog_receive` (`0x24128a9`): `rdi = [owner+0x18]`, `rsi = &rs_activity_list_updated_type`,
+  options qword `0x100000000` + dword 0 = `{0, 1, 0}`, `r8 = 0`.
+
+## Plugin use (`addr.h`, module offset = IDA ea - `0x400000`)
+
+| addr.h | IDA ea | Module offset |
+|---|---|---|
+| `ADDR_CHALLENGE_SITES` `model_create` | `0x1bef980` | `0x17ef980` |
+| `model_publish_value` | `0x1bd42a0` | `0x17d42a0` |
+| `challenge_map_insert` | `0x2266270` | `0x1e66270` |
+| `challenge_dispatch` | `0x516c3a0` | `0x4d6c3a0` |
+| `ADDR_ACTIVITY_DATA_TYPE` / data | `0xca5fae8` / `0xc5715c8` | `0xc65fae8` / `0xc1715c8` |
+| `ADDR_ACTIVITY_KIND_TYPE` | `0xca5fb58` / `0xc571678` | `0xc65fb58` / `0xc171678` |
+| `ADDR_CRITERION_GROUP_TYPE` | `0xca5fb20` / `0xc571728` | `0xc65fb20` / `0xc171728` |
+| `ADDR_CRITERION_TYPE` | `0xca5fb90` / `0xc5717d8` | `0xc65fb90` / `0xc1717d8` |
+| `ADDR_ACTIVITY_LIST_UPDATED_TYPE` | `0xca5fd18` / `0xc572200` | `0xc65fd18` / `0xc172200` |
+
+The 32 first bytes in `ADDR_CHALLENGE_SITES` were read with IDAPython (`ida_bytes.get_bytes`) and compared by script.
