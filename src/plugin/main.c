@@ -82,7 +82,7 @@ static struct {
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
     {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
-    {"unlock_slots", 0},    {"save_db", 1},
+    {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1850,6 +1850,185 @@ static void probe_challenge_owner(uint64_t client) {
     rs_log("OrbiSkate: challenge owner: %u entr%s", found, found == 1 ? "y" : "ies");
 }
 
+// local_challenges=1: ReSkate hydrate_challenge_catalog without the neighborhood index (owner +0x100, inlined on PS4) nor
+// the progress refresh. One ActivityData model per catalog challenge (RS_CHALLENGES_PATH), with its kind (map +0x60) and
+// criterion group, inserted into the activity map (+0x38), then the ActivityListUpdated event the real catalog handler
+// sends. The four structures below are the reflected ones, same field records on PS4 and PC.
+// notes/re/progression_challenge_catalog_natives.md. Game thread only.
+typedef uint64_t (*model_create_fn)(uint64_t mgr, uint64_t type, uint64_t, uint32_t, uint8_t, uint8_t);
+typedef uint8_t (*model_publish_value_fn)(uint64_t mgr, uint64_t handle, uint64_t type, const void *data);
+typedef void (*challenge_map_insert_fn)(uint64_t *result, uint64_t map, const char *const *key, const uint64_t *handle);
+typedef void (*challenge_dispatch_fn)(uint64_t ctx, uint64_t type, const void *payload, const uint32_t *options, uint64_t);
+
+typedef struct {
+    const char *name;
+    uint32_t kind, pad;
+} ActivityKind;
+typedef struct {
+    uint64_t rewards; // reference-counted values, 0 = absent
+    const char *id;
+    uint64_t conditions, targets, additional_rewards;
+    const char *description, *title, *feed, *short_description;
+    uint32_t category;
+    uint8_t completed, optional, pad[2];
+} Criterion;
+typedef struct {
+    const char *title;
+    const uint64_t *criteria;
+    const char *other_title;
+    const uint64_t *other_criteria;
+} CriterionGroup;
+typedef struct {
+    uint64_t array, kind;
+    const char *id, *season;
+    int64_t expires;
+    uint64_t added_array, criteria;
+    const char *title, *description, *neighborhood;
+    uint32_t priority;
+    uint8_t added_flag, is_new, visible, flag, available, extra, another_flag, pad[5];
+} ActivityData;
+_Static_assert(sizeof(ActivityKind) == 0x10 && sizeof(CriterionGroup) == 0x20, "reflected sizes");
+_Static_assert(sizeof(Criterion) == 0x50 && __builtin_offsetof(Criterion, id) == 8 &&
+                   __builtin_offsetof(Criterion, category) == 0x48 && __builtin_offsetof(Criterion, completed) == 0x4c,
+               "reflected Criterion");
+_Static_assert(sizeof(ActivityData) == 0x60 && __builtin_offsetof(ActivityData, id) == 0x10 &&
+                   __builtin_offsetof(ActivityData, criteria) == 0x30 && __builtin_offsetof(ActivityData, priority) == 0x50 &&
+                   __builtin_offsetof(ActivityData, visible) == 0x56 && __builtin_offsetof(ActivityData, available) == 0x58,
+               "reflected ActivityData");
+#define RS_MAX_GOALS 32
+typedef struct {
+    uint32_t capacity, count; // native array header, just before the elements
+    uint64_t v[RS_MAX_GOALS];
+} HandleArray;
+
+// The game's own lookup (inlined in rs_flow_challenge_lookup): djb2 h = c ^ h * 33, nodes {char *key, value, next}.
+static uint64_t challenge_map_lookup(uint64_t map, const char *key) {
+    const uint64_t *buckets = *(uint64_t *const *)map;
+    uint32_t count = *(const uint32_t *)(map + 8), h = 5381;
+    for (const unsigned char *c = (const unsigned char *)key; *c; c++)
+        h = *c ^ (h * 33);
+    for (const uint64_t *n = (const uint64_t *)buckets[h % count]; n; n = (const uint64_t *)n[2])
+        if (strcmp((const char *)n[0], key) == 0)
+            return n[1];
+    return 0;
+}
+
+static int challenge_natives_ok(void) {
+    const AddrTypeInfo *types[] = {&ADDR_ACTIVITY_DATA_TYPE, &ADDR_ACTIVITY_KIND_TYPE, &ADDR_CRITERION_GROUP_TYPE,
+                                   &ADDR_CRITERION_TYPE, &ADDR_ACTIVITY_LIST_UPDATED_TYPE};
+    for (size_t i = 0; i < sizeof(ADDR_CHALLENGE_SITES) / sizeof(ADDR_CHALLENGE_SITES[0]); i++) {
+        const AddrSite *s = &ADDR_CHALLENGE_SITES[i];
+        if (!readable(g_base + s->offset, s->length, NULL, NULL) || memcmp((const void *)(g_base + s->offset), s->bytes, s->length)) {
+            rs_log("OrbiSkate: local_challenges: %s bytes MISMATCH, no local challenges", s->name);
+            return 0;
+        }
+    }
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++)
+        if (stall_u64(g_base + types[i]->typeinfo) != g_base + types[i]->data ||
+            stall_u32(g_base + types[i]->data) != types[i]->hash) {
+            rs_log("OrbiSkate: local_challenges: TypeInfo 0x%lx does not hold hash 0x%x, no local challenges",
+                   (unsigned long)types[i]->typeinfo, types[i]->hash);
+            return 0;
+        }
+    return 1;
+}
+
+static void hydrate_challenges(uint64_t client) {
+    static int state; // 0 unchecked, 1 natives verified, -1 refused
+    static uint64_t done_buckets, done_owner;
+    static uint32_t done_count;
+    const SaveDbChallenge *list;
+    int total = save_db_challenges(&list);
+    if (state < 0 || total <= 0)
+        return;
+    uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
+    uint64_t owner = ctx + stall_u32(g_base + ADDR_CONTEXT_CHALLENGES_OFFSET);
+    uint64_t mgr = stall_u64(owner + ADDR_CHALLENGES_MANAGER);
+    uint64_t buckets = stall_u64(owner + ADDR_CHALLENGES_BUCKETS), kinds = stall_u64(owner + ADDR_CHALLENGES_KINDS);
+    uint64_t count = stall_u32(owner + ADDR_CHALLENGES_BUCKET_COUNT);
+    uint64_t kind_count = stall_u32(owner + ADDR_CHALLENGES_KINDS + 8);
+    if (stall_u8(owner + ADDR_CHALLENGES_READY) != 1 || stall_u64(owner + ADDR_CHALLENGES_CONTEXT) != ctx || !mgr ||
+        mgr == ~0ull || !buckets || buckets == ~0ull || !kinds || kinds == ~0ull || !count || count > 0x100000 ||
+        !kind_count || kind_count > 0x100000)
+        return;
+    if (owner == done_owner && buckets == done_buckets && count == done_count)
+        return; // map unchanged since our last pass
+    if (!state && (state = challenge_natives_ok() ? 1 : -1) < 0)
+        return;
+    model_create_fn create = (model_create_fn)(g_base + ADDR_CHALLENGE_SITES[0].offset);
+    model_publish_value_fn publish = (model_publish_value_fn)(g_base + ADDR_CHALLENGE_SITES[1].offset);
+    challenge_map_insert_fn insert = (challenge_map_insert_fn)(g_base + ADDR_CHALLENGE_SITES[2].offset);
+    challenge_dispatch_fn dispatch = (challenge_dispatch_fn)(g_base + ADDR_CHALLENGE_SITES[3].offset);
+    // As ReSkate's create(): anonymous allocation (a named one reuses one model per type), then publish the value.
+#define RS_CREATE(handle, type, data)                                                                                    \
+    do {                                                                                                                 \
+        handle = create(mgr, g_base + (type).typeinfo, 0xffffffffu, 0xffffffffu, 0, 1);                                 \
+        if (handle)                                                                                                      \
+            publish(mgr, handle, g_base + (type).typeinfo, data);                                                        \
+    } while (0)
+    uint64_t empty = g_base + ADDR_EMPTY_ARRAY, result[4];
+    unsigned added = 0, new_kinds = 0, goals = 0, failed = 0, present = 0;
+    uint64_t first = 0;
+    for (int i = 0; i < total; i++) {
+        const SaveDbChallenge *c = &list[i];
+        if (challenge_map_lookup(owner + ADDR_CHALLENGES_BUCKETS, c->id)) {
+            present++;
+            continue;
+        }
+        uint64_t kind = challenge_map_lookup(owner + ADDR_CHALLENGES_KINDS, c->type);
+        if (!kind) {
+            ActivityKind k = {c->type, (uint32_t)c->kind, 0};
+            RS_CREATE(kind, ADDR_ACTIVITY_KIND_TYPE, &k);
+            if (!kind) {
+                failed++;
+                break;
+            }
+            insert(result, owner + ADDR_CHALLENGES_KINDS, &c->type, &kind);
+            new_kinds++;
+        }
+        HandleArray required = {RS_MAX_GOALS, 0, {0}}, optional = {RS_MAX_GOALS, 0, {0}};
+        for (int g = 0; g < c->goal_count && g < RS_MAX_GOALS; g++) {
+            const SaveDbGoal *s = &c->goals[g];
+            Criterion v = {0, s->id, 0, empty, 0, s->description_key, s->title_key, s->feed_key, s->short_description_key,
+                           0, 0, (uint8_t)(s->optional != 0), {0}};
+            uint64_t h;
+            RS_CREATE(h, ADDR_CRITERION_TYPE, &v);
+            HandleArray *to = s->optional ? &optional : &required;
+            if (h)
+                to->v[to->count++] = h, goals++;
+        }
+        CriterionGroup group_value = {"", required.v, "", optional.v};
+        uint64_t group = 0, activity = 0;
+        RS_CREATE(group, ADDR_CRITERION_GROUP_TYPE, &group_value);
+        ActivityData data = {empty, kind, c->id, "", 0, empty, group, c->title_key[0] ? c->title_key : c->id,
+                             c->description_key, c->neighborhood, 1, 0, 0, 1, 0, (uint8_t)(c->available != 0), 0, 0, {0}};
+        if (group)
+            RS_CREATE(activity, ADDR_ACTIVITY_DATA_TYPE, &data);
+        if (!activity) {
+            failed++;
+            break;
+        }
+        insert(result, owner + ADDR_CHALLENGES_BUCKETS, &c->id, &activity);
+        if (!added++)
+            first = activity;
+    }
+#undef RS_CREATE
+    if (added) { // same notification as the real catalog callback
+        uint64_t payload = 0;
+        const uint32_t options[3] = {0, 1, 0};
+        dispatch(ctx, g_base + ADDR_ACTIVITY_LIST_UPDATED_TYPE.typeinfo, &payload, options, 0);
+    }
+    done_owner = owner;
+    done_buckets = stall_u64(owner + ADDR_CHALLENGES_BUCKETS);
+    done_count = stall_u32(owner + ADDR_CHALLENGES_BUCKET_COUNT);
+    rs_log("OrbiSkate: [+%lu ms] local_challenges: owner 0x%lx, %u added (first 0x%lx), %u already present, %u new kind(s), "
+           "%u criteria, %u failure(s); map now %u bucket(s)%s",
+           elapsed_ms(), (unsigned long)owner, added, (unsigned long)first, present, new_kinds, goals, failed, done_count,
+           added ? ", ActivityListUpdated sent" : "");
+    if (failed)
+        state = -1; // a model creation returned 0: stop, the log above says where
+}
+
 // --- Onboarding Replay (CRASOnboardingSet to unlock Customization/Skaters tab, Ent_Intro_Q02_LineChallenge for tutorial) ---
 typedef void (*register_onboarding_fn)(uint64_t, const char *const *, uint64_t);
 typedef void (*apply_onboarding_fn)(uint64_t, uint32_t, const char *, uint32_t);
@@ -2321,6 +2500,8 @@ static void on_client_tick(uint64_t client) {
         unlock_active_neighborhoods();
         if (cfg_enabled("log_challenges"))
             probe_challenge_owner(client);
+        if (cfg_enabled("local_challenges"))
+            hydrate_challenges(client);
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);

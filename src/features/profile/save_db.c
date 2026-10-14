@@ -423,7 +423,108 @@ static void flush_play_events(sqlite3 *db) {
     rs_log("OrbiSkate: save db: %d play event(s) saved, first '%s' count %d", n, batch[0].id, (int)batch[0].count);
 }
 
+// ---- Challenge catalog -----------------------------------------------------------------------
+// RS_CHALLENGES_PATH parsed with SQLite's JSON functions, so the save thread (the only SQLite user)
+// loads it. Strings are allocated once and never freed: the game keeps reading them.
+
+static const SaveDbChallenge *g_challenges;
+static volatile int g_challenge_count = -1;
+
+int save_db_challenges(const SaveDbChallenge **out) {
+    int n = g_challenge_count;
+    __sync_synchronize(); // g_challenges is complete before the count is published
+    *out = g_challenges;
+    return n;
+}
+
+static char *read_file(const char *path) {
+    int32_t fd = sceKernelOpen(path, RS_O_RDONLY, 0);
+    if (fd < 0)
+        return NULL;
+    off_t size = sceKernelLseek(fd, 0, RS_SEEK_END);
+    char *text = size > 0 && size < (64 << 20) ? malloc((size_t)size + 1) : NULL;
+    if (text && (int64_t)sceKernelPread(fd, text, (size_t)size, 0) == size) {
+        text[size] = 0;
+    } else {
+        free(text);
+        text = NULL;
+    }
+    sceKernelClose(fd);
+    return text;
+}
+
+static const char *dup_column(sqlite3_stmt *st, int i) {
+    const char *s = (const char *)sqlite3_column_text(st, i);
+    return strdup(s ? s : "");
+}
+
+// One row per goal, ordered by challenge: challenges without goals are left out, as ReSkate's add_challenge.
+static int load_challenges(sqlite3 *db) {
+    static const char *const types[] = {"OTS", "Slam", "Line", "Session", "Stunt", "OTL", "Speedline"};
+    char *json = read_file(RS_CHALLENGES_PATH);
+    if (!json) {
+        rs_log("OrbiSkate: challenges: cannot read %s, no local challenges", RS_CHALLENGES_PATH);
+        return 0;
+    }
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(db,
+                           "SELECT c.key,json_extract(c.value,'$.type'),json_extract(c.value,'$.neighborhood'),"
+                           "json_extract(c.value,'$.title_key'),json_extract(c.value,'$.description_key'),"
+                           "json_extract(c.value,'$.available'),json_extract(g.value,'$.id'),json_extract(g.value,'$.title_key'),"
+                           "json_extract(g.value,'$.feed_key'),json_extract(g.value,'$.short_description_key'),"
+                           "json_extract(g.value,'$.description_key'),json_extract(g.value,'$.optional') "
+                           "FROM json_each(?1) c, json_each(c.value,'$.goals') g ORDER BY c.key, g.key",
+                           -1, &st, NULL) != SQLITE_OK) {
+        rs_log("OrbiSkate: challenges: %s", sqlite3_errmsg(db));
+        free(json);
+        return 0;
+    }
+    sqlite3_bind_text(st, 1, json, -1, SQLITE_STATIC);
+    int rows = 0, rc;
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW)
+        rows++;
+    SaveDbChallenge *list = rc == SQLITE_DONE ? calloc((size_t)rows + 1, sizeof(*list)) : NULL;
+    SaveDbGoal *goals = list ? calloc((size_t)rows + 1, sizeof(*goals)) : NULL;
+    int n = 0, g = 0, skipped = 0;
+    sqlite3_reset(st);
+    while (goals && sqlite3_step(st) == SQLITE_ROW) {
+        const char *id = (const char *)sqlite3_column_text(st, 0), *type = (const char *)sqlite3_column_text(st, 1);
+        if (!id || !type || !sqlite3_column_text(st, 6))
+            continue;
+        if (!n || strcmp(list[n - 1].id, id) != 0) {
+            size_t t = 0;
+            while (t < sizeof(types) / sizeof(types[0]) && strcmp(types[t], type) != 0)
+                t++;
+            if (t == sizeof(types) / sizeof(types[0])) { // no DingoChallengeType_ for it (counted once per goal row)
+                skipped++;
+                continue;
+            }
+            list[n++] = (SaveDbChallenge){dup_column(st, 0), types[t], dup_column(st, 2), dup_column(st, 3),
+                                          dup_column(st, 4), (int)t + 1, sqlite3_column_int(st, 5), 0, &goals[g]};
+        }
+        list[n - 1].goal_count++;
+        goals[g++] = (SaveDbGoal){dup_column(st, 6), dup_column(st, 7), dup_column(st, 8),
+                                  dup_column(st, 9), dup_column(st, 10), sqlite3_column_int(st, 11)};
+    }
+    sqlite3_finalize(st);
+    free(json);
+    if (!goals) {
+        rs_log("OrbiSkate: challenges: %s is not a valid catalog: %s", RS_CHALLENGES_PATH, sqlite3_errmsg(db));
+        free(list);
+        return 0;
+    }
+    g_challenges = list;
+    rs_log("OrbiSkate: challenges: %d loaded from %s (%d goal rows, %d goal rows of an unknown type skipped)", n,
+           RS_CHALLENGES_PATH, rows, skipped);
+    return n;
+}
+
 static void *save_thread(void *arg) {
+    sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE); // the catalog does not depend on the save
+    int challenges = mem ? load_challenges(mem) : 0;
+    sqlite3_close(mem);
+    __sync_synchronize();
+    g_challenge_count = challenges;
     sceKernelMkdir(RS_SAVE_DIR, 0777);
     int32_t fd = sceKernelOpen(RS_SAVE_DB_PATH, RS_O_RDONLY, 0);
     if (fd >= 0) {
@@ -456,6 +557,7 @@ int save_db_start(void) {
     scePthreadAttrSetstacksize(&attr, RS_SAVE_STACK_SIZE);
     if (scePthreadCreate(&th, &attr, save_thread, NULL, "rs_save") != 0) {
         g_events_state = -1;
+        g_challenge_count = 0;
         return 0;
     }
     scePthreadDetach(th);

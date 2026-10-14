@@ -26,6 +26,23 @@ typedef struct {
 // within a second. Ignored until the database is loaded.
 void save_db_record_play_event(const char *id);
 
+// Challenge catalog, written on the PC by pc/catalog/challenges.py (ReSkate ChallengeDefinition).
+#define RS_CHALLENGES_PATH "/data/OrbiSkate/challenges.json"
+typedef struct {
+    const char *id, *title_key, *feed_key, *short_description_key, *description_key;
+    int optional;
+} SaveDbGoal;
+typedef struct {
+    const char *id, *type, *neighborhood, *title_key, *description_key;
+    int kind; // DingoChallengeType_ value: OTS 1, Slam 2, Line 3, Session 4, Stunt 5, OTL 6, Speedline 7
+    int available, goal_count;
+    const SaveDbGoal *goals;
+} SaveDbChallenge;
+
+// The catalog read once by the save thread, immutable afterwards. Returns -1 while loading, else the
+// number of challenges (0 without a readable catalog).
+int save_db_challenges(const SaveDbChallenge **out);
+
 // Copies up to `max` saved play events and the table revision (bumped on every change).
 // Returns -1 while the save thread is still loading, else the number copied (0 without a database).
 int save_db_play_events(SaveDbEvent *out, int max, uint32_t *revision);
