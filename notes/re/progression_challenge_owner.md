@@ -36,3 +36,19 @@ Both PS4 natives (decompiled `0x24bef90`, `0x24be9c0`):
   (all from ReSkate), and whether `ADDR_CLIENT_CONTEXT` gives the same context as `[fs:0 - 1168]`.
 - Renamed in IDA (2026-10-14): `rs_flow_challenge_select` `0x24bef90`, `rs_flow_challenge_lookup` `0x24be9c0`,
   `rs_challenge_select` `0x23df930`, `rs_challenge_owner_offset` `0xca39a60`.
+
+### Run (CI build of 68c45e1, 2026-10-14) — console log — owner `validé console`
+
+Read in the log (second boot; the first boot of the same build stopped on the splash before the first client tick, then
+the game started normally on relaunch, cause unknown, see below):
+- `+2653 ms` `tls ctx 0x102e3ffa30, client ctx 0x102e3ffa30 (same), owner 0x102e432090, ready 0, buckets 0x0, bucket count 0`
+- `+11445 ms` (splash, state 8 → 9) `ready 1, buckets 0xc5fa450, bucket count 1`, then `0 entries`
+- `+29756 ms` (level change to DingoLevel_Root) `ready 0`; `+33934 ms` `ready 1`, same buckets, `0 entries`
+- Same owner address for the whole session. Database after the run: `play_events` both at count 4, nothing else.
+
+Deduced:
+- `[client + ADDR_CLIENT_CONTEXT]` is the same context as TLS `[fs:0 - 1168]`: the owner can be computed from the tick.
+- Ready byte `+0x270` follows level loads (0 while loading, 1 once loaded).
+- `0xc5fa450` (renamed `rs_eastl_empty_buckets`, `{0, ~0}`, xrefs from many hash maps) is the shared empty bucket array:
+  the activity map is constructed but nothing is inserted offline, as the empty map on the photo already suggested.
+- First boot stall: the log stops after `OrbiSkate Loaded`, no `save db: OK`, no tick; not reproduced on relaunch.
