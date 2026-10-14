@@ -1814,6 +1814,42 @@ static void hook_challenge_requests(void) {
                          sizeof(end), &g_challenge_hook_installed[1]);
 }
 
+// log_challenges=1: read-only probe of the challenge owner system, from the client tick (game thread). The Flow natives
+// rs_flow_challenge_select / rs_flow_challenge_lookup take ctx from TLS [fs:0 - 1168] (initialised when byte [fs:0 - 1160]
+// is 0); the probe also logs [client+8] to check it is the same context. Logs when owner, ready byte or map size change.
+// notes/re/progression_challenge_owner.md
+static void probe_challenge_owner(uint64_t client) {
+    static uint64_t last_owner = ~0ull, last_ready = ~0ull, last_count = ~0ull;
+    uint64_t fs0;
+    __asm__ volatile("movq %%fs:0, %0" : "=r"(fs0));
+    uint64_t tls_ctx = stall_u8(fs0 - 1160) == 1 ? stall_u64(fs0 - 1168) : 0;
+    uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
+    uint64_t owner = ctx + stall_u32(g_base + ADDR_CONTEXT_CHALLENGES_OFFSET);
+    uint64_t ready = stall_u8(owner + ADDR_CHALLENGES_READY);
+    uint64_t buckets = stall_u64(owner + ADDR_CHALLENGES_BUCKETS);
+    uint64_t count = stall_u32(owner + ADDR_CHALLENGES_BUCKET_COUNT);
+    if (owner == last_owner && ready == last_ready && count == last_count)
+        return;
+    last_owner = owner, last_ready = ready, last_count = count;
+    rs_log("OrbiSkate: [+%lu ms] challenge owner: tls ctx 0x%lx, client ctx 0x%lx (%s), owner 0x%lx, ready %lu, buckets 0x%lx, "
+           "bucket count %lu",
+           elapsed_ms(), (unsigned long)tls_ctx, (unsigned long)ctx, tls_ctx == ctx ? "same" : "DIFFERENT",
+           (unsigned long)owner, (unsigned long)ready, (unsigned long)buckets, (unsigned long)count);
+    if (ready != 1 || buckets == ~0ull || count == ~0ull)
+        return;
+    // Nodes {char *key, value, next}, chains end at null. ponytail: logs at most 16 keys, enough to see whether it fills.
+    unsigned found = 0;
+    for (uint64_t b = 0; b < count && b < 4096; b++)
+        for (uint64_t n = stall_u64(buckets + 8 * b); n && n != ~0ull && found < 4096; n = stall_u64(n + 16)) {
+            if (found++ < 16) {
+                char key[96];
+                read_cstr(stall_u64(n), key, sizeof(key));
+                rs_log("OrbiSkate: challenge owner: key '%s' value 0x%lx", key, (unsigned long)stall_u64(n + 8));
+            }
+        }
+    rs_log("OrbiSkate: challenge owner: %u entr%s", found, found == 1 ? "y" : "ies");
+}
+
 // --- Onboarding Replay (CRASOnboardingSet to unlock Customization/Skaters tab, Ent_Intro_Q02_LineChallenge for tutorial) ---
 typedef void (*register_onboarding_fn)(uint64_t, const char *const *, uint64_t);
 typedef void (*apply_onboarding_fn)(uint64_t, uint32_t, const char *, uint32_t);
@@ -2283,6 +2319,8 @@ static void on_client_tick(uint64_t client) {
         replay_canonical_onboarding(client);
         maintain_skater_slots();
         unlock_active_neighborhoods();
+        if (cfg_enabled("log_challenges"))
+            probe_challenge_owner(client);
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);

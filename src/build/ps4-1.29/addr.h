@@ -120,6 +120,11 @@ static const AddrSite ADDR_SITES[] = {
 #define HASH_EXPR_NEIGHBORHOOD_UNLOCK 0x22cc3916u
 // Neighborhood record TypeInfo, the `type` argument of models_publish (notes/re/progression_neighborhood_record_type.md).
 #define ADDR_NEIGHBORHOOD_RECORD_TYPE 0xc692f48ull
+// Challenge owner system: ctx + dword [offset], ready byte, activity map (notes/re/progression_challenge_owner.md).
+#define ADDR_CONTEXT_CHALLENGES_OFFSET 0xc639a60ull
+#define ADDR_CHALLENGES_READY 0x270
+#define ADDR_CHALLENGES_BUCKETS 0x38
+#define ADDR_CHALLENGES_BUCKET_COUNT 0x40
 
 // sceNpGetAccountIdA import stub.
 #define ADDR_NP_GET_ACCOUNT_ID_A_STUB 0xa03fbf0ull
