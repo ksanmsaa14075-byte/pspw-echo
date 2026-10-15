@@ -72,12 +72,14 @@ static struct {
     const char *key;
     int on;
 } RS_CONFIG[] = {
+    // 1.30 crash bisect (2026-10-15): spawn-time hooks off (starter_loadout, log_event_send, log_challenges,
+    // unlock_neighborhoods), re-enabled one at a time.
     {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
-    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
-    {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
-    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
+    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 0},    {"expr_trace", 0},
+    {"log_event_send", 0},  {"log_challenges", 0},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
+    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 0},
     {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
