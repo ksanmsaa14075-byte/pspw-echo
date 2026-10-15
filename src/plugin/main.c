@@ -230,54 +230,6 @@ static unsigned long elapsed_ms(void) {
     return (unsigned long)((sceKernelGetProcessTime() - g_t0_us) / 1000);
 }
 
-// --- Crash log: SIGSEGV/SIGBUS/SIGILL/SIGFPE write RIP, fault address, registers and the RBP chain to the log, then the
-// previous handler runs (the game's crash report is unchanged). FreeBSD amd64 ABI, not the toolchain's musl headers:
-// struct sigaction {handler; int flags; u32 mask[4]}, ucontext_t.uc_mcontext at +0x10, mcontext_t as 25 qwords.
-typedef struct {
-    void (*handler)(int, void *, void *);
-    int flags;
-    uint32_t mask[4];
-} RsSigaction;
-int sigaction(int, const RsSigaction *, RsSigaction *);
-#define RS_SA_SIGINFO 0x40
-enum { MC_RDI = 1, MC_RSI, MC_RDX, MC_RCX, MC_R8, MC_R9, MC_RAX, MC_RBX, MC_RBP, MC_R10, MC_R11, MC_R12, MC_R13, MC_R14,
-       MC_R15, MC_TRAPNO, MC_ADDR, MC_FLAGS, MC_ERR, MC_RIP, MC_CS, MC_RFLAGS, MC_RSP };
-static const int s_crash_signals[] = {4, 8, 10, 11}; // SIGILL, SIGFPE, SIGBUS, SIGSEGV
-static RsSigaction s_crash_prev[4];
-
-static void crash_handler(int sig, void *info, void *uctx) {
-    const uint64_t *mc = (const uint64_t *)((uintptr_t)uctx + 0x10);
-    // Module pointers as IDA ea (base 0x400000 = IDA image base); plugin and trampolines as raw addresses.
-    rs_log("OrbiSkate: [+%lu ms] CRASH signal %d: rip 0x%lx, fault addr 0x%lx, trapno %lu err 0x%lx, rsp 0x%lx", elapsed_ms(),
-           sig, (unsigned long)mc[MC_RIP], (unsigned long)mc[MC_ADDR], (unsigned long)(mc[MC_TRAPNO] & 0xffffffff),
-           (unsigned long)mc[MC_ERR], (unsigned long)mc[MC_RSP]);
-    rs_log("OrbiSkate:   rax %lx rbx %lx rcx %lx rdx %lx rsi %lx rdi %lx rbp %lx", (unsigned long)mc[MC_RAX],
-           (unsigned long)mc[MC_RBX], (unsigned long)mc[MC_RCX], (unsigned long)mc[MC_RDX], (unsigned long)mc[MC_RSI],
-           (unsigned long)mc[MC_RDI], (unsigned long)mc[MC_RBP]);
-    rs_log("OrbiSkate:   r8 %lx r9 %lx r10 %lx r11 %lx r12 %lx r13 %lx r14 %lx r15 %lx", (unsigned long)mc[MC_R8],
-           (unsigned long)mc[MC_R9], (unsigned long)mc[MC_R10], (unsigned long)mc[MC_R11], (unsigned long)mc[MC_R12],
-           (unsigned long)mc[MC_R13], (unsigned long)mc[MC_R14], (unsigned long)mc[MC_R15]);
-    uint64_t fp = mc[MC_RBP], ret;
-    for (int i = 0; i < 24 && fp && read_u64(fp + 8, &ret); i++) {
-        rs_log("OrbiSkate:   frame %d: return 0x%lx", i, (unsigned long)ret);
-        if (!read_u64(fp, &fp))
-            break;
-    }
-    uint64_t sp = mc[MC_RSP], v; // return addresses in the module, for frames without RBP
-    for (int i = 0, shown = 0; i < 256 && shown < 16 && read_u64(sp + 8 * i, &v); i++)
-        if (v >= g_base && v < g_base + ADDR_TEXT_SIZE)
-            rs_log("OrbiSkate:   stack +0x%x: 0x%lx", 8 * i, (unsigned long)v), shown++;
-    for (int i = 0; i < 4; i++) // give the fault back to the previous owner: the faulting instruction runs again
-        sigaction(s_crash_signals[i], &s_crash_prev[i], NULL);
-}
-
-static void install_crash_log(void) {
-    RsSigaction sa = {crash_handler, RS_SA_SIGINFO, {0}};
-    for (int i = 0; i < 4; i++)
-        if (sigaction(s_crash_signals[i], &sa, &s_crash_prev[i]) != 0)
-            rs_log("OrbiSkate: crash log: sigaction(%d) failed", s_crash_signals[i]);
-}
-
 // Called when backend_services becomes non-null: validates the pointer, reads its vtable word.
 static void check_backend_services(uint64_t obj) {
     rs_log("OrbiSkate: [+%lu ms] backend_services = 0x%lx", elapsed_ms(), (unsigned long)obj);
@@ -2667,7 +2619,6 @@ static int32_t do_plugin_init(void) {
         return 0;
     }
     rs_log("OrbiSkate: main module base = 0x%lx, end = 0x%lx", (unsigned long)g_base, (unsigned long)g_seg_end);
-    install_crash_log();
 
     uintptr_t sig = g_base + ADDR_SIGNATURE_OFFSET;
     if (!readable(sig, sizeof(ADDR_SIGNATURE), NULL, NULL)) {
