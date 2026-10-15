@@ -9,7 +9,7 @@
 
 // Starts the save thread: it creates the database if missing, then reopens and verifies it.
 // Never touches the game. Returns 0 if the thread could not be created.
-int save_db_start(void);
+int save_db_start(int load_catalog); // load_catalog: parse RS_CHALLENGES_PATH (local_challenges)
 
 // ponytail: fixed table, raise it if the log reports it full.
 #define SAVE_DB_MAX_EVENTS 256

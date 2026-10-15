@@ -72,15 +72,14 @@ static struct {
     const char *key;
     int on;
 } RS_CONFIG[] = {
-    // 1.30 crash bisect (2026-10-15): spawn-time hooks off (starter_loadout, log_event_send, log_challenges,
-    // unlock_neighborhoods), re-enabled one at a time.
+    // local_challenges=0: 1.30 catalog layout not reversed yet; loading challenges.json is the 1.30 crash suspect.
     {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
-    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 0},    {"expr_trace", 0},
-    {"log_event_send", 0},  {"log_challenges", 0},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
-    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 0},
-    {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", 1},
+    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
+    {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
+    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
+    {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", 0},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -2635,7 +2634,7 @@ static int32_t do_plugin_init(void) {
     rs_log("OrbiSkate: build 1.30 détectée (signature OK)");
     load_config();
     // File I/O only, on its own thread: never touches the game.
-    if (cfg_enabled("save_db") && !save_db_start())
+    if (cfg_enabled("save_db") && !save_db_start(cfg_enabled("local_challenges")))
         rs_log("OrbiSkate: save db: scePthreadCreate failed");
     verify_sites();
     patch_np_account_id();

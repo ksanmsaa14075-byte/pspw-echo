@@ -520,9 +520,12 @@ static int load_challenges(sqlite3 *db) {
 }
 
 static void *save_thread(void *arg) {
-    sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE); // the catalog does not depend on the save
-    int challenges = mem ? load_challenges(mem) : 0;
-    sqlite3_close(mem);
+    int challenges = 0;
+    if (arg) { // the catalog does not depend on the save
+        sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE);
+        challenges = mem ? load_challenges(mem) : 0;
+        sqlite3_close(mem);
+    }
     __sync_synchronize();
     g_challenge_count = challenges;
     sceKernelMkdir(RS_SAVE_DIR, 0777);
@@ -550,12 +553,12 @@ static void *save_thread(void *arg) {
     }
 }
 
-int save_db_start(void) {
+int save_db_start(int load_catalog) {
     OrbisPthread th;
     OrbisPthreadAttr attr;
     scePthreadAttrInit(&attr);
     scePthreadAttrSetstacksize(&attr, RS_SAVE_STACK_SIZE);
-    if (scePthreadCreate(&th, &attr, save_thread, NULL, "rs_save") != 0) {
+    if (scePthreadCreate(&th, &attr, save_thread, (void *)(intptr_t)load_catalog, "rs_save") != 0) {
         g_events_state = -1;
         g_challenge_count = 0;
         return 0;
