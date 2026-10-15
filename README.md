@@ -25,7 +25,7 @@ Each phase starts only once the previous one works on a console.
 ## Requirements
 
 - A PS4 running GoldHEN (developed on firmware 11.50).
-- skate. `CUSA37423` (US), **update 1.29**. Other versions are not supported: the plugin checks the game's bytes and disables itself if they do not match.
+- skate. `CUSA37423` (US), **update 1.30**. Other versions are not supported: the plugin checks the game's bytes and disables itself if they do not match.
 - The console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
 
 ## Installation
@@ -67,7 +67,7 @@ make                                 # produces build/orbiskate.prx
 
 ```
 src/plugin/            GoldHEN plugin entry point, init and hooks
-src/build/ps4-1.29/    every address and signature tied to the 1.29 eboot
+src/build/ps4-1.30/    every address and signature tied to the 1.30 eboot
 notes/re/              reverse-engineering notes, one per identified function
 reference/ReSkate/     the PC project, as a read-only git submodule
 scripts/ci/            toolchain setup shared by the CI and local builds
