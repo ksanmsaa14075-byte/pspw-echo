@@ -22,11 +22,7 @@
 #include "features/profile/save_db.h"
 #include "plugin/log.h"
 
-#if defined(PS4_VERSION_125)
-#include "build/ps4-1.25/addr.h"
-#else
-#include "build/ps4-1.29/addr.h"
-#endif
+#include "build/ps4-1.30/addr.h"
 
 #define attr_public __attribute__((visibility("default")))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
@@ -728,7 +724,7 @@ static void probe_load_screen(void) {
     last_sum = sum;
     rs_log("OrbiSkate: [+%lu ms] load screen: client player +0x80 = 0x%lx, spawn phase [[client+0xc8]+0x3978] = 0x%lx",
            elapsed_ms(), (unsigned long)player, (unsigned long)phase);
-    rs_log("OrbiSkate: [+%lu ms] profile: entitlements present %lu ready (+0x220) %lu, play-events present %lu ready (+0xb8) %lu, "
+    rs_log("OrbiSkate: [+%lu ms] profile: entitlements present %lu ready (+0x220) %lu, play-events present %lu ready (+0xc8) %lu, "
            "loadout count %lu", elapsed_ms(), (unsigned long)ready[0], (unsigned long)ready[1], (unsigned long)ready[2],
            (unsigned long)ready[3], (unsigned long)ready[4]);
     rs_log("OrbiSkate: [+%lu ms] load screen: state +0x18 = %lu, infos %lu, last info state = 0x%lx, reason +0x88 = 0x%lx, "
@@ -749,7 +745,7 @@ static void probe_state9(void) {
         "connection",          "connection vtable (Ghidra)", "connection busy fn [+0x48] (Ghidra)",
         "client +0x408",       "client +0x440",              "client +0x1c4",
         "pending states",      "entitlements present",       "entitlements ready (+0x220)",
-        "play-events present", "play-events ready (+0xb8)",  "loadout array count",
+        "play-events present", "play-events ready (+0xc8)",  "loadout array count",
         "connection status (+0x120)", "connection id (+0x124)", "client +0x4a8..+0x4ab (u32)",
         "server launcher [client+0xd0] vtable (Ghidra)",
         "client +0x188",       "first pending state",        "state listeners",
@@ -883,7 +879,6 @@ static void probe_state9(void) {
 // align16(([+0x3e] + [+0x40] + [+0x42]) * 4 + 0x5f)); instruction dword = opcode | next pc << 8; native calls take the
 // function pointer at instruction + 4.
 #define RS_TRACE_SLOTS 512u
-#define RS_TEXT_SIZE 0xb278c1cull // PT_LOAD 0 (R-X) memsz of input/eboot.bin
 typedef struct {
     volatile uint32_t key, count, pc;
     volatile uint64_t resource;
@@ -923,7 +918,7 @@ static int trace_natives(uint64_t code, uint32_t pc, char *out, size_t n, int le
             break;
         char hex[24];
         snprintf(hex, sizeof(hex), " %lx", (unsigned long)ghidra(f));
-        if (f >= g_base && f < g_base + RS_TEXT_SIZE && !strstr(out, hex)) // ponytail: dedup by substring, diagnostic only
+        if (f >= g_base && f < g_base + ADDR_TEXT_SIZE && !strstr(out, hex)) // ponytail: dedup by substring, diagnostic only
             len += snprintf(out + len, n - len, "%s", hex);
         uint32_t next = (uint32_t)w >> 8;
         if (next <= pc) // back edge or end
@@ -1726,7 +1721,7 @@ static void unlock_active_neighborhoods(void) {
 // log_event_send=1: read-only log of the play events the game sends (ReSkate's send_event_hook records them locally
 // instead; on PS4 offline they go to the progression service). Logs each id at its 1st, 2nd, 10th, 100th, 1000th send,
 // then calls the original unchanged. notes/re/progression_service_guard.md
-typedef void (*play_event_send_fn)(uint64_t, const char *const *);
+typedef void (*play_event_send_fn)(uint64_t, const char *const *, const char *const *); // (sys, id, context) since 1.30
 static Detour g_send_detour;
 static volatile int g_send_hook_installed;
 static struct {
@@ -1735,9 +1730,10 @@ static struct {
 } g_sent[64];
 static volatile int g_sent_lock;
 
-static void play_event_send_hook(uint64_t sys, const char *const *wrapper) {
-    char id[96];
+static void play_event_send_hook(uint64_t sys, const char *const *wrapper, const char *const *context) {
+    char id[96], ctx[64];
     read_cstr(wrapper ? (uint64_t)*wrapper : 0, id, sizeof(id));
+    read_cstr(context ? (uint64_t)*context : 0, ctx, sizeof(ctx));
     uint32_t count = 0;
     while (__sync_lock_test_and_set(&g_sent_lock, 1))
         ;
@@ -1750,23 +1746,18 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper) {
         }
     __sync_lock_release(&g_sent_lock);
     if (count == 1 || count == 2 || count == 10 || count == 100 || count == 1000)
-        rs_log("OrbiSkate: [+%lu ms] play event send #%u '%s' (system 0x%lx, present +0xc0 %lu) from Ghidra 0x%lx",
-               elapsed_ms(), count, id, (unsigned long)sys, (unsigned long)stall_u8(sys + ADDR_PLAY_EVENTS_PRESENT),
+        rs_log("OrbiSkate: [+%lu ms] play event send #%u '%s' context '%s' (system 0x%lx, present %lu) from Ghidra 0x%lx",
+               elapsed_ms(), count, id, ctx, (unsigned long)sys, (unsigned long)stall_u8(sys + ADDR_PLAY_EVENTS_PRESENT),
                (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
     if (cfg_enabled("save_db"))
         save_db_record_play_event(id);
-    ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper);
+    ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper, context);
 }
 
 static void hook_play_event_send(void) {
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x118 (1.25) / 0x138 (1.29)  (20 bytes, no RIP use)
-#if defined(PS4_VERSION_125)
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x128  (20 bytes, no RIP use)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00};
-#else
-    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00};
-#endif
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00};
     install_logging_hook("log_event_send", "play_event_send", &g_send_detour, (void *)play_event_send_hook, displaced,
                          sizeof(displaced), &g_send_hook_installed);
 }
@@ -1916,6 +1907,9 @@ static uint64_t challenge_map_lookup(uint64_t map, const char *key) {
 static int challenge_natives_ok(void) {
     const AddrTypeInfo *types[] = {&ADDR_ACTIVITY_DATA_TYPE, &ADDR_ACTIVITY_KIND_TYPE, &ADDR_CRITERION_GROUP_TYPE,
                                    &ADDR_CRITERION_TYPE, &ADDR_ACTIVITY_LIST_UPDATED_TYPE};
+    // Record size (u16 at data +6) must match the structs above, written for the 1.29 layout. 1.30 has ActivityData 0x70
+    // and Criterion 0x58, so this refuses until they are reversed again.
+    const uint32_t sizes[] = {sizeof(ActivityData), sizeof(ActivityKind), sizeof(CriterionGroup), sizeof(Criterion), 0};
     for (size_t i = 0; i < sizeof(ADDR_CHALLENGE_SITES) / sizeof(ADDR_CHALLENGE_SITES[0]); i++) {
         const AddrSite *s = &ADDR_CHALLENGE_SITES[i];
         if (!readable(g_base + s->offset, s->length, NULL, NULL) || memcmp((const void *)(g_base + s->offset), s->bytes, s->length)) {
@@ -1928,6 +1922,10 @@ static int challenge_natives_ok(void) {
             stall_u32(g_base + types[i]->data) != types[i]->hash) {
             rs_log("OrbiSkate: local_challenges: TypeInfo 0x%lx does not hold hash 0x%x, no local challenges",
                    (unsigned long)types[i]->typeinfo, types[i]->hash);
+            return 0;
+        } else if (sizes[i] && stall_u32(g_base + types[i]->data + 4) >> 16 != sizes[i]) {
+            rs_log("OrbiSkate: local_challenges: type 0x%x has size 0x%x, plugin layout 0x%x, no local challenges",
+                   types[i]->hash, (unsigned)(stall_u32(g_base + types[i]->data + 4) >> 16), sizes[i]);
             return 0;
         }
     return 1;
@@ -2083,13 +2081,8 @@ static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, u
 }
 
 static void hook_register_onboarding(void) {
-#if defined(PS4_VERSION_125)
-    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00};
-#else
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00};
-#endif
     install_logging_hook("replay_onboarding", "register_onboarding", &g_onboarding_detour,
                          (void *)register_onboarding_hook, displaced, sizeof(displaced),
                          &g_onboarding_hook_installed);
@@ -2313,7 +2306,7 @@ static void enable_install_chunks(void) {
 
 // Local-profile readiness, as ReSkate's entitlements_ready_hook (true once the profile is active) and load_events_hook
 // (hydrate, then ready) do for a profile with no saved data. On PS4 both "ready" reads are inlined (mgr+0x220: 5 sites,
-// notes/re/profile_entitlements.md; mgr+0xb8: 7 sites, notes/re/profile_play_events.md), so set the byte the server
+// notes/re/profile_entitlements.md; mgr+0xc8 in 1.30, notes/re/profile_play_events.md), so set the byte the server
 // response would set (rs_entitlements_on_response / rs_play_event_on_load write 1). Each manager is rebuilt with 0 per level
 // context, so this runs every tick while present and 0. Game thread only.
 static void set_ready_byte(const char *name, uint64_t mgr, uint64_t present_off, uint64_t ready_off) {
@@ -2331,9 +2324,9 @@ static void set_ready_byte(const char *name, uint64_t mgr, uint64_t present_off,
 
 // Saved play events, as ReSkate's load_events_hook / send_event_hook (hydrate, cache_event, refresh_graphs): hand them to
 // rs_play_event_on_load (the getPlayEvents response handler) as a successful response. It inserts each event into the
-// manager's map, refreshes the graph and sets +0xb8 = 1. Called again with the full list whenever the saved table changes
+// manager's map, refreshes the graph and sets the ready byte (+0xc8) = 1. Called again with the full list whenever the saved table changes
 // (a send) or the manager is rebuilt. The handler only reads the list and copies the strings; the nodes are ours.
-// notes/re/profile_play_events.md (1.29 section). Game thread only.
+// notes/re/profile_play_events.md, 1.30 offsets in notes/re/00_port_130.md. Game thread only.
 typedef struct {
     uint64_t w[2];
     uint64_t allocator;
@@ -2408,7 +2401,7 @@ static void hydrate_play_events(uint64_t mgr) {
     uint64_t list[2] = {(uint64_t)&head, 0}; // no control block: the handler frees nothing
     uint64_t manager = mgr;
     ((play_event_on_load_fn)fn)(&error, list, &manager);
-    rs_log("OrbiSkate: [+%lu ms] play_events: manager 0x%lx, %d saved event(s) loaded (revision %u), +0xb8 %lu (was %u)",
+    rs_log("OrbiSkate: [+%lu ms] play_events: manager 0x%lx, %d saved event(s) loaded (revision %u), ready %lu (was %u)",
            elapsed_ms(), (unsigned long)mgr, n, rev, (unsigned long)stall_u8(mgr + ADDR_PLAY_EVENTS_READY), ready);
     done_mgr = mgr;
     done_rev = rev;
@@ -2591,14 +2584,9 @@ static void client_update_hook(uint64_t client, uint64_t update) {
 }
 
 static void hook_client_update(void) {
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x4a8 (1.25) / 0x1c8 (1.29)  (20 bytes, no RIP use)
-#if defined(PS4_VERSION_125)
-    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x04, 0x00, 0x00};
-#else
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x1c8  (20 bytes, no RIP use)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x01, 0x00, 0x00};
-#endif
     static const char *const callees[] = {"local_level_request", "string_assign", "level_description_destroy"};
     if (cfg_enabled("level_request") || cfg_enabled("session_fail_bam"))
         for (size_t i = 0; i < sizeof(callees) / sizeof(callees[0]); i++) {
@@ -2642,11 +2630,7 @@ static int32_t do_plugin_init(void) {
                b[0], b[1], b[2], b[3]);
         return 0;
     }
-#if defined(PS4_VERSION_125)
-    rs_log("OrbiSkate: build 1.25 détectée (signature OK)");
-#else
-    rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
-#endif
+    rs_log("OrbiSkate: build 1.30 détectée (signature OK)");
     load_config();
     // File I/O only, on its own thread: never touches the game.
     if (cfg_enabled("save_db") && !save_db_start())
