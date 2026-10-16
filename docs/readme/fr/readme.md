@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/orbiskate_banner.png" alt="OrbiSkate" width="600">
+</p>
+
 # OrbiSkate
 
 **Jouer à skate. sur PS4 jailbreak, sans les serveurs d'EA.**
