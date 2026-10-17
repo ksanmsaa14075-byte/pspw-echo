@@ -1,12 +1,24 @@
+<img src="../../../assets/orbiskate_banner.png" alt="OrbiSkate" width="100%">
+
+<h1 align="center">OrbiSkate</h1>
+
+<p align="center"><b>Jouer à skate. sur PS4 jailbreak, sans les serveurs d'EA.</b></p>
+
 <p align="center">
-  <img src="../../../assets/orbiskate_banner.png" alt="OrbiSkate" width="600">
+  <a href="https://git.lbxmb.fr/interverti/orbiskate/actions"><img src="https://img.shields.io/badge/build-Forgejo%20CI-609926?logo=forgejo&logoColor=white" alt="Build"></a>
+  <img src="https://img.shields.io/badge/platform-PS4%20%7C%20GoldHEN-0070d1?logo=playstation&logoColor=white" alt="Platform">
+  <img src="https://img.shields.io/badge/game-1.29-0a8aff" alt="Game update">
+  <a href="../../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
+  <img src="https://img.shields.io/badge/status-en%20d%C3%A9veloppement-orange" alt="Status">
 </p>
 
-# OrbiSkate
-
-**Jouer à skate. sur PS4 jailbreak, sans les serveurs d'EA.**
-
-🇬🇧 [Read in English](../../../README.md)
+<p align="center">
+  <a href="#feuille-de-route">Feuille de route</a> ·
+  <a href="#prérequis">Prérequis</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#compilation">Compilation</a> ·
+  <a href="../../../README.md">🇬🇧 English</a>
+</p>
 
 OrbiSkate est un plugin GoldHEN (`.prx`) qui porte les fonctionnalités de
 [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate), le projet PC, vers skate. sur PS4.
@@ -54,7 +66,7 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
 ## Configuration
 
 Chaque fonctionnalité a une valeur par défaut intégrée : le plugin fonctionne sans fichier de configuration.
-Les clés et leurs valeurs par défaut sont listées dans `RS_CONFIG` dans [`src/plugin/main.c`](../../../src/plugin/main.c). Elles changent souvent tant que la phase 1 est en cours.
+Les clés et leurs valeurs par défaut sont listées dans `RS_CONFIG` dans [`src/core/config.c`](../../../src/core/config.c). Elles changent souvent tant que la phase 1 est en cours.
 
 Pour changer une valeur, pour un test, créez `/data/OrbiSkate/config.ini` avec une ligne `clé=1` (activé) ou `clé=0` (désactivé) par option.
 `#` commence un commentaire. Les clés absentes du fichier gardent leur valeur par défaut.
@@ -74,6 +86,9 @@ make                                 # produit build/1.29/orbiskate.prx (GAME_VE
 
 ## Organisation du dépôt
 
+<details>
+<summary>Afficher l'arborescence</summary>
+
 ```
 src/plugin/            point d'entrée du plugin GoldHEN (plugin_load, ordre d'init)
 src/core/              log, options RS_CONFIG, lectures mémoire protégées, sites d'adresses, patchs et hooks
@@ -87,6 +102,8 @@ notes/re/              notes de reverse, une fiche par fonction identifiée
 reference/ReSkate/     le projet PC, en sous-module git en lecture seule
 scripts/ci/            installation de la toolchain, commune à la CI et au build local
 ```
+
+</details>
 
 ## Crédits et licence
 

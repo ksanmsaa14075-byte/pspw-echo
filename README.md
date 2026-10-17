@@ -1,12 +1,24 @@
+<img src="assets/orbiskate_banner.png" alt="OrbiSkate" width="100%">
+
+<h1 align="center">OrbiSkate</h1>
+
+<p align="center"><b>Play skate. on a jailbroken PS4 without EA's servers.</b></p>
+
 <p align="center">
-  <img src="assets/orbiskate_banner.png" alt="OrbiSkate" width="600">
+  <a href="https://git.lbxmb.fr/interverti/orbiskate/actions"><img src="https://img.shields.io/badge/build-Forgejo%20CI-609926?logo=forgejo&logoColor=white" alt="Build"></a>
+  <img src="https://img.shields.io/badge/platform-PS4%20%7C%20GoldHEN-0070d1?logo=playstation&logoColor=white" alt="Platform">
+  <img src="https://img.shields.io/badge/game-1.29-0a8aff" alt="Game update">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
+  <img src="https://img.shields.io/badge/status-work%20in%20progress-orange" alt="Status">
 </p>
 
-# OrbiSkate
-
-**Play skate. on a jailbroken PS4 without EA's servers.**
-
-🇫🇷 [Lire en français](docs/readme/fr/readme.md)
+<p align="center">
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#requirements">Requirements</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#building">Building</a> ·
+  <a href="docs/readme/fr/readme.md">🇫🇷 Français</a>
+</p>
 
 OrbiSkate is a GoldHEN plugin (`.prx`) that ports the features of
 [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate), the PC project, to skate. on PS4.
@@ -54,7 +66,7 @@ Each phase starts only once the previous one works on a console.
 ## Configuration
 
 Every feature has a built-in default: the plugin works without any config file.
-The keys and their defaults are listed in `RS_CONFIG` in [`src/plugin/main.c`](src/plugin/main.c). They change often while phase 1 is in progress.
+The keys and their defaults are listed in `RS_CONFIG` in [`src/core/config.c`](src/core/config.c). They change often while phase 1 is in progress.
 
 To override a default, for testing, create `/data/OrbiSkate/config.ini` with one `key=1` (on) or `key=0` (off) per line.
 `#` starts a comment. Keys not in the file keep their default.
@@ -74,6 +86,9 @@ make                                 # produces build/1.29/orbiskate.prx (GAME_V
 
 ## Repository layout
 
+<details>
+<summary>Show the tree</summary>
+
 ```
 src/plugin/            GoldHEN plugin entry point (plugin_load, init order)
 src/core/              log, RS_CONFIG options, guarded memory reads, address sites, patches and hooks
@@ -87,6 +102,8 @@ notes/re/              reverse-engineering notes, one per identified function
 reference/ReSkate/     the PC project, as a read-only git submodule
 scripts/ci/            toolchain setup shared by the CI and local builds
 ```
+
+</details>
 
 ## Credits and license
 
