@@ -17,7 +17,7 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
   - **`1.25`** : plus développée, peut être instable (son `addr.h` date d'avant la refonte 1.29). Adresses : `src/build/ps4-1.25/addr.h`.
     Les fonctionnalités sans adresse 1.25 (challenges, `replay_onboarding`, hook `models_publish`) sont exclues à la compilation.
 - Le code propre à une version se fait par `#if defined(PS4_VERSION_125|130)` (1.29 par défaut) ou `#if defined(ADDR_…)` dans `src/plugin/main.c`.
-- La table de référence des adresses 1.30 est `notes/re/00_port_130.md`. Les autres fiches de `notes/re/` gardent leurs adresses 1.29 (ou 1.25) comme historique : ne pas les réutiliser sans passer par cette table.
+- **On travaille sur la 1.29.** Les fiches de `notes/re/` donnent des adresses 1.29 (sauf mention 1.25). `notes/re/00_port_130.md` ne sert qu'à la 1.30.
 - L'étape 3b des challenges (`local_challenges`) est bloquée en 1.30 : les types reflétés ActivityData et Criterion ont changé (voir `00_port_130.md`).
 - Firmware console : `11.50` actuellement + GoldHEN
 
@@ -52,12 +52,13 @@ docs/readme/fr/        # README en français (le README.md racine est en anglais
 1.30/                  # eboot.bin déchiffré de l'Update 1.30
 input/                 # fichiers du jeu (vide depuis l'abandon de la 1.25)
 game/                  # jeu PS4 extrait (vide depuis l'abandon de 1.00/1.25)
-tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself) et base IDA (ida/eboot_130.i64)
+tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself) et bases IDA (ida/eboot_129.i64, ida/eboot_130.i64)
 ```
 
 ## Environnement IDA
 
-- IDA **9.4**, base `tools/ida/eboot_130.i64` (eboot 1.30, **déjà entièrement analysée**). Ne jamais relancer d'auto-analyse complète.
+- IDA **9.4**, base de travail `tools/ida/eboot_129.i64` (eboot 1.29, **déjà entièrement analysée**). `eboot_130.i64` ne sert qu'à la 1.30. Ne jamais relancer d'auto-analyse complète.
+- Dans la base 1.29, offset module (`addr.h`) = adresse IDA − `0x400000`.
 - Accès via le MCP `ida` (plugin `ida-mcp`, installé dans Claude) : décompilé, désassemblage, xrefs, strings, renommage, et `execute_python` pour l'IDAPython. Si le MCP ne répond pas, demande-moi de vérifier IDA au lieu de contourner.
 - Ghidra est abandonné (projet, outils et scripts supprimés).
 - Binaire PC de référence (**lecture seule, jamais copié dans le dépôt**) : `/run/media/riwen/zizicaca/bottles-data/data/bottles/bottles/ReSkate/ReSkate/Skate.exe`, SHA-256 `fbce74d5e28ef525dbba2cb4adbebc13405bdbd88f31bc940bca45e4ae88b8f9`, identique au build `20260929` (`supported_build::game_sha256`). Désassemblage avec `objdump` autorisé (image base `0x140000000`).
@@ -78,7 +79,7 @@ tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself)
 
 - L'eboot est en x86-64 mais compilé avec Clang, convention **System V** (arguments dans `rdi, rsi, rdx, rcx, r8, r9`), pas Windows x64 (`rcx, rdx, r8, r9`) comme le `Skate.exe` de référence. Le décompilé de référence et celui de la console ne se lisent pas pareil.
 - La disposition des structures et des vtables peut différer : ne jamais recopier un offset de champ depuis la référence sans le vérifier dans le décompilé console.
-- Versions différentes : les adresses de référence (`Build/20260929/`) correspondent probablement au patch PC **0.32.2** (29 septembre 2026), alors que la PS4 est en **1.30**. Des fonctions ont pu changer, apparaître ou disparaître entre les deux : une correspondance introuvable peut venir de l'inlining Clang **ou** d'une différence de version, le préciser dans la fiche.
+- Versions différentes : les adresses de référence (`Build/20260929/`) correspondent probablement au patch PC **0.32.2** (29 septembre 2026), alors que la PS4 est en **1.29**. Des fonctions ont pu changer, apparaître ou disparaître entre les deux : une correspondance introuvable peut venir de l'inlining Clang **ou** d'une différence de version, le préciser dans la fiche.
 - Pas de Detours, pas de Win32, pas de Steam, pas de D3D12 : utiliser les hooks du SDK de plugins GoldHEN et les API Orbis.
 
 ## Méthode de reverse (MCP IDA)
