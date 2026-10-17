@@ -17,7 +17,7 @@ GAME_VER ?= 1.29
 NAME     := orbiskate
 BUILD    := build/$(GAME_VER)
 OBJDIR   := $(BUILD)/obj
-SOURCES  := $(wildcard src/plugin/*.c src/features/*/*.c)
+SOURCES  := $(wildcard src/plugin/*.c src/core/*.c src/runtime/*.c src/features/*/*.c)
 OBJS     := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 # GoldHEN SDK sources used by the plugin: Detour (hooks) and its instruction-length decoder.
 SDK_SRC  := Detour HDE64

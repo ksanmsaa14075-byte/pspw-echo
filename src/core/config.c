@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/common.h"
+
+// Feature switches, on by default as below. RS_CONFIG_FILE is optional and only overrides: one `key=1` (on) or
+// `key=0` (off) per line, `#` starts a comment.
+static struct {
+    const char *key;
+    int on;
+} RS_CONFIG[] = {
+    // local_challenges: 1.29 only; the 1.30 catalog layout is not reversed and loading challenges.json is the 1.30 crash suspect.
+    {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
+    {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
+    {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
+    {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
+    {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
+    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 1},    {"unlock_neighborhoods", 1},
+    {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", RS_LOCAL_CHALLENGES},
+    {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
+};
+#define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
+// lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
+char g_lm_level[160] = "bam";
+
+int cfg_enabled(const char *key) {
+    for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
+        if (strcmp(RS_CONFIG[i].key, key) == 0)
+            return RS_CONFIG[i].on;
+    return 0;
+}
+
+static char *trim(char *s) {
+    while (*s == ' ' || *s == '\t')
+        s++;
+    char *e = s + strlen(s);
+    while (e > s && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r'))
+        *--e = 0;
+    return s;
+}
+
+void load_config(void) {
+    static char buf[4096];
+    int32_t fd = sceKernelOpen(RS_CONFIG_FILE, 0, 0);
+    int64_t n = 0;
+    if (fd < 0) {
+        rs_log("OrbiSkate: no %s, built-in defaults", RS_CONFIG_FILE);
+    } else {
+        n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
+        sceKernelClose(fd);
+    }
+    buf[n > 0 ? n : 0] = 0;
+    for (char *line = buf, *next; line; line = next) {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        char *hash = strchr(line, '#');
+        if (hash)
+            *hash = 0;
+        char *eq = strchr(line, '=');
+        if (!eq) {
+            if (*trim(line))
+                rs_log("OrbiSkate: config: ignored line '%s'", trim(line));
+            continue;
+        }
+        *eq = 0;
+        char *key = trim(line), *value = trim(eq + 1);
+        if (strcmp(key, "lm_level") == 0) {
+            if (*value && strlen(value) < sizeof(g_lm_level))
+                strcpy(g_lm_level, value);
+            else
+                rs_log("OrbiSkate: config: lm_level='%s' empty or too long, bam", value);
+            continue;
+        }
+        size_t i = 0;
+        while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG[i].key, key) != 0)
+            i++;
+        if (i == RS_CONFIG_COUNT)
+            rs_log("OrbiSkate: config: unknown key '%s'", key);
+        else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
+            rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
+        else
+            RS_CONFIG[i].on = value[0] == '1';
+    }
+    char line[512];
+    size_t len = 0;
+    for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
+        len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG[i].key, RS_CONFIG[i].on);
+    rs_log("OrbiSkate: config:%s lm_level=%s", line, g_lm_level);
+}

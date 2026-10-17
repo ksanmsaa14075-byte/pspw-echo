@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared by every OrbiSkate source file: system and SDK headers, the game version's addresses, shared macros
+// and the functions each module exports.
+#pragma once
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <Common.h>
+#include <orbis/libkernel.h>
+
+#include "features/profile/save_db.h"
+#include "plugin/log.h"
+
+#if defined(PS4_VERSION_125)
+#include "build/ps4-1.25/addr.h"
+#elif defined(PS4_VERSION_130)
+#include "build/ps4-1.30/addr.h"
+#else
+#include "build/ps4-1.29/addr.h"
+#endif
+
+#define RS_LOG_DIR "/data/OrbiSkate"
+#define RS_LOG_FILE RS_LOG_DIR "/orbiskate.log"
+#define RS_CONFIG_FILE RS_LOG_DIR "/config.ini"
+#if defined(PS4_VERSION_130)
+#define RS_LOCAL_CHALLENGES 0
+#else
+#define RS_LOCAL_CHALLENGES 1
+#endif
+#define RS_MENU_COUNTER_PERIOD_MS 10000u
+#define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
+// FreeBSD open flags.
+#define RS_O_WRONLY 0x0001
+#define RS_O_APPEND 0x0008
+#define RS_O_CREAT 0x0200
+
+#include "core/config.h"
+#include "core/memory.h"
+#include "core/patch.h"
+#include "features/boot/boot.h"
+#include "features/boot/playgo.h"
+#include "features/profile/loadouts.h"
+#include "features/profile/news.h"
+#include "features/profile/onboarding.h"
+#include "features/profile/play_events.h"
+#include "features/profile/readiness.h"
+#include "features/profile/skater_slots.h"
+#include "features/profile/starter_loadout.h"
+#include "features/profile/user_values.h"
+#include "features/progression/challenges.h"
+#include "features/progression/neighborhoods.h"
+#include "features/progression/quests.h"
+#include "features/progression/triggers.h"
+#include "runtime/client_tick.h"
+#include "runtime/diagnostics.h"
+#include "runtime/expressions.h"
+#include "runtime/level_requests.h"
+#include "runtime/menu.h"
