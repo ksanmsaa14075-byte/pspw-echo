@@ -104,6 +104,16 @@ static const AddrSite ADDR_SITES[] = {
 #define ADDR_QUEST_STATUS_TYPE 0xc669060ull       // query result type field
 #define ADDR_QUERY_RESULT_VTABLE 0xb9acc68ull
 #define ADDR_QUEST_STATE 0x18
+// Native records (data, RW): {0, guid, adapter A, 0, plain, adapter B, 0, type}. Entry = slot address, value = function
+// (module offsets). notes/re/progression_entitlement_triggers.md
+#define ADDR_NATIVE_CONNECTED_A 0xc19db90ull     // -> 0x2a0b370 (ctx, bool **out)
+#define ADDR_NATIVE_CONNECTED_A_FN 0x2a0b370ull
+#define ADDR_NATIVE_CONNECTED_B 0xc19dba8ull     // -> 0x2a0b3b0 (bool *out)
+#define ADDR_NATIVE_CONNECTED_B_FN 0x2a0b3b0ull
+#define ADDR_NATIVE_SAVE_READY_A 0xc1a38e0ull    // -> 0x2a54fc0 (ctx, bool **out, int32 **hash)
+#define ADDR_NATIVE_SAVE_READY_A_FN 0x2a54fc0ull
+#define ADDR_NATIVE_SAVE_READY_B 0xc1a38f8ull    // -> 0x2a550b0 (int32 *hash, bool *out)
+#define ADDR_NATIVE_SAVE_READY_B_FN 0x2a550b0ull
 #define ADDR_RECORD_BASELINE 0x20     // preset record: current vector<Recipe> at +0, saved baseline at +0x20
 // User value object (dingo.services.save.common.v2.Value, shared_ptr target): type and payload.
 #define ADDR_USER_VALUE_TYPE 0x78    // 1 string, 2 integer, 3 number, 4 bool, 5 array
