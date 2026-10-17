@@ -54,6 +54,7 @@ static void on_client_tick(uint64_t client) {
     log_tick_gap(client);
     init_starter_loadout();
     update_challenge_requests();
+    deliver_news();
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         maintain_skater_slots();
