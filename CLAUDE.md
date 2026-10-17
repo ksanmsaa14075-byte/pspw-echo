@@ -41,8 +41,10 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 
 ```
 reference/ReSkate/     # sous-module git du projet PC — LECTURE SEULE
-src/plugin/            # point d'entrée du plugin GoldHEN, init, hooks
-src/features/          # une fonctionnalité par dossier : offline/, profile/, net/, vfs/
+src/plugin/            # point d'entrée du plugin GoldHEN (plugin_load, ordre d'init)
+src/core/              # log, config RS_CONFIG, lectures mémoire, sites/patchs/hooks ; common.h inclus partout
+src/runtime/           # client_tick, requêtes de niveau, menu (session join), hooks d'expressions, diagnostics
+src/features/          # une zone par dossier : boot/, profile/ (dont save_db*.c, une table par fichier), progression/
 src/build/ps4-<ver>/   # TOUTES les adresses, signatures et patchs liés à un eboot
 pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
 notes/re/              # notes de reverse : une fiche par fonction identifiée

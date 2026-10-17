@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/common.h"
+
+volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
+
+// --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
+// Game functions are called only from here (CLAUDE.md).
+
+typedef void (*client_update_fn)(uint64_t, uint64_t);
+static Detour g_update_detour;
+static volatile int g_update_hook_installed;
+
+// Logs ticks slower than RS_TICK_GAP_US (at most one line a second), to timestamp stutters against the rest of the log.
+#define RS_TICK_GAP_US 50000u
+static void log_tick_gap(uint64_t client) {
+    static uint64_t last_us, last_log_us;
+    uint64_t now = sceKernelGetProcessTime();
+    uint64_t gap = last_us ? now - last_us : 0;
+    last_us = now;
+    if (gap >= RS_TICK_GAP_US && now - last_log_us >= 1000000u) {
+        last_log_us = now;
+        rs_log("OrbiSkate: [+%lu ms] slow tick: %lu ms since the previous one (client state %u)", elapsed_ms(),
+               (unsigned long)(gap / 1000), *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE));
+    }
+}
+
+// Every readable()/stall_*() is a syscall (sceKernelQueryMemoryProtection): the per-tick upkeep below made about 17 per
+// frame. It runs once every RS_TICK_MAINTENANCE_PERIOD ticks (about 0.5 s at 60 fps) instead.
+#define RS_TICK_MAINTENANCE_PERIOD 32u
+
+static void on_client_tick(uint64_t client) {
+    static int logged_client, requested, on_splash;
+    static uint32_t last_state = ~0u, last_type = ~0u;
+    static uint64_t last_asset = ~0ull, checked_client;
+    static unsigned ticks;
+    if (client != checked_client) { // the client object stays mapped: check it once
+        if (!readable(client, ADDR_CLIENT_DESCRIPTION + 0x30, NULL, NULL))
+            return;
+        checked_client = client;
+    }
+    uint64_t vtable = *(const volatile uint64_t *)client;
+    int ours = vtable == g_base + ADDR_ENGINE_CLIENT_VTABLE;
+    if (ours)
+        g_client = client;
+    if (!logged_client) {
+        logged_client = 1;
+        rs_log("OrbiSkate: [+%lu ms] client 0x%lx vtable 0x%lx (Ghidra 0x%lx), expected 0x%lx: %s", elapsed_ms(),
+               (unsigned long)client, (unsigned long)vtable, (unsigned long)(vtable - g_base + 0x1000000),
+               (unsigned long)(g_base + ADDR_ENGINE_CLIENT_VTABLE), ours ? "MATCH" : "MISMATCH");
+    }
+    if (!ours)
+        return;
+    log_tick_gap(client);
+    init_starter_loadout();
+    update_challenge_requests();
+    if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
+        local_profile_ready(client);
+        maintain_skater_slots();
+        unlock_active_neighborhoods();
+        if (cfg_enabled("log_challenges"))
+            probe_challenge_owner(client);
+        if (cfg_enabled("local_challenges"))
+            hydrate_challenges(client);
+        hydrate_user_values();
+        sync_quests(client);
+    }
+    uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
+    uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
+    uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
+    if (state != last_state || type != last_type || asset != last_asset) {
+        char level[160], lm[160];
+        last_state = state, last_type = type, last_asset = asset;
+        read_cstr(asset, level, sizeof(level));
+        read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+        on_splash = ieq(level, RS_SPLASH_LEVEL);
+        g_on_splash = on_splash && !requested;
+        rs_log("OrbiSkate: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
+        if (on_splash && state == 13 && !requested) { // the game's own splash description, to compare with our request
+            rs_log("OrbiSkate: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
+            log_description(client + ADDR_CLIENT_DESCRIPTION);
+        }
+    }
+    if (state == 13 && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
+        g_trace_on = 1; // the expression hooks are installed with starter_loadout=1
+        rs_log("OrbiSkate: [+%lu ms] expr_trace: armed", elapsed_ms());
+    }
+    if (state == 9 && requested && !on_splash) // only the state 9 after our level change (run 427 fired on the splash)
+        request_baseline(client);
+    // FTUE_Island leaves state 9 before the watcher starts (run 431): probe the ghosts here, once a second, read only.
+    static unsigned long last_ghost_probe;
+    if (state == 9 && requested && !on_splash && !g_watcher_started && elapsed_ms() - last_ghost_probe >= 1000) {
+        uint64_t cg = g_base + ADDR_CLIENT_GHOST_MANAGER;
+        last_ghost_probe = elapsed_ms();
+        rs_log("OrbiSkate: [+%lu ms] tick state 9: client ghost +0x7c80 = 0x%lx, flags 0x0d2fc074..77 = 0x%lx", last_ghost_probe,
+               (unsigned long)stall_u32(cg + 0x7c80), (unsigned long)stall_u32(g_base + ADDR_SPAWN_BASELINE_FLAGS));
+        probe_pending_ghosts(cg);
+    }
+    // Game type 0 = single player, 1 = hosted (the PS4 splash runs hosted, test A log). ReSkate accepts 1 only with this
+    // process's own local server; the server/connection checks are not mapped on PS4, offline there is no remote one.
+    if (requested || !on_splash || (state != 13 && state != 21) || type > 1 ||
+        !(cfg_enabled("level_request") || g_session_fail_seen))
+        return;
+    // On the splash PlayGo's own enable pass is long done; leave the manager 1 s before the request uses the chunks.
+    static unsigned long chunks_enabled_ms;
+    if (cfg_enabled("enable_chunks") && !chunks_enabled_ms) {
+        chunks_enabled_ms = elapsed_ms() | 1;
+        enable_install_chunks();
+    }
+    if (chunks_enabled_ms && elapsed_ms() - chunks_enabled_ms < 1000)
+        return;
+    uint64_t context = 0;
+    if (!read_u64(client + ADDR_CLIENT_CONTEXT, &context) || !readable(g_base + ADDR_CONTEXT_BUS_OFFSET, 4, NULL, NULL))
+        return;
+    uint64_t active = context + *(const volatile uint32_t *)(g_base + ADDR_CONTEXT_BUS_OFFSET) + ADDR_BUS_ACTIVE;
+    if (!readable(active, 1, NULL, NULL) || !*(const volatile uint8_t *)active)
+        return; // rs_local_level_request would post to address 0x20
+    requested = 1; // once per process, as ReSkate's startup load
+    g_on_splash = 0;
+    request_menu_bam(client);
+}
+
+static void client_update_hook(uint64_t client, uint64_t update) {
+    ((client_update_fn)g_update_detour.StubPtr)(client, update);
+    on_client_tick(client);
+}
+
+void hook_client_update(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x4a8 (1.25) / 0x1c8 (1.29, 1.30)
+#if defined(PS4_VERSION_125)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x04, 0x00, 0x00};
+#else
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x01, 0x00, 0x00};
+#endif
+    static const char *const callees[] = {"local_level_request", "string_assign", "level_description_destroy"};
+    if (cfg_enabled("level_request") || cfg_enabled("session_fail_bam"))
+        for (size_t i = 0; i < sizeof(callees) / sizeof(callees[0]); i++) {
+            const AddrSite *site = find_site(callees[i]);
+            uintptr_t at = g_base + site->offset;
+            if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
+                rs_log("OrbiSkate: level_request: %s bytes MISMATCH, client_tick not hooked", callees[i]);
+                return;
+            }
+        }
+    const char *key = (cfg_enabled("session_fail_bam") || cfg_enabled("level_request")) ?
+                      (cfg_enabled("client_tick") ? "client_tick" : "session_fail_bam") : "client_tick";
+    install_logging_hook(key, "client_update", &g_update_detour, (void *)client_update_hook, displaced,
+                         sizeof(displaced), &g_update_hook_installed);
+}
