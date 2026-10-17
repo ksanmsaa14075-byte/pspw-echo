@@ -12,8 +12,8 @@ typedef void (*delegate_manager_fn)(uint64_t *, const uint64_t *, int);
 typedef void (*challenge_invoke_fn)(uint64_t *, uint64_t *);
 typedef void (*request_create_fn)(uint64_t *, uint64_t);
 typedef void (*error_construct_fn)(uint64_t *, uint32_t, const char *);
-static Detour g_challenge_detour[2];
-static volatile int g_challenge_hook_installed[2];
+static Detour g_challenge_detour[3];
+static volatile int g_challenge_hook_installed[3];
 
 #define RS_MAX_PENDING_CHALLENGES 8
 #define RS_MAX_CHALLENGE_PLAYERS 16
@@ -184,6 +184,41 @@ static uint64_t *challenge_end_hook(uint64_t *out, const char *const *id, const 
     return challenge_request(1, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
 }
 
+// rs_challenge_select(owner, char **id) inlines the catalog lookup (owner +0x38/+0x40). On a miss it builds the activity
+// from the authored prefab ("default" model, returns 1); ReSkate's challenge_select_hook forces that path for local
+// challenges, whose catalog entries carry no rules. Here the lookup is inlined, so the map is swapped for an empty one
+// during the call. ponytail: other threads see an empty map for that call; per-call flag if that ever matters.
+// notes/re/progression_challenge_owner.md
+#if defined(ADDR_CHALLENGES_BUCKETS)
+typedef uint8_t (*challenge_select_fn)(uint64_t, const char *const *);
+static uint8_t challenge_select_hook(uint64_t owner, const char *const *id) {
+    static uint64_t empty_buckets[2];
+    int local = id && *id && local_challenge(*id);
+    uint64_t buckets = 0;
+    uint32_t count = 0;
+    if (local) {
+        buckets = *(volatile uint64_t *)(owner + ADDR_CHALLENGES_BUCKETS);
+        count = *(volatile uint32_t *)(owner + ADDR_CHALLENGES_BUCKET_COUNT);
+        *(volatile uint64_t *)(owner + ADDR_CHALLENGES_BUCKETS) = (uint64_t)empty_buckets;
+        *(volatile uint32_t *)(owner + ADDR_CHALLENGES_BUCKET_COUNT) = 1;
+    }
+    uint8_t authored = ((challenge_select_fn)g_challenge_detour[2].StubPtr)(owner, id);
+    if (local) {
+        *(volatile uint64_t *)(owner + ADDR_CHALLENGES_BUCKETS) = buckets;
+        *(volatile uint32_t *)(owner + ADDR_CHALLENGES_BUCKET_COUNT) = count;
+    }
+    static volatile int logs;
+    if (__sync_fetch_and_add(&logs, 1) < 32) {
+        char name[64] = {0};
+        if (id)
+            read_cstr((uint64_t)*id, name, sizeof(name));
+        rs_log("OrbiSkate: [+%lu ms] challenge select '%s': %s, returned %u", elapsed_ms(), name,
+               local ? "local, authored prefab" : "native", authored);
+    }
+    return authored;
+}
+#endif
+
 void hook_challenge_requests(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xc8  (20 bytes, no RIP use)
     static const uint8_t begin[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
@@ -196,6 +231,13 @@ void hook_challenge_requests(void) {
                          sizeof(begin), &g_challenge_hook_installed[0]);
     install_logging_hook(key, "challenge_end", &g_challenge_detour[1], (void *)challenge_end_hook, end, sizeof(end),
                          &g_challenge_hook_installed[1]);
+#if defined(ADDR_CHALLENGES_BUCKETS)
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x98  (20 bytes, no RIP use)
+    static const uint8_t select[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                       0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00};
+    install_logging_hook(key, "challenge_select", &g_challenge_detour[2], (void *)challenge_select_hook, select,
+                         sizeof(select), &g_challenge_hook_installed[2]);
+#endif
 }
 
 // log_challenges=1: read-only probe of the challenge owner system, from the client tick (game thread). The Flow natives

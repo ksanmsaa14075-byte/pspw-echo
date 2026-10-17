@@ -52,3 +52,22 @@ Deduced:
 - `0xc5fa450` (renamed `rs_eastl_empty_buckets`, `{0, ~0}`, xrefs from many hash maps) is the shared empty bucket array:
   the activity map is constructed but nothing is inserted offline, as the empty map on the photo already suggested.
 - First boot stall: the log stops after `OrbiSkate Loaded`, no `save db: OK`, no tick; not reproduced on relaunch.
+
+## `rs_challenge_select` (`0x23df930`, offset `0x1fdf930`) — hooked (2026-10-18), confidence `probable`
+
+First bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 98 00 00 00` (20 displaced, no RIP use), then
+`48 8b 05` (stack guard). Callers: `rs_flow_challenge_select` and two adapters `0x2b4fa70` / `0x2b4fae0`, all
+`rs_challenge_select(owner, char **id)`.
+
+Body: a global settings byte (`[obj + 118]`) or a catalog **miss** (djb2 lookup in `owner +0x38/+0x40` inlined, PC
+`challenge_lookup_contract` `0x7905b0`) → builds the activity from the authored prefab: two anonymous
+`rs_model_create` (ActivityData, CriterionGroup), id copied, names `"default"`, publish, `[owner+0x148]` = handle,
+returns 1. A hit → `sub_23E0200` / `sub_23E0690` with the catalog entry, returns 0.
+
+ReSkate (`challenge_select_hook` + `challenge_lookup_hook`) forces the miss for local challenges (their catalog entries
+have no goal/rule data). The lookup is inlined here, so the plugin swaps `+0x38/+0x40` for an empty one-bucket map
+during the call, then restores them. Console test 2026-10-18: challenges could not be started and no begin request was
+logged; the select log line says whether the UI reaches this function.
+
+Not ported: the neighborhood index (`owner+0x100`, inlined insert, see `progression_challenge_catalog_natives.md`), used
+by the per-neighborhood counts and lists.
