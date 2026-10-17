@@ -21,7 +21,7 @@ static void fill_news_post(uint64_t *post) {
         const char *text;
     } fields[] = {
         {6, "orbiskate-offline"},
-        {8, "YOU'RE OFFLINE"},
+        {8, "OrbiSkate by interverti and Ex"},
         {3, "Live news is not available offline."},
         {5, "OrbiSkate plays skate. without the EA servers, so there is no live news feed.\n\nEverything else still "
             "works: skate San Van, and your skater, outfits and progress are saved on this console."},
