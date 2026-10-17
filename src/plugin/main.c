@@ -42,6 +42,11 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 #define RS_LOG_DIR "/data/OrbiSkate"
 #define RS_LOG_FILE RS_LOG_DIR "/orbiskate.log"
 #define RS_CONFIG_FILE RS_LOG_DIR "/config.ini"
+#if defined(PS4_VERSION_130)
+#define RS_LOCAL_CHALLENGES 0
+#else
+#define RS_LOCAL_CHALLENGES 1
+#endif
 #define RS_MENU_COUNTER_PERIOD_MS 10000u
 #define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
 // FreeBSD open flags.
@@ -78,14 +83,14 @@ static struct {
     const char *key;
     int on;
 } RS_CONFIG[] = {
-    // local_challenges=0: 1.30 catalog layout not reversed yet; loading challenges.json is the 1.30 crash suspect.
+    // local_challenges: 1.29 only; the 1.30 catalog layout is not reversed and loading challenges.json is the 1.30 crash suspect.
     {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
     {"scan_menu", 0},       {"hook_menu", 0},          {"hook_exec", 0},            {"client_tick", 1},
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
     {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
-    {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", 0},
+    {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", RS_LOCAL_CHALLENGES},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
