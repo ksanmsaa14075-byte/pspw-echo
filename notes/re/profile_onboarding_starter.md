@@ -149,3 +149,14 @@ Deduced:
 - `+0x1b0` does not look like a pointer (`0x1000100190002`): ReSkate's binding offset differs on PS4 or the field
   is not a pointer here. Not a gate in the plugin.
 - The empty loadout was not what keeps the panel.
+
+## Update 1.29 — `rs_apply_onboarding` arguments — confidence `probable`
+
+IDA `0x2525140` (offset `0x2125140`, site `apply_onboarding`). Prologue: `test esi, esi; jnz <exit>`, then `rdi` kept as
+the manager, `strlen(rdx)` on the id, `ecx` stored as the count. All 5 callers load `esi = 0`, `rdx` = id C string,
+`ecx = [event+0x40]` (the cached play event count). So `apply(mgr, 0, const char *id, u32 count)`: no Error object,
+no timestamp (PC: `mgr, Error*, &id, timestamp, count`).
+
+Plugin (`replay_onboarding=1`, default since 2026-10-17): after the native `register_onboarding`, replays only the saved
+play events `<id>:start` / `<id>:complete` with their saved count, as ReSkate. The former "mark every canonical set
+complete" replay is removed (user choice: tutorial on a new profile, progress kept afterwards).

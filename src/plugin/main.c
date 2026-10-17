@@ -89,7 +89,7 @@ static struct {
     {"level_request", 0},   {"hook_level_request", 1}, {"request_baseline", 0},     {"enable_chunks", 1},
     {"local_entitlements", 1}, {"local_play_events", 1}, {"starter_loadout", 1},    {"expr_trace", 0},
     {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
-    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
+    {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 1},    {"unlock_neighborhoods", 1},
     {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", RS_LOCAL_CHALLENGES},
     {"local_user_values", 1}, {"local_loadouts", 1},
 };
@@ -155,11 +155,6 @@ static void load_config(void) {
             rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
         else
             RS_CONFIG[i].on = value[0] == '1';
-    }
-    if (!cfg_enabled("replay_onboarding") && cfg_enabled("local_play_events")) {
-        for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
-            if (strcmp(RS_CONFIG[i].key, "replay_onboarding") == 0)
-                RS_CONFIG[i].on = 1;
     }
     char line[512];
     size_t len = 0;
@@ -1128,6 +1123,17 @@ static const AddrSite *find_site(const char *name) {
     return NULL;
 }
 
+// Returns the function at site `name` if its bytes match, else 0.
+static uint64_t checked_function(const char *name) {
+    const AddrSite *site = find_site(name);
+    uintptr_t at = site ? g_base + site->offset : 0;
+    if (!site || !readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
+        rs_log("OrbiSkate: %s: no address or bytes MISMATCH", name);
+        return 0;
+    }
+    return at;
+}
+
 // Experimental: force the Flow callable getIsOnlineEnabled to false. The four adapters store the constant `true`:
 //   adapters A/B   (+0x68): c6 07 01 c3            mov byte [rdi],1 ; ret      -> imm8 at offset 2
 //   adapters args  (+0x50): 48 8b 06 c6 00 01 c3   mov rax,[rsi]; mov byte [rax],1 ; ret -> imm8 at offset 5
@@ -1847,17 +1853,6 @@ static void hook_user_value_save(void) {
                          displaced, sizeof(displaced), &g_user_save_hook_installed);
 }
 
-// Returns the function at site `name` if its bytes match, else 0.
-static uint64_t checked_function(const char *name) {
-    const AddrSite *site = find_site(name);
-    uintptr_t at = site ? g_base + site->offset : 0;
-    if (!site || !readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
-        rs_log("OrbiSkate: %s: no address or bytes MISMATCH", name);
-        return 0;
-    }
-    return at;
-}
-
 // Game thread (client tick). Finds the three user value services, then gives each one its saved values once, through
 // the typed setters (rs_user_set_*), with an empty callback: the game stores them in its pending map as if the player
 // had just set them, and the save hook sees them unchanged.
@@ -2475,57 +2470,38 @@ static void probe_challenge_owner(uint64_t client) {}
 static void hydrate_challenges(uint64_t client) {}
 #endif
 
-// --- Onboarding Replay (CRASOnboardingSet to unlock Customization/Skaters tab, Ent_Intro_Q02_LineChallenge for tutorial) ---
+// --- Onboarding replay: ReSkate register_onboarding_hook (Extension/Profile/local_profile_runtime.cpp). After the native
+// registration of an onboarding set, replays its saved play events "<id>:start" and "<id>:complete" (save_db), so a new
+// profile plays the tutorial and a saved one keeps its progress. PS4 apply_onboarding takes (mgr, 0, id, count): no
+// error object, no timestamp. Called from the hook, on the game's thread (CLAUDE.md exception).
+// notes/re/profile_onboarding_starter.md
 typedef void (*register_onboarding_fn)(uint64_t, const char *const *, uint64_t);
 typedef void (*apply_onboarding_fn)(uint64_t, uint32_t, const char *, uint32_t);
 static Detour g_onboarding_detour;
 static volatile int g_onboarding_hook_installed;
 
-static const char *const s_canonical_onboarding[] = {
-    "Ent_Intro_Q01_Set",
-    "Ent_Intro_Q02_Set",
-    "Ent_Intro_Q02_LineChallenge",
-    "StoreOnboardingSet",
-    "CRASOnboardingSet",
-    "QuestSelectionOnboardingSet",
-    "FirstQuestCompletedOnboardingSet",
-    "SecondQuestCompletedOnboardingSet",
-    "RankUp_1_OnboardingSet",
-    "RankUpOnboardingSet",
-    "RankUnlockedOnboardingSet",
-    "SteeringCourse",
-    "OllieCourse",
-    "GrindCourse",
-    "FlipTrickCourse",
-    "GoToCity",
-};
-
-static void apply_onboarding_event(uint64_t mgr, const char *id) {
-    if (!mgr || !id || !id[0])
-        return;
-    const AddrSite *site = find_site("apply_onboarding");
-    if (!site || memcmp((const void *)(g_base + site->offset), site->bytes, site->length) != 0)
-        return;
-    apply_onboarding_fn apply_fn = (apply_onboarding_fn)(g_base + site->offset);
-    char buf[128];
-    snprintf(buf, sizeof(buf), "%s:start", id);
-    apply_fn(mgr, 0, buf, 1);
-    snprintf(buf, sizeof(buf), "%s:complete", id);
-    apply_fn(mgr, 0, buf, 1);
-    rs_log("OrbiSkate: [+%lu ms] onboarding applied: '%s:start' and ':complete' (mgr 0x%lx)", elapsed_ms(), id,
-           (unsigned long)mgr);
-}
-
 static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, uint64_t handle) {
+    static SaveDbEvent events[SAVE_DB_MAX_EVENTS];
     ((register_onboarding_fn)g_onboarding_detour.StubPtr)(mgr, wrapper, handle);
-    if (!cfg_enabled("replay_onboarding"))
+    char id[96];
+    read_cstr(wrapper ? stall_u64((uint64_t)wrapper) : 0, id, sizeof(id));
+    if (!mgr || !id[0] || (handle >> 32) == 0)
         return;
-    if (!wrapper || !*wrapper || (handle >> 32) == 0)
-        return;
-    const char *id = *wrapper;
-    rs_log("OrbiSkate: [+%lu ms] register_onboarding '%s' (mgr 0x%lx, handle 0x%lx)", elapsed_ms(), id,
-           (unsigned long)mgr, (unsigned long)handle);
-    apply_onboarding_event(mgr, id);
+    uint32_t revision = 0;
+    int n = save_db_play_events(events, SAVE_DB_MAX_EVENTS, &revision);
+    uint64_t apply = checked_function("apply_onboarding");
+    int applied = 0;
+    for (int s = 0; apply && s < 2; s++) {
+        char event[128];
+        snprintf(event, sizeof(event), "%s%s", id, s ? ":complete" : ":start");
+        for (int i = 0; i < n; i++)
+            if (strcmp(events[i].id, event) == 0 && events[i].count > 0) {
+                ((apply_onboarding_fn)apply)(mgr, 0, event, (uint32_t)events[i].count);
+                applied++;
+            }
+    }
+    rs_log("OrbiSkate: [+%lu ms] onboarding '%s' registered (mgr 0x%lx): %d saved event(s) replayed%s", elapsed_ms(), id,
+           (unsigned long)mgr, applied, n < 0 ? " (save db still loading)" : "");
 }
 
 static void hook_register_onboarding(void) {
@@ -2534,30 +2510,6 @@ static void hook_register_onboarding(void) {
     install_logging_hook("replay_onboarding", "register_onboarding", &g_onboarding_detour,
                          (void *)register_onboarding_hook, displaced, sizeof(displaced),
                          &g_onboarding_hook_installed);
-}
-
-static void replay_canonical_onboarding(uint64_t client) {
-    static uint64_t last_mgr = 0;
-    if (!cfg_enabled("replay_onboarding"))
-        return;
-#if !defined(ADDR_ONBOARDING_PRESENT)
-    (void)last_mgr; // no onboarding manager addresses in 1.25
-#else
-    uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
-    if (!ctx || ctx == ~0ull)
-        return;
-    uint32_t off = stall_u32(g_base + ADDR_CONTEXT_ONBOARDING_OFFSET);
-    if (!off || off > 0x1000000)
-        return;
-    uint64_t mgr = ctx + off;
-    if (stall_u8(mgr + ADDR_ONBOARDING_PRESENT) != 1 || mgr == last_mgr)
-        return;
-    last_mgr = mgr;
-    rs_log("OrbiSkate: [+%lu ms] replay_canonical_onboarding: applying all %d canonical sets on manager 0x%lx",
-           elapsed_ms(), (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])), (unsigned long)mgr);
-    for (int i = 0; i < (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])); i++)
-        apply_onboarding_event(mgr, s_canonical_onboarding[i]);
-#endif
 }
 
 
@@ -2940,7 +2892,6 @@ static void on_client_tick(uint64_t client) {
     init_starter_loadout();
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
-        replay_canonical_onboarding(client);
         maintain_skater_slots();
         unlock_active_neighborhoods();
         if (cfg_enabled("log_challenges"))
