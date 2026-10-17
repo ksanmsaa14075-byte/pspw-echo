@@ -75,8 +75,14 @@ make                                 # produces build/1.29/orbiskate.prx (GAME_V
 ## Repository layout
 
 ```
-src/plugin/            GoldHEN plugin entry point, init and hooks
+src/plugin/            GoldHEN plugin entry point (plugin_load, init order)
+src/core/              log, RS_CONFIG options, guarded memory reads, address sites, patches and hooks
+src/runtime/           client tick, level requests, menu (session join), expression hooks, diagnostics
+src/features/boot/     offline boot: OnlineEnabled patches, character readiness, PlayGo chunks
+src/features/profile/  local profile: save database (one file per table), settings, outfits, onboarding, news
+src/features/progression/  challenges, missions, entitlement triggers, neighborhoods
 src/build/ps4-<ver>/   every address and signature tied to an eboot (1.25, 1.29, 1.30)
+pc/catalog/            PC tool: challenge catalog (challenges.json) from the ReSkate content cache
 notes/re/              reverse-engineering notes, one per identified function
 reference/ReSkate/     the PC project, as a read-only git submodule
 scripts/ci/            toolchain setup shared by the CI and local builds

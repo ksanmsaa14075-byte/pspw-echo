@@ -75,8 +75,14 @@ make                                 # produit build/1.29/orbiskate.prx (GAME_VE
 ## Organisation du dépôt
 
 ```
-src/plugin/            point d'entrée du plugin GoldHEN, init et hooks
+src/plugin/            point d'entrée du plugin GoldHEN (plugin_load, ordre d'init)
+src/core/              log, options RS_CONFIG, lectures mémoire protégées, sites d'adresses, patchs et hooks
+src/runtime/           tick client, requêtes de niveau, menu (session join), hooks d'expressions, diagnostics
+src/features/boot/     démarrage hors ligne : patchs OnlineEnabled, préparation du personnage, chunks PlayGo
+src/features/profile/  profil local : base de sauvegarde (un fichier par table), réglages, tenues, onboarding, news
+src/features/progression/  challenges, missions, déclencheurs d'entitlements, quartiers
 src/build/ps4-<ver>/   toutes les adresses et signatures liées à un eboot (1.25, 1.29, 1.30)
+pc/catalog/            outil PC : catalogue des challenges (challenges.json) depuis le cache de contenu ReSkate
 notes/re/              notes de reverse, une fiche par fonction identifiée
 reference/ReSkate/     le projet PC, en sous-module git en lecture seule
 scripts/ci/            installation de la toolchain, commune à la CI et au build local
