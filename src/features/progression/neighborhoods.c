@@ -2,6 +2,14 @@
 
 #include "core/common.h"
 
+// djb2 with xor: the game's model key hash (ReSkate native_name_hash).
+static __attribute__((unused)) uint32_t name_hash(const char *s) {
+    uint32_t h = 5381;
+    while (*s)
+        h = h * 33 ^ (uint8_t)*s++;
+    return h;
+}
+
 void unlock_neighborhood_boundary(uint64_t vm, uint32_t pc) {
 #if defined(HASH_EXPR_NEIGHBORHOOD_UNLOCK)
     // Runs for every expression on every thread: no syscall before the key test (readable() here stuttered the game).
@@ -32,104 +40,113 @@ void unlock_neighborhood_boundary(uint64_t vm, uint32_t pc) {
 #endif
 }
 
-static void unlock_neighborhood_record(void *source) {
-    if (!source || !readable((uint64_t)source, 0xc0, NULL, NULL))
-        return;
-    static const uint16_t str_offsets[] = {0x88, 0x80, 0x30, 0x20};
-    int is_district = 0;
-    for (int i = 0; i < 4; i++) {
-        uint64_t p = 0;
-        if (read_u64((uint64_t)source + str_offsets[i], &p) && p > 0x10000 && readable(p, 8, NULL, NULL)) {
-            char name[64] = {0};
-            read_cstr(p, name, sizeof(name));
-            if (strstr(name, "neighbourhood") || strstr(name, "entertainment") ||
-                strstr(name, "financial") || strstr(name, "historic") || strstr(name, "stadium")) {
-                is_district = 1;
-                break;
-            }
-        }
-    }
-    if (is_district) {
-        static volatile int s_district_logs;
-        if (__sync_fetch_and_add(&s_district_logs, 1) < 8)
-            rs_log("OrbiSkate: [+%lu ms] neighborhoods: district record 0x%lx unlocked=%u rank=%u", elapsed_ms(),
-                   (unsigned long)source, stall_u8((uint64_t)source + 0xbd), stall_u32((uint64_t)source + 0x74));
-        *(volatile uint8_t *)((uintptr_t)source + 0xbd) = 1; // unlocked
-        *(volatile uint8_t *)((uintptr_t)source + 0xbc) = 1;
-        *(volatile uint8_t *)((uintptr_t)source + 0x3c) = 1;
-        *(volatile uint32_t *)((uintptr_t)source + 0x74) = 10; // max rank
-        *(volatile uint32_t *)((uintptr_t)source + 0x68) = 10; // max xp rank
-        *(volatile uint8_t *)((uintptr_t)source + 0x78) = 1;  // at_max
-    }
+// District record (0xc0, notes/re/progression_neighborhoods_hydrate.md): CString +0x00..+0x10/+0x20/+0x30/+0x80/+0x88
+// (id)/+0x98, arrays +0x18/+0x28/+0x48/+0x90 (levels), progression hash u32 +0x38, flags +0x3c/+0xbc/+0xbd (unlocked),
+// xp rank +0x68, rank +0x74, at_max +0x78. Same layout as ReSkate's NeighborhoodRecord.
+static __attribute__((unused)) void unlock_neighborhood_record(uint8_t *record, const char *id) {
+    *(uint32_t *)(record + 0x38) = name_hash(id);
+    record[0x3c] = record[0xbc] = record[0xbd] = 1; // unlocked
+    *(uint32_t *)(record + 0x74) = 10;            // max rank
+    *(uint32_t *)(record + 0x68) = 10;            // max xp rank
+    record[0x78] = 1;                             // at_max
 }
 
-static Detour g_publish_detour;
-static volatile int g_publish_hook_installed;
-typedef uint8_t (*models_publish_fn)(uint64_t, uint32_t, uint64_t, void *);
+typedef uint64_t (*get_context_fn)(uint32_t);
+typedef uint64_t (*model_find_fn)(uint64_t model, uint64_t type, uint64_t hash, uint32_t, uint8_t);
+typedef uint64_t (*model_create_fn)(uint64_t model, uint64_t type, uint64_t hash, uint32_t, uint8_t, uint8_t);
+typedef uint64_t (*model_value_fn)(uint64_t model, uint64_t handle, uint8_t, uint8_t);
+typedef uint8_t (*model_publish_fn)(uint64_t model, uint64_t handle, uint64_t type, const void *data);
 
-#if defined(ADDR_MODEL_PUBLISH)
-static uint8_t models_publish_hook(uint64_t model, uint32_t context, uint64_t type, void *source) {
-    // Only neighborhood records: readable() is a syscall, and the game publishes UI models all the time.
-    if (type == g_base + ADDR_NEIGHBORHOOD_RECORD_TYPE && cfg_enabled("unlock_neighborhoods"))
-        unlock_neighborhood_record(source);
-    return ((models_publish_fn)g_publish_detour.StubPtr)(model, context, type, source);
-}
-#endif
-
-void hook_models_publish(void) {
-#if defined(ADDR_MODEL_PUBLISH)
-    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00};
-    install_logging_hook("unlock_neighborhoods", "models_publish", &g_publish_detour,
-                         (void *)models_publish_hook, displaced, sizeof(displaced),
-                         &g_publish_hook_installed);
-#endif
-}
-
-typedef uint64_t (*get_model_fn)(uint32_t);
+// Client tick: ReSkate hydrate_neighborhoods. Offline the district list (location owner +0x28) stays empty, so the four
+// records are created unlocked and the list is published; records that exist are unlocked and published again.
+// Once per owner. ponytail: no model write lock (ReSkate holds it); we run on the game thread between value and publish.
 void unlock_active_neighborhoods(void) {
-#if defined(ADDR_MODEL_GET) && defined(HASH_MODEL_DATABASE)
-    // One full scan once the database is ready: models_publish_hook covers records published later. Scanning on every
-    // tick lags the game. Game thread only, so a plain flag is enough.
-    static int s_done;
-    if (s_done || !cfg_enabled("unlock_neighborhoods"))
+#if defined(ADDR_LOCATION_OWNER)
+    static const char *const ids[4] = {"neighbourhood_rank_entertainment", "neighbourhood_rank_financial",
+                                       "neighbourhood_rank_historic", "neighbourhood_rank_stadium"};
+    static const char *const names[4] = {"entertainment", "financial", "historic", "stadium"};
+    static uint64_t s_done_owner;
+    if (!cfg_enabled("unlock_neighborhoods"))
         return;
-    get_model_fn get_fn = (get_model_fn)(g_base + ADDR_MODEL_GET);
-    uint64_t model = get_fn(HASH_MODEL_DATABASE);
-    static int s_logged_model, s_model_ticks;
-    if (!s_logged_model && ++s_model_ticks > 40) { // calls, one per RS_TICK_MAINTENANCE_PERIOD ticks
-        s_logged_model = 1;
-        rs_log("OrbiSkate: [+%lu ms] neighborhoods: model 0x%lx buckets 0x%lx count %u", elapsed_ms(),
-               (unsigned long)model, (unsigned long)(model && model != ~0ull ? stall_u64(model + 0x80) : 0),
-               model && model != ~0ull ? stall_u32(model + 0x88) : 0);
+    uint64_t owner = stall_u64(g_base + ADDR_LOCATION_OWNER);
+    if (!owner || owner == ~0ull || owner == s_done_owner)
+        return;
+    uint64_t list = stall_u64(owner + ADDR_LOCATION_LIST);
+    uint64_t ctx = ((get_context_fn)(g_base + ADDR_MODEL_GET))(HASH_MODEL_DATABASE);
+    uint32_t model_offset = stall_u32(g_base + ADDR_CONTEXT_MODEL_OFFSET);
+    uint64_t model = ctx && ctx != ~0ull && model_offset != ~0u ? stall_u64(ctx + model_offset) : 0;
+    if (!list || !model || model == ~0ull)
+        return;
+    uint64_t find = checked_function("model_find"), value_fn = checked_function("model_value");
+    if (!find || !value_fn) {
+        s_done_owner = owner;
+        return;
     }
-    if (!model || model == ~0ull || !readable(model, 0x90, NULL, NULL))
+    model_create_fn create = (model_create_fn)(g_base + ADDR_CHALLENGE_SITES[0].offset);
+    model_publish_fn publish = (model_publish_fn)(g_base + ADDR_CHALLENGE_SITES[1].offset);
+    uint64_t type = g_base + ADDR_NEIGHBORHOOD_RECORD_TYPE;
+    uint64_t list_value = ((model_value_fn)value_fn)(model, list, 0, 0), elements = 0;
+    if (!list_value || !read_u64(list_value, &elements) || !elements || !readable(elements - 4, 4, NULL, NULL))
         return;
-    uint64_t buckets = stall_u64(model + 0x80);
-    uint32_t bucket_count = stall_u32(model + 0x88);
-    if (!buckets || buckets == ~0ull || bucket_count == 0 || bucket_count > 0x100000)
-        return;
-    if (!readable(buckets, (size_t)bucket_count * 8, NULL, NULL))
-        return;
-
-    int unlocked_count = 0;
-    for (uint32_t b = 0; b < bucket_count; b++) {
-        uint64_t node = stall_u64(buckets + b * 8);
-        while (node && node != ~0ull && readable(node, 0x18, NULL, NULL)) {
-            uint64_t rec = stall_u64(node + 8);
-            if (rec && rec != ~0ull) {
-                if (readable(rec, 0xc0, NULL, NULL)) {
-                    uint8_t prior = stall_u8(rec + 0xbd);
-                    unlock_neighborhood_record((void *)rec);
-                    if (prior == 0 && stall_u8(rec + 0xbd) == 1)
-                        unlocked_count++;
-                }
+    uint32_t count = stall_u32(elements - 4) & 0x7fffffff;
+    struct {
+        uint32_t capacity, count;
+        uint64_t v[4][2]; // {CString name, context}
+    } refs = {4, 4, {{0}}};
+    unsigned created = 0, updated = 0;
+    for (int i = 0; i < 4; i++) {
+        uint8_t record[0xc0];
+        uint64_t context = ((model_find_fn)find)(model, type, name_hash(ids[i]), 0, 0);
+        if (!context && count == 0) {
+            uint64_t empty_string = g_base + ADDR_EMPTY_STRING, empty_array = g_base + ADDR_EMPTY_ARRAY;
+            static const uint8_t strings[] = {0x00, 0x08, 0x10, 0x20, 0x30, 0x80, 0x88, 0x98};
+            static const uint8_t arrays[] = {0x18, 0x28, 0x48, 0x90};
+            memset(record, 0, sizeof(record));
+            for (size_t k = 0; k < sizeof(strings); k++)
+                *(uint64_t *)(record + strings[k]) = empty_string;
+            for (size_t k = 0; k < sizeof(arrays); k++)
+                *(uint64_t *)(record + arrays[k]) = empty_array;
+            // Borrowed literals: the publish copies strings synchronously (ReSkate does the same).
+            *(const char **)(record + 0x20) = ids[i];
+            *(const char **)(record + 0x30) = ids[i];
+            *(const char **)(record + 0x80) = names[i];
+            *(const char **)(record + 0x88) = ids[i];
+            unlock_neighborhood_record(record, ids[i]);
+            refs.v[i][0] = empty_string;
+            context = create(model, type, name_hash(ids[i]), 0, 0, 2);
+            if (!context || !publish(model, context, type, record)) {
+                rs_log("OrbiSkate: [+%lu ms] neighborhoods: create '%s' failed (context 0x%lx)", elapsed_ms(), ids[i],
+                       (unsigned long)context);
+                s_done_owner = owner;
+                return;
             }
-            node = stall_u64(node + 0x10);
+            created++;
+        } else if (context) {
+            uint64_t value = ((model_value_fn)value_fn)(model, context, 0, 0);
+            if (!value || !readable(value, sizeof(record), NULL, NULL))
+                return;
+            memcpy(record, (const void *)value, sizeof(record));
+            refs.v[i][0] = g_base + ADDR_EMPTY_STRING;
+            if (!record[0xbd] || *(uint32_t *)(record + 0x74) != 10) {
+                unlock_neighborhood_record(record, ids[i]);
+                publish(model, context, type, record);
+                updated++;
+            }
+        } else {
+            return; // the game filled the list but this district is missing: leave it
         }
+        refs.v[i][1] = context;
     }
-    s_done = 1;
-    rs_log("OrbiSkate: [+%lu ms] neighborhoods: one-time scan of %u buckets done, %d district records unlocked",
-           elapsed_ms(), bucket_count, unlocked_count);
+    s_done_owner = owner;
+    uint8_t listed = 0;
+    if (count == 0) {
+        uint64_t descriptor = stall_u64(g_base + ADDR_REFERENCE_TYPE);
+        uint64_t array_type = descriptor && descriptor != ~0ull ? stall_u64(descriptor + 0x20) : 0;
+        const void *values = refs.v;
+        listed = array_type && publish(model, list, array_type, &values);
+    }
+    rs_log("OrbiSkate: [+%lu ms] neighborhoods: owner 0x%lx list 0x%lx had %u record(s): %u created, %u unlocked%s",
+           elapsed_ms(), (unsigned long)owner, (unsigned long)list, count, created, updated,
+           count ? "" : listed ? ", list published" : ", list publish FAILED");
 #endif
 }
