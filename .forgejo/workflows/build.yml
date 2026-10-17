@@ -11,6 +11,9 @@ on:
 jobs:
   prx:
     runs-on: docker
+    strategy:
+      matrix:
+        game_ver: ["1.25", "1.29", "1.30"]
     container:
       image: catthehacker/ubuntu:act-24.04
     steps:
@@ -31,11 +34,11 @@ jobs:
         run: bash scripts/ci/setup-toolchain.sh
 
       - name: Build
-        run: make CC=clang-18 LD_LLD=ld.lld-18
+        run: make CC=clang-18 LD_LLD=ld.lld-18 GAME_VER=${{ matrix.game_ver }}
 
       - name: Upload plugin
         uses: actions/upload-artifact@v3
         with:
-          name: orbiskate
-          path: build/orbiskate.prx
+          name: orbiskate-${{ matrix.game_ver }}
+          path: build/${{ matrix.game_ver }}/orbiskate.prx
           if-no-files-found: error

@@ -29,12 +29,17 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
 ## Prérequis
 
 - Une PS4 sous GoldHEN (développé sur le firmware 11.50).
-- skate. `CUSA37423` (US), **mise à jour 1.30**. Les autres versions ne sont pas prises en charge : le plugin vérifie les octets du jeu et se désactive s'ils ne correspondent pas.
+- skate. `CUSA37423` (US). Mises à jour du jeu :
+  - **1.29** : la seule version stable et bien prise en charge.
+  - **1.30** : cassée.
+  - **1.25** : plus développée, peut être instable.
+
+  Le plugin vérifie les octets du jeu et se désactive s'ils ne correspondent pas.
 - La console déconnectée du PSN pendant les tests. Le plugin ne contacte jamais les serveurs d'EA ni du PSN.
 
 ## Installation
 
-1. Téléchargez l'artefact `orbiskate` du dernier run réussi sur la
+1. Téléchargez l'artefact `orbiskate-<version>` correspondant à la mise à jour du jeu (ex. `orbiskate-1.29`) du dernier run réussi sur la
    [page Actions](https://git.lbxmb.fr/interverti/orbiskate/actions).
 2. Copiez `orbiskate.prx` dans `/data/GoldHEN/plugins/` sur la console (FTP GoldHEN, port `2121`).
 3. Déclarez-le dans `/data/GoldHEN/plugins.ini` :
@@ -64,14 +69,14 @@ Pour compiler en local (Linux, `clang-18` et `ld.lld`) :
 
 ```bash
 bash scripts/ci/setup-toolchain.sh   # toolchain OpenOrbis et SDK GoldHEN épinglés, installés dans tools/
-make                                 # produit build/orbiskate.prx
+make                                 # produit build/1.29/orbiskate.prx (GAME_VER=1.25|1.29|1.30, défaut 1.29)
 ```
 
 ## Organisation du dépôt
 
 ```
 src/plugin/            point d'entrée du plugin GoldHEN, init et hooks
-src/build/ps4-1.30/    toutes les adresses et signatures liées à l'eboot 1.30
+src/build/ps4-<ver>/   toutes les adresses et signatures liées à un eboot (1.25, 1.29, 1.30)
 notes/re/              notes de reverse, une fiche par fonction identifiée
 reference/ReSkate/     le projet PC, en sous-module git en lecture seule
 scripts/ci/            installation de la toolchain, commune à la CI et au build local

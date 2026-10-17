@@ -29,12 +29,17 @@ Each phase starts only once the previous one works on a console.
 ## Requirements
 
 - A PS4 running GoldHEN (developed on firmware 11.50).
-- skate. `CUSA37423` (US), **update 1.30**. Other versions are not supported: the plugin checks the game's bytes and disables itself if they do not match.
+- skate. `CUSA37423` (US). Supported game updates:
+  - **1.29**: the only stable, well-supported version.
+  - **1.30**: broken.
+  - **1.25**: no longer developed, may be unstable.
+
+  The plugin checks the game's bytes and disables itself if they do not match.
 - The console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
 
 ## Installation
 
-1. Download the `orbiskate` artifact from the latest successful run on the
+1. Download the `orbiskate-<version>` artifact matching your game update (e.g. `orbiskate-1.29`) from the latest successful run on the
    [Actions page](https://git.lbxmb.fr/interverti/orbiskate/actions).
 2. Copy `orbiskate.prx` to `/data/GoldHEN/plugins/` on the console (GoldHEN FTP, port `2121`).
 3. Declare it in `/data/GoldHEN/plugins.ini`:
@@ -64,14 +69,14 @@ To build locally (Linux, `clang-18` and `ld.lld`):
 
 ```bash
 bash scripts/ci/setup-toolchain.sh   # pinned OpenOrbis toolchain and GoldHEN SDK, installed into tools/
-make                                 # produces build/orbiskate.prx
+make                                 # produces build/1.29/orbiskate.prx (GAME_VER=1.25|1.29|1.30, default 1.29)
 ```
 
 ## Repository layout
 
 ```
 src/plugin/            GoldHEN plugin entry point, init and hooks
-src/build/ps4-1.30/    every address and signature tied to the 1.30 eboot
+src/build/ps4-<ver>/   every address and signature tied to an eboot (1.25, 1.29, 1.30)
 notes/re/              reverse-engineering notes, one per identified function
 reference/ReSkate/     the PC project, as a read-only git submodule
 scripts/ci/            toolchain setup shared by the CI and local builds

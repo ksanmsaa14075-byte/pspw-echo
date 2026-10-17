@@ -22,7 +22,13 @@
 #include "features/profile/save_db.h"
 #include "plugin/log.h"
 
+#if defined(PS4_VERSION_125)
+#include "build/ps4-1.25/addr.h"
+#elif defined(PS4_VERSION_130)
 #include "build/ps4-1.30/addr.h"
+#else
+#include "build/ps4-1.29/addr.h"
+#endif
 
 #define attr_public __attribute__((visibility("default")))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
@@ -1313,8 +1319,10 @@ static void install_logging_hook(const char *name, const char *site_name, Detour
         return;
     }
     const AddrSite *site = find_site(site_name);
-    if (!site)
+    if (!site) {
+        rs_log("OrbiSkate: %s: no '%s' address for this game version, nothing hooked", name, site_name);
         return;
+    }
     uintptr_t at = g_base + site->offset;
     if (!readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
         rs_log("OrbiSkate: %s: bytes at 0x%lx MISMATCH, nothing hooked", name, (unsigned long)at);
@@ -1653,12 +1661,14 @@ static Detour g_publish_detour;
 static volatile int g_publish_hook_installed;
 typedef uint8_t (*models_publish_fn)(uint64_t, uint32_t, uint64_t, void *);
 
+#if defined(ADDR_MODEL_PUBLISH)
 static uint8_t models_publish_hook(uint64_t model, uint32_t context, uint64_t type, void *source) {
     // Only neighborhood records: readable() is a syscall, and the game publishes UI models all the time.
     if (type == g_base + ADDR_NEIGHBORHOOD_RECORD_TYPE && cfg_enabled("unlock_neighborhoods"))
         unlock_neighborhood_record(source);
     return ((models_publish_fn)g_publish_detour.StubPtr)(model, context, type, source);
 }
+#endif
 
 static void hook_models_publish(void) {
 #if defined(ADDR_MODEL_PUBLISH)
@@ -1734,7 +1744,11 @@ static volatile int g_sent_lock;
 static void play_event_send_hook(uint64_t sys, const char *const *wrapper, const char *const *context) {
     char id[96], ctx[64];
     read_cstr(wrapper ? (uint64_t)*wrapper : 0, id, sizeof(id));
+#if defined(PS4_VERSION_130)
     read_cstr(context ? (uint64_t)*context : 0, ctx, sizeof(ctx));
+#else
+    ctx[0] = 0; // 1.25/1.29 take (sys, id): rdx is not an argument, forwarded untouched
+#endif
     uint32_t count = 0;
     while (__sync_lock_test_and_set(&g_sent_lock, 1))
         ;
@@ -1756,9 +1770,18 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper, const
 }
 
 static void hook_play_event_send(void) {
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x128  (20 bytes, no RIP use)
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x118 (1.25) / 0x138 (1.29) /
+    // 0x128 (1.30)  (20 bytes, no RIP use)
+#if defined(PS4_VERSION_125)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x18, 0x01, 0x00, 0x00};
+#elif defined(PS4_VERSION_130)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00};
+#else
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x38, 0x01, 0x00, 0x00};
+#endif
     install_logging_hook("log_event_send", "play_event_send", &g_send_detour, (void *)play_event_send_hook, displaced,
                          sizeof(displaced), &g_send_hook_installed);
 }
@@ -1810,6 +1833,7 @@ static void hook_challenge_requests(void) {
 // rs_flow_challenge_select / rs_flow_challenge_lookup take ctx from TLS [fs:0 - 1168] (initialised when byte [fs:0 - 1160]
 // is 0); the probe also logs [client+8] to check it is the same context. Logs when owner, ready byte or map size change.
 // notes/re/progression_challenge_owner.md
+#if defined(ADDR_CHALLENGES_MANAGER) // no challenge owner addresses in 1.25
 static void probe_challenge_owner(uint64_t client) {
     static uint64_t last_owner = ~0ull, last_ready = ~0ull, last_count = ~0ull;
     uint64_t fs0;
@@ -2027,6 +2051,10 @@ static void hydrate_challenges(uint64_t client) {
     if (failed)
         state = -1; // a model creation returned 0: stop, the log above says where
 }
+#else
+static void probe_challenge_owner(uint64_t client) {}
+static void hydrate_challenges(uint64_t client) {}
+#endif
 
 // --- Onboarding Replay (CRASOnboardingSet to unlock Customization/Skaters tab, Ent_Intro_Q02_LineChallenge for tutorial) ---
 typedef void (*register_onboarding_fn)(uint64_t, const char *const *, uint64_t);
@@ -2093,6 +2121,9 @@ static void replay_canonical_onboarding(uint64_t client) {
     static uint64_t last_mgr = 0;
     if (!cfg_enabled("replay_onboarding"))
         return;
+#if !defined(ADDR_ONBOARDING_PRESENT)
+    (void)last_mgr; // no onboarding manager addresses in 1.25
+#else
     uint64_t ctx = stall_u64(client + ADDR_CLIENT_CONTEXT);
     if (!ctx || ctx == ~0ull)
         return;
@@ -2107,6 +2138,7 @@ static void replay_canonical_onboarding(uint64_t client) {
            elapsed_ms(), (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])), (unsigned long)mgr);
     for (int i = 0; i < (int)(sizeof(s_canonical_onboarding) / sizeof(s_canonical_onboarding[0])); i++)
         apply_onboarding_event(mgr, s_canonical_onboarding[i]);
+#endif
 }
 
 
@@ -2369,8 +2401,8 @@ static void hydrate_play_events(uint64_t mgr) {
     if (n < 0 || (ready && mgr == done_mgr && rev == done_rev))
         return; // save thread still loading (ready stays 0 until then), or nothing new
     const AddrSite *site = find_site("play_event_on_load");
-    uint64_t fn = g_base + site->offset;
-    if (!refused && memcmp((const void *)fn, site->bytes, site->length) != 0) {
+    uint64_t fn = site ? g_base + site->offset : 0;
+    if (!refused && (!site || memcmp((const void *)fn, site->bytes, site->length) != 0)) {
         refused = 1;
         rs_log("OrbiSkate: play_events: rs_play_event_on_load bytes MISMATCH, saved events not loaded");
     }
@@ -2585,9 +2617,14 @@ static void client_update_hook(uint64_t client, uint64_t update) {
 }
 
 static void hook_client_update(void) {
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x1c8  (20 bytes, no RIP use)
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x4a8 (1.25) / 0x1c8 (1.29, 1.30)
+#if defined(PS4_VERSION_125)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x04, 0x00, 0x00};
+#else
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x01, 0x00, 0x00};
+#endif
     static const char *const callees[] = {"local_level_request", "string_assign", "level_description_destroy"};
     if (cfg_enabled("level_request") || cfg_enabled("session_fail_bam"))
         for (size_t i = 0; i < sizeof(callees) / sizeof(callees[0]); i++) {
@@ -2631,7 +2668,13 @@ static int32_t do_plugin_init(void) {
                b[0], b[1], b[2], b[3]);
         return 0;
     }
+#if defined(PS4_VERSION_125)
+    rs_log("OrbiSkate: build 1.25 détectée (signature OK)");
+#elif defined(PS4_VERSION_130)
     rs_log("OrbiSkate: build 1.30 détectée (signature OK)");
+#else
+    rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
+#endif
     load_config();
     // File I/O only, on its own thread: never touches the game.
     if (cfg_enabled("save_db") && !save_db_start(cfg_enabled("local_challenges")))
