@@ -80,3 +80,13 @@ int save_db_user_values(SaveDbUserValue *out, int max);
 int save_db_record_loadout(const char *id, const uint32_t *blob, uint32_t words);
 // Copies a saved preset into out (max words). Returns its word count, 0 if none or too large, -1 while loading.
 int save_db_loadout(const char *id, uint32_t *out, uint32_t max);
+
+// Challenge attempts and receipts, as ReSkate's Store::begin_challenge / finish_challenge (tables challenge_progress,
+// challenge_goals, challenge_receipts). Thread-safe, in memory, written by the save thread.
+#define SAVE_DB_MAX_CHALLENGE_PROGRESS 512
+#define SAVE_DB_MAX_CHALLENGE_GOALS 32
+// Returns the new attempt (previous + 1), 0 if refused (database not loaded, bad id, table full).
+uint32_t save_db_challenge_begin(const char *id);
+// Records the completed goals of `attempt` (merged into the challenge's completed criteria). 0 if refused
+// (not begun, stale attempt, conflicting receipt for the same attempt).
+int save_db_challenge_end(const char *id, uint32_t attempt, const char *const *goals, int count);

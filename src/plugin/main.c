@@ -426,6 +426,15 @@ static uint64_t stall_u64(uint64_t addr) {
     read_u64(addr, &v);
     return v;
 }
+
+// Count of a native array (u32 at p-4, bit 31 masked), -1 if unreadable or above limit.
+static int64_t native_count(uint64_t p, uint32_t elem, uint32_t limit) {
+    if (!p || !readable(p - 4, 4, NULL, NULL))
+        return -1;
+    int64_t n = stall_u32(p - 4) & 0x7fffffffu;
+    return n <= limit && (!n || readable(p, (size_t)n * elem, NULL, NULL)) ? n : -1;
+}
+
 static uint64_t ghidra(uint64_t p) { // module pointers shown as Ghidra addresses
     return p >= g_base && p < g_seg_end ? p - g_base + 0x1000000 : p;
 }
@@ -1951,14 +1960,6 @@ static uint32_t cosmetic_hash(const char *s) {
     return h;
 }
 
-// Count of a native array (u32 at p-4, bit 31 masked), -1 if unreadable or above limit.
-static int64_t native_count(uint64_t p, uint32_t elem, uint32_t limit) {
-    if (!p || !readable(p - 4, 4, NULL, NULL))
-        return -1;
-    int64_t n = stall_u32(p - 4) & 0x7fffffffu;
-    return n <= limit && (!n || readable(p, (size_t)n * elem, NULL, NULL)) ? n : -1;
-}
-
 static int loadout_blocked(const char *id, int add) {
     for (int i = 0; i < SAVE_DB_MAX_LOADOUTS; i++) {
         if (strcmp(g_blocked_loadouts[i], id) == 0)
@@ -2200,34 +2201,186 @@ static void hook_loadouts(void) {
 static void hook_loadouts(void) { rs_log("OrbiSkate: local_loadouts: no address for this game version"); }
 #endif
 
-// log_challenges=1: read-only log of the challenge begin/end requests (ReSkate challenge_begin_hook / challenge_end_hook
-// answer them locally and save challenge_progress / challenge_receipts). Logs id, player, caller and the request reference
-// the native code returned (0: it failed and already called the callback with an error), then nothing else.
-// notes/re/progression_challenge_requests.md
+// Challenge begin/end requests (notes/re/progression_challenge_requests.md). log_challenges=1 logs every request.
+// local_challenges=1 answers the requests for challenges of the local catalog as ReSkate's challenge_request: the hook
+// returns a real request reference (rs_challenge_request_create) and keeps a copy of the VM callback; the client tick
+// saves the attempt / receipt (save_db) and runs the callback with success, through the game's own invokers.
+// Other ids go to the native request (and its "RealmAmpHub" / backend errors).
 typedef uint64_t *(*challenge_request_fn)(uint64_t *, const char *const *, const char *const *, uint64_t, uint64_t);
+typedef void (*delegate_manager_fn)(uint64_t *, const uint64_t *, int);
+typedef void (*challenge_invoke_fn)(uint64_t *, uint64_t *);
+typedef void (*request_create_fn)(uint64_t *, uint64_t);
+typedef void (*error_construct_fn)(uint64_t *, uint32_t, const char *);
 static Detour g_challenge_detour[2];
 static volatile int g_challenge_hook_installed[2];
 
-static uint64_t *challenge_request_log(int ending, uint64_t caller, uint64_t *out, const char *const *id,
-                                       const char *const *player, uint64_t values, uint64_t callback) {
+#define RS_MAX_PENDING_CHALLENGES 8
+#define RS_MAX_CHALLENGE_PLAYERS 16
+typedef struct {
+    int ending;
+    char id[64];
+    uint64_t storage[2]; // end: {delegate, CString[] players}; begin: {delegate}
+    int player_count, local_player, goal_count;
+    char players[RS_MAX_CHALLENGE_PLAYERS][64];
+    char goals[SAVE_DB_MAX_CHALLENGE_GOALS][64];
+    const char *reject; // set when the request is invalid: answered with an error
+} PendingChallenge;
+static PendingChallenge g_pending_challenges[RS_MAX_PENDING_CHALLENGES];
+static int g_pending_challenge_count;
+static uint32_t g_challenge_attempts[64]; // attempt begun this session, by catalog slot (ReSkate r.attempts)
+static char g_challenge_attempt_ids[64][64];
+
+static int local_challenge(const char *id) {
+    const SaveDbChallenge *list = NULL;
+    int n = cfg_enabled("local_challenges") ? save_db_challenges(&list) : 0;
+    for (int i = 0; i < n; i++)
+        if (strcmp(list[i].id, id) == 0)
+            return list[i].available;
+    return 0;
+}
+
+static uint32_t *attempt_slot(const char *id, int create) {
+    for (int i = 0; i < 64; i++)
+        if (strcmp(g_challenge_attempt_ids[i], id) == 0)
+            return &g_challenge_attempts[i];
+    for (int i = 0; create && i < 64; i++)
+        if (!g_challenge_attempt_ids[i][0]) {
+            strcpy(g_challenge_attempt_ids[i], id);
+            return &g_challenge_attempts[i];
+        }
+    return NULL;
+}
+
+// Array of CString at p (count at -4): copies up to max strings, -1 if unreadable or too many.
+static int read_cstr_array(uint64_t p, char out[][64], int max, uint32_t stride) {
+    int64_t n = native_count(p, stride, (uint32_t)max);
+    for (int64_t i = 0; i < n; i++)
+        read_cstr(stall_u64(p + (uint64_t)i * stride), out[i], 64);
+    return (int)n;
+}
+
+static uint64_t *local_challenge_request(int ending, uint64_t *out, const char *id, const char *const *player,
+                                         uint64_t values, uint64_t callback) {
+    uint64_t manager = checked_function("challenge_delegate_manager"), create = checked_function("challenge_request_create");
+    uint64_t backend = 0;
+    if (!manager || !create || g_pending_challenge_count == RS_MAX_PENDING_CHALLENGES ||
+        !read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend) || !backend)
+        return NULL;
+    PendingChallenge *r = &g_pending_challenges[g_pending_challenge_count];
+    memset(r, 0, sizeof(*r));
+    r->ending = ending;
+    strcpy(r->id, id);
+    char local[64];
+    read_cstr(player ? stall_u64((uint64_t)player) : 0, local, sizeof(local));
+    uint64_t list = values ? stall_u64(values) : 0;
+    if (!ending) {
+        r->player_count = read_cstr_array(list, r->players, RS_MAX_CHALLENGE_PLAYERS, 8);
+        if (r->player_count < 0)
+            r->reject = "invalid participants";
+    } else {
+        // Participants: {CString player, CString[] goals} (16 bytes); the local player's goals are its result.
+        int64_t n = native_count(list, 16, RS_MAX_CHALLENGE_PLAYERS);
+        r->local_player = -1;
+        for (int64_t i = 0; i < n; i++) {
+            read_cstr(stall_u64(list + (uint64_t)i * 16), r->players[i], 64);
+            if (strcmp(r->players[i], local) == 0 && r->local_player < 0) {
+                r->local_player = (int)i;
+                r->goal_count = read_cstr_array(stall_u64(list + (uint64_t)i * 16 + 8), r->goals,
+                                                SAVE_DB_MAX_CHALLENGE_GOALS, 8);
+            }
+        }
+        r->player_count = n < 0 ? 0 : (int)n;
+        uint32_t *attempt = attempt_slot(id, 0);
+        r->reject = n <= 0                ? "invalid participants"
+                    : r->local_player < 0 ? "local player not among the participants"
+                    : r->goal_count < 0   ? "invalid goals"
+                    : !attempt || !*attempt ? "challenge has not begun locally"
+                                            : NULL;
+    }
+    ((delegate_manager_fn)manager)(&r->storage[0], (const uint64_t *)callback, 1); // copy of the VM callback
+    *out = 0;
+    ((request_create_fn)create)(out, stall_u64(backend + 8)); // its reference goes to the VM, as the native's
+    g_pending_challenge_count++;
+    return out;
+}
+
+static uint64_t *challenge_request(int ending, uint64_t caller, uint64_t *out, const char *const *id,
+                                   const char *const *player, uint64_t values, uint64_t callback) {
     char id_text[96], player_text[64];
     read_cstr(id ? (uint64_t)*id : 0, id_text, sizeof(id_text));
     read_cstr(player ? (uint64_t)*player : 0, player_text, sizeof(player_text));
-    uint64_t *r = ((challenge_request_fn)g_challenge_detour[ending].StubPtr)(out, id, player, values, callback);
-    rs_log("OrbiSkate: [+%lu ms] challenge %s '%s' player '%s' values 0x%lx callback 0x%lx -> request 0x%lx, from Ghidra 0x%lx",
-           elapsed_ms(), ending ? "end" : "begin", id_text, player_text, (unsigned long)values, (unsigned long)callback,
-           (unsigned long)(out ? *out : 0), (unsigned long)ghidra(caller));
+    uint64_t *r = strlen(id_text) < 64 && local_challenge(id_text)
+                      ? local_challenge_request(ending, out, id_text, player, values, callback)
+                      : NULL;
+    int local = r != NULL;
+    if (!r)
+        r = ((challenge_request_fn)g_challenge_detour[ending].StubPtr)(out, id, player, values, callback);
+    if (cfg_enabled("log_challenges") || local)
+        rs_log("OrbiSkate: [+%lu ms] challenge %s '%s' player '%s' values 0x%lx callback 0x%lx -> %s request 0x%lx, from "
+               "Ghidra 0x%lx",
+               elapsed_ms(), ending ? "end" : "begin", id_text, player_text, (unsigned long)values,
+               (unsigned long)callback, local ? "local" : "native", (unsigned long)(out ? *out : 0),
+               (unsigned long)ghidra(caller));
     return r;
+}
+
+// Client tick: save, then answer each local request through the game's callback invoker.
+static void update_challenge_requests(void) {
+    if (!g_pending_challenge_count)
+        return;
+    uint64_t manager = checked_function("challenge_delegate_manager"), begin = checked_function("challenge_begin_invoke"),
+             end = checked_function("challenge_end_invoke"), error_ctor = checked_function("error_construct");
+    for (int k = 0; k < g_pending_challenge_count; k++) {
+        PendingChallenge *r = &g_pending_challenges[k];
+        uint32_t attempt = 0;
+        if (!r->reject && !r->ending) {
+            attempt = save_db_challenge_begin(r->id);
+            uint32_t *slot = attempt_slot(r->id, 1);
+            if (!attempt || !slot)
+                r->reject = "attempt not saved";
+            else
+                *slot = attempt;
+        } else if (!r->reject) {
+            attempt = *attempt_slot(r->id, 0);
+            const char *goals[SAVE_DB_MAX_CHALLENGE_GOALS];
+            for (int i = 0; i < r->goal_count; i++)
+                goals[i] = r->goals[i];
+            if (!save_db_challenge_end(r->id, attempt, goals, r->goal_count))
+                r->reject = "result not saved";
+        }
+        uint64_t error[5] = {g_base + ADDR_EMPTY_STRING, 0, 0, 0, 0};
+        if (r->reject && error_ctor)
+            ((error_construct_fn)error_ctor)(error, 0xc5365a61u, "OrbiSkate could not save challenge progress");
+        if (r->ending && end && manager) {
+            // Players array as the native: element pointers, count at -4.
+            static struct {
+                uint32_t capacity, count;
+                const char *v[RS_MAX_CHALLENGE_PLAYERS];
+            } players;
+            players.capacity = players.count = (uint32_t)r->player_count;
+            for (int i = 0; i < r->player_count; i++)
+                players.v[i] = r->players[i];
+            r->storage[1] = (uint64_t)players.v;
+            ((challenge_invoke_fn)end)(error, r->storage);
+        } else if (!r->ending && begin && manager) {
+            ((challenge_invoke_fn)begin)(error, r->storage);
+        }
+        if (manager)
+            ((delegate_manager_fn)manager)(&r->storage[0], NULL, 0); // release our copy
+        rs_log("OrbiSkate: [+%lu ms] local challenge %s '%s' attempt %u, %d goal(s): %s", elapsed_ms(),
+               r->ending ? "end" : "begin", r->id, attempt, r->goal_count, r->reject ? r->reject : "saved");
+    }
+    g_pending_challenge_count = 0;
 }
 
 static uint64_t *challenge_begin_hook(uint64_t *out, const char *const *id, const char *const *player, uint64_t values,
                                       uint64_t callback) {
-    return challenge_request_log(0, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
+    return challenge_request(0, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
 }
 
 static uint64_t *challenge_end_hook(uint64_t *out, const char *const *id, const char *const *player, uint64_t values,
                                     uint64_t callback) {
-    return challenge_request_log(1, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
+    return challenge_request(1, (uint64_t)__builtin_return_address(0), out, id, player, values, callback);
 }
 
 static void hook_challenge_requests(void) {
@@ -2237,10 +2390,11 @@ static void hook_challenge_requests(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; and rsp,-0x20  (17 bytes, no RIP use)
     static const uint8_t end[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
                                     0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xe4, 0xe0};
-    install_logging_hook("log_challenges", "challenge_begin", &g_challenge_detour[0], (void *)challenge_begin_hook, begin,
+    const char *key = cfg_enabled("local_challenges") ? "local_challenges" : "log_challenges";
+    install_logging_hook(key, "challenge_begin", &g_challenge_detour[0], (void *)challenge_begin_hook, begin,
                          sizeof(begin), &g_challenge_hook_installed[0]);
-    install_logging_hook("log_challenges", "challenge_end", &g_challenge_detour[1], (void *)challenge_end_hook, end,
-                         sizeof(end), &g_challenge_hook_installed[1]);
+    install_logging_hook(key, "challenge_end", &g_challenge_detour[1], (void *)challenge_end_hook, end, sizeof(end),
+                         &g_challenge_hook_installed[1]);
 }
 
 // log_challenges=1: read-only probe of the challenge owner system, from the client tick (game thread). The Flow natives
@@ -2890,6 +3044,7 @@ static void on_client_tick(uint64_t client) {
         return;
     log_tick_gap(client);
     init_starter_loadout();
+    update_challenge_requests();
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         maintain_skater_slots();

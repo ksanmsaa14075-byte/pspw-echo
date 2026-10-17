@@ -50,3 +50,25 @@ Deduced: offline the native challenge catalog stays empty (on retail it comes fr
 challenge. ReSkate fills the catalog itself from its PC content cache (`content_cache::catalogs().challenges`) before any
 begin/end. Next: catalog source and the native catalog functions (`challenge_insert`, `index_insert`, `dispatch`, model
 types in `addr::local_challenge`), not located on PS4 yet.
+
+## Port step 2: local answers (`local_challenges=1`, 2026-10-17, not tested) — natives `probable`
+
+Natives seen in `rs_challenge_begin` / `rs_challenge_end` (1.29, IDA ea, offset = ea - `0x400000`), renamed in IDA:
+
+| Name | IDA ea | Role (from the decompiled natives) |
+|---|---|---|
+| `rs_challenge_request_create` | `0x2200530` | `(out, allocator)`: allocates the request reference the natives return in `*out`; called with `*(hub+8)`, hub = `backend_services` |
+| `rs_challenge_delegate_manager` | `0x2482620` | std::function manager of the begin callback: `(dst, src, op)`, op 1 copy, 2 move, 0 destroy; value = VM delegate pointer, bit 0 = boxed 16-byte copy |
+| `rs_challenge_begin_invoke` | `0x2482720` | invoker `(Error *, Storage *)`: moves the error message out, then the delegate's `type+0x40` (or `+0x48` path) |
+| `rs_challenge_end_invoke` | `0x2482c80` | invoker `(Error *, Storage{delegate, CString[] players} *)`: delegate called with `(&error, &storage[1])` (PC `challenge_end_invoke_contract`) |
+| `rs_error_construct` | `0x2561d70` | `(Error *, code, message)`, used with `0xc5365a61` by both natives (PC `construct_error`) |
+
+The end native uses its own manager `0x2482980` for `{delegate, players}`; the delegate part has the same tagged format,
+so the plugin copies only the delegate with `0x2482620` and supplies the players array itself.
+
+Plugin: for an id of the local catalog (`challenges.json`, `available`), the hook copies the callback, returns a request
+reference from `rs_challenge_request_create` (the VM keeps it: ReSkate notes `SendEndAmpEvent` checks it), and queues
+the request. The client tick saves (`challenge_progress` attempt + 1 on begin; on end the local player's goals merged into
+`challenge_goals` and a `challenge_receipts` row), then runs the invoker with success (or a `0xc5365a61` error) and
+destroys its callback copy. End needs a begin in this session (ReSkate `r.attempts`).
+Not ported: virtual co-op leavers, the selected challenge progress refresh after an end.
