@@ -52,7 +52,8 @@ int save_db_play_events(SaveDbEvent *out, int max, uint32_t *revision);
 
 // A user value (the game's dingo save service Value). Types are the game's: 1 string, 2 integer, 3 number, 4 bool.
 // Services: 0 profile_settings_save, stored as ReSkate's gameplay settings (bools in player_settings('options', key),
-// others in ('/settings/gameplay', key)); 1 profile_save and 2 audio_save in ('/settings/<service>', key).
+// others in ('/settings/gameplay', key)); 1 profile_save and 2 audio_save in ('/settings/<service>', key). Bools of
+// services 0 and 1 share 'options' (ReSkate bool_options) and are recorded and returned as service 0.
 #define SAVE_DB_USER_SERVICES 3
 typedef struct {
     char key[96];

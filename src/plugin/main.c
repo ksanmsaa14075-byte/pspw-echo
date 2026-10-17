@@ -1908,7 +1908,9 @@ static void hydrate_user_values(void) {
         int count = 0;
         for (int i = 0; i < n; i++) {
             const SaveDbUserValue *v = &values[i];
-            if (v->service != s)
+            // 'options' bools (service 0) also go to profile_save, where the profile options are read (get_bool
+            // 0x25c71a0); ReSkate's own "ReSkate.*" options are not game keys.
+            if ((v->service != s && !(s == 1 && v->service == 0 && v->type == 4)) || strncmp(v->key, "ReSkate.", 8) == 0)
                 continue;
             const char *key = v->key;
             if (v->type == 1)

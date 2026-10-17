@@ -214,6 +214,55 @@ static const char *const RS_PROFILE_TABLES[] = {
 #define RS_PROFILE_TABLE_COUNT (int)(sizeof(RS_PROFILE_TABLES) / sizeof(RS_PROFILE_TABLES[0]))
 #define RS_APPLICATION_ID 0x52534b54 // "RSKT", as ReSkate
 
+#define RS_DEFAULTS_VERSION 20
+// Generated from reference/ReSkate/config/defaults (progress.json, options.json, profile.json), defaults_version 20.
+static const char RS_DEFAULTS_SQL[] =
+    "INSERT OR IGNORE INTO profile_meta VALUES(1,'0',0,10,1);"
+    "INSERT OR IGNORE INTO play_events VALUES('Ent_Intro_Q01_Set:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('Ent_Intro_Q01_Set:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('Ent_Intro_Q02_Set:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('Ent_Intro_Q02_Set:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('Ent_Intro_Q02_LineChallenge:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('Ent_Intro_Q02_LineChallenge:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('StoreOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('StoreOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('CRASOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('CRASOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('QuestSelectionOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('QuestSelectionOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('FirstQuestCompletedOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('FirstQuestCompletedOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('SecondQuestCompletedOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('SecondQuestCompletedOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('RankUp_1_OnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('RankUp_1_OnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('RankUpOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('RankUpOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('RankUnlockedOnboardingSet:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('RankUnlockedOnboardingSet:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('SteeringCourse:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('SteeringCourse:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('OllieCourse:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('OllieCourse:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('GrindCourse:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('GrindCourse:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('FlipTrickCourse:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('FlipTrickCourse:complete','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('GoToCity:start','','0',1);"
+    "INSERT OR IGNORE INTO play_events VALUES('GoToCity:complete','','0',1);"
+    "INSERT OR IGNORE INTO quests VALUES('Ent_Intro_Q03_A',5);"
+    "INSERT OR IGNORE INTO quests VALUES('Ent_Intro_Q03_B',5);"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','DisableFTUE','true');"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','ReSkate.UnlockNeighborhoods','true');"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','ReSkate.UnlockPresetSlots','true');"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','ReSkate.MaxNeighborhoodRanks','true');"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','ReSkate.UnlockBusStops','true');"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','ReSkate.UnlockCosmetics','true');"
+    "INSERT OR IGNORE INTO player_settings VALUES('options','ReSkate.UnlockObjects','true');"
+    "INSERT OR IGNORE INTO rip_score VALUES(1,100000,100000,100,'{}');"
+    "UPDATE profile_meta SET defaults_version=20 WHERE defaults_version<20;"
+    ;
+
 // ---- Database --------------------------------------------------------------------------------
 
 static int exec(sqlite3 *db, const char *sql) {
@@ -286,6 +335,19 @@ static int verify_db(void) {
     rs_log("OrbiSkate: save db: %s application_id=0x%lx user_version=%ld kind=%ld quick_check=%ld tables=%ld",
            ok ? "OK" : "INVALID, left untouched", (long)app, (long)ver, (long)kind, (long)check, (long)tables);
     return ok;
+}
+
+// ReSkate seed_completed_onboarding: the defaults are merged once per defaults version, missing rows only (explicit
+// values and resets are kept). Gives a new profile ReSkate's start: onboarding done, intro quests claimed, unlocks.
+static void seed_defaults(sqlite3 *db) {
+    int64_t version = query(db, "SELECT coalesce((SELECT defaults_version FROM profile_meta),0)", NULL);
+    if (version < 0 || version >= RS_DEFAULTS_VERSION)
+        return;
+    int ok = exec(db, "BEGIN IMMEDIATE") && exec(db, RS_DEFAULTS_SQL) && exec(db, "COMMIT");
+    if (!ok)
+        exec(db, "ROLLBACK");
+    rs_log("OrbiSkate: save db: defaults version %ld -> %d %s", (long)version, RS_DEFAULTS_VERSION,
+           ok ? "merged" : "NOT merged");
 }
 
 // ---- Play events -----------------------------------------------------------------------------
@@ -443,6 +505,10 @@ static const char *value_scope(const SaveDbUserValue *v) {
     return v->service == 0 && v->type == 4 ? "options" : RS_VALUE_SCOPES[v->service];
 }
 
+// ReSkate keeps one bool store for the profile options and the gameplay settings: bools of profile_save are kept as
+// service 0 ('options'), and given back to both services.
+static int user_value_service(const SaveDbUserValue *v) { return v->type == 4 && v->service == 1 ? 0 : v->service; }
+
 static int same_value(const SaveDbUserValue *a, const SaveDbUserValue *b) {
     if (a->type != b->type)
         return 0;
@@ -460,15 +526,16 @@ int save_db_record_user_value(const SaveDbUserValue *v) {
     for (const char *c = v->key; *c; c++)
         if ((unsigned char)*c < 32 || *c == 127)
             return 0; // same rule as ReSkate identifier()
-    int kept = 1;
+    int kept = 1, service = user_value_service(v);
     events_lock();
     int i = 0;
-    while (i < g_value_count && (g_values[i].v.service != v->service || strcmp(g_values[i].v.key, v->key) != 0))
+    while (i < g_value_count && (g_values[i].v.service != service || strcmp(g_values[i].v.key, v->key) != 0))
         i++;
     if (i == RS_MAX_USER_VALUES) {
         kept = 0;
     } else if (i == g_value_count || !same_value(&g_values[i].v, v)) {
         g_values[i].v = *v;
+        g_values[i].v.service = service;
         g_values[i].dirty = 1;
         if (i == g_value_count)
             g_value_count++;
@@ -1253,6 +1320,7 @@ static void *save_thread(void *arg) {
         g_events_state = -1; // hydrate with nothing, record nothing
         return NULL;
     }
+    seed_defaults(db);
     load_play_events(db);
     load_user_values(db);
     load_loadouts(db);

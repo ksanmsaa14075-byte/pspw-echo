@@ -75,3 +75,15 @@ RIP-relative `mov`), and the game already serves values from its own maps.
 
 Open (needs the console log): whether the game reads its settings before the first client tick hydration; whether the
 pending map is ever flushed or its callbacks completed offline (ReSkate answers the callback at once with success).
+
+## Profile options and ReSkate defaults (2026-10-17)
+
+- `0x25c71a0` (1.29) is the PS4 counterpart of PC `get_bool` (`0x86b1c0`: save service lookup `0x140745f40`, then
+  `user_get_bool`): `bool (int which, key, bool fallback)`, `which` selects `rs_backend_profile_save` or
+  `rs_backend_audio_save`. So the profile options (ReSkate `bool_options`, e.g. `DisableFTUE`) live in `profile_save`.
+- Plugin: bools of `profile_settings_save` and `profile_save` share `player_settings('options', key)` (as ReSkate's single
+  bool store) and are hydrated into both services; `ReSkate.*` keys are never hydrated.
+- `save_db.c` merges ReSkate's `config/defaults` (defaults_version 20: onboarding play events complete, quests
+  `Ent_Intro_Q03_A/B` = 5, options incl. `DisableFTUE`, rip score 100000/100000 level 100) once, missing rows only.
+  `DisableFTUE` is not an eboot string (data-driven key): whether the game reads it through `profile_save` is `à vérifier`.
+  The seeded rip score is stored but not published to the game's model (ReSkate `update_rip_score`, not ported).
