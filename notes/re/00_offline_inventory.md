@@ -69,6 +69,9 @@ Entry 7 (onboarding/starter): `rs_register_onboarding` `0x02f28990`, `rs_apply_o
 Entry 9 (user values, Update 1.29): shared getter `rs_user_value_get` `0x3351e30`, shared setter `rs_user_value_save` `0x1fd36e0`,
 typed setters and the three save services, `probable` (see `profile_user_values.md`).
 
+Entry 10 (cosmetic presets, Update 1.29): `rs_load_cosmetic` `0x1f6e7f0`, `rs_save_cosmetic` `0x1f74a80`, `probable`
+(see `profile_cosmetic_loadouts.md`).
+
 Entry 6 (session-failure menu): not found on PS4, `à vérifier` (see `runtime_menu_session_failure.md`).
 Design of the common module: `design_local_backend.md`.
 

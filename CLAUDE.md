@@ -68,6 +68,7 @@ tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself)
 - **Ne jamais inventer une adresse, un offset ou une signature.** Toute adresse ajoutée dans `src/build/` vient du MCP IDA et a sa fiche dans `notes/re/` avec la preuve.
 - **Aucune adresse dans le code des fonctionnalités.** Uniquement via `addr::<zone>::<nom>`, comme dans ReSkate.
 - **Les fonctions du jeu (`local_level_request`, etc.) ne s'appellent que depuis le hook de `client_tick`, sur le thread du jeu.** Jamais depuis le thread de surveillance du plugin ni depuis `plugin_load`.
+  Exception autorisée : depuis un hook appelé par le jeu, sur le thread qui l'appelle, quand le jeu attend le résultat tout de suite (comme ReSkate, ex. `load_cosmetic`).
 - **Vérifier les octets avant chaque hook ou patch.** Si les octets lus ne correspondent pas à ceux attendus : ne rien patcher, logger une erreur claire, continuer sans la fonctionnalité.
 - **Ne jamais modifier `reference/`.**
 - Demander avant de lire tout fichier en dehors du dépôt (seule exception : le `Skate.exe` de référence ci-dessus).

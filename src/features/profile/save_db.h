@@ -69,3 +69,14 @@ int save_db_record_user_value(const SaveDbUserValue *v);
 
 // Copies up to `max` saved user values. Returns -1 while loading, else the number copied (0 without a database).
 int save_db_user_values(SaveDbUserValue *out, int max);
+
+// Cosmetic presets, as ReSkate's cosmetic_loadouts (recipe_format 1). In memory a loadout is a blob of uint32 words:
+//   recipe_count, then per recipe: template_key, template_version, scalar_count, scalars...,
+//   item_count, then per item: slot, hash, asset_words (asset bytes + NUL, padded to 4), asset..., param_count, params...
+#define SAVE_DB_MAX_LOADOUTS 10
+#define SAVE_DB_MAX_LOADOUT_WORDS 65536
+#define SAVE_DB_MAX_LOADOUT_RECIPES 16
+// Records one preset (copied; thread-safe). Returns 0 if not kept (database not loaded, bad id, table full).
+int save_db_record_loadout(const char *id, const uint32_t *blob, uint32_t words);
+// Copies a saved preset into out (max words). Returns its word count, 0 if none or too large, -1 while loading.
+int save_db_loadout(const char *id, uint32_t *out, uint32_t max);
