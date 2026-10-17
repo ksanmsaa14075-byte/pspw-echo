@@ -11,8 +11,12 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 ### Infos du jeu
 
 - Title ID : `CUSA37423` (région US, éditeur `UP0006`)
-- Version du jeu : **`01.30`**. On travaille maintenant uniquement sur la 1.30 : les versions 1.00, 1.25 et 1.29 sont abandonnées.
-- Eboot de travail : `1.30/eboot.bin` (Update 1.30 déchiffrée). Adresses : `src/build/ps4-1.30/addr.h`.
+- Versions du jeu prises en charge, choisies au build (`make GAME_VER=…`) :
+  - **`1.29`** : la seule version stable et bien prise en charge (build par défaut). Adresses : `src/build/ps4-1.29/addr.h`.
+  - **`1.30`** : cassée. Eboot de travail : `1.30/eboot.bin` (Update 1.30 déchiffrée). Adresses : `src/build/ps4-1.30/addr.h`.
+  - **`1.25`** : plus développée, peut être instable (son `addr.h` date d'avant la refonte 1.29). Adresses : `src/build/ps4-1.25/addr.h`.
+    Les fonctionnalités sans adresse 1.25 (challenges, `replay_onboarding`, hook `models_publish`) sont exclues à la compilation.
+- Le code propre à une version se fait par `#if defined(PS4_VERSION_125|130)` (1.29 par défaut) ou `#if defined(ADDR_…)` dans `src/plugin/main.c`.
 - La table de référence des adresses 1.30 est `notes/re/00_port_130.md`. Les autres fiches de `notes/re/` gardent leurs adresses 1.29 (ou 1.25) comme historique : ne pas les réutiliser sans passer par cette table.
 - L'étape 3b des challenges (`local_challenges`) est bloquée en 1.30 : les types reflétés ActivityData et Criterion ont changé (voir `00_port_130.md`).
 - Firmware console : `11.50` actuellement + GoldHEN
@@ -95,7 +99,8 @@ Ne jamais lancer de ré-analyse complète du programme dans IDA. Pour une foncti
 **Compilation de référence : la CI Forgejo** (`.forgejo/workflows/build.yml`, `runs-on: docker`,
 conteneur `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
 Étapes : `apt-get install clang-18 lld-18`, `scripts/ci/setup-toolchain.sh`, puis `make CC=clang-18 LD_LLD=ld.lld-18`.
-Artefact : **`orbiskate`** (contient `orbiskate.prx`), à télécharger depuis la page du run :
+La CI construit les 3 versions (matrice `game_ver`). Artefacts : **`orbiskate-1.25`**, **`orbiskate-1.29`**, **`orbiskate-1.30`**
+(chacun contient `orbiskate.prx`), à télécharger depuis la page du run :
 `https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
@@ -105,7 +110,8 @@ Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scrip
 
 ```bash
 bash scripts/ci/setup-toolchain.sh   # idempotent, même script en CI et en local
-make                                 # produit build/orbiskate.prx (CC=clang-18 par défaut, LD_LLD=ld.lld)
+make                                 # produit build/1.29/orbiskate.prx (CC=clang-18 par défaut, LD_LLD=ld.lld)
+make GAME_VER=1.30                   # produit build/1.30/orbiskate.prx (GAME_VER=1.25|1.29|1.30, défaut 1.29)
 make clean
 ```
 
@@ -123,5 +129,5 @@ Variable d'environnement : `PS4_IP` (IP de la console).
 - Logs : klog GoldHEN, `nc $PS4_IP 3232` (port à confirmer).
 
 ```bash
-make deploy          # envoie le .prx par FTP (à écrire dans le Makefile)
+make deploy GAME_VER=1.29   # envoie build/1.29/orbiskate.prx par FTP (PRX=chemin pour un artefact CI)
 ```
