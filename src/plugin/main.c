@@ -1403,6 +1403,21 @@ static void hook_menu_expression(void) {
 // Flow_Splash OnBegin graph that shows ID_SESSION_JOIN_FAIL (40-byte header at [graph+0x38]+0x10, seen through
 // rs_menu_expression_execute in run 413) is not run; the client tick requests DingoLevel_Root + BAM_LevelRoot instead.
 static volatile int g_on_splash, g_session_fail_seen;
+// Every caller of rs_menu_expression_execute then calls rs_menu_expression_publish with the same second argument (1.29:
+// the 13 callers, including rs_menu_expression 0x5d27db0 = PC menu_expression). ReSkate skips the whole menu_expression;
+// skipping only execute left the session-join dialog (runs 449-454): its publish is skipped as well.
+static volatile uint64_t g_session_fail_publish;
+typedef uint64_t (*menu_publish_fn)(uint64_t, uint64_t, uint64_t);
+static Detour g_publish_menu_detour;
+static volatile int g_publish_menu_installed;
+
+static uint64_t session_fail_publish_hook(uint64_t a1, uint64_t a2, uint64_t a3) {
+    if (a2 && __sync_bool_compare_and_swap(&g_session_fail_publish, a2, 0)) {
+        rs_log("OrbiSkate: [+%lu ms] session_fail_bam: failure graph publish skipped", elapsed_ms());
+        return 0;
+    }
+    return ((menu_publish_fn)g_publish_menu_detour.StubPtr)(a1, a2, a3);
+}
 
 static void session_fail_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
     static volatile uint32_t matches;
@@ -1419,6 +1434,7 @@ static void session_fail_execute_hook(uint64_t graph, uint64_t a2, uint64_t a3, 
                    (unsigned long)a2, (unsigned long)a3, (unsigned long)a4);
 
         if (skip) {
+            g_session_fail_publish = a2; // the caller's publish that follows gets the same argument: skipped too
             if (__sync_bool_compare_and_swap(&g_session_fail_seen, 0, 1))
                 rs_log("OrbiSkate: [+%lu ms] session_fail_bam: BAM requested from the tick", elapsed_ms());
             return;
@@ -1431,9 +1447,16 @@ static void hook_menu_execute(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x38  (17 bytes, no RIP use)
     static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
                                           0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38};
-    if (cfg_enabled("session_fail_bam") && !cfg_enabled("hook_exec")) // same detour: one or the other
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xf8  (20 bytes, no RIP use)
+    static const uint8_t publish[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                        0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xf8, 0x00, 0x00, 0x00};
+    if (cfg_enabled("session_fail_bam") && !cfg_enabled("hook_exec")) { // same detour: one or the other
         install_logging_hook("session_fail_bam", "menu_execute", &g_exec_detour, (void *)session_fail_execute_hook, displaced,
                              sizeof(displaced), &g_exec_hook_installed);
+        if (find_site("menu_publish"))
+            install_logging_hook("session_fail_bam", "menu_publish", &g_publish_menu_detour, (void *)session_fail_publish_hook,
+                                 publish, sizeof(publish), &g_publish_menu_installed);
+    }
     else
         install_logging_hook("hook_exec", "menu_execute", &g_exec_detour, (void *)menu_execute_hook, displaced,
                              sizeof(displaced), &g_exec_hook_installed);

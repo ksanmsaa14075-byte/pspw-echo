@@ -236,3 +236,13 @@ loaded level, configuring the character: see `global_offline_online_enabled.md`,
 Run 454: `session_fail_bam` + `async_prepare` → the game leaves the front-end and the level closes its load screen
 (`global_offline_online_enabled.md`, run 454). Detection on `rs_menu_expression_execute` and the BAM request from the tick:
 **`validé console`**. The session-join error dialog still flashes before the load (not addressed yet).
+
+## Update 1.29: the dialog comes from the publish still run after the skipped execute (2026-10-17, not tested)
+
+`rs_menu_expression` (IDA `0x5d27db0`, site `menu_expression`) is the PC `menu_expression`: optional reset, then
+`rs_menu_expression_execute(a1[1] graph, a1[4], a4, a2, v)` and `rs_menu_expression_publish(a1[0], a1[4], v)`
+(IDA `0x5d270a0`, offset `0x59270a0`, site `menu_publish`). All 13 callers of execute call publish right after it,
+with the same second argument. ReSkate skips the whole `menu_expression`; the plugin skipped only execute, so the
+failure graph's publish still ran: the probable source of the dialog that flashed in runs 449–454.
+Plugin (`session_fail_bam=1`): when execute is skipped for the failure graph, its second argument is kept and the next
+publish with that argument is skipped too (log `failure graph publish skipped`). Confidence `probable`.
