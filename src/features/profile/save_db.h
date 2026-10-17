@@ -91,3 +91,13 @@ uint32_t save_db_challenge_begin(const char *id);
 // Records the completed goals of `attempt` (merged into the challenge's completed criteria). 0 if refused
 // (not begun, stale attempt, conflicting receipt for the same attempt).
 int save_db_challenge_end(const char *id, uint32_t attempt, const char *const *goals, int count);
+
+// 1 once the save thread has loaded the database (the get/record functions are live), else 0.
+int save_db_ready(void);
+
+// Quest states (table quests, ReSkate Store::quest_state / set_quest_state). Thread-safe, in memory.
+#define SAVE_DB_MAX_QUESTS 64
+// Saved state of a quest, -1 if none or the database is not loaded.
+int save_db_quest(const char *id);
+// Saves a quest state (0..6). Returns 0 if refused (database not loaded, bad id, table full).
+int save_db_set_quest(const char *id, int state);
