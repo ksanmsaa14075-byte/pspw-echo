@@ -46,3 +46,26 @@ int save_db_challenges(const SaveDbChallenge **out);
 // Copies up to `max` saved play events and the table revision (bumped on every change).
 // Returns -1 while the save thread is still loading, else the number copied (0 without a database).
 int save_db_play_events(SaveDbEvent *out, int max, uint32_t *revision);
+
+// ponytail: fixed table, raise it if the log reports it full.
+#define SAVE_DB_MAX_USER_VALUES 256
+
+// A user value (the game's dingo save service Value). Types are the game's: 1 string, 2 integer, 3 number, 4 bool.
+// Services: 0 profile_settings_save, stored as ReSkate's gameplay settings (bools in player_settings('options', key),
+// others in ('/settings/gameplay', key)); 1 profile_save and 2 audio_save in ('/settings/<service>', key).
+#define SAVE_DB_USER_SERVICES 3
+typedef struct {
+    char key[96];
+    int32_t service;
+    int32_t type;
+    int64_t integer; // integer and bool
+    double number;
+    char text[256];
+} SaveDbUserValue;
+
+// Records one value written by the game (thread-safe, never blocks on SQLite). Unchanged values are ignored.
+// Returns 0 if the value is not kept (database not loaded, key or text too long, table full).
+int save_db_record_user_value(const SaveDbUserValue *v);
+
+// Copies up to `max` saved user values. Returns -1 while loading, else the number copied (0 without a database).
+int save_db_user_values(SaveDbUserValue *out, int max);

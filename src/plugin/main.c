@@ -91,6 +91,7 @@ static struct {
     {"log_event_send", 1},  {"log_challenges", 1},  {"patch_readiness", 1},    {"notify_entitlements", 1},  {"session_fail_bam", 1},
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 0},    {"unlock_neighborhoods", 1},
     {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", RS_LOCAL_CHALLENGES},
+    {"local_user_values", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
@@ -1791,6 +1792,141 @@ static void hook_play_event_send(void) {
                          sizeof(displaced), &g_send_hook_installed);
 }
 
+#if defined(ADDR_USER_VALUE_TYPE) // 1.29 only
+// local_user_values=1: ReSkate local_user_settings (user_get_* / user_set_*), persistence part. The game already keeps
+// each save service's values in memory offline (pending/confirmed maps read by rs_user_value_get), so on PS4 the
+// getters stay native: the shared setter hook records every scalar value in the save database, and the client tick
+// writes the saved values back once per service through the game's typed setters. notes/re/profile_user_values.md
+static const char *const RS_USER_SERVICES[SAVE_DB_USER_SERVICES] = {"save_service_profile_settings", "save_service_profile",
+                                                                   "save_service_audio"};
+static volatile uint64_t g_user_services[SAVE_DB_USER_SERVICES]; // user value service of each save service, 0 unknown
+typedef uint64_t (*user_value_save_fn)(uint64_t, const char *const *, const uint64_t *, const void *);
+static Detour g_user_save_detour;
+static volatile int g_user_save_hook_installed;
+
+static void record_user_value(uint64_t service, const char *const *key, const uint64_t *value) {
+    static volatile uint32_t logged;
+    SaveDbUserValue v;
+    memset(&v, 0, sizeof(v));
+    v.service = -1;
+    for (int i = 0; i < SAVE_DB_USER_SERVICES; i++)
+        if (service && g_user_services[i] == service)
+            v.service = i;
+    uint64_t key_text = 0, obj = 0;
+    if (!read_u64((uintptr_t)key, &key_text) || !read_u64((uintptr_t)value, &obj) ||
+        !readable(obj + ADDR_USER_VALUE_TYPE, 0x18, NULL, NULL))
+        return;
+    read_cstr(key_text, v.key, sizeof(v.key));
+    v.type = (int32_t)stall_u32(obj + ADDR_USER_VALUE_TYPE);
+    uint64_t payload = obj + ADDR_USER_VALUE_PAYLOAD;
+    if (v.type == 1)
+        read_cstr(stall_u8(payload + 0xf) & 0x80 ? stall_u64(payload) : payload, v.text, sizeof(v.text));
+    else if (v.type == 2)
+        v.integer = (int64_t)stall_u64(payload);
+    else if (v.type == 3)
+        memcpy(&v.number, (const void *)payload, sizeof(v.number));
+    else if (v.type == 4)
+        v.integer = stall_u8(payload) != 0;
+    int kept = v.service >= 0 && save_db_record_user_value(&v);
+    if (__sync_add_and_fetch(&logged, 1) <= 40)
+        rs_log("OrbiSkate: [+%lu ms] user value '%s' type %d service %d (0x%lx): %s", elapsed_ms(), v.key, (int)v.type,
+               (int)v.service, (unsigned long)service, kept ? "saved" : "not saved");
+}
+
+static uint64_t user_value_save_hook(uint64_t service, const char *const *key, const uint64_t *value, const void *callback) {
+    if (cfg_enabled("save_db"))
+        record_user_value(service, key, value);
+    return ((user_value_save_fn)g_user_save_detour.StubPtr)(service, key, value, callback);
+}
+
+static void hook_user_value_save(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x68  (17 bytes, no RIP use)
+    static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                          0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68};
+    install_logging_hook("local_user_values", "user_value_save", &g_user_save_detour, (void *)user_value_save_hook,
+                         displaced, sizeof(displaced), &g_user_save_hook_installed);
+}
+
+// Returns the function at site `name` if its bytes match, else 0.
+static uint64_t checked_function(const char *name) {
+    const AddrSite *site = find_site(name);
+    uintptr_t at = site ? g_base + site->offset : 0;
+    if (!site || !readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
+        rs_log("OrbiSkate: %s: no address or bytes MISMATCH", name);
+        return 0;
+    }
+    return at;
+}
+
+// Game thread (client tick). Finds the three user value services, then gives each one its saved values once, through
+// the typed setters (rs_user_set_*), with an empty callback: the game stores them in its pending map as if the player
+// had just set them, and the save hook sees them unchanged.
+static void hydrate_user_values(void) {
+    typedef uint64_t (*lookup_fn)(uint64_t);
+    typedef void (*set_text_fn)(uint64_t, const char *const *, const char *, const void *);
+    typedef void (*set_integer_fn)(uint64_t, const char *const *, int64_t, const void *);
+    typedef void (*set_number_fn)(uint64_t, const char *const *, const void *, double);
+    typedef void (*set_bool_fn)(uint64_t, const char *const *, int, const void *);
+    static int state; // 0 unchecked, 1 functions verified, -1 refused
+    static uint64_t lookup[SAVE_DB_USER_SERVICES], set_text, set_integer, set_number, set_bool;
+    static uint64_t done[SAVE_DB_USER_SERVICES];
+    static SaveDbUserValue values[SAVE_DB_MAX_USER_VALUES];
+    if (!g_user_save_hook_installed || state < 0)
+        return;
+    if (state == 0) {
+        for (int i = 0; i < SAVE_DB_USER_SERVICES; i++)
+            lookup[i] = checked_function(RS_USER_SERVICES[i]);
+        set_text = checked_function("user_set_string");
+        set_integer = checked_function("user_set_integer");
+        set_number = checked_function("user_set_number");
+        set_bool = checked_function("user_set_bool");
+        state = lookup[0] && lookup[1] && lookup[2] && set_text && set_integer && set_number && set_bool ? 1 : -1;
+        if (state < 0) {
+            rs_log("OrbiSkate: local_user_values: saved values are not loaded into the game");
+            return;
+        }
+    }
+    uint64_t backend = 0;
+    if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend) || !backend)
+        return;
+    int n = -2;
+    for (int s = 0; s < SAVE_DB_USER_SERVICES; s++) {
+        uint64_t save = ((lookup_fn)lookup[s])(backend);
+        uint64_t service = save ? save + ADDR_SAVE_SERVICE_USER_VALUES : 0;
+        g_user_services[s] = service;
+        if (!service || done[s] == service)
+            continue;
+        if (n == -2)
+            n = save_db_user_values(values, SAVE_DB_MAX_USER_VALUES);
+        if (n < 0)
+            return; // save thread still loading
+        uint64_t callback[8] = {0}; // std::function manager (+0x30) null: no callback
+        int count = 0;
+        for (int i = 0; i < n; i++) {
+            const SaveDbUserValue *v = &values[i];
+            if (v->service != s)
+                continue;
+            const char *key = v->key;
+            if (v->type == 1)
+                ((set_text_fn)set_text)(service, &key, v->text, callback);
+            else if (v->type == 2)
+                ((set_integer_fn)set_integer)(service, &key, v->integer, callback);
+            else if (v->type == 3)
+                ((set_number_fn)set_number)(service, &key, callback, v->number);
+            else
+                ((set_bool_fn)set_bool)(service, &key, v->integer != 0, callback);
+            count++;
+        }
+        done[s] = service;
+        rs_log("OrbiSkate: [+%lu ms] local_user_values: %s service 0x%lx, %d saved value(s) loaded", elapsed_ms(),
+               RS_USER_SERVICES[s], (unsigned long)service, count);
+    }
+}
+#else
+static void hook_user_value_save(void) { rs_log("OrbiSkate: local_user_values: no address for this game version"); }
+static void hydrate_user_values(void) {}
+#endif
+
 // log_challenges=1: read-only log of the challenge begin/end requests (ReSkate challenge_begin_hook / challenge_end_hook
 // answer them locally and save challenge_progress / challenge_receipts). Logs id, player, caller and the request reference
 // the native code returned (0: it failed and already called the callback with an error), then nothing else.
@@ -2533,6 +2669,7 @@ static void on_client_tick(uint64_t client) {
             probe_challenge_owner(client);
         if (cfg_enabled("local_challenges"))
             hydrate_challenges(client);
+        hydrate_user_values();
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
@@ -2696,6 +2833,7 @@ static int32_t do_plugin_init(void) {
     hook_client_update();
     hook_expressions();
     hook_play_event_send();
+    hook_user_value_save();
     hook_challenge_requests();
     hook_register_onboarding();
     hook_models_publish();

@@ -66,6 +66,9 @@ Entry 4 (play events): `rs_play_event_load` `0x02f91350`, `rs_play_event_on_load
 
 Entry 7 (onboarding/starter): `rs_register_onboarding` `0x02f28990`, `rs_apply_onboarding` `0x02f2c410` (signature changed), `rs_init_starter_loadout` `0x04121630`. Expression-VM hook not mapped (see `profile_onboarding_starter.md`).
 
+Entry 9 (user values, Update 1.29): shared getter `rs_user_value_get` `0x3351e30`, shared setter `rs_user_value_save` `0x1fd36e0`,
+typed setters and the three save services, `probable` (see `profile_user_values.md`).
+
 Entry 6 (session-failure menu): not found on PS4, `à vérifier` (see `runtime_menu_session_failure.md`).
 Design of the common module: `design_local_backend.md`.
 
