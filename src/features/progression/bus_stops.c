@@ -4,8 +4,43 @@
 
 // local_bus_stops=1: ReSkate fixed_stop_entitlement_provider.cpp / fixed_stop_native_result.cpp. A CheckUsersEntitlements
 // request made only of owned bus-stop entitlements (unlock_busstop_NNN[_collect], owned in the save database) is answered
-// locally: every group member owns them. Anything else goes to the game (the server, absent offline). Nothing grants a
-// bus stop yet: the overlay menu will, as ReSkate's progression busstop command (notes/re/progression_check_entitlements.md).
+// locally: every group member owns them. Anything else goes to the game (the server, absent offline).
+// unlock_bus_stops=1: with no overlay menu, every stop is saved unlocked (ReSkate's progression busstop N 2 for each).
+// notes/re/progression_check_entitlements.md
+
+// The authored stops (ReSkate fast_travel_unlock.cpp): 1-39 and 48-50 in BAM, 40-47 on Isle of Grom, 63-68 in MPR.
+static int authored_stop(int number) { return (number >= 1 && number <= 50) || (number >= 63 && number <= 68); }
+
+// Client tick, until done: ReSkate Store::set_bus_stop_state(N, 2) for every stop, i.e. both entitlements owned and the
+// Collect_BusStop_NNN play event counted at least once. Saved stops show after the next level load.
+void unlock_bus_stops(void) {
+    static int done;
+    if (done || !save_db_ready())
+        return;
+    done = 1;
+    if (!cfg_enabled("unlock_bus_stops"))
+        return;
+    static SaveDbEvent events[SAVE_DB_MAX_EVENTS];
+    uint32_t revision;
+    int count = save_db_play_events(events, SAVE_DB_MAX_EVENTS, &revision), granted = 0;
+    for (int number = 1; number <= 68; number++) {
+        if (!authored_stop(number))
+            continue;
+        char visible[32], collected[40], event[32];
+        snprintf(visible, sizeof(visible), "unlock_busstop_%03d", number);
+        snprintf(collected, sizeof(collected), "%s_collect", visible);
+        snprintf(event, sizeof(event), "Collect_BusStop_%03d", number);
+        granted += save_db_entitlement(visible) != 1 || save_db_entitlement(collected) != 1;
+        save_db_set_entitlement(visible, 1);
+        save_db_set_entitlement(collected, 1);
+        int seen = 0;
+        for (int i = 0; i < count && !seen; i++)
+            seen = strcmp(events[i].id, event) == 0 && events[i].count > 0;
+        if (!seen)
+            save_db_record_play_event(event);
+    }
+    rs_log("OrbiSkate: [+%lu ms] unlock_bus_stops: %d stop(s) newly unlocked", elapsed_ms(), granted);
+}
 
 #if defined(ADDR_CLIENT_GAME_MANAGER) && defined(ADDR_GAME_ALLOC_DEFAULT)
 #define RS_MAX_MEMBERS 64
@@ -53,8 +88,7 @@ static int owned_bus_stop(const char *id) {
     if (n[0] < '0' || n[0] > '9' || n[1] < '0' || n[1] > '9' || n[2] < '0' || n[2] > '9' ||
         (n[3] && strcmp(n + 3, "_collect") != 0))
         return 0;
-    int number = (n[0] - '0') * 100 + (n[1] - '0') * 10 + (n[2] - '0');
-    return ((number >= 1 && number <= 50) || (number >= 63 && number <= 68)) && save_db_entitlement(text) == 1;
+    return authored_stop((n[0] - '0') * 100 + (n[1] - '0') * 10 + (n[2] - '0')) && save_db_entitlement(text) == 1;
 }
 
 static uint64_t *alloc_array(game_alloc_fn alloc, uint32_t count, uint32_t size) {

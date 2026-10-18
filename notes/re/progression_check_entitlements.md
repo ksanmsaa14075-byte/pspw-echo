@@ -100,3 +100,9 @@ The `0x01fb6930` "detection signature" of `addr.h` (IDA `0x23b6930`) is **not** 
 
 `local_bus_stops=1` (`src/features/progression/bus_stops.c`) answers a request made only of owned bus-stop entitlements
 (table `entitlements`) with every member owning them, as ReSkate's fixed-stop provider; anything else goes to the game.
+
+## Granting bus stops (no overlay on PS4)
+
+`unlock_bus_stops=1` (client tick, once the save database is loaded) applies ReSkate's `Store::set_bus_stop_state(N, 2)`
+to every authored stop (1-50, 63-68): `unlock_busstop_NNN` and `unlock_busstop_NNN_collect` owned, play event
+`Collect_BusStop_NNN` counted at least once. No new address. Stops saved during a session show after the next level load.

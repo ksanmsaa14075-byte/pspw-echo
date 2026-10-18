@@ -103,8 +103,8 @@ typedef struct {
 // Copies the saved RIP score. Returns -1 while loading, 0 without a saved row, else 1.
 int save_db_rip_score(SaveDbRipScore *out);
 
-// Entitlements (table entitlements, ReSkate Store::entitlement). Nothing grants one on the console yet: the overlay
-// menu will (ReSkate's progression busstop command). Thread-safe, in memory.
+// Entitlements (table entitlements, ReSkate Store::entitlement). Granted by unlock_bus_stops (ReSkate's progression
+// busstop command). Thread-safe, in memory.
 #define SAVE_DB_MAX_ENTITLEMENTS 512
 // Saved ownership of an entitlement: 1 owned, 0 not owned, -1 unknown (or the database is not loaded).
 int save_db_entitlement(const char *id);

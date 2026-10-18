@@ -62,6 +62,7 @@ static void on_client_tick(uint64_t client) {
         update_cosmetics();
         deliver_object_categories();
         unlock_active_neighborhoods();
+        unlock_bus_stops();
         if (cfg_enabled("log_challenges"))
             probe_challenge_owner(client);
         if (cfg_enabled("local_challenges"))

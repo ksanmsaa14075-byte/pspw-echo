@@ -2,3 +2,4 @@
 #pragma once
 
 void hook_bus_stops(void);
+void unlock_bus_stops(void);
