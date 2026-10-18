@@ -30,3 +30,21 @@ identity for the saved layouts.
 Plugin step 1 (`log_placements=1`, `src/features/profile/placements.c`): read-only hook of the message handler, logs each
 message type and the table count (`+0x1c`, after checking the vtable) before and after, first 200 messages. Purpose:
 check on console that placing an object goes through this handler and changes the count, before any save/restore.
+
+## Console test 2026-10-19 — handler and table `validé console`
+
+Object Browser opened (`objects: category subscription answered, 16 categories, 120 tile(s)`), then:
+
+```
+placements: message 0x705a6a69, manager 0x10f22f9c90, objects 0 -> 1   create (ReSkate placement_adds_objects)
+placements: message 0x705a6a69, manager 0x10f22f9c90, objects 1 -> 2   create
+placements: message 0x9a1d7771, manager 0x10f22f9c90, objects 2 -> 1   delete (ReSkate: explicit object delete)
+placements: message 0x5977ef0d, manager 0x10f22f9c90, objects 1 -> 1   not named in ReSkate (no count change)
+```
+
+So: every placement message reaches `rs_placement_message` with the manager first, the type at `message+0xc`, and the
+id table count at `+0x1c` follows creates and deletes. Before that, 10 other types pass at level load, all with
+0 objects (`0x4963ab67`, `0x167a0ad9`, `0xc2afbd15`, `0x3051e83c`, `0x52d00be9`, `0x09b7ea47`, `0x840d85e2`,
+`0x0f61ad95`, `0xb56ea798`, `0xe0bfd57a`).
+
+Next: the recipe apply callback (PC `0x718260`, gives the entity and the pose words) to save what is placed.
