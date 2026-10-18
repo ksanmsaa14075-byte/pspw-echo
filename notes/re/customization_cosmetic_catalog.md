@@ -63,3 +63,15 @@ Data: `pc/catalog/cosmetics.py` turns the ReSkateCache content cache into `cosme
 rarity, object group and browser category, and the reserved keys), downloaded from orbiskate-assets to
 `/data/OrbiSkate/cosmetics.json` and parsed by the save thread (`save_db_cosmetics.c`). Without it nothing is owned (ReSkate
 `ownership_unavailable`).
+
+## Console test 2026-10-18 (first `local_cosmetics` build)
+
+Read in the log: `3413 installed item(s) read`, then no manager creation or inventory line; the Object Browser
+subscription was queued and never answered. In game: appearance and presets work, the tattoo / accessory / clothing
+pages are unlocked but empty.
+
+Deduced: on PS4 the `ownable_v1` and inventory services exist offline (unlike PC), so the client UI init creates the
+OwnableData manager and the inventory with them; their requests never get an answer, so the manager has no catalog
+(`+0x28` null, zeroed by the constructor at `0x2269bc1`) and the plugin, which left any existing manager alone, never
+published. Fix: complete the game's manager (vtable `off_BD9BA30`, `ADDR_OWNABLE_MANAGER_VTABLE`) while `+0x28` is null,
+and no service test on the inventory.

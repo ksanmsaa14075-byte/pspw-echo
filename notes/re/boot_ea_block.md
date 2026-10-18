@@ -20,4 +20,6 @@
   resolver's own "no such host" error. No error code is written by the plugin.
 - Not covered: lookups done inside `libSceHttp` (the game's `sceHttp*` calls resolve inside the library, not through
   this import). Console tests are done offline anyway.
+- Console test 2026-10-18: `collector.errors.ea.com` refused, but the real resolver returned 0 for `"invalid."`
+  (offline console): the hook now also writes 0.0.0.0 to the result address.
 - Not validated on console.

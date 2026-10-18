@@ -256,6 +256,7 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_COSMETICS_MANAGER 0xc625f00ull         // installed cosmetic assets, 0xb0
 #define ADDR_COSMETICS_MANAGER_VTABLE 0xb97dfd8ull
 #define ADDR_OWNABLE_MANAGER 0xc62e2e0ull           // OwnableData (UI ownable) manager, 368 bytes
+#define ADDR_OWNABLE_MANAGER_VTABLE 0xb99ba30ull    // written first by its constructor sub_2269B70
 #define ADDR_INVENTORY_MANAGER 0xc62d788ull         // ownable inventory manager, 608 bytes
 #define ADDR_INVENTORY_MANAGER_VTABLE 0xb9961f0ull
 #define ADDR_UI_ALLOCATOR 0xc515df8ull              // allocator of the client UI managers

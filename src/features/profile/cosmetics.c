@@ -374,31 +374,47 @@ static void publish_catalog(int catalog, int cosmetics_on, int objects_on) {
     typedef void (*ctor_fn)(uint64_t, uint64_t, uint64_t);
     typedef void (*complete_fn)(Shared *, uint64_t *);
     uint64_t manager = stall_u64(g_base + ADDR_OWNABLE_MANAGER);
-    if (manager && manager != g_published_manager)
-        return; // a service-backed manager keeps its own catalog
-    if (manager)
+    if (manager && manager == g_published_manager)
         return; // published; ReSkate republishes only after a live mod change
+    const char *how = "created";
+    if (manager) {
+        // On PS4 the ownable service exists offline, so the game creates the manager itself, but the service never
+        // answers: complete that manager while it has no catalog installed (+0x28); a filled one keeps its own.
+        static uint64_t logged;
+        if (!readable(manager, 368, NULL, NULL) || stall_u64(manager) != g_base + ADDR_OWNABLE_MANAGER_VTABLE ||
+            stall_u64(manager + 0x28)) {
+            if (logged != manager) {
+                logged = manager;
+                rs_log("OrbiSkate: [+%lu ms] cosmetics: OwnableData manager 0x%lx already has a catalog, left alone",
+                       elapsed_ms(), (unsigned long)manager);
+            }
+            return;
+        }
+        how = "completed (the game's own, no catalog)";
+    }
     uint64_t allocator = stall_u64(g_base + ADDR_UI_ALLOCATOR);
-    if (!allocator || allocator == ~0ull)
+    if (!manager && (!allocator || allocator == ~0ull))
         return;
     Owner *o = make_catalog(catalog, cosmetics_on, objects_on);
     if (!o)
         return;
-    manager = ((ui_alloc_fn)checked_function("ui_alloc"))(allocator, 368, 16, stall_u32(g_base + ADDR_UI_ALLOC_FLAGS));
     if (!manager) {
-        owner_deleting(o);
-        return;
+        manager = ((ui_alloc_fn)checked_function("ui_alloc"))(allocator, 368, 16, stall_u32(g_base + ADDR_UI_ALLOC_FLAGS));
+        if (!manager) {
+            owner_deleting(o);
+            return;
+        }
+        ((ctor_fn)checked_function("ownable_manager_ctor"))(manager, allocator, 0);
+        *(volatile uint64_t *)(g_base + ADDR_OWNABLE_MANAGER) = manager;
     }
-    ((ctor_fn)checked_function("ownable_manager_ctor"))(manager, allocator, 0);
-    *(volatile uint64_t *)(g_base + ADDR_OWNABLE_MANAGER) = manager;
     Shared shared = {(uint64_t)&o->map, (uint64_t)o};
     uint64_t m = manager;
     ((complete_fn)checked_function("cosmetic_complete_catalog"))(&shared, &m); // takes the shared pointer
     uint64_t installed = stall_u64(manager + 0x28);
     g_published_manager = manager;
     g_published_inventory = 0;
-    rs_log("OrbiSkate: [+%lu ms] cosmetics: OwnableData manager 0x%lx created, catalog of %u item(s) %s", elapsed_ms(),
-           (unsigned long)manager, installed ? (unsigned)stall_u32(installed + 12) : 0u,
+    rs_log("OrbiSkate: [+%lu ms] cosmetics: OwnableData manager 0x%lx %s, catalog of %u item(s) %s", elapsed_ms(),
+           (unsigned long)manager, how, installed ? (unsigned)stall_u32(installed + 12) : 0u,
            installed && stall_u32(installed + 12) == (uint32_t)g_item_count ? "published" : "NOT published");
 }
 
@@ -407,17 +423,22 @@ static void publish_inventory(int catalog, int cosmetics_on, int objects_on) {
     typedef void (*populate_fn)(Shared *, uint64_t *);
     uint64_t ownables = stall_u64(g_base + ADDR_OWNABLE_MANAGER), inventory = stall_u64(g_base + ADDR_INVENTORY_MANAGER);
     if (!g_published_manager || ownables != g_published_manager || !inventory || inventory == ~0ull ||
-        !readable(inventory, 0x1d8, NULL, NULL) || stall_u64(inventory) != g_base + ADDR_INVENTORY_MANAGER_VTABLE ||
-        stall_u64(inventory + 0x1a8) || stall_u64(inventory + 0x1d0)) // a service-backed inventory subscribes itself
-        return;
+        !readable(inventory, 0x1d8, NULL, NULL) || stall_u64(inventory) != g_base + ADDR_INVENTORY_MANAGER_VTABLE)
+        return; // on PS4 its two services exist offline but never answer: no service test, as for the catalog
     uint64_t bound = stall_u64(inventory + 0x1c8), model = stall_u64(inventory + 0x1c0);
     uint32_t count = stall_u32(inventory + 0x104);
-    if ((bound && bound != ownables) || !model || count > RS_MAX_ITEMS)
+    static uint64_t skipped;
+    if ((bound && bound != ownables) || !model || count > RS_MAX_ITEMS || (!bound && count)) {
+        if (skipped != inventory) {
+            skipped = inventory;
+            rs_log("OrbiSkate: [+%lu ms] cosmetics: inventory 0x%lx skipped (catalog 0x%lx, model 0x%lx, %u item(s))",
+                   elapsed_ms(), (unsigned long)inventory, (unsigned long)bound, (unsigned long)model, (unsigned)count);
+        }
         return;
-    if (!bound) { // built before the catalog existed: bind only an empty inventory to it
-        if (count || !__sync_bool_compare_and_swap((volatile uint64_t *)(inventory + 0x1c8), 0, ownables))
-            return;
     }
+    // built before the catalog existed: bind only an empty inventory to it
+    if (!bound && !__sync_bool_compare_and_swap((volatile uint64_t *)(inventory + 0x1c8), 0, ownables))
+        return;
     if (inventory == g_published_inventory && model == g_inventory_model && count == g_published_inventory_count)
         return;
     uint32_t *ids = malloc(((size_t)g_item_count + 1) * 4);

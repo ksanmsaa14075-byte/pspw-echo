@@ -7,7 +7,7 @@
 // ea_block=1: ReSkate Extension/Boot/ea_service_block.cpp. A name lookup for ea.com, tnt-ea.com or any sub-domain
 // (ASCII case and a trailing dot ignored) fails like a missing name: the game's only resolver call (DirtySock, through
 // the sceNetResolverStartNtoa import) gets the real resolver's answer for "invalid." (RFC 6761: never exists), so no
-// error code is made up. Everything else resolves normally. notes/re/boot_ea_block.md
+// error code is made up, and the address 0.0.0.0 whatever that answer. Everything else resolves normally. notes/re/boot_ea_block.md
 
 #if defined(ADDR_RESOLVER_NTOA_SLOT)
 typedef int32_t (*resolver_ntoa_fn)(OrbisNetId, const char *, OrbisNetInAddr *, int32_t, int32_t, int32_t);
@@ -37,6 +37,8 @@ static int32_t resolver_ntoa_hook(OrbisNetId rid, const char *host, OrbisNetInAd
     if (ea_host(host)) {
         static volatile uint32_t logged;
         int32_t r = g_resolver_ntoa(rid, "invalid.", addr, timeout, retry, flags);
+        if (addr) // a resolver that still answers for "invalid." (seen offline: 0) gets 0.0.0.0, never reachable
+            memset(addr, 0, sizeof(*addr));
         if (__sync_fetch_and_add(&logged, 1) < 16)
             rs_log("OrbiSkate: ea_block: lookup of '%.64s' refused (0x%x)", host, (unsigned)r);
         return r;
