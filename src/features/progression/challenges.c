@@ -458,6 +458,7 @@ void hydrate_challenges(uint64_t client) {
     uint64_t empty = g_base + ADDR_EMPTY_ARRAY, result[4];
     unsigned added = 0, new_kinds = 0, goals = 0, failed = 0, present = 0;
     uint64_t first = 0;
+    int complete = cfg_enabled("complete_challenges");
     for (int i = 0; i < total; i++) {
         const SaveDbChallenge *c = &list[i];
         if (challenge_map_lookup(owner + ADDR_CHALLENGES_BUCKETS, c->id)) {
@@ -478,8 +479,9 @@ void hydrate_challenges(uint64_t client) {
         HandleArray required = {RS_MAX_GOALS, 0, {0}}, optional = {RS_MAX_GOALS, 0, {0}};
         for (int g = 0; g < c->goal_count && g < RS_MAX_GOALS; g++) {
             const SaveDbGoal *s = &c->goals[g];
+            // complete_challenges=1: every goal starts completed (the neighborhood counters read Criterion.completed).
             Criterion v = {0, s->id, 0, empty, 0, s->description_key, s->title_key, s->feed_key, s->short_description_key,
-                           0, 0, (uint8_t)(s->optional != 0), {0}};
+                           0, (uint8_t)(complete != 0), (uint8_t)(s->optional != 0), {0}};
             uint64_t h;
             RS_CREATE(h, ADDR_CRITERION_TYPE, &v);
             HandleArray *to = s->optional ? &optional : &required;
@@ -517,9 +519,9 @@ void hydrate_challenges(uint64_t client) {
     done_buckets = stall_u64(owner + ADDR_CHALLENGES_BUCKETS);
     done_count = stall_u32(owner + ADDR_CHALLENGES_BUCKET_COUNT);
     rs_log("OrbiSkate: [+%lu ms] local_challenges: owner 0x%lx, %u added (first 0x%lx), %u already present, %u new kind(s), "
-           "%u criteria, %u failure(s), %u indexed by neighborhood; map now %u bucket(s)%s",
-           elapsed_ms(), (unsigned long)owner, added, (unsigned long)first, present, new_kinds, goals, failed, indexed,
-           done_count,
+           "%u criteria%s, %u failure(s), %u indexed by neighborhood; map now %u bucket(s)%s",
+           elapsed_ms(), (unsigned long)owner, added, (unsigned long)first, present, new_kinds, goals,
+           complete ? " (all completed)" : "", failed, indexed, done_count,
            added ? ", ActivityListUpdated sent" : "");
     if (failed)
         state = -1; // a model creation returned 0: stop, the log above says where
