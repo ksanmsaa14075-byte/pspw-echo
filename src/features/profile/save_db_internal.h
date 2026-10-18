@@ -49,6 +49,7 @@ void load_challenge_progress(sqlite3 *db);
 void flush_challenge_progress(sqlite3 *db);
 void load_quests(sqlite3 *db);
 void flush_quests(sqlite3 *db);
+void load_rip_score(sqlite3 *db);
 
 // save_db_challenges.c: the challenge catalog, loaded by the save thread before the database.
 extern volatile int g_challenge_count;

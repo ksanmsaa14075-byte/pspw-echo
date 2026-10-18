@@ -410,6 +410,7 @@ static void *save_thread(void *arg) {
     load_loadouts(db);
     load_challenge_progress(db);
     load_quests(db);
+    load_rip_score(db);
     g_events_state = 1;
     for (;;) {
         sceKernelUsleep(1000000);

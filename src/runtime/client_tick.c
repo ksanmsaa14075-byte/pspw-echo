@@ -65,6 +65,7 @@ static void on_client_tick(uint64_t client) {
             hydrate_challenges(client);
         hydrate_user_values();
         sync_quests(client);
+        publish_rip_score();
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);

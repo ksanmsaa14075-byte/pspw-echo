@@ -92,6 +92,14 @@ uint32_t save_db_challenge_begin(const char *id);
 // (not begun, stale attempt, conflicting receipt for the same attempt).
 int save_db_challenge_end(const char *id, uint32_t attempt, const char *const *goals, int count);
 
+// RIP score (table rip_score, ReSkate RipScore). The schema keeps score <= cap, cap > 0 and level >= 1.
+typedef struct {
+    int64_t score, cap;
+    int32_t level;
+} SaveDbRipScore;
+// Copies the saved RIP score. Returns -1 while loading, 0 without a saved row, else 1.
+int save_db_rip_score(SaveDbRipScore *out);
+
 // 1 once the save thread has loaded the database (the get/record functions are live), else 0.
 int save_db_ready(void);
 
