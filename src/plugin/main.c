@@ -22,8 +22,8 @@ attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = 0x00000001;
 
 // ShellUI downloads the icon itself: it must be an http(s) URL it can reach (a /data path shows a plain blue square).
-// Same as skate3recomp-ps4 (platform/ps4/runtime/src/core/launch_notify.cpp). Needs the file to be public.
-#define RS_LOGO_URI "https://git.lbxmb.fr/interverti/orbiskate/raw/branch/main/assets/orbiskate.png"
+// Same as skate3recomp-ps4 (platform/ps4/runtime/src/core/launch_notify.cpp).
+#define RS_LOGO_URI RS_ASSETS_URL "/orbiskate.png"
 
 // One toast, two lines. sceKernelSendNotificationRequest only queues it, so no thread is needed.
 static void notify_loaded(void) {

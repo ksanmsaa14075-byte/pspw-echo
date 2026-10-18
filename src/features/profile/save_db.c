@@ -381,6 +381,8 @@ void sdb_put_words(char *buf, size_t cap, size_t *len, int *ok, const uint32_t *
 static void *save_thread(void *arg) {
     int challenges = 0;
     if (arg) { // the catalog does not depend on the save
+        sceKernelMkdir(RS_SAVE_DIR, 0777);
+        rs_download(RS_ASSETS_URL "/challenges.json", RS_CHALLENGES_PATH);
         sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE);
         challenges = mem ? load_challenges(mem) : 0;
         sqlite3_close(mem);

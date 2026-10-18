@@ -12,6 +12,7 @@
 #include <orbis/libkernel.h>
 #include <sqlite3.h>
 
+#include "core/download.h"
 #include "features/profile/save_db.h"
 #include "plugin/log.h"
 
