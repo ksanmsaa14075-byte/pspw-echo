@@ -130,8 +130,11 @@ int32_t attr_public attr_entry plugin_start(int32_t argc, const char *argv[]) {
     return do_plugin_init();
 }
 
-int32_t attr_public attr_entry module_start(int64_t argc, const void *args) {
-    return do_plugin_init();
+// Nothing here: module_start runs while the loader is still loading this module (klog: "OrbiSkate loaded" before
+// "[GoldHEN] Loaded Plugin"). Starting the save thread and hooking from there froze the whole process about one start in
+// two (2026-10-18). GoldHEN calls plugin_load once the module is loaded.
+int32_t attr_public module_start(int64_t argc, const void *args) {
+    return 0;
 }
 
 int32_t attr_public plugin_unload(int32_t argc, const char *argv[]) {
