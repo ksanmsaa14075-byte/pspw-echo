@@ -1,0 +1,19 @@
+# Object placements (1.29) — work in progress, nothing in `addr.h`
+
+- Reference: `Extension/Objects/local_placements_runtime.cpp` (message/apply/construct/destroy hooks, server create from
+  the park tick `Extension/World/local_park_rotation.cpp` `park_tick_hook`), `placement_create_queue.h`
+  (`PlacementCreateRecipe`), store `objects.sqlite3`.
+- Depends on `local_cosmetics` and `local_objects` (objects can only be placed once the Object Browser works).
+
+## Found so far (IDA 9.4, `eboot_129.i64`)
+
+| Item | PS4 IDA ea | Evidence |
+|---|---|---|
+| placement message dispatcher | `sub_25E9290` (`554889e5 41574156 41554154 534881ec 78020000 488b0585 c7c50948 8b004889`) | the only function using every message type hash of ReSkate (`0x705a6a69` create, `0x2f51fbd9` copy, `0x9a1d7771`, `0xe6f66136`, `0x8898bdc0`, `0xd124eaf0`); type read at `message+12` as PC `placement_message_hook` (`message + 0xc`) |
+| manager id table | — | `sub_25E0EE0` / `sub_25EC9A0` walk `manager+0x10` buckets, `+0x18` bucket count, `+0x1c` count, node `{u32 id, entity +8, next +0x18}`: ReSkate's `TableNode` |
+| native owner | — | create branch reads `[player+0xd08] - dword_CC05048` then `[component + dword_C531A90 + 0x98]`: ReSkate's `player_component_offset` component `+0x98` |
+| `sub_25EC9A0(manager, owner, mode, 0, 1)` | — | collects the ids of one owner's objects of one mode (4 preview, 1 confirmed), then `sub_25E0EE0(manager, &ids, …)` deletes them: not the create |
+
+Still to find: the server create (inlined into the dispatcher's create branch), the recipe apply callback (PC
+`0x140718260`), the manager construct/destroy (or a global), the park tick (server thread; PC `0x14088a2e0`), and a map
+identity for the saved layouts.
