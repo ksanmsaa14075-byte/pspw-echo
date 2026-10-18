@@ -1,4 +1,4 @@
-# Object placements (1.29) — work in progress, nothing in `addr.h`
+# Object placements (1.29) — work in progress
 
 - Reference: `Extension/Objects/local_placements_runtime.cpp` (message/apply/construct/destroy hooks, server create from
   the park tick `Extension/World/local_park_rotation.cpp` `park_tick_hook`), `placement_create_queue.h`
@@ -17,3 +17,16 @@
 Still to find: the server create (inlined into the dispatcher's create branch), the recipe apply callback (PC
 `0x140718260`), the manager construct/destroy (or a global), the park tick (server thread; PC `0x14088a2e0`), and a map
 identity for the saved layouts.
+
+## Manager, message handler, constructor (2026-10-18) — confidence `probable`
+
+| Role | PC RVA | PS4 IDA | `addr.h` | Evidence |
+|---|---|---|---|---|
+| manager vtable | `0x60e0380` | `0xbdafb88` `rs_placement_manager_vtable` | `ADDR_PLACEMENT_MANAGER_VTABLE` `0xb9afb88` | PC vtable `[0]` = `0x886060` (message), `[2]` = `0x87ae20` (destroy). PS4 `[0]` = `sub_25E9290`, `[2]` = `sub_25E8000`. |
+| message handler `(manager, message)` | `0x886060` | `0x25e9290` `rs_placement_message` | site `placement_message` `0x21e9290` | the dispatcher above; reads the type at `message+0xc` first, as ReSkate's hook. Only reached through the vtable (no direct call). First 32 bytes `554889e5 41574156 41554154 534881ec 78020000 488b0585 c7c50948 8b004889`. |
+| constructor `(manager, allocator)` | `0x8792c0` | `0x25e7cd0` `rs_placement_construct` | — | writes the vtable, `+0x10` = empty EASTL buckets, `+0x18` = 1 bucket, `+0x30` = `rsi`. |
+| destructor | `0x87ae20` | `0x25e8000` `rs_placement_destroy` | — | writes the vtable back then frees the table (`+0xb0/+0xbc`). |
+
+Plugin step 1 (`log_placements=1`, `src/features/profile/placements.c`): read-only hook of the message handler, logs each
+message type and the table count (`+0x1c`, after checking the vtable) before and after, first 200 messages. Purpose:
+check on console that placing an object goes through this handler and changes the count, before any save/restore.

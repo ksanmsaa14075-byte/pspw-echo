@@ -55,6 +55,7 @@
 #include "features/profile/objects.h"
 #include "features/profile/onboarding.h"
 #include "features/profile/play_events.h"
+#include "features/profile/placements.h"
 #include "features/profile/player_card.h"
 #include "features/profile/readiness.h"
 #include "features/profile/replay_drafts.h"
