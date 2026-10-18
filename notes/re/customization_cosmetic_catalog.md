@@ -23,3 +23,24 @@ owned build-kit items) and by card customization (owned items). Reference: `loca
 - No PS4 function matched the constructor shape (1.0f at `+0x40` and `+0x88`, `+0xa8`, `0xb0`) nor the getter pair
   (`[g]`, `[g+0x10]`): the constructor is probably inlined. Next: from the PS4 load_cosmetic path (`rs_load_cosmetic`
   `0x1f6e7f0`, `profile_cosmetic_loadouts.md`) or the CAS UI code that walks the first map.
+
+## PS4 findings (2026-10-18) — confidence `probable`, nothing in `addr.h` yet
+
+Tool: IDA 9.4, `tools/ida/eboot_129.i64` (offset `addr.h` = IDA ea − `0x400000`); PC `Skate.exe` objdump.
+
+| Item | PC | PS4 IDA ea | Evidence |
+|---|---|---|---|
+| OwnableData (UI ownable) manager global | `ownable_manager` `0x1471f5ee0` | `qword_CA2E2E0` | `rs_save_loadout_send` `0x1f6bc50` tests it after "Unable to find amp::Hub", as PC `0x140535ee5` |
+| its creation | `create_catalog` `0x1406d5db0` (alloc `0x180`, ctor(mem, allocator, service)) | inline in the client UI init `sub_2747400` (realm `0xbf0f9789`): alloc 368 from `qword_C915DF8`, `sub_2269B70(mem, allocator, service)`, only if `sub_1FF5A50(amp hub)` (the `ownable_v1` service) is non-null | offline the service is null, so the manager is never created |
+| ctor with a null service | — | `sub_2269B70`: stores the service at `+8`; `0x226a09b: mov rsi,[rbx+8]; test rsi,rsi; jz loc_226C661` skips every subscription | creating it with service 0 is safe, as ReSkate's `create(ui_allocator, 0)` |
+| catalog completion | `complete_catalog` `0x1406d32f0` (catalog shared_ptr*, manager**) | `sub_22B52D0` | same body: moves the shared_ptr, reads `manager+0x28`, two calls (`sub_226D170`, `sub_226FE90` ↔ PC `0x1406e9240`, `0x1406e9b60`) |
+| OwnableData message block | `message_control_vtable` `0x1460736a8`, block `0x1e8`, allocator at `+0x1e0` | control vtable `off_BE56550`, body vtable `off_BEBDEC8`; block allocated by `off_C5FA460(&allocator_out, 0x1e8, 0)` in `sub_32DB100` (`0x32db9a9`) | the body constructor exists only inline (`0x32db9d4..0x32dbbb2`): replicate it or find another path |
+| OwnableData decoder | `decode` `0x142368400` (reader, body) | body vtable slot 3 `sub_414B600(body, reader)` | field switch with tags `0xB2`/`0xBA` (fields 22/23); reader `{bytes, length, offset, ended byte}` (`[rsi]`, `+0x10`, `+0x18`), returns bool; `sub_32DB100` reads a varint length first, as ReSkate's framed messages |
+| allocator context of the body | `{adapter, adapter, 0}` | `{alloc, alloc, u32}` copied to `+0x68` and to every string field; strings default to `[qword_C8BBED0]` | |
+| installed cosmetics manager | `cosmetics_manager` `0x1471ee610`, vtable `0x146089cc8`, size `0xb0` | `qword_CA25F00`, vtable `off_BD7DFD8`, size `0xb0` (client UI init) | maps at `+0x30` (buckets, `+0x38` bucket count, `+0x3c` count) and `+0x78`, flag `+0xa8`; vtable[0] `0x1fb1340` = lookup by hash (node `{u32 hash, +8 value, +0x10 next}`), vtable[1] `sub_1FB0B50` = list the hashes (uses `+0x3c`); users filter "AllBuildKit" (`sub_2082170`) |
+
+Differences from PC: the value of a PS4 map node is not the PC asset layout (`+0x38` key, `+0x48` hash, `+0x4c` sort,
+`+0x20` categories): users read `value+0x54` (byte) and `value+0x28` (reference, `&~4`). Categories are a vector at
+manager `+0x58`, each `{+0x20 name, +0x28 native array of item references}` (`sub_1FB0F20`). Key, hash, sort priority
+and categories of an item on PS4: still to find (next lead: `sub_1F5E3B0`, which walks an item's `+0x28` list and looks
+items up by hash).
