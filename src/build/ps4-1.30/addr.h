@@ -105,9 +105,6 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_ONBOARDING_PRESENT 0x90
 
 // Skater preset slots & loadout settings
-#define ADDR_LOADOUT_SETTINGS_PTR 0xc627610ull
-#define ADDR_SKATER_SLOT_RESIZE 0x1b89a70ull
-#define ADDR_SKATER_SLOT_SELECT 0x1b89c80ull
 
 // Data models and neighborhood progression
 #define ADDR_MODEL_GET 0x179dff0ull
