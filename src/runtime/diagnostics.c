@@ -769,11 +769,4 @@ static void *heartbeat_thread(void *arg) {
     return NULL;
 }
 
-void start_heartbeat(void) {
-    OrbisPthread th;
-    OrbisPthreadAttr attr;
-    scePthreadAttrInit(&attr);
-    scePthreadAttrSetstacksize(&attr, 64 * 1024);
-    if (scePthreadCreate(&th, &attr, heartbeat_thread, NULL, "rs_heartbeat") == 0)
-        scePthreadDetach(th);
-}
+void start_heartbeat(void) { rs_thread_start(heartbeat_thread, NULL, 64 * 1024, "rs_heartbeat"); }

@@ -492,15 +492,10 @@ static void *save_thread(void *arg) {
 }
 
 int save_db_start(int flags) {
-    OrbisPthread th;
-    OrbisPthreadAttr attr;
-    scePthreadAttrInit(&attr);
-    scePthreadAttrSetstacksize(&attr, RS_SAVE_STACK_SIZE);
-    if (scePthreadCreate(&th, &attr, save_thread, (void *)(intptr_t)flags, "rs_save") != 0) {
+    if (!rs_thread_start(save_thread, (void *)(intptr_t)flags, RS_SAVE_STACK_SIZE, "rs_save")) {
         g_events_state = -1;
         g_challenge_count = 0;
         return 0;
     }
-    scePthreadDetach(th);
     return 1;
 }

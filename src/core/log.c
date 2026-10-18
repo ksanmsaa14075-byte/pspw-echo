@@ -2,6 +2,9 @@
 
 #include "core/common.h"
 
+#include <orbis/_types/user.h>
+#include <sched.h>
+
 // Log to klog and append to RS_LOG_FILE (klog loses lines; the file does not).
 void rs_log(const char *fmt, ...) {
     char line[512];
@@ -23,4 +26,22 @@ void rs_log(const char *fmt, ...) {
         sceKernelWrite(fd, line, (size_t)n);
         sceKernelClose(fd);
     }
+}
+
+// Plugin threads used to inherit the creator's priority (the game's main thread, FIFO): the save thread's CPU-heavy
+// catalog parse at boot then froze the game for good, heartbeat included, about one start in two.
+int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const char *name) {
+    OrbisPthread th;
+    OrbisPthreadAttr attr;
+    struct sched_param param;
+    memset(&param, 0, sizeof(param));
+    param.sched_priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    scePthreadAttrInit(&attr);
+    scePthreadAttrSetstacksize(&attr, stack);
+    scePthreadAttrSetinheritsched(&attr, ORBIS_PTHREAD_EXPLICIT_SCHED);
+    scePthreadAttrSetschedparam(&attr, (void *)&param); // libkernel.h declares struct sched_param in prototype scope
+    if (scePthreadCreate(&th, &attr, fn, arg, name) != 0)
+        return 0;
+    scePthreadDetach(th);
+    return 1;
 }
