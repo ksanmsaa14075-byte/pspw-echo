@@ -26,16 +26,11 @@ static int32_t http_context(void) {
 
 // Downloads `url` to `path` (through `path`.part, renamed on success). Off the game thread only: it blocks up to a few
 // timeouts. Returns 1 on success; on any failure the existing file is left as is.
-volatile int g_download_active; // read by the heartbeat (runtime/diagnostics.c)
-
 int rs_download(const char *url, const char *path) {
     rs_log("OrbiSkate: download %s: start", url);
-    g_download_active = 1;
     int32_t http = http_context();
-    if (http < 0) {
-        g_download_active = 0;
+    if (http < 0)
         return 0;
-    }
     char part[160];
     snprintf(part, sizeof(part), "%s.part", path);
     int32_t tmpl = sceHttpCreateTemplate(http, "OrbiSkate", ORBIS_HTTP_VERSION_1_1, 1);
@@ -79,7 +74,6 @@ done:
         sceHttpDeleteConnection(conn);
     if (tmpl >= 0)
         sceHttpDeleteTemplate(tmpl);
-    g_download_active = 0;
     rs_log("OrbiSkate: download %s: %s (HTTP %d, %lu bytes)", url, ok ? "saved" : "FAILED, local copy kept", status,
            (unsigned long)total);
     return ok;

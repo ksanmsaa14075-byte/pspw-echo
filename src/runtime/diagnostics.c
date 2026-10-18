@@ -756,17 +756,3 @@ __attribute__((unused)) static void *watch_thread(void *arg) {
     return NULL;
 }
 
-// Boot heartbeat: one line a second for the first two minutes, from its own thread. The game sometimes freezes on the
-// boot loading screen (unkillable, since the start of 1.29): a heartbeat that goes on names the stuck part (no client
-// tick yet, save still loading, a download in flight); one that stops too means the whole process is stuck.
-static void *heartbeat_thread(void *arg) {
-    for (int i = 0; i < 120; i++) {
-        sceKernelUsleep(1000000);
-        rs_log("OrbiSkate: [+%lu ms] heartbeat: client %s, save %s, download %s", elapsed_ms(),
-               g_client ? "ticking" : "not yet", save_db_ready() ? "loaded" : "loading",
-               g_download_active ? "in flight" : "idle");
-    }
-    return NULL;
-}
-
-void start_heartbeat(void) { rs_thread_start(heartbeat_thread, NULL, 64 * 1024, "rs_heartbeat"); }

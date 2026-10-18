@@ -29,7 +29,7 @@ void rs_log(const char *fmt, ...) {
 }
 
 // Plugin threads used to inherit the creator's priority (the game's main thread, FIFO): the save thread's CPU-heavy
-// catalog parse at boot then froze the game for good, heartbeat included, about one start in two.
+// catalog parse at boot then froze the game for good, about one start in two.
 int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const char *name) {
     OrbisPthread th;
     OrbisPthreadAttr attr;
