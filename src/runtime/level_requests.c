@@ -62,25 +62,27 @@ static uint64_t find_level(const char *asset, int log_all) {
     return found;
 }
 
-// Test A: ask the game to load DingoLevel_Root + BAM_LevelRoot, as ReSkate's queue_menu_bam()/submit_local().
-void request_menu_bam(uint64_t client) {
+// Asks the game to load DingoLevel_Root + `lm_path` (NULL: Root alone), as ReSkate's submit_local(). Returns 1 if the
+// request was made.
+int request_level(uint64_t client, const char *lm_path) {
     uint64_t slot = 0;
     if (!read_u64(*(const volatile uint64_t *)client + ADDR_CLIENT_VTABLE_LEVEL_REQUEST, &slot) ||
         slot != g_base + find_site("local_level_request")->offset) {
         rs_log("OrbiSkate: level_request: client vtable +0x%x = 0x%lx, not rs_local_level_request, nothing requested",
                ADDR_CLIENT_VTABLE_LEVEL_REQUEST, (unsigned long)slot);
-        return;
+        return 0;
     }
-    rs_log("OrbiSkate: level registry:");
-    int lm_none = strcmp(g_lm_level, "none") == 0;
-    const char *lm_path = strcmp(g_lm_level, "bam") == 0 ? RS_BAM_LEVEL : g_lm_level;
-    uint64_t root = find_level(RS_ROOT_LEVEL, 1), bam = lm_none ? 0 : find_level(lm_path, 0);
+    static int s_listed;
+    if (!s_listed++)
+        rs_log("OrbiSkate: level registry:");
+    int lm_none = !lm_path;
+    uint64_t root = find_level(RS_ROOT_LEVEL, s_listed == 1), bam = lm_none ? 0 : find_level(lm_path, 0);
     uint64_t root_name = 0, bam_name = 0;
     if (!root || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) ||
         (!lm_none && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
         rs_log("OrbiSkate: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
                (unsigned long)root, lm_none ? "none" : lm_path, (unsigned long)bam);
-        return;
+        return 0;
     }
     uint8_t flag = *(const volatile uint8_t *)(root + ADDR_LEVEL_META_FLAG);
     // LevelDescription, init inlined on PS4 (sentinels), strings set with the game's own assign, as submit_local().
@@ -96,6 +98,14 @@ void request_menu_bam(uint64_t client) {
     ((local_level_request_fn)(g_base + find_site("local_level_request")->offset))(client, desc, NULL, 0);
     ((level_description_destroy_fn)(g_base + find_site("level_description_destroy")->offset))(desc);
     rs_log("OrbiSkate: [+%lu ms] level_request: returned", elapsed_ms());
+    return 1;
+}
+
+// Test A: Root + BAM_LevelRoot (lm_level= in config.ini), as ReSkate's queue_menu_bam().
+void request_menu_bam(uint64_t client) {
+    request_level(client, strcmp(g_lm_level, "none") == 0  ? NULL
+                          : strcmp(g_lm_level, "bam") == 0 ? RS_BAM_LEVEL
+                                                           : g_lm_level);
 }
 
 // Test B (request_baseline=1): after our level change the client sits in state 9, spawn phase 3, baseline byte 75 = 1,

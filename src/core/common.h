@@ -59,6 +59,7 @@
 #include "features/progression/neighborhoods.h"
 #include "features/progression/quests.h"
 #include "features/progression/rip_score.h"
+#include "features/progression/travel.h"
 #include "features/progression/triggers.h"
 #include "runtime/client_tick.h"
 #include "runtime/diagnostics.h"
