@@ -2,6 +2,8 @@
 
 #include "core/common.h"
 
+#include <stdbool.h> // orbis/Http.h uses bool
+
 #include <orbis/Http.h>
 #include <orbis/Net.h>
 #include <orbis/Ssl.h>
