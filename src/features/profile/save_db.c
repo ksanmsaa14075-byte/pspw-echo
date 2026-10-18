@@ -446,11 +446,6 @@ static void download_catalogs(int flags, int missing) {
 
 static void *save_thread(void *arg) {
     int flags = (int)(intptr_t)arg, missing = 0;
-    // Nothing (file, SQLite, log) until the game runs: GoldHEN loads the other plugins after plugin_load returns, and
-    // this thread's work while aio_fix_505 detoured libkernel froze the whole process (klog 2026-10-18, about one start
-    // in two). The game ticks well before it needs the save (play events readiness comes much later).
-    for (int waited = 0; !g_client && waited < 600; waited++) // 60 s at most (no client_tick hook: never set)
-        sceKernelUsleep(100000);
     sceKernelMkdir(RS_SAVE_DIR, 0777);
     if ((flags & SAVE_DB_LOAD_CHALLENGES) && !file_exists(RS_CHALLENGES_PATH))
         missing |= SAVE_DB_LOAD_CHALLENGES;
