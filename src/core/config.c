@@ -19,6 +19,7 @@ static struct {
     {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
     {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1}, {"local_travel", 1}, {"local_bus_stops", 1}, {"unlock_bus_stops", 1},
     {"offline_settings", 1}, {"board_wear", 1}, {"ea_block", 1}, {"local_native_settings", 1}, {"local_cosmetics", 1}, {"local_objects", 1}, {"complete_challenges", 1},
+    {"gameplay_activities", 0}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.

@@ -58,3 +58,47 @@ The plugin reads the offset from the checked record, so no field offset is writt
 - Written from the client tick (every 32 ticks, again if the game puts a value back), like ReSkate's retry from its own
   tick. A system that copied its switch at construction keeps the old value: the effect is not observable without a test.
 - Not validated on console.
+
+## Gameplay settings switches (ReSkate `Extension/Settings/gameplay_settings_override.cpp`)
+
+ReSkate's overlay turns these groups on (each field written 1); here each group is a config key, **off by default** as in
+ReSkate. Each field record was found by searching its `{u64 name hash, u64 offset}` pair (hash and offset from ReSkate's
+`gameplay_settings_internal.h`): each pair is unique in the eboot, its offset equals ReSkate's and its field TypeInfo is
+the bool one (`0xc8b6960`).
+
+New classes (TypeInfo found as above: `lea rax, <TypeInfoData>; mov cs:<TypeInfo>, rax`, TypeInfoData `q[7]` = the
+record array; the method gives back the known DingoProgression/DingoAdvance TypeInfos):
+
+| Class | TypeInfo IDA | `addr.h` | TypeInfoData IDA | size | fields | lookup |
+|---|---|---|---|---|---|---|
+| DingoActivitySettings | `0xca9b7b0` | `0xc69b7b0` | `0xc5d2b60` | `0x98` | 54 | inline map at registry `+0xc8`/`+0xd0` and `sub_1B4D270`, the same map as `rs_settings_lookup` |
+| PlayerProgressionSystemSettings | `0xca82f20` | `0xc682f20` | `0xc5a5f68` | `0x30` | 3 | `rs_settings_lookup`, 11 sites (first `0x252272d`) |
+| DelMarUISettings | `0xca97768` | `0xc697768` | `0xc5cab68` | `0xb8` | 79 | `rs_settings_lookup`, 11 sites (first `0x1f587fe`) |
+
+Sizes match ReSkate's `type_specs`. Records (IDA ea = `addr.h` + `0x400000`), value written 1:
+
+| Key | Site | Class.Field | record `addr.h` | hash | offset |
+|---|---|---|---|---|---|
+| `gameplay_activities` | `setting_force_all_activities_enabled` | DingoActivity.ForceAllActivitiesEnabled | `0xba399d0` | `0xa6b42b0c` | `0x72` |
+| `gameplay_activities` | `setting_use_dev_enabled_activities` | DingoActivity.UseDevEnabledActivities | `0xba39a00` | `0xf6b26249` | `0x86` |
+| `gameplay_activities` | `setting_enable_quest_system` | DingoActivity.EnableQuestSystem | `0xba39a90` | `0xbf0371a9` | `0x73` |
+| `gameplay_activities` | `setting_enable_action_system` | DingoActivity.EnableActionSystem | `0xba39bb0` | `0x75f7696e` | `0x83` |
+| `gameplay_activities` | `setting_enable_narrative` | DingoActivity.EnableNarrative | `0xba39c88` | `0x5beee67f` | `0x8c` |
+| `gameplay_activities` | `setting_enable_activity_spawned_waypoints` | DingoActivity.EnableActivitySpawnedWaypoints | `0xba39e50` | `0xe2c57a52` | `0x8a` |
+| `gameplay_activities` | `setting_enable_quest_system_debug` | DingoActivity.EnableQuestSystemDebug | `0xba39aa8` | `0xd64c3afe` | `0x7f` |
+| `gameplay_activities` | `setting_force_use_mock_quest` | DingoActivity.ForceUseMockQuest | `0xba39b68` | `0xbf233e54` | `0x7d` |
+| `gameplay_activities` | `setting_show_local_quests` | DingoActivity.ShowLocalQuests | `0xba39bf8` | `0xac8e489c` | `0x75` |
+| `gameplay_activities` | `setting_auto_claim_quests` | DingoActivity.AutoClaimQuests | `0xba39c40` | `0x7fe60124` | `0x7e` |
+| `gameplay_activities` | `setting_disable_quest_order_filtering` | DingoActivity.DisableQuestOrderFiltering | `0xba39ca0` | `0x007642a1` | `0x6f` |
+| `gameplay_activities` | `setting_dev_workflows_enabled` | DingoActivity.DevWorkflowsEnabled | `0xba39e08` | `0x63dde121` | `0x7c` |
+| `gameplay_progression` | `setting_enable_player_progression` | PlayerProgressionSystem.EnablePlayerProgression | `0xba1ca38` | `0xd7454aeb` | `0x28` |
+| `gameplay_progression` | `setting_enable_graphs` | PlayerProgressionSystem.EnableGraphs | `0xba1ca50` | `0xdd0aafd4` | `0x29` |
+| `gameplay_progression` | `setting_enable_competitive_rank` | DingoProgression.EnableCompetitiveRank | `0xba3a118` | `0x36fe569b` | `0x21` |
+| `gameplay_dev_menus` | `setting_enable_dev_only_menu` | DelMarUI.EnableDevOnlyMenu | `0xba34198` | `0x65417461` | `0xa4` |
+| `gameplay_dev_menus` | `setting_enable_content_browser_ui` | DelMarUI.EnableContentBrowserUI | `0xba341b0` | `0x8558f36c` | `0x9e` |
+| `gameplay_dev_menus` | `setting_enable_legacy_progression_menu` | DelMarUI.EnableLegacyProgressionMenu | `0xba341c8` | `0x9a5c8c69` | `0xb3` |
+| `gameplay_dev_menus` | `setting_enable_new_map` | DelMarUI.EnableNewMap | `0xba34390` | `0xd4f78d23` | `0xae` |
+| `gameplay_dev_menus` | `setting_enable_old_buildkit_object_browser` | DelMarUI.EnableOldBuildkitObjectBrowser | `0xba344b0` | `0xc7e18264` | `0x9a` |
+| `party_collision` | `setting_player_vs_player_collision` | DingoAdvance.PlayerVsPlayerCollisionEnabled | `0xba3a480` | `0x1638d4cf` | `0x24` |
+
+Confidence `probable`. Effect of each switch not checked on console (ReSkate itself makes no claim beyond the write).

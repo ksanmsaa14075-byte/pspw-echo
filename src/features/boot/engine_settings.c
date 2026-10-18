@@ -32,7 +32,9 @@ uint64_t settings_object(uint64_t type, uint64_t *cache) {
 // - offline_settings: Runtime/client_tick.cpp apply_performance_settings, the switches that matter offline: telemetry
 //   and EA's error reports only feed EA's servers, and the in-game advertising has nothing to show but costs frame time;
 // - the client_tick.cpp enable_saved_feature switches of the local features: FastTravelPointsEnabled (bus stops),
-//   EnableNeighborhoodRank (neighborhoods), BoardWearEnabled (board wear, notes/re/progression_board_wear.md).
+//   EnableNeighborhoodRank (neighborhoods), BoardWearEnabled (board wear, notes/re/progression_board_wear.md);
+// - the groups of Extension/Settings/gameplay_settings_override.cpp, off by default as there: gameplay_activities,
+//   gameplay_progression, gameplay_dev_menus and party_collision (ReSkate's player_collision).
 // Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked); the value is written
 // again whenever the game puts it back (notes/re/boot_engine_settings.md).
 static const struct {
@@ -55,14 +57,36 @@ static const struct {
     {"board_wear", "setting_board_wear_enabled", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
     {"local_bus_stops", "setting_fast_travel_points_enabled", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
     {"unlock_neighborhoods", "setting_enable_neighborhood_rank", ADDR_PROGRESSION_SETTINGS_TYPE, 0x28, 1},
+    {"gameplay_activities", "setting_force_all_activities_enabled", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_use_dev_enabled_activities", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_enable_quest_system", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_enable_action_system", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_enable_narrative", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_enable_activity_spawned_waypoints", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_enable_quest_system_debug", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_force_use_mock_quest", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_show_local_quests", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_auto_claim_quests", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_disable_quest_order_filtering", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_activities", "setting_dev_workflows_enabled", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
+    {"gameplay_progression", "setting_enable_player_progression", ADDR_PLAYER_PROGRESSION_SETTINGS_TYPE, 0x30, 1},
+    {"gameplay_progression", "setting_enable_graphs", ADDR_PLAYER_PROGRESSION_SETTINGS_TYPE, 0x30, 1},
+    {"gameplay_progression", "setting_enable_competitive_rank", ADDR_PROGRESSION_SETTINGS_TYPE, 0x28, 1},
+    {"gameplay_dev_menus", "setting_enable_dev_only_menu", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
+    {"gameplay_dev_menus", "setting_enable_content_browser_ui", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
+    {"gameplay_dev_menus", "setting_enable_legacy_progression_menu", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
+    {"gameplay_dev_menus", "setting_enable_new_map", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
+    {"gameplay_dev_menus", "setting_enable_old_buildkit_object_browser", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
+    {"party_collision", "setting_player_vs_player_collision", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
+_Static_assert(RS_ENGINE_SETTING_COUNT <= 64, "logged is a 64-bit mask");
 
 void apply_engine_settings(void) {
     static int state; // 0 unchecked, 1 ready, -1 off
     static uint32_t offsets[RS_ENGINE_SETTING_COUNT];
     static uint64_t caches[RS_ENGINE_SETTING_COUNT];
-    static uint32_t logged; // bit i: setting i written once
+    static uint64_t logged; // bit i: setting i written once
     if (state < 0)
         return;
     if (!state) {
@@ -92,8 +116,8 @@ void apply_engine_settings(void) {
             continue;
         uint8_t was = *field;
         *field = RS_ENGINE_SETTINGS[i].value;
-        if (!(logged & (1u << i))) {
-            logged |= 1u << i;
+        if (!(logged & (1ull << i))) {
+            logged |= 1ull << i;
             rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
                    RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (unsigned)was, (unsigned)RS_ENGINE_SETTINGS[i].value,
                    (unsigned long)object, (unsigned)offsets[i]);
