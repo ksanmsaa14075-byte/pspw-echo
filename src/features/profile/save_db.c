@@ -378,13 +378,37 @@ void sdb_put_words(char *buf, size_t cap, size_t *len, int *ok, const uint32_t *
 }
 
 
+// Whole file, NUL-terminated (malloc'd, caller frees), NULL if missing, empty or 64 MiB or more.
+char *sdb_read_file(const char *path) {
+    int32_t fd = sceKernelOpen(path, RS_O_RDONLY, 0);
+    if (fd < 0)
+        return NULL;
+    off_t size = sceKernelLseek(fd, 0, RS_SEEK_END);
+    char *text = size > 0 && size < (64 << 20) ? malloc((size_t)size + 1) : NULL;
+    if (text && (int64_t)sceKernelPread(fd, text, (size_t)size, 0) == size) {
+        text[size] = 0;
+    } else {
+        free(text);
+        text = NULL;
+    }
+    sceKernelClose(fd);
+    return text;
+}
+
 static void *save_thread(void *arg) {
-    int challenges = 0;
-    if (arg) { // the catalog does not depend on the save
+    int challenges = 0, flags = (int)(intptr_t)arg;
+    if (flags) { // the catalogs do not depend on the save
         sceKernelMkdir(RS_SAVE_DIR, 0777);
-        rs_download(RS_ASSETS_URL "/challenges.json", RS_CHALLENGES_PATH);
         sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE);
-        challenges = mem ? load_challenges(mem) : 0;
+        if (flags & SAVE_DB_LOAD_CHALLENGES) {
+            rs_download(RS_ASSETS_URL "/challenges.json", RS_CHALLENGES_PATH);
+            challenges = mem ? load_challenges(mem) : 0;
+        }
+        if (flags & SAVE_DB_LOAD_COSMETICS) {
+            rs_download(RS_ASSETS_URL "/cosmetics.json", RS_COSMETICS_PATH);
+            if (mem)
+                load_cosmetics(mem);
+        }
         sqlite3_close(mem);
     }
     __sync_synchronize();
@@ -428,12 +452,12 @@ static void *save_thread(void *arg) {
     }
 }
 
-int save_db_start(int load_catalog) {
+int save_db_start(int flags) {
     OrbisPthread th;
     OrbisPthreadAttr attr;
     scePthreadAttrInit(&attr);
     scePthreadAttrSetstacksize(&attr, RS_SAVE_STACK_SIZE);
-    if (scePthreadCreate(&th, &attr, save_thread, (void *)(intptr_t)load_catalog, "rs_save") != 0) {
+    if (scePthreadCreate(&th, &attr, save_thread, (void *)(intptr_t)flags, "rs_save") != 0) {
         g_events_state = -1;
         g_challenge_count = 0;
         return 0;

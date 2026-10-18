@@ -9,7 +9,10 @@
 
 // Starts the save thread: it creates the database if missing, then reopens and verifies it.
 // Never touches the game. Returns 0 if the thread could not be created.
-int save_db_start(int load_catalog); // load_catalog: parse RS_CHALLENGES_PATH (local_challenges)
+// flags: SAVE_DB_LOAD_CHALLENGES (download and parse RS_CHALLENGES_PATH), SAVE_DB_LOAD_COSMETICS (RS_COSMETICS_PATH).
+#define SAVE_DB_LOAD_CHALLENGES 1
+#define SAVE_DB_LOAD_COSMETICS 2
+int save_db_start(int flags);
 
 // ponytail: fixed table, raise it if the log reports it full.
 #define SAVE_DB_MAX_EVENTS 256
@@ -131,3 +134,14 @@ typedef struct {
 int save_db_record_native_option(const SaveDbNativeOption *o);
 // Saved option of `key`: 1 found (copied to out), 0 none, -1 while loading.
 int save_db_native_option(int location, const char *key, SaveDbNativeOption *out);
+
+// Cosmetic catalog, written on the PC by pc/catalog/cosmetics.py (ReSkate content_cache::Catalogs items, reserved()).
+#define RS_COSMETICS_PATH "/data/OrbiSkate/cosmetics.json"
+typedef struct {
+    const char *key; // lower-case own_ asset key; the list is sorted by it (strcmp)
+    const char *title, *description, *rarity_id, *group, *browser_category, *object_type; // NULL when absent
+    int reserved; // not owned by a new profile (bought or granted live)
+} SaveDbCosmetic;
+// The catalog read once by the save thread, immutable afterwards. Returns -1 while loading, else the number of items
+// (0 without a readable catalog).
+int save_db_cosmetics(const SaveDbCosmetic **out);

@@ -37,6 +37,7 @@ int64_t sdb_query(sqlite3 *db, const char *sql, const char *text);
 sqlite3 *open_db(const char *path, int flags);
 int valid_id(const char *id);
 void sdb_put(char *buf, size_t cap, size_t *len, int *ok, const char *fmt, ...) __attribute__((format(printf, 5, 6)));
+char *sdb_read_file(const char *path);
 void sdb_put_words(char *buf, size_t cap, size_t *len, int *ok, const uint32_t *w, uint32_t n);
 
 // One load (save thread, at start) and one flush (save thread, every second) per table.
@@ -59,3 +60,4 @@ void flush_native_options(sqlite3 *db);
 // save_db_challenges.c: the challenge catalog, loaded by the save thread before the database.
 extern volatile int g_challenge_count;
 int load_challenges(sqlite3 *db);
+void load_cosmetics(sqlite3 *db);

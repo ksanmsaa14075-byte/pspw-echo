@@ -231,22 +231,6 @@ int save_db_challenges(const SaveDbChallenge **out) {
     return n;
 }
 
-static char *read_file(const char *path) {
-    int32_t fd = sceKernelOpen(path, RS_O_RDONLY, 0);
-    if (fd < 0)
-        return NULL;
-    off_t size = sceKernelLseek(fd, 0, RS_SEEK_END);
-    char *text = size > 0 && size < (64 << 20) ? malloc((size_t)size + 1) : NULL;
-    if (text && (int64_t)sceKernelPread(fd, text, (size_t)size, 0) == size) {
-        text[size] = 0;
-    } else {
-        free(text);
-        text = NULL;
-    }
-    sceKernelClose(fd);
-    return text;
-}
-
 static const char *dup_column(sqlite3_stmt *st, int i) {
     const char *s = (const char *)sqlite3_column_text(st, i);
     return strdup(s ? s : "");
@@ -255,7 +239,7 @@ static const char *dup_column(sqlite3_stmt *st, int i) {
 // One row per goal, ordered by challenge: challenges without goals are left out, as ReSkate's add_challenge.
 int load_challenges(sqlite3 *db) {
     static const char *const types[] = {"OTS", "Slam", "Line", "Session", "Stunt", "OTL", "Speedline"};
-    char *json = read_file(RS_CHALLENGES_PATH);
+    char *json = sdb_read_file(RS_CHALLENGES_PATH);
     if (!json) {
         rs_log("OrbiSkate: challenges: cannot read %s, no local challenges", RS_CHALLENGES_PATH);
         return 0;

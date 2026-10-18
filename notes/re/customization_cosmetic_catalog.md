@@ -44,3 +44,22 @@ Differences from PC: the value of a PS4 map node is not the PC asset layout (`+0
 manager `+0x58`, each `{+0x20 name, +0x28 native array of item references}` (`sub_1FB0F20`). Key, hash, sort priority
 and categories of an item on PS4: still to find (next lead: `sub_1F5E3B0`, which walks an item's `+0x28` list and looks
 items up by hash).
+
+## Port (`local_cosmetics=1`, `src/features/profile/cosmetics.c`) — confidence `probable`, not validated on console
+
+Additional evidence used by the plugin:
+
+| Item | PS4 IDA ea | `addr.h` | Evidence |
+|---|---|---|---|
+| installed asset layout | — | — | category list `sub_1FB0F20` reads item `(ref&~4)+0x48` (hash), like PC; `sub_2520410` reads asset `+0x20` (category refs) and category `+0x38` (hash), like PC. Key `+0x38` and sort `+0x4c` assumed as PC: the plugin checks node hash == asset hash == djb2(key) and category hash == djb2(name) on every item, and turns the feature off on any mismatch |
+| UI allocator / flags | `qword_C915DF8` / `dword_C8B67E4` | `ADDR_UI_ALLOCATOR` / `ADDR_UI_ALLOC_FLAGS` | `sub_16D5520(allocator, 368, 16, flags)` before `sub_2269B70` in `sub_2747400` |
+| `ui_alloc` | `0x16d5520` | site `ui_alloc` | the teardown `sub_27480F0` frees the manager with `sub_16D5B60([manager+16], manager, 0)`: same allocator |
+| default string allocator | `qword_C8BBED0` | `ADDR_STRING_ALLOCATOR` | written to every string field of the inline body constructor |
+| inventory manager | `qword_CA2D788`, vtable `off_BD961F0` | `ADDR_INVENTORY_MANAGER(_VTABLE)` | `sub_21F6DD0` (called from `sub_274A6A0` with the services, cosmetics manager and ownable manager): alloc 608, `sub_21F36E0(this, alloc, inventory service → +0x1d0, ownable service → +0x1a8, cosmetics manager → +0x1b0, data model → +0x1c0, ownable manager → +0x1c8)` |
+| default-owned consumer | `sub_2245920` | site `inventory_populate` | std::function invoker `(shared {vector*, control}*, inventory**)`: per id, map `+0xf8` (bucket count `+0x100`, count `+0x104`), catalog lookup `[+0x1c8]->vtable[1]`, model `+0x1c0`; releases only a non-null control block. PC `populate_inventory` `0x1406b6b80` does the same with `+0x100`/`+0x1d0`/`+0x1c8` |
+| shared control block release | — | — | PS4 calls `vtable+0x10` at the last strong reference and `vtable+0x18` at the last weak one (`sub_226D170`, `sub_2245920`) |
+
+Data: `pc/catalog/cosmetics.py` turns the ReSkateCache content cache into `cosmetics.json` (items' title, description,
+rarity, object group and browser category, and the reserved keys), downloaded from orbiskate-assets to
+`/data/OrbiSkate/cosmetics.json` and parsed by the save thread (`save_db_cosmetics.c`). Without it nothing is owned (ReSkate
+`ownership_unavailable`).
