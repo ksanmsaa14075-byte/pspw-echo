@@ -136,6 +136,8 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     // SetFields script native (notes/re/progression_board_wear.md)
     {"set_fields", 0x814bf00ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38, 0x48, 0x8b, 0x1d, 0x18, 0x9b, 0xcf, 0x03, 0x48, 0x8d, 0x75, 0xc8, 0x49, 0x89, 0xd7, 0x48}},
     {"set_fields_row", 0xbd25c98ull, 4, {0x4d, 0x52, 0xc6, 0xbd}},
+    // Game thunk `jmp [ADDR_RESOLVER_NTOA_SLOT]` of the sceNetResolverStartNtoa import (notes/re/boot_ea_block.md)
+    {"resolver_ntoa_thunk", 0xa03f950ull, 6, {0xff, 0x25, 0x82, 0x73, 0xe0, 0x01}},
 };
 #define ADDR_SAVE_SERVICE_USER_VALUES 0x60 // user value service inside each save service
 // Native recipe (0x28): resource, scalars u32[], items Item[], transient mask u32[], word u32 +0x20, flag u8 +0x24.
@@ -228,6 +230,8 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // SetFields native row {u32 hash 0xbdc6524d, function pointer at +8} in SCE_RELRO (notes/re/progression_board_wear.md)
 #define ADDR_SET_FIELDS_SLOT 0xbd25ca0ull
 #define ADDR_SET_FIELDS_FN 0x814bf00ull
+// GOT slot of the sceNetResolverStartNtoa import, in SCE_RELRO (notes/re/boot_ea_block.md)
+#define ADDR_RESOLVER_NTOA_SLOT 0xbe46cd8ull
 
 // Data models and neighborhood progression (1.29)
 // Context lookup by hash (returns the context, not the model); model = *(context + u32 [ADDR_CONTEXT_MODEL_OFFSET]).
