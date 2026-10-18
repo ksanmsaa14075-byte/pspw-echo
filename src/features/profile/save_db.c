@@ -446,6 +446,11 @@ static void download_catalogs(int flags, int missing) {
 
 static void *save_thread(void *arg) {
     int flags = (int)(intptr_t)arg, missing = 0;
+    // Nothing (file, SQLite, log) until the game runs: every freeze on the boot loading screen (about one start in two,
+    // with or without aio_fix_505) stopped the whole process while this thread parsed the catalogs during the game's
+    // own early boot. The game ticks well before it needs the save (play events readiness comes much later).
+    for (int waited = 0; !g_client && waited < 600; waited++) // 60 s at most (no client_tick hook: never set)
+        sceKernelUsleep(100000);
     sceKernelMkdir(RS_SAVE_DIR, 0777);
     if ((flags & SAVE_DB_LOAD_CHALLENGES) && !file_exists(RS_CHALLENGES_PATH))
         missing |= SAVE_DB_LOAD_CHALLENGES;
