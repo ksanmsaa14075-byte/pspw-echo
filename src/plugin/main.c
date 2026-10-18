@@ -21,40 +21,21 @@ attr_public const char *g_pluginDesc = "OrbiSkate";
 attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = 0x00000001;
 
-#include "plugin/logo_png.h"
-#define RS_LOGO_FILE RS_LOG_DIR "/orbiskate.png"
+// ShellUI downloads the icon itself: it must be an http(s) URL it can reach (a /data path shows a plain blue square).
+// Same as skate3recomp-ps4 (platform/ps4/runtime/src/core/launch_notify.cpp). Needs the file to be public.
+#define RS_LOGO_URI "https://git.lbxmb.fr/interverti/orbiskate/raw/branch/main/assets/orbiskate.png"
 
-static void rs_notify(const char *text) {
-    static OrbisNotificationRequest req; // zeroed, 3 KiB: not on the stack
+// One toast, two lines. sceKernelSendNotificationRequest only queues it, so no thread is needed.
+static void notify_loaded(void) {
+    static OrbisNotificationRequest req; // 3 KiB: not on the stack
     memset(&req, 0, sizeof(req));
     req.type = NotificationRequest;
     req.targetId = -1;
     req.useIconImageUri = 1;
-    strncpy(req.message, text, sizeof(req.message) - 1);
-    strncpy(req.iconUri, RS_LOGO_FILE, sizeof(req.iconUri) - 1);
-    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
-}
-
-// Two notifications 2 s apart, off the loader thread. The system decides how long each one stays on screen.
-static void *notify_thread(void *arg) {
-    rs_notify("OrbiSkate Loaded");
-    sceKernelUsleep(2000000);
-    rs_notify("Made by interverti and Ex");
-    return NULL;
-}
-
-static void notify_loaded(void) {
-    sceKernelMkdir(RS_LOG_DIR, 0777);
-    int32_t fd = sceKernelOpen(RS_LOGO_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
-    if (fd >= 0) {
-        sceKernelWrite(fd, RS_LOGO_PNG, sizeof(RS_LOGO_PNG));
-        sceKernelClose(fd);
-    }
-    OrbisPthread th;
-    if (scePthreadCreate(&th, NULL, notify_thread, NULL, "rs_notify") == 0)
-        scePthreadDetach(th);
-    else
-        rs_notify("OrbiSkate Loaded");
+    strncpy(req.message, "OrbiSkate\nMade by interverti and Ex", sizeof(req.message) - 1);
+    strncpy(req.iconUri, RS_LOGO_URI, sizeof(req.iconUri) - 1);
+    int rc = sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+    rs_log("OrbiSkate: notification rc=%d icon %s", rc, RS_LOGO_URI);
 }
 
 static volatile int g_plugin_inited = 0;
@@ -125,7 +106,6 @@ static int32_t do_plugin_init(void) {
 
     // Reached only if the module was found, the signature matched and the read worked.
     notify_loaded();
-    rs_log("OrbiSkate: OrbiSkate Loaded (notification sent)");
 
     return 0;
 }
