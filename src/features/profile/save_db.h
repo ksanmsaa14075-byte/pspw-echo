@@ -117,3 +117,17 @@ int save_db_ready(void);
 int save_db_quest(const char *id);
 // Saves a quest state (0..6). Returns 0 if refused (database not loaded, bad id, table full).
 int save_db_set_quest(const char *id, int state);
+
+// Native profile options (ReSkate Store::native_profile_option): the two cloud groups (locations 1 and 2) of the
+// game's profile settings manager, in player_settings('/settings/native_profile_options/<location>', key).
+// Kinds: 1 bool, 2 integer, 3 real (JSON types). Thread-safe, in memory.
+#define SAVE_DB_MAX_NATIVE_OPTIONS 256
+typedef struct {
+    char key[96];
+    int32_t location, kind;
+    double value;
+} SaveDbNativeOption;
+// Records one option. Returns 0 if not kept (database not loaded, bad location, kind or key, table full).
+int save_db_record_native_option(const SaveDbNativeOption *o);
+// Saved option of `key`: 1 found (copied to out), 0 none, -1 while loading.
+int save_db_native_option(int location, const char *key, SaveDbNativeOption *out);

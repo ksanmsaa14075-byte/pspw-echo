@@ -92,6 +92,7 @@ static int32_t do_plugin_init(void) {
     patch_board_wear();      // same
     hook_play_event_send();
     hook_user_value_save();
+    hook_native_settings();
     hook_loadouts();
     hook_news();
     hook_player_card();

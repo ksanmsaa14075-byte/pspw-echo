@@ -49,6 +49,7 @@
 #include "features/profile/entitlements.h"
 #include "features/profile/hub.h"
 #include "features/profile/loadouts.h"
+#include "features/profile/native_settings.h"
 #include "features/profile/news.h"
 #include "features/profile/onboarding.h"
 #include "features/profile/play_events.h"

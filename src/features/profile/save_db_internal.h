@@ -53,6 +53,8 @@ void flush_quests(sqlite3 *db);
 void load_rip_score(sqlite3 *db);
 void load_entitlements(sqlite3 *db);
 void flush_entitlements(sqlite3 *db);
+void load_native_options(sqlite3 *db);
+void flush_native_options(sqlite3 *db);
 
 // save_db_challenges.c: the challenge catalog, loaded by the save thread before the database.
 extern volatile int g_challenge_count;
