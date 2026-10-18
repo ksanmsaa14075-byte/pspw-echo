@@ -77,7 +77,9 @@ int save_db_user_values(SaveDbUserValue *out, int max);
 // Cosmetic presets, as ReSkate's cosmetic_loadouts (recipe_format 1). In memory a loadout is a blob of uint32 words:
 //   recipe_count, then per recipe: template_key, template_version, scalar_count, scalars...,
 //   item_count, then per item: slot, hash, asset_words (asset bytes + NUL, padded to 4), asset..., param_count, params...
-#define SAVE_DB_MAX_LOADOUTS 10
+#define SAVE_DB_MAX_LOADOUTS 11 // 10 presets and the RIP Card
+// The RIP Card's recipe, kept with the presets in memory but written to ReSkate's player_card table.
+#define SAVE_DB_PLAYER_CARD_ID ":player_card"
 #define SAVE_DB_MAX_LOADOUT_WORDS 65536
 #define SAVE_DB_MAX_LOADOUT_RECIPES 16
 // Records one preset (copied; thread-safe). Returns 0 if not kept (database not loaded, bad id, table full).

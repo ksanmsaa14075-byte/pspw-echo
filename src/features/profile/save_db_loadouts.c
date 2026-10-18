@@ -237,7 +237,27 @@ void load_loadouts(sqlite3 *db) {
         events_unlock();
     }
     sqlite3_finalize(st);
-    rs_log("OrbiSkate: save db: %d loadout(s) loaded, %d skipped", g_loadout_count, skipped);
+    st = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT recipes_json FROM player_card WHERE id=1 AND recipe_format=1", -1, &st, NULL) ==
+            SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW) {
+        uint32_t words = 0;
+        uint32_t *blob = g_loadout_count < SAVE_DB_MAX_LOADOUTS
+                             ? loadout_blob(db, (const char *)sqlite3_column_text(st, 0), &words)
+                             : NULL;
+        if (blob) {
+            events_lock();
+            strcpy(g_loadouts[g_loadout_count].id, SAVE_DB_PLAYER_CARD_ID);
+            g_loadouts[g_loadout_count].blob = blob;
+            g_loadouts[g_loadout_count].words = words;
+            g_loadout_count++;
+            events_unlock();
+        } else {
+            skipped++;
+        }
+    }
+    sqlite3_finalize(st);
+    rs_log("OrbiSkate: save db: %d loadout(s) loaded (RIP Card included), %d skipped", g_loadout_count, skipped);
 }
 
 void flush_loadouts(sqlite3 *db) {
@@ -269,12 +289,16 @@ void flush_loadouts(sqlite3 *db) {
             continue;
         }
         sqlite3_stmt *st = NULL;
+        int card = strcmp(id, SAVE_DB_PLAYER_CARD_ID) == 0;
         int ok = sqlite3_prepare_v2(db,
-                                    "INSERT INTO cosmetic_loadouts VALUES(?1,1,?2,'{}') ON CONFLICT(preset_id) DO UPDATE "
-                                    "SET recipe_format=1,recipes_json=excluded.recipes_json",
+                                    card ? "INSERT INTO player_card VALUES(1,1,?2,'{}') ON CONFLICT(id) DO UPDATE "
+                                           "SET recipe_format=1,recipes_json=excluded.recipes_json"
+                                         : "INSERT INTO cosmetic_loadouts VALUES(?1,1,?2,'{}') ON CONFLICT(preset_id) DO "
+                                           "UPDATE SET recipe_format=1,recipes_json=excluded.recipes_json",
                                     -1, &st, NULL) == SQLITE_OK;
         if (ok) {
-            sqlite3_bind_text(st, 1, id, -1, SQLITE_STATIC);
+            if (!card)
+                sqlite3_bind_text(st, 1, id, -1, SQLITE_STATIC);
             sqlite3_bind_text(st, 2, json, -1, SQLITE_STATIC);
             ok = sqlite3_step(st) == SQLITE_DONE;
         }

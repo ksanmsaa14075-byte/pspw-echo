@@ -80,10 +80,13 @@ void hook_player_card(void) {
     }
 }
 
+static void update_card_recipe(void);
+
 // Client tick: creates and fills our UIPlayerInfo once per UI model. ReSkate does this in publish_player_card.
 void update_player_card(void) {
     static uint64_t s_done_model;
     static int s_checked; // 1 type record OK, -1 off
+    update_card_recipe();
     if (!g_info_local || s_checked < 0)
         return;
     uint64_t ui = stall_u64(g_base + ADDR_UI_MANAGER);
@@ -143,6 +146,186 @@ void update_player_card(void) {
     rs_log("OrbiSkate: [+%lu ms] player card: local info 0x%lx in model 0x%lx, name '%s' (%d/2 field(s) published)",
            elapsed_ms(), (unsigned long)handle, (unsigned long)model, name, named);
 }
+#if defined(ADDR_APPEARANCE_MANAGER)
+// ---- RIP Card recipe (ReSkate read_player_card / apply_player_card / update_player_card) ----------------------------
+// The card is the card template's recipe in the appearance manager (rs_customization_loadout_manager), committed mode 1.
+// It is saved when it changes and put back once, through the game's recipe setter (notes/re/profile_player_card.md).
+#define RS_CARD_TEMPLATE 0x814eb67au
+#define RS_CARD_MAX_WORDS 1024
+typedef void (*card_set_fn)(uint64_t manager, uint32_t template_key, uint32_t mode, const uint64_t *native);
+
+// Mode 1 of the card template's node, 0 if the manager or the node is not there.
+static uint64_t card_mode(uint64_t manager) {
+    uint64_t buckets = stall_u64(manager + 0x108);
+    uint32_t count = (uint32_t)stall_u32(manager + 0x110);
+    if (!buckets || !count || count > 65536)
+        return 0;
+    uint64_t node = stall_u64(buckets + (RS_CARD_TEMPLATE % count) * 8ull), end = stall_u64(buckets + count * 8ull);
+    for (int guard = 0; node && node != end && guard < 4096; guard++, node = stall_u64(node + 0x4c0))
+        if ((uint32_t)stall_u32(node) == RS_CARD_TEMPLATE)
+            return node + 8;
+    return 0;
+}
+
+// The array a mode handle holds (the model keeps the array pointer), 0 if none.
+static uint64_t mode_array(uint64_t model, uint64_t handle) {
+    uint64_t value = handle ? g_value(model, handle, 0, 0) : 0;
+    return value && readable(value, 8, NULL, NULL) ? stall_u64(value) : 0;
+}
+
+// The committed card as a one-recipe blob (save_db.h layout). Returns its word count, 0 if unreadable or an item has no
+// asset name (ReSkate then looks the hash up in its catalog: not ported).
+static uint32_t read_card(uint64_t model, uint64_t mode, uint32_t *b) {
+    uint64_t items = mode_array(model, stall_u64(mode)), scalars = mode_array(model, stall_u64(mode + 8));
+    int64_t ni = items ? native_count(items, 0x18, 8) : -1, ns = scalars ? native_count(scalars, 4, 64) : 0;
+    if (ni <= 0 || ns < 0)
+        return 0;
+    uint32_t p = 0;
+    b[p++] = 1;
+    b[p++] = RS_CARD_TEMPLATE;
+    b[p++] = 1; // template version, as ReSkate
+    b[p++] = (uint32_t)ns;
+    for (int64_t i = 0; i < ns; i++)
+        b[p++] = (uint32_t)stall_u32(scalars + (uint64_t)i * 4);
+    b[p++] = (uint32_t)ni;
+    for (int64_t i = 0; i < ni; i++) {
+        uint64_t item = items + (uint64_t)i * 0x18;
+        char asset[128];
+        read_cstr(stall_u64(item), asset, sizeof(asset));
+        uint32_t hash = (uint32_t)stall_u32(item + 0x10), words = (uint32_t)(strlen(asset) + 4) / 4, h = 5381;
+        for (const char *c = asset; *c; c++)
+            h = h * 33 ^ (uint8_t)*c;
+        if (!asset[0] || h != hash || p + 4 + words > RS_CARD_MAX_WORDS)
+            return 0;
+        b[p++] = (uint32_t)stall_u32(item + 0x14);
+        b[p++] = hash;
+        b[p++] = words;
+        memset(b + p, 0, words * 4u);
+        memcpy(b + p, asset, strlen(asset));
+        p += words;
+        b[p++] = 0; // card items have no parameters (ReSkate writes them empty)
+    }
+    return p;
+}
+
+// ReSkate apply_player_card: the saved items into mode 1 (the setter copies them, and mode 1 refreshes mode 2).
+static int apply_card(card_set_fn set, uint64_t manager, const uint32_t *b, uint32_t n) {
+    if (n < 6 || b[0] != 1 || b[1] != RS_CARD_TEMPLATE || 4 + b[3] >= n)
+        return 0;
+    uint32_t ns = b[3], ni = b[4 + ns], p = 5 + ns;
+    if (ni == 0 || ni > 8)
+        return 0;
+    // Borrowed arrays, data after an 8-byte {capacity, count} header, as the game's.
+    uint32_t *scalars = malloc(8 + ns * 4u), *empty = malloc(8);
+    uint32_t *items = malloc(8 + ni * 0x18u);
+    int ok = scalars && empty && items;
+    if (ok) {
+        scalars[0] = scalars[1] = ns;
+        memcpy(scalars + 2, b + 4, ns * 4u);
+        empty[0] = empty[1] = 0;
+        items[0] = items[1] = ni;
+        uint64_t *out = (uint64_t *)(items + 2);
+        for (uint32_t i = 0; ok && i < ni; i++) {
+            ok = p + 3 < n && p + 3 + b[p + 2] < n && b[p + 3 + b[p + 2]] == 0;
+            if (!ok)
+                break;
+            out[i * 3] = (uint64_t)(b + p + 3); // NUL-padded asset name
+            out[i * 3 + 1] = (uint64_t)(empty + 2);
+            out[i * 3 + 2] = b[p + 1] | (uint64_t)b[p] << 32;
+            p += 4 + b[p + 2];
+        }
+        ok = ok && p == n;
+    }
+    if (ok) {
+        const uint64_t native[4] = {(uint64_t)(scalars + 2), (uint64_t)(items + 2), (uint64_t)(empty + 2), 0};
+        set(manager, RS_CARD_TEMPLATE, 1, native);
+    }
+    free(scalars);
+    free(empty);
+    free(items);
+    return ok;
+}
+
+// UIPlayerInfo card fields (ReSkate publish_player_card): 3 title, 25 banner, 26 picture, by item slot.
+static void publish_card_fields(const uint32_t *b, uint32_t n) {
+    uint64_t model = g_card_model, handle = g_card_handle;
+    if (!model || !handle || n < 6)
+        return;
+    for (uint32_t p = 5 + b[3], i = 0; i < b[4 + b[3]] && p + 3 < n; i++, p += 4 + b[p + 2]) {
+        uint32_t index = b[p] == 42677725u ? 3 : b[p] == 782673846u ? 25 : 26, hash = b[p + 1];
+        uint64_t field = g_field(model, handle, index, ~0u, 0);
+        if (field)
+            g_publish(model, field, g_base + ADDR_UINT32_TYPE, &hash);
+    }
+}
+
+static void update_card_recipe(void) {
+    static int state; // 0 unchecked, 1 ready, -1 off
+    static card_set_fn set;
+    static uint64_t s_manager;
+    static int restored;
+    static uint32_t observed[RS_CARD_MAX_WORDS], current[RS_CARD_MAX_WORDS], saved[RS_CARD_MAX_WORDS];
+    static uint32_t observed_n;
+    static int unpublished;
+    if (state < 0 || !g_value || !save_db_ready())
+        return;
+    if (!state) {
+        set = (card_set_fn)checked_function("card_recipe_set");
+        state = set ? 1 : -1;
+        if (!set) {
+            rs_log("OrbiSkate: player card: recipe setter MISMATCH, the card is not saved");
+            return;
+        }
+    }
+    uint64_t manager = stall_u64(g_base + ADDR_APPEARANCE_MANAGER);
+    if (!manager || !readable(manager, 0x118, NULL, NULL) || stall_u64(manager) != g_base + ADDR_APPEARANCE_MANAGER_VTABLE ||
+        !stall_u8(manager + 0x18))
+        return;
+    uint64_t model = stall_u64(manager + 0xf0), mode = model ? card_mode(manager) : 0;
+    if (!mode)
+        return;
+    if (manager != s_manager) {
+        s_manager = manager;
+        restored = 0, observed_n = 0;
+    }
+    uint32_t n = read_card(model, mode, current);
+    if (!n) {
+        static int logged;
+        if (!logged++)
+            rs_log("OrbiSkate: [+%lu ms] player card: recipe unreadable (no item, or an item without its asset name)",
+                   elapsed_ms());
+        return;
+    }
+    if (!restored) {
+        restored = 1;
+        int words = save_db_loadout(SAVE_DB_PLAYER_CARD_ID, saved, RS_CARD_MAX_WORDS);
+        if (words > 0 && ((uint32_t)words != n || memcmp(saved, current, n * 4u) != 0)) {
+            int ok = apply_card(set, manager, saved, (uint32_t)words);
+            n = read_card(model, mode, current);
+            ok = ok && n == (uint32_t)words && memcmp(saved, current, n * 4u) == 0;
+            rs_log("OrbiSkate: [+%lu ms] player card: saved card %s", elapsed_ms(), ok ? "restored" : "NOT restored");
+            if (!n)
+                return;
+        }
+        memcpy(observed, current, n * 4u);
+        observed_n = n;
+        unpublished = 1;
+    }
+    if (n != observed_n || memcmp(observed, current, n * 4u) != 0) {
+        memcpy(observed, current, n * 4u);
+        observed_n = n;
+        rs_log("OrbiSkate: [+%lu ms] player card: changed (%u words), %s", elapsed_ms(), n,
+               save_db_record_loadout(SAVE_DB_PLAYER_CARD_ID, current, n) ? "saved" : "NOT saved");
+        unpublished = 1;
+    }
+    if (unpublished && g_card_model) {
+        publish_card_fields(observed, observed_n);
+        unpublished = 0;
+    }
+}
+#else
+static void update_card_recipe(void) {}
+#endif
 #else
 void hook_player_card(void) { rs_log("OrbiSkate: local_player_card: no address for this game version"); }
 void update_player_card(void) {}

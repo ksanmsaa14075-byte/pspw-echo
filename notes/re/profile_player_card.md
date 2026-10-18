@@ -40,3 +40,24 @@
    `qword_CCB68D8` (uint32), confirming the field indices.
 
 Not validated on console.
+
+## RIP Card recipe (save and restore) — confidence `probable`
+
+Run of 2026-10-18: the `player_card` table stayed empty (only the name was ported). ReSkate reads, saves and restores the
+card template's recipe (`local_player_card_runtime.cpp`). Template key `0x814EB67A` (2169419386).
+
+| Role | PC | PS4 IDA | `addr.h` | Evidence |
+|---|---|---|---|---|
+| appearance manager global | `engine::appearance_manager` `0x71eaba0` | `0xca23518` `rs_customization_loadout_manager` | `ADDR_APPEARANCE_MANAGER` `0xc623518` | set in `sub_274A6A0` after `sub_1F40440(alloc 0x130)`; 113 xrefs; the card setter's callers and `sub_1F70BE0` use its `+0xf0` model and `+0x108/+0x110` map. |
+| manager vtable | `0x6084c28` | `0xbd78dc0` | `ADDR_APPEARANCE_MANAGER_VTABLE` `0xb978dc0` | written first by the constructor `0x1f40440`, which also clears `byte [+0x18]` (PC `card_recipe_ready` = `movzx eax, byte [rcx+0x18]`). |
+| `card_recipe_set(manager, template, mode, native)` | `0x51f1b0` | `0x1f42230` `rs_card_recipe_set` | site `card_recipe_set` `0x1b42230` | as PC: model lock `[+0xf0]` vtable `+0x60`/`+0x68` (PC `+0x58`/`+0x60`), template node in the map at `+0x108` (count `+0x110`, key u32 at node `+0`, next `+0x4c0`), mode `n` at node `+8 + (n-1)*0xb0`, publishes `native+8` to handle `[mode+0]` and `native+0` to `[mode+8]`; mode 1 does the same into mode 2 (node `+0xb8`/`+0xc0`). First 32 bytes `554889e5 41574156 41554154 534883ec 184889fb 488bbff0 00000048 894dd041`. |
+| uint32 TypeInfo | `engine::uint32_type` | `0xccb68d8` | `ADDR_UINT32_TYPE` `0xc8b68d8` | the type `sub_2275D90` publishes UIPlayerInfo fields 3/25/26 with (TypeInfoData `0xccb5b78`, filled at run time). |
+
+PC `card_recipe_get` (`0x517250`) has no PS4 counterpart found (likely inlined): the plugin reads the arrays the
+model keeps for `[mode+0]` (items, 0x18 bytes each: asset, parameters, hash, slot) and `[mode+8]` (scalars) with
+`rs_model_value`, as `sub_1F46E50` does for `[mode+0x90]`. The getter (`sub_1F46E50`, `sub_1F400C0`) and the mode-copy
+`sub_1F43890` confirm the node layout (6 modes of 0xb0).
+
+Plugin (`local_player_card`, `update_card_recipe`): client tick, once the manager is ready; restores the saved card
+once (setter, mode 1), then saves it when it changes (stored with the loadouts as `:player_card`, written to the
+`player_card` table in ReSkate's format), and publishes fields 3/25/26 of our UIPlayerInfo. Not validated on console.
