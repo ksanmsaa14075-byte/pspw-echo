@@ -61,7 +61,9 @@ Each phase starts only once the previous one works on a console.
    /data/GoldHEN/plugins/orbiskate.prx
    ```
 
-4. Start the game. No configuration is needed.
+4. Disable GoldHEN's `aio_fix_505` plugin (in `plugins.ini`, `/data/GoldHEN/plugins/aio_fix_505.prx=false`): with it
+   enabled, the game freezes on its loading screen about one start in two (the console then has to be turned off).
+5. Start the game. No configuration is needed.
 
 ## Configuration
 
