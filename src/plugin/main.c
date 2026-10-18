@@ -96,6 +96,7 @@ static int32_t do_plugin_init(void) {
     hook_has_entitlement();
     hook_hub();
     hook_travel();
+    hook_bus_stops();
     hook_challenge_requests();
     hook_register_onboarding();
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request

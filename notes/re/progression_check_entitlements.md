@@ -75,3 +75,28 @@ By-product: **PS4 `engine::backend_services` = `0x0d1a41e8`** (`validé console`
   So it is the RPC-layer response handler. ReSkate's `entitlement_trace::continuation_callback` (`0x76f7f0`, next to the
   entry) is a **different, game-level** callback, still to find on PS4 (likely via the PS4 caller chain of `0x02dcf2c0`).
 - Not `sûr`: on PS4 the handler is passed directly by the builder (no intermediate lambda seen). That may be inlining.
+
+## Update 1.29: `rs_check_users_entitlements` — IDA `0x23b8950`, offset `0x1fb8950` — confidence `probable`
+
+The `0x01fb6930` "detection signature" of `addr.h` (IDA `0x23b6930`) is **not** this function on 1.29: it takes a game id
+(`"Invalid game id"`). The CheckUsersEntitlements entry is `sub_23B8950(u64 *out, char ***ids, Delegate **callback)`:
+
+- strings `"No Client Game Manager"` (`[0xca27638]` = `ADDR_CLIENT_GAME_MANAGER`), `"No current game group"`
+  (`group = [cgm + 0x68]`, as 1.25), `"No Client Prototype"` (`[0xcaa09c8]` backend services), `"No DingoAmpProgression"`;
+  then it calls the RPC builder `sub_35048A0` (`"Missing entitlements in request"`).
+- requested ids: `*ids` is a CString array (count `u32 [-4] & 0x7fffffff`).
+- members: `[group+0x88 .. +0x90)`, stride 16, member `[+8]`, eID = `sub_16FF570(member, "eid")` (returns `const char *`,
+  `strlen` on it at `0x23b8cb9`): site `group_member_value`. PC uses `eid_key(0)` + `find_member_eid`; 1.29 passes the key
+  string directly (version difference).
+- error path (each `"No …"`): `rs_error_construct(&err, code, msg)`, then the delegate `**callback`: fast function `+64`
+  when byte `+104` is 0, called `(&err, &result)`; else slow function `+48` called `(&data_ref, &zero, {&err, &result})`
+  with `data = [+56]`. `result = {qword_A72B030 (ADDR_EMPTY_ARRAY), 0, 0}` (16 bytes), destroyed afterwards by the caller
+  (elements `sub_23BF540`, 32 bytes each, then the 8-byte array header): the callback copies. `*out = 0`.
+  This is PC `complete_promise` (`mov rdx,[rcx]; mov rax,[rdx]; mov r9,[rax+0x40]; cmp byte [rax+0x68],0`) inlined.
+- element destructor `sub_23BF540` (site `entitlement_result_destroy`): frees the CString array at `+0x10` and the strings
+  through the heap lookup `sub_16C9110` / `sub_16D5B60`, as PC `NativeResultElement` (`+0` successful ids, `+8` eID,
+  `+0x10` failed ids, `+0x18` owned).
+- Prologue: 20 bytes without RIP use (`55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 08 01 00 00`).
+
+`local_bus_stops=1` (`src/features/progression/bus_stops.c`) answers a request made only of owned bus-stop entitlements
+(table `entitlements`) with every member owning them, as ReSkate's fixed-stop provider; anything else goes to the game.
