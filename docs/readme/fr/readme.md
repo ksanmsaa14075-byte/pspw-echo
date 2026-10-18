@@ -61,9 +61,8 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
    /data/GoldHEN/plugins/orbiskate.prx
    ```
 
-4. Désactivez le plugin GoldHEN `aio_fix_505` (dans `plugins.ini`, `/data/GoldHEN/plugins/aio_fix_505.prx=false`) :
-   activé, il fait geler le jeu sur l'écran de chargement environ un lancement sur deux (il faut alors éteindre la
-   console).
+4. Désactivez `aio_fix_505` dans les paramètres GoldHEN (menu GoldHEN de la console) : activé, il fait geler le jeu
+   sur l'écran de chargement environ un lancement sur deux (il faut alors éteindre la console).
 5. Lancez le jeu. Aucune configuration n'est nécessaire.
 
 ## Configuration
