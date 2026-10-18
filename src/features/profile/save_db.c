@@ -266,6 +266,14 @@ int64_t sdb_query(sqlite3 *db, const char *sql, const char *text) {
     return v;
 }
 
+// Called every RS_SQLITE_SLICE virtual machine steps: a short sleep lets every other thread run, whatever its priority,
+// so a long catalog parse never holds a core (or a lock a starved game thread waits for).
+#define RS_SQLITE_SLICE 20000
+static int sqlite_pause(void *arg) {
+    sceKernelUsleep(50);
+    return 0; // continue
+}
+
 sqlite3 *open_db(const char *path, int flags) {
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(path, &db, flags, NULL) != SQLITE_OK) {
@@ -274,6 +282,7 @@ sqlite3 *open_db(const char *path, int flags) {
         return NULL;
     }
     sqlite3_extended_result_codes(db, 1);
+    sqlite3_progress_handler(db, RS_SQLITE_SLICE, sqlite_pause, NULL);
     return db;
 }
 
@@ -337,9 +346,12 @@ static void seed_defaults(sqlite3 *db) {
 volatile int g_events_lock;
 volatile int g_events_state; // 0 loading, 1 loaded, -1 no database
 
+// Game hooks take it too: after a short spin, sleep, so a game thread never spins on a core where the holder (the save
+// thread, between SQLite steps) cannot run.
 void events_lock(void) {
-    while (__sync_lock_test_and_set(&g_events_lock, 1))
-        ;
+    for (unsigned spins = 0; __sync_lock_test_and_set(&g_events_lock, 1); spins++)
+        if (spins >= 64)
+            sceKernelUsleep(10);
 }
 
 void events_unlock(void) { __sync_lock_release(&g_events_lock); }

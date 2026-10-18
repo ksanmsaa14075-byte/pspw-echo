@@ -29,13 +29,15 @@ void rs_log(const char *fmt, ...) {
 }
 
 // Plugin threads used to inherit the creator's priority (the game's main thread, FIFO): the save thread's CPU-heavy
-// catalog parse at boot then froze the game for good, about one start in two.
+// catalog parse at boot then froze the game for good, about one start in two. The lowest priority starved the save
+// thread instead (the game waits for the loaded save on its splash screen): normal priority, and the long SQLite work
+// pauses on its own (save_db.c open_db).
 int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const char *name) {
     OrbisPthread th;
     OrbisPthreadAttr attr;
     struct sched_param param;
     memset(&param, 0, sizeof(param));
-    param.sched_priority = ORBIS_KERNEL_PRIO_FIFO_LOWEST;
+    param.sched_priority = ORBIS_KERNEL_PRIO_FIFO_NORMAL;
     scePthreadAttrInit(&attr);
     scePthreadAttrSetstacksize(&attr, stack);
     scePthreadAttrSetinheritsched(&attr, ORBIS_PTHREAD_EXPLICIT_SCHED);
