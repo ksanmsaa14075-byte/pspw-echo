@@ -30,3 +30,9 @@ static user whose id is `"orbiskate"`; marks the catalogue ready after 5 s if th
 
 - Whether the PS4 user manager signs a user in offline (the log says "the game already has a media catalogue" then).
 - Whether CatalogVFSRoot is writable on the console. Not validated on console.
+
+## Console test 2026-10-19
+
+Both sessions: `replay_drafts: media catalogue 0x… ready, 0 entries` about 25 s after start. The game made the catalogue
+for our local user (no "already has" line): the container exists offline as expected. No draft saved during the test:
+listing a draft is not checked yet.

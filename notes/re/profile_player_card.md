@@ -41,7 +41,7 @@
 
 Not validated on console.
 
-## RIP Card recipe (save and restore) — confidence `probable`
+## RIP Card recipe (save and restore) — `validé console` (2026-10-19)
 
 Run of 2026-10-18: the `player_card` table stayed empty (only the name was ported). ReSkate reads, saves and restores the
 card template's recipe (`local_player_card_runtime.cpp`). Template key `0x814EB67A` (2169419386).
@@ -60,4 +60,8 @@ model keeps for `[mode+0]` (items, 0x18 bytes each: asset, parameters, hash, slo
 
 Plugin (`local_player_card`, `update_card_recipe`): client tick, once the manager is ready; restores the saved card
 once (setter, mode 1), then saves it when it changes (stored with the loadouts as `:player_card`, written to the
-`player_card` table in ReSkate's format), and publishes fields 3/25/26 of our UIPlayerInfo. Not validated on console.
+`player_card` table in ReSkate's format), and publishes fields 3/25/26 of our UIPlayerInfo.
+
+Console test 2026-10-19 (user confirmed the card is kept): session 1 `player card: changed (37 words), saved` (4×),
+row `own_pcard_icon_dev_00000` / `own_pcard_title_gen_00057` / `own_pcard_bg_gen_00002`; session 2
+`save db: 2 loadout(s) loaded (RIP Card included)` then `player card: saved card restored`.
