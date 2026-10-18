@@ -395,24 +395,53 @@ char *sdb_read_file(const char *path) {
     return text;
 }
 
-static void *save_thread(void *arg) {
-    int challenges = 0, flags = (int)(intptr_t)arg;
-    if (flags) { // the catalogs do not depend on the save
-        sceKernelMkdir(RS_SAVE_DIR, 0777);
-        sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE);
-        if (flags & SAVE_DB_LOAD_CHALLENGES) {
-            rs_download(RS_ASSETS_URL "/challenges.json", RS_CHALLENGES_PATH);
-            challenges = mem ? load_challenges(mem) : 0;
-        }
-        if (flags & SAVE_DB_LOAD_COSMETICS) {
-            rs_download(RS_ASSETS_URL "/cosmetics.json", RS_COSMETICS_PATH);
-            if (mem)
-                load_cosmetics(mem);
-        }
-        sqlite3_close(mem);
+extern volatile uint64_t g_client; // runtime/client_tick.c, set by the first client tick
+#define RS_NETWORK_DELAY_US (15u * 1000000u)
+
+static int file_exists(const char *path) {
+    int32_t fd = sceKernelOpen(path, RS_O_RDONLY, 0);
+    if (fd >= 0)
+        sceKernelClose(fd);
+    return fd >= 0;
+}
+
+// Catalogs present on the console are loaded at once; the network waits for the game (see download_catalogs).
+static void load_catalogs(int flags, int *missing) {
+    sqlite3 *mem = open_db(":memory:", SQLITE_OPEN_READWRITE);
+    if ((flags & SAVE_DB_LOAD_CHALLENGES) && !(*missing & SAVE_DB_LOAD_CHALLENGES)) {
+        int n = mem ? load_challenges(mem) : 0;
+        __sync_synchronize();
+        g_challenge_count = n;
     }
-    __sync_synchronize();
-    g_challenge_count = challenges;
+    if ((flags & SAVE_DB_LOAD_COSMETICS) && !(*missing & SAVE_DB_LOAD_COSMETICS) && mem)
+        load_cosmetics(mem);
+    sqlite3_close(mem);
+}
+
+// The plugin's own HTTP/SSL use while the game initializes its network froze the game at boot (since the 1.29
+// challenges.json download): downloads now start 15 s after the first client tick. A catalog already on the console is
+// replaced for the next start; a missing one is loaded as soon as it is downloaded.
+static void download_catalogs(int flags, int missing) {
+    if (flags & SAVE_DB_LOAD_CHALLENGES)
+        rs_download(RS_ASSETS_URL "/challenges.json", RS_CHALLENGES_PATH);
+    if (flags & SAVE_DB_LOAD_COSMETICS)
+        rs_download(RS_ASSETS_URL "/cosmetics.json", RS_COSMETICS_PATH);
+    if (missing) {
+        int none = 0;
+        load_catalogs(missing, &none);
+    }
+}
+
+static void *save_thread(void *arg) {
+    int flags = (int)(intptr_t)arg, missing = 0;
+    sceKernelMkdir(RS_SAVE_DIR, 0777);
+    if ((flags & SAVE_DB_LOAD_CHALLENGES) && !file_exists(RS_CHALLENGES_PATH))
+        missing |= SAVE_DB_LOAD_CHALLENGES;
+    if ((flags & SAVE_DB_LOAD_COSMETICS) && !file_exists(RS_COSMETICS_PATH))
+        missing |= SAVE_DB_LOAD_COSMETICS;
+    load_catalogs(flags, &missing);
+    if (!(flags & SAVE_DB_LOAD_CHALLENGES) || (missing & SAVE_DB_LOAD_CHALLENGES))
+        g_challenge_count = 0; // nothing until a download brings one
     sceKernelMkdir(RS_SAVE_DIR, 0777);
     int32_t fd = sceKernelOpen(RS_SAVE_DB_PATH, RS_O_RDONLY, 0);
     if (fd >= 0) {
@@ -440,8 +469,18 @@ static void *save_thread(void *arg) {
     load_entitlements(db);
     load_native_options(db);
     g_events_state = 1;
+    uint64_t game_since = 0;
     for (;;) {
         sceKernelUsleep(1000000);
+        if (flags && g_client) {
+            uint64_t now = sceKernelGetProcessTime();
+            if (!game_since)
+                game_since = now;
+            else if (now - game_since >= RS_NETWORK_DELAY_US) {
+                download_catalogs(flags, missing);
+                flags = 0;
+            }
+        }
         flush_play_events(db);
         flush_user_values(db);
         flush_loadouts(db);

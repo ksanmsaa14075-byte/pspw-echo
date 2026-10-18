@@ -40,6 +40,9 @@ int rs_download(const char *url, const char *path) {
         goto done;
     sceHttpSetResolveTimeOut(tmpl, RS_DOWNLOAD_TIMEOUT_US);
     sceHttpSetConnectTimeOut(tmpl, RS_DOWNLOAD_TIMEOUT_US);
+    sceHttpSetSendTimeOut(tmpl, RS_DOWNLOAD_TIMEOUT_US);
+    // orbis/Http.h declares it without parameters; the libSceHttp export takes (id, usec) like the other setters.
+    ((int32_t (*)(int32_t, uint32_t))sceHttpSetRecvTimeOut)(tmpl, RS_DOWNLOAD_TIMEOUT_US);
     conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
     req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, url, 0) : -1;
     if (req < 0 || sceHttpSendRequest(req, NULL, 0) < 0 || sceHttpGetStatusCode(req, &status) < 0 || status != 200)
