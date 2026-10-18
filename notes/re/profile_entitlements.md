@@ -132,3 +132,15 @@ Deduced: the condition never held, so `cgm+0x358` was not 1 (or the global was n
 was not waiting for entitlements. Writers of `+0x358` in the eboot: `0x041b2b81` (ctor, 0), `0x041bec09` (0),
 `0x041c0c73` (0, the notification), and one `= 1` at `0x041d4b1e`, after a lookup in a sorted table (16-byte keys) in a
 function not identified. Not the blocker.
+
+## Update 1.29: `rs_has_entitlement` — IDA `0x24e8af0`, offset `0x20e8af0` — confidence `probable`
+
+- First 32 bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 28 48 8b 05 28 cf d5 09 48 89 7d b8 48 8b 00 48`
+  (site `has_entitlement` in `src/build/ps4-1.29/addr.h`); 17-byte prologue without RIP use, then the stack guard load.
+- Found from the ready byte: `sub_24E8AF0` is the only call after an `+0x220` test (`80 bf 20 02 00 00 00` family) with
+  this shape. Decompile: `(manager *a1, char **a2)`, murmur3-128 of `*a2` (`0x87C37B91114253D5`, `0x4CF5AD432745937F`),
+  binary search of the 16-byte hashes in `a1[60]..a1[61]` (= `+0x1e0/+0x1e8`, the vector `rs_entitlements_on_response`
+  refills): the 1.25 `rs_has_entitlement` (same offsets, entitlements stored as 128-bit hashes).
+- Callers: `0x205de96`, `0x25466a4`, `0x2d8cf94`, `0x2d8d084`.
+- Hooked by `local_entitlements=1` (`src/features/profile/entitlements.c`): a saved entitlement (table `entitlements`)
+  answers, else the native lookup (null manager: false, as ReSkate).
