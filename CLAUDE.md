@@ -61,7 +61,7 @@ tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself)
 
 - IDA **9.4**, base de travail `tools/ida/eboot_129.i64` (eboot 1.29, **déjà entièrement analysée**). `eboot_130.i64` ne sert qu'à la 1.30. Ne jamais relancer d'auto-analyse complète.
 - Dans la base 1.29, offset module (`addr.h`) = adresse IDA − `0x400000`.
-- Accès via le MCP `ida` (plugin `ida-mcp`, installé dans Claude) : décompilé, désassemblage, xrefs, strings, renommage, et `execute_python` pour l'IDAPython. Si le MCP ne répond pas, demande-moi de vérifier IDA au lieu de contourner.
+- Accès via le MCP `ida` (plugin `ida-mcp`, installé dans Claude) : décompilé, désassemblage, xrefs, strings, renommage, et `execute_python` pour l'IDAPython. Si aucune base n'est ouverte dans la GUI, ouvre `tools/ida/eboot_129.i64` en headless (`open_database`) ; si le MCP lui-même ne répond pas, demande-moi de vérifier IDA au lieu de contourner.
 - Ghidra est abandonné (projet, outils et scripts supprimés).
 - Binaire PC de référence (**lecture seule, jamais copié dans le dépôt**) : `/run/media/riwen/zizicaca/bottles-data/data/bottles/bottles/ReSkate/ReSkate/Skate.exe`, SHA-256 `fbce74d5e28ef525dbba2cb4adbebc13405bdbd88f31bc940bca45e4ae88b8f9`, identique au build `20260929` (`supported_build::game_sha256`). Désassemblage avec `objdump` autorisé (image base `0x140000000`).
 
