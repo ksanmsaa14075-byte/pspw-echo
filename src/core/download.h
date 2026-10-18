@@ -5,3 +5,5 @@
 #define RS_ASSETS_URL "https://git.lbxmb.fr/interverti/orbiskate-assets/raw/branch/main"
 
 int rs_download(const char *url, const char *path);
+
+extern volatile int g_download_active; // 1 while rs_download runs

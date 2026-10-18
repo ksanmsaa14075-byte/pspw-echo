@@ -77,6 +77,7 @@ static int32_t do_plugin_init(void) {
     if (cfg_enabled("save_db") && !save_db_start((cfg_enabled("local_challenges") ? SAVE_DB_LOAD_CHALLENGES : 0) |
                                                     (cfg_enabled("local_cosmetics") ? SAVE_DB_LOAD_COSMETICS : 0)))
         rs_log("OrbiSkate: save db: scePthreadCreate failed");
+    start_heartbeat();
     verify_sites();
     patch_ea_block(); // before any DirtySock name lookup
     patch_np_account_id();
