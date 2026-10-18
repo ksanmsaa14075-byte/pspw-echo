@@ -37,6 +37,7 @@
 #define RS_O_WRONLY 0x0001
 #define RS_O_APPEND 0x0008
 #define RS_O_CREAT 0x0200
+#define RS_O_TRUNC 0x0400
 
 #include "core/config.h"
 #include "core/memory.h"
