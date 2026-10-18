@@ -48,6 +48,7 @@
 #include "features/profile/news.h"
 #include "features/profile/onboarding.h"
 #include "features/profile/play_events.h"
+#include "features/profile/player_card.h"
 #include "features/profile/readiness.h"
 #include "features/profile/skater_slots.h"
 #include "features/profile/starter_loadout.h"

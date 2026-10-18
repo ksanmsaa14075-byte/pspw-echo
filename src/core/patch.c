@@ -67,9 +67,8 @@ const AddrSite *find_site(const char *name) {
     return NULL;
 }
 
-// Returns the function at site `name` if its bytes match, else 0.
-uint64_t checked_function(const char *name) {
-    const AddrSite *site = find_site(name);
+// Returns the function at `site` if its bytes match, else 0.
+uint64_t checked_site(const AddrSite *site, const char *name) {
     uintptr_t at = site ? g_base + site->offset : 0;
     if (!site || !readable(at, site->length, NULL, NULL) || memcmp((const void *)at, site->bytes, site->length) != 0) {
         rs_log("OrbiSkate: %s: no address or bytes MISMATCH", name);
@@ -77,6 +76,8 @@ uint64_t checked_function(const char *name) {
     }
     return at;
 }
+
+uint64_t checked_function(const char *name) { return checked_site(find_site(name), name); }
 
 // Opt-in logging hook with the SDK Detour (14-byte absolute jump). The SDK copies the displaced instructions without
 // relocating them, so they must be free of RIP-relative operands (checked against `displaced` below).

@@ -25,13 +25,9 @@ void publish_rip_score(void) {
         uint64_t data = stall_u64(type);
         if (!data || data == ~0ull)
             return; // TypeInfo not initialised yet
-        const AddrSite *pub = &ADDR_CHALLENGE_SITES[1]; // model_publish_value
-        uint64_t pub_at = g_base + pub->offset;
         s_context_fn = checked_function("rip_score_context");
         s_value_fn = checked_function("model_value");
-        s_publish = readable(pub_at, pub->length, NULL, NULL) && memcmp((const void *)pub_at, pub->bytes, pub->length) == 0
-                        ? (model_publish_fn)pub_at
-                        : NULL;
+        s_publish = (model_publish_fn)checked_site(&ADDR_CHALLENGE_SITES[1], "model_publish_value");
         int ok = stall_u32(data) == 0x3b7ce311u && (stall_u32(data + 4) >> 16) == 0x70 && s_context_fn && s_value_fn &&
                  s_publish;
         rs_log("OrbiSkate: rip score: type record 0x%lx and functions %s", (unsigned long)data,
