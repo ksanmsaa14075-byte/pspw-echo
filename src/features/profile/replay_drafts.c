@@ -77,8 +77,24 @@ void update_replay_drafts(uint32_t state) {
         }
         if (!in_level_at)
             in_level_at = elapsed_ms();
-        if (elapsed_ms() - in_level_at < RS_SIGN_IN_DELAY_MS || !container)
+        if (elapsed_ms() - in_level_at < RS_SIGN_IN_DELAY_MS)
             return;
+        if (!container) {
+            static int logged;
+            if (!logged) {
+                logged = 1;
+                uint64_t services = stall_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES);
+                int ours = services && stall_u64(services) == g_base + ADDR_BACKEND_SERVICES_VTABLE;
+                uint64_t c = ours ? lookup(services) : 0;
+                rs_log("OrbiSkate: [+%lu ms] replay_drafts: no media catalogue container (services 0x%lx %s, lookup 0x%lx, "
+                       "vtables 0x%lx/0x%lx, expected 0x%lx/0x%lx)",
+                       elapsed_ms(), (unsigned long)services, ours ? "ok" : "not the game's", (unsigned long)c,
+                       (unsigned long)(c ? stall_u64(c) - g_base : 0),
+                       (unsigned long)(c ? stall_u64(c + RS_CONTAINER_LISTENER) - g_base : 0),
+                       (unsigned long)ADDR_MEDIA_CATALOG_CONTAINER_VTABLE, (unsigned long)ADDR_MEDIA_CATALOG_LISTENER_VTABLE);
+            }
+            return;
+        }
         if (catalogue) {
             rs_log("OrbiSkate: [+%lu ms] replay_drafts: the game already has a media catalogue", elapsed_ms());
             stage = 2, watched = catalogue, seen = entry_count(catalogue);
