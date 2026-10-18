@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/common.h"
+
+// local_hub=1: ReSkate Extension/UI/NativeMenu/native_hub.cpp (update_hub), with the parts of native_menu_data.cpp's
+// Context it needs. The pause menu's Hub lists live-service tiles (Store, skate.Pass, bounties, missions, crew bounties)
+// that have no content offline: they are hidden, News and Profile stay (notes/re/ui_hub_tiles.md).
+
+#if defined(ADDR_UI_MANAGER)
+typedef uint64_t (*model_record_fn)(uint64_t mgr, uint64_t handle, uint8_t);
+typedef uint64_t (*model_create_fn)(uint64_t mgr, uint64_t type, uint64_t id, uint32_t ns, uint8_t, uint8_t);
+typedef uint64_t (*model_value_fn)(uint64_t mgr, uint64_t handle, uint8_t, uint8_t);
+typedef uint64_t (*model_field_fn)(uint64_t mgr, uint64_t handle, uint32_t index, uint32_t element, uint8_t);
+typedef uint8_t (*model_publish_fn)(uint64_t mgr, uint64_t handle, uint64_t type, const void *data);
+
+static model_record_fn g_record;
+static model_create_fn g_create;
+static model_value_fn g_value;
+static model_field_fn g_field;
+static model_publish_fn g_publish;
+
+typedef struct {
+    uint64_t handle, type;
+} Value;
+typedef struct {
+    uint64_t record, handle;
+} Ref;
+typedef struct {
+    uint64_t blueprint;
+    Ref data;
+} Widget;
+
+// ---- Context (native_menu_data.cpp). Every call fails soft: the first error is kept and the rest become no-ops. ----
+
+static uint64_t g_mgr;
+static const char *g_err;
+
+static void fail(const char *why) {
+    if (!g_err)
+        g_err = why;
+}
+// Null-tolerant reads: a failed lookup gives 0, and 0 + a field offset is never dereferenced.
+#define RS_LOW 0x10000ull
+static uint64_t rd64(uint64_t at) { return at >= RS_LOW ? *(const volatile uint64_t *)at : 0; }
+static uint32_t rd32(uint64_t at) { return at >= RS_LOW ? *(const volatile uint32_t *)at : 0; }
+static uint16_t rd16(uint64_t at) { return at >= RS_LOW ? *(const volatile uint16_t *)at : 0; }
+static unsigned kind(uint64_t type) { return (rd16(rd64(type) + 4) >> 5) & 31; }
+static unsigned size_of(uint64_t type) { return kind(type) == 3 ? 8 : rd16(rd64(type) + 6); }
+
+// PC model_type, inlined in rs_model_field on PS4: type table at manager +0x600, 72-byte entries.
+static uint64_t type_of(uint64_t handle) {
+    uint64_t rec = handle ? g_record(g_mgr, handle, 0) : 0;
+    if (!rec)
+        return 0;
+    uint64_t entry = rd64(g_mgr + 0x600) + 72ull * (rd16(rec + 4) & 0x7fff);
+    uint64_t begin = rd64(entry + 8);
+    return begin != rd64(entry + 16) ? rd64(begin) : 0;
+}
+
+static uint64_t schema_type(uint32_t hash, unsigned size) {
+    uint64_t first = rd64(g_mgr + 0x600), last = rd64(g_mgr + 0x608);
+    if (!first || last < first || (last - first) % 72 || last - first > 65536ull * 72)
+        return fail("type registry differs"), 0;
+    for (uint64_t at = first; at < last; at += 72) {
+        uint64_t begin = rd64(at + 8);
+        if (!begin || rd64(at + 16) <= begin)
+            continue;
+        uint64_t t = rd64(begin);
+        if (t && rd32(rd64(t)) == hash)
+            return kind(t) == 2 && size_of(t) == size ? t : (fail("schema differs"), 0);
+    }
+    return 0; // not loaded yet
+}
+
+static uint64_t address(Value v) {
+    if (g_err)
+        return 0;
+    if (!v.handle || !v.type || type_of(v.handle) != v.type)
+        return fail("model expired"), 0;
+    uint64_t at = g_value(g_mgr, v.handle, 0, 1);
+    return at ? at : (fail("model value unavailable"), 0);
+}
+
+static Value field(Value v, uint32_t hash) {
+    Value none = {0, 0};
+    if (!address(v))
+        return none;
+    if (kind(v.type) != 2)
+        return fail("field of a non-structure"), none;
+    uint64_t meta = rd64(v.type), fields = rd64(meta + 0x60);
+    unsigned count = rd16(meta + 0x2a);
+    for (unsigned i = 0; i < count && i < 128; i++) {
+        uint64_t entry = fields + i * 24ull;
+        if (rd32(entry) != hash)
+            continue;
+        uint64_t type = rd64(entry + 16);
+        uint64_t h = g_field(g_mgr, v.handle, i, ~0u, 0);
+        if (!h || type_of(h) != type)
+            return fail("field handle differs"), none;
+        Value r = {h, type};
+        return r;
+    }
+    return fail("field schema differs"), none;
+}
+
+static Value path(Value v, const uint32_t *hashes, int n) {
+    for (int i = 0; i < n; i++)
+        v = field(v, hashes[i]);
+    return v;
+}
+#define PATH(v, ...) path((v), (const uint32_t[]){__VA_ARGS__}, sizeof((const uint32_t[]){__VA_ARGS__}) / 4)
+
+static uint32_t array_count(Value array) {
+    if (kind(array.type) != 4)
+        return fail("not an array"), 0;
+    uint64_t p = rd64(address(array));
+    return p ? rd32(p - 4) & 0x7fffffff : 0;
+}
+
+static Value element(Value array, uint32_t index) {
+    Value none = {0, 0};
+    if (index >= array_count(array) || g_err)
+        return fail("array index differs"), none;
+    uint64_t type = rd64(rd64(array.type) + 0x30);
+    uint64_t h = g_field(g_mgr, array.handle, ~0u, index, 0);
+    if (!h || type_of(h) != type)
+        return fail("array element differs"), none;
+    Value r = {h, type};
+    return r;
+}
+
+static void set(Value target, const void *data, unsigned size) {
+    if (!address(target))
+        return;
+    if (size_of(target.type) != size)
+        return fail("value size differs");
+    g_publish(g_mgr, target.handle, target.type, data);
+}
+
+static void text(Value v, char *out, size_t n) {
+    out[0] = 0;
+    uint64_t at = address(v);
+    if (!at || kind(v.type) != 7)
+        return fail("text field differs");
+    read_cstr(rd64(at), out, n);
+}
+
+// ---- Hub (native_hub.cpp) ----
+
+#define TILE_LIST_SCHEMA 0x74b1ea1du
+#define TILE_LIST_SIZE 392
+#define TILE_ITEMS 0x67223da7u
+#define TILE_PRESENTER 0x214d4984u
+#define TILE_BUTTON 0x0fb0d794u
+#define TILE_CONTENT 0x214d4984u
+#define TILE_TITLE 0x77b8ed0bu
+#define TEXT_FIELD 0x4d8e01b9u
+#define NAVIGATION 0xb1e14cd6u
+#define DELEGATE 0x9c76b86cu
+#define ACTION 0xa2b71c93u
+#define ACTION_ACTIVE 0x4b3146e9u
+#define LIMITED_INTERACTIVITY 0x67212c85u
+#define LAYER_BLUEPRINT 0x8d1441c7u
+#define DEFAULT_INDEX 0x1600d48eu
+#define BUTTON_STYLE_SCHEMA 0x3d13ff54u
+#define BUTTON_STYLE_SIZE 120
+#define BUTTON_STYLE_REF 0x8cc042efu
+#define STATE_FILLS 0x2d393a3au
+#define FOCUS_FILLS 0x343abac3u
+#define PARTITION_SCHEMA 0xf0b42cc6u
+#define PARTITION_LEFT 0xf750f0a2u
+#define PARTITION_RIGHT 0x29023866u
+#define LIST_ANCHOR_POINT 0xb9eae335u
+#define EMPTY_STYLE_ID 0x52534d5048554253ull // "RSMPHUBS", as ReSkate
+#define MAX_TILES 32
+
+static const char *const removed_navigation[] = {"HUB_Nav_Events", "HUB_Nav_Quests", "HUB_Nav_CrewProgression"};
+static const char *const removed_titles[] = {"ID_MENU_STORE", "ID_MENU_SKATEPASS"};
+static const uint32_t state_fill_fields[] = {0xb6c6aace, 0xe8f882b7, 0x69cf50ca, 0x182004ff,
+                                             0xfadedb6a, 0x24996c65, 0xb0db14be};
+static const uint32_t focus_fill_fields[] = {0xf622ea66, 0x943abf2d, 0x287f4815};
+
+static Value g_empty_style;
+static uint64_t g_empty_style_mgr;
+
+static Value interact(Value item) { return PATH(item, TILE_PRESENTER, TILE_BUTTON, 0xa704272a, 0xc52416ef, 0xa704272a); }
+
+static int listed(const char *const *names, size_t n, const char *name) {
+    for (size_t i = 0; i < n; i++)
+        if (strcmp(names[i], name) == 0)
+            return 1;
+    return 0;
+}
+
+// A copy of the tile's own style with every fill set to the game's empty fill: nothing of the tile is drawn.
+static Value empty_tile_style(Value style_ref) {
+    Value none = {0, 0};
+    if (g_empty_style.handle && g_empty_style_mgr == g_mgr && type_of(g_empty_style.handle) == g_empty_style.type)
+        return g_empty_style;
+    uint64_t at = address(style_ref);
+    Ref current = {rd64(at), rd64(at + 8)};
+    Value source = {current.handle, current.handle ? type_of(current.handle) : 0};
+    uint64_t style_type = schema_type(BUTTON_STYLE_SCHEMA, BUTTON_STYLE_SIZE);
+    if (g_err || !source.handle || !style_type || source.type != style_type)
+        return fail("Hub tile style differs"), none;
+    uint64_t empty = rd64(address(PATH(source, STATE_FILLS, 0x69cf50ca)));
+    char name[96];
+    read_cstr(empty ? rd64(empty + 0x18) : 0, name, sizeof(name));
+    if (g_err || strcmp(name, "UI/Foundations/Styles/FIll/Common/FillStyle_Empty") != 0)
+        return fail("Hub empty fill is unavailable"), none;
+    uint32_t ns = 5381;
+    for (const char *c = "OrbiSkate.Hub"; *c; c++)
+        ns = ns * 33 ^ (uint8_t)*c;
+    Value style = {g_create(g_mgr, style_type, EMPTY_STYLE_ID, ns, 0, 2), style_type};
+    uint64_t source_at = address(source);
+    if (!address(style) || !source_at)
+        return fail("Hub style create failed"), none;
+    uint8_t bytes[BUTTON_STYLE_SIZE];
+    memcpy(bytes, (const void *)source_at, sizeof(bytes));
+    g_publish(g_mgr, style.handle, style.type, bytes);
+    for (size_t i = 0; i < sizeof(state_fill_fields) / 4; i++)
+        set(PATH(style, STATE_FILLS, state_fill_fields[i]), &empty, 8);
+    for (size_t i = 0; i < sizeof(focus_fill_fields) / 4; i++)
+        set(PATH(style, FOCUS_FILLS, focus_fill_fields[i]), &empty, 8);
+    if (g_err)
+        return none;
+    g_empty_style = style;
+    g_empty_style_mgr = g_mgr;
+    return style;
+}
+
+// A tile hidden earlier has lost its title and action: it is known by the empty style it was given.
+static int already_hidden(Value item) {
+    if (!g_empty_style.handle || g_empty_style_mgr != g_mgr)
+        return 0;
+    return rd64(address(PATH(item, TILE_PRESENTER, TILE_BUTTON, BUTTON_STYLE_REF)) + 8) == g_empty_style.handle;
+}
+
+// Keeps the tile's slot so the tiles after it stay where they were; it shows nothing and does nothing.
+static void hide_in_place(Value item) {
+    Value style_ref = PATH(item, TILE_PRESENTER, TILE_BUTTON, BUTTON_STYLE_REF);
+    Value style = empty_tile_style(style_ref);
+    if (g_err)
+        return;
+    if (rd64(address(style_ref) + 8) != style.handle) {
+        Ref r = {0, style.handle};
+        set(style_ref, &r, sizeof(r));
+    }
+    Value tile_widget = PATH(item, TILE_PRESENTER, TILE_CONTENT);
+    uint64_t w = address(tile_widget);
+    if (w && (rd64(w) || rd64(w + 8) || rd64(w + 16))) {
+        Widget none = {0, {0, 0}};
+        set(tile_widget, &none, sizeof(none));
+    }
+    // An inactive tile draws the "limited interactivity" layer (a gray panel); without its blueprint nothing is drawn.
+    Value limited = PATH(item, TILE_PRESENTER, LIMITED_INTERACTIVITY, LAYER_BLUEPRINT);
+    if (rd64(address(limited))) {
+        uint64_t zero = 0;
+        set(limited, &zero, 8);
+    }
+    Value handler = interact(item), action = field(handler, ACTION);
+    char nav[64];
+    text(field(action, NAVIGATION), nav, sizeof(nav));
+    if (nav[0]) {
+        uint64_t empty = g_base + ADDR_EMPTY_STRING; // the publish copies it
+        set(field(action, NAVIGATION), &empty, 8);
+    }
+    Value del = field(action, DELEGATE);
+    if (rd64(address(del))) {
+        uint64_t zero = 0;
+        set(del, &zero, 8);
+    }
+    Value active = field(handler, ACTION_ACTIVE);
+    uint64_t a = address(active);
+    if (a && *(const volatile uint8_t *)a) {
+        uint8_t no = 0;
+        set(active, &no, 1);
+    }
+}
+
+static void title_key(Value item, char *out, size_t n) {
+    out[0] = 0;
+    uint64_t w = address(PATH(item, TILE_PRESENTER, TILE_CONTENT));
+    uint64_t handle = w ? rd64(w + 16) : 0, type = handle ? type_of(handle) : 0;
+    if (!type || g_err)
+        return;
+    Value data = {handle, type};
+    const char *saved = g_err;
+    text(PATH(data, TILE_TITLE, TEXT_FIELD), out, n);
+    if (!saved && g_err) { // a tile whose data has no title
+        g_err = NULL;
+        out[0] = 0;
+    }
+}
+
+// Roots of the model registry (manager +0x98/+0xa0, 40-byte records) whose type has one of `hash`.
+typedef void (*root_fn)(Value root);
+static void for_roots(uint32_t hash, root_fn fn) {
+    uint64_t first = rd64(g_mgr + 0x98), last = rd64(g_mgr + 0xa0);
+    uint64_t table = rd64(g_mgr + 0x600), table_end = rd64(g_mgr + 0x608);
+    if (!first || last < first || (last - first) % 40 || last - first > 131072ull * 40 || !table ||
+        table_end < table || (table_end - table) % 72)
+        return fail("model registry differs");
+    uint64_t types = (table_end - table) / 72;
+    for (uint64_t at = first; at < last && !g_err; at += 40) {
+        uint16_t t = rd16(at + 24);
+        if (rd32(at + 28) != ~0u || !rd64(at + 8) || t >= types)
+            continue;
+        uint64_t begin = rd64(table + t * 72ull + 8);
+        uint64_t candidate = begin ? rd64(begin) : 0;
+        if (!candidate || rd32(rd64(candidate)) != hash)
+            continue;
+        uint64_t handle = rd64(at + 16);
+        if (type_of(handle) != candidate)
+            continue;
+        Value root = {handle, candidate};
+        fn(root);
+    }
+}
+
+static void remove_tiles(Value root) {
+    Value list = field(root, TILE_ITEMS);
+    uint32_t count = array_count(list);
+    if (g_err || count > MAX_TILES)
+        return fail("Hub list exceeds its limit");
+    uint64_t data = rd64(address(list));
+    unsigned stride = size_of(rd64(rd64(list.type) + 0x30));
+    uint8_t unwanted[MAX_TILES] = {0};
+    uint32_t last_kept = 0; // one past the last tile that stays
+    for (uint32_t i = 0; i < count && !g_err; i++) {
+        Value item = element(list, i);
+        char nav[64], title[64];
+        text(PATH(interact(item), ACTION, NAVIGATION), nav, sizeof(nav));
+        title_key(item, title, sizeof(title));
+        unwanted[i] = already_hidden(item) || listed(removed_navigation, 3, nav) || listed(removed_titles, 2, title);
+        if (!unwanted[i])
+            last_kept = i + 1;
+    }
+    // Hide the ones before a kept tile; drop the trailing ones.
+    for (uint32_t i = 0; i < last_kept && !g_err; i++)
+        if (unwanted[i])
+            hide_in_place(element(list, i));
+    // Focus entering the list starts on its first shown tile, not a hidden one.
+    uint32_t first_kept = 0;
+    while (first_kept < count && unwanted[first_kept])
+        first_kept++;
+    Value entry = field(root, DEFAULT_INDEX);
+    uint64_t e = address(entry);
+    int32_t current = e ? *(const volatile int32_t *)e : -1;
+    if (first_kept < last_kept && current >= 0 && (uint32_t)current < count && unwanted[current])
+        set(entry, &first_kept, 4);
+    int trailing = 0;
+    for (uint32_t i = last_kept; i < count; i++)
+        trailing |= unwanted[i];
+    if (trailing && !g_err && stride && stride <= 8192) {
+        // The engine deep-copies the elements synchronously: {u32 count, u32 capacity} then the kept elements.
+        static uint64_t storage[1 + (MAX_TILES * 8192) / 8];
+        uint32_t header[2] = {last_kept, last_kept};
+        memcpy(storage, header, 8);
+        memcpy(storage + 1, (const void *)data, (size_t)last_kept * stride);
+        uint64_t pointer = (uint64_t)(storage + 1);
+        set(list, &pointer, 8);
+    }
+}
+
+static uint64_t g_list_type;
+#define HUB_LIST_RECORD "HUB_Base_ContentResources/HUB_TileList"
+
+// The tile count of a Hub tile list shown in a partition side, or -1.
+static int hub_list_tiles(uint64_t w) {
+    uint64_t blueprint = rd64(w), record = rd64(w + 8), handle = rd64(w + 16);
+    if (!blueprint || !record || !handle)
+        return -1;
+    char name[64];
+    read_cstr(rd64(record + 0x28), name, sizeof(name));
+    if (strncmp(name, HUB_LIST_RECORD, strlen(HUB_LIST_RECORD)) != 0 || type_of(handle) != g_list_type)
+        return -1;
+    Value list = {handle, g_list_type};
+    return (int)array_count(field(list, TILE_ITEMS));
+}
+
+// With every tile of the left list gone, the Hub has nothing to focus: the right list (News, Profile) moves left.
+static void move_column(Value root) {
+    Value left = field(root, PARTITION_LEFT), right = field(root, PARTITION_RIGHT);
+    uint64_t r = address(right), l = address(left);
+    if (!r || !l)
+        return;
+    Widget right_widget = {rd64(r), {rd64(r + 8), rd64(r + 16)}};
+    if (hub_list_tiles(r) <= 0 || hub_list_tiles(l) > 0)
+        return;
+    Widget none = {0, {0, 0}};
+    set(left, &right_widget, sizeof(right_widget));
+    set(right, &none, sizeof(none));
+}
+
+// The moved list takes the left list's anchor (ListAnchorPoint 0).
+static void align_column(Value root) {
+    uint64_t l = address(field(root, PARTITION_LEFT)), r = address(field(root, PARTITION_RIGHT));
+    if (!l || !r || hub_list_tiles(l) <= 0 || rd64(r))
+        return;
+    Value list = {rd64(l + 16), g_list_type};
+    Value anchor = field(list, LIST_ANCHOR_POINT);
+    uint64_t a = address(anchor);
+    int32_t zero = 0;
+    if (a && *(const volatile int32_t *)a != 0)
+        set(anchor, &zero, 4);
+}
+
+void hook_hub(void) {
+    if (!cfg_enabled("local_hub")) {
+        rs_log("OrbiSkate: local_hub disabled (local_hub=0)");
+        return;
+    }
+    g_record = (model_record_fn)checked_function("model_record");
+    g_create = (model_create_fn)checked_site(&ADDR_CHALLENGE_SITES[0], "model_create");
+    g_value = (model_value_fn)checked_function("model_value");
+    g_field = (model_field_fn)checked_function("model_field");
+    g_publish = (model_publish_fn)checked_site(&ADDR_CHALLENGE_SITES[1], "model_publish_value");
+    if (!g_record || !g_create || !g_value || !g_field || !g_publish)
+        g_record = NULL;
+}
+
+// Client tick (maintenance). ponytail: no model write lock (ReSkate holds it), as neighborhoods.c; a full registry scan
+// each time, about every 0.5 s: a hub rebuilt by the game shows its tiles until the next scan.
+void update_hub(void) {
+    static const char *s_last_err;
+    if (!g_record)
+        return;
+    uint64_t ui = stall_u64(g_base + ADDR_UI_MANAGER);
+    g_mgr = ui && ui != ~0ull ? stall_u64(ui + ADDR_UI_MODEL) : 0;
+    if (!g_mgr || g_mgr == ~0ull)
+        return;
+    g_err = NULL;
+    g_list_type = schema_type(TILE_LIST_SCHEMA, TILE_LIST_SIZE);
+    if (!g_list_type)
+        return; // the Hub has not loaded yet
+    for_roots(TILE_LIST_SCHEMA, remove_tiles);
+    for_roots(PARTITION_SCHEMA, move_column);
+    for_roots(PARTITION_SCHEMA, align_column);
+    if (g_err != s_last_err) {
+        s_last_err = g_err;
+        if (g_err)
+            rs_log("OrbiSkate: [+%lu ms] hub tiles: %s", elapsed_ms(), g_err);
+    }
+}
+#else
+void hook_hub(void) { rs_log("OrbiSkate: local_hub: no address for this game version"); }
+void update_hub(void) {}
+#endif

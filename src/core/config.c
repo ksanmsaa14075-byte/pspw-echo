@@ -17,7 +17,7 @@ static struct {
     {"async_prepare", 1},   {"log_async_prepare", 0},  {"replay_onboarding", 1},    {"unlock_neighborhoods", 1},
     {"unlock_slots", 0},    {"save_db", 1},          {"local_challenges", RS_LOCAL_CHALLENGES},
     {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
-    {"local_rip_score", 1}, {"local_player_card", 1},
+    {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
