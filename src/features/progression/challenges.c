@@ -367,6 +367,61 @@ static int challenge_natives_ok(void) {
     return 1;
 }
 
+#if defined(ADDR_CHALLENGE_INDEX)
+// Neighborhood index (owner +0x100, EASTL hash map CString -> vector<u64> of activity handles), read by the map's
+// per-neighborhood counts and lists. ReSkate hydrate_challenge_neighborhoods: find-or-insert the neighborhood
+// (challenge_index_insert, result {node, ...}; node {char *key, u64 *begin, *end, *capacity, allocator, next}), then
+// append the handles not there yet. The push_back is inlined on PS4: done here with the game's allocator pointers.
+// notes/re/progression_challenge_catalog_natives.md
+typedef void (*index_insert_fn)(uint64_t *result, uint64_t map, const char *const *key, uint64_t hash);
+typedef uint64_t *(*game_alloc_fn)(uint64_t allocator, uint64_t size, uint64_t align, uint64_t, const char *);
+typedef void (*game_free_fn)(uint64_t allocator, void *p, uint64_t size);
+static unsigned index_challenges(uint64_t owner, const SaveDbChallenge *list, int total, uint64_t insert_at) {
+    game_alloc_fn alloc = *(game_alloc_fn *)(g_base + ADDR_GAME_ALLOC);
+    game_free_fn release = *(game_free_fn *)(g_base + ADDR_GAME_FREE);
+    unsigned appended = 0;
+    if (!alloc || !release)
+        return 0;
+    for (int i = 0; i < total; i++) {
+        const SaveDbChallenge *c = &list[i];
+        uint64_t handle = c->neighborhood[0] ? challenge_map_lookup(owner + ADDR_CHALLENGES_BUCKETS, c->id) : 0;
+        if (!handle)
+            continue;
+        uint32_t h = 5381;
+        for (const unsigned char *k = (const unsigned char *)c->neighborhood; *k; k++)
+            h = *k ^ (h * 33);
+        uint64_t result[4] = {0};
+        const char *key = c->neighborhood;
+        ((index_insert_fn)insert_at)(result, owner + ADDR_CHALLENGE_INDEX, &key, h);
+        uint64_t *vec = result[0] ? (uint64_t *)(result[0] + 8) : NULL; // begin, end, capacity, allocator
+        if (!vec)
+            continue;
+        uint64_t *begin = (uint64_t *)vec[0], *end = (uint64_t *)vec[1], *cap = (uint64_t *)vec[2];
+        int present = 0;
+        for (uint64_t *p = begin; p < end; p++)
+            present |= *p == handle;
+        if (present)
+            continue;
+        if (end >= cap) {
+            uint64_t n = (uint64_t)(end - begin), grown = n ? n * 2 : 4;
+            uint64_t *fresh = alloc((uint64_t)&vec[3], grown * 8, 8, 0, 0);
+            if (!fresh)
+                break;
+            if (n)
+                memcpy(fresh, begin, n * 8);
+            if (begin)
+                release((uint64_t)&vec[3], begin, (uint64_t)(cap - begin) * 8);
+            begin = fresh, end = fresh + n, cap = fresh + grown;
+            vec[0] = (uint64_t)begin, vec[2] = (uint64_t)cap;
+        }
+        *end++ = handle;
+        vec[1] = (uint64_t)end;
+        appended++;
+    }
+    return appended;
+}
+#endif
+
 void hydrate_challenges(uint64_t client) {
     static int state; // 0 unchecked, 1 natives verified, -1 refused
     static uint64_t done_buckets, done_owner;
@@ -447,6 +502,12 @@ void hydrate_challenges(uint64_t client) {
             first = activity;
     }
 #undef RS_CREATE
+    unsigned indexed = 0;
+#if defined(ADDR_CHALLENGE_INDEX)
+    uint64_t index_insert = added ? checked_function("challenge_index_insert") : 0;
+    if (index_insert)
+        indexed = index_challenges(owner, list, total, index_insert);
+#endif
     if (added) { // same notification as the real catalog callback
         uint64_t payload = 0;
         const uint32_t options[3] = {0, 1, 0};
@@ -456,8 +517,9 @@ void hydrate_challenges(uint64_t client) {
     done_buckets = stall_u64(owner + ADDR_CHALLENGES_BUCKETS);
     done_count = stall_u32(owner + ADDR_CHALLENGES_BUCKET_COUNT);
     rs_log("OrbiSkate: [+%lu ms] local_challenges: owner 0x%lx, %u added (first 0x%lx), %u already present, %u new kind(s), "
-           "%u criteria, %u failure(s); map now %u bucket(s)%s",
-           elapsed_ms(), (unsigned long)owner, added, (unsigned long)first, present, new_kinds, goals, failed, done_count,
+           "%u criteria, %u failure(s), %u indexed by neighborhood; map now %u bucket(s)%s",
+           elapsed_ms(), (unsigned long)owner, added, (unsigned long)first, present, new_kinds, goals, failed, indexed,
+           done_count,
            added ? ", ActivityListUpdated sent" : "");
     if (failed)
         state = -1; // a model creation returned 0: stop, the log above says where

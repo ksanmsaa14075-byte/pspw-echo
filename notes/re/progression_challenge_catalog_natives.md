@@ -106,3 +106,18 @@ Other checks (IDA, 2026-10-14):
 | `ADDR_ACTIVITY_LIST_UPDATED_TYPE` | `0xca5fd18` / `0xc572200` | `0xc65fd18` / `0xc172200` |
 
 The 32 first bytes in `ADDR_CHALLENGE_SITES` were read with IDAPython (`ida_bytes.get_bytes`) and compared by script.
+
+## Neighborhood index insert — found (2026-10-18), confidence `probable`
+
+`sub_2260110` (offset `0x1e60110`, site `challenge_index_insert`) = PC `challenge_index_insert` (`0x780910`):
+`(u64 *result, map = owner + 0x100, char **key, u64 djb2(key))`, find-or-insert: on a miss it rehashes if
+`size + 1 > [map+0x18]` (prime table `qword_A645FC0`), allocates the 48-byte node with `off_C5FA468(map+0x20, 48, 8, 0, 0)`,
+clones the key (`sub_16EA820`), zeroes `+0x08..+0x2f` and links it. `result[0]` = node. Two callers, both in
+`rs_challenge_catalog_receive`, which then pushes the activity handle into the node's vector (`begin +8`, `end +0x10`,
+`capacity +0x18`, allocator `+0x20`) inline, growing it ×2 with `off_C5FA468(node+0x20, 8n, 8, 0, 0)` and freeing the
+old buffer with `off_C5FA470(node+0x20, old, bytes)`. First bytes `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec`.
+
+Game allocator function pointers (RW data, set at run time): `off_C5FA468` (offset `0xc1fa468`, alloc),
+`off_C5FA470` (`0xc1fa470`, free). The plugin calls the insert, then does the same push_back
+(`index_challenges` in `challenges.c`). Console test 2026-10-18 before this: neighborhoods unlocked, challenges shown
+at max level but impossible to start, and no `challenge select` line in the log.
