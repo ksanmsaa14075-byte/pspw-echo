@@ -73,6 +73,7 @@ static void on_client_tick(uint64_t client) {
         update_player_card();
         update_hub();
         update_travel(client);
+        update_replay_drafts(*(const volatile uint32_t *)(client + ADDR_CLIENT_STATE));
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
