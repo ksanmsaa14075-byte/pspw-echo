@@ -88,6 +88,7 @@ static int32_t do_plugin_init(void) {
     hook_client_update();
     hook_expressions();
     patch_trigger_natives(); // after hook_expressions: needs the running-expression record
+    patch_board_wear();      // same
     hook_play_event_send();
     hook_user_value_save();
     hook_loadouts();

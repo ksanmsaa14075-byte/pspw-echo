@@ -49,9 +49,11 @@ void apply_patch(const char *name, const char *key, uintptr_t target, const uint
     uintptr_t page = target & ~(uintptr_t)(RS_PAGE_SIZE - 1);
     rs_log("OrbiSkate: %s: target 0x%lx, page 0x%lx, original protection 0x%x", name, (unsigned long)target,
            (unsigned long)page, orig_prot);
-    int32_t r1 = sceKernelMprotect((void *)page, RS_PAGE_SIZE, VM_PROT_ALL);
+    // Code pages become RWX for the write, data pages (native tables in SCE_RELRO) only RW.
+    int32_t r1 = sceKernelMprotect((void *)page, RS_PAGE_SIZE,
+                                   (orig_prot & VM_PROT_EXECUTE) ? VM_PROT_ALL : VM_PROT_READ | VM_PROT_WRITE);
     if (r1 != 0) {
-        rs_log("OrbiSkate: %s: mprotect(RWX) failed 0x%x, nothing patched", name, r1);
+        rs_log("OrbiSkate: %s: mprotect(writable) failed 0x%x, nothing patched", name, r1);
         return;
     }
     memcpy((void *)target, patch, patch_len);

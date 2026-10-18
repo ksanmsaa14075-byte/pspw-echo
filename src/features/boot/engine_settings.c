@@ -28,26 +28,33 @@ uint64_t settings_object(uint64_t type, uint64_t *cache) {
 #endif
 
 #if defined(ADDR_TELEMETRY_SETTINGS_TYPE)
-// offline_settings=1: ReSkate Runtime/client_tick.cpp apply_performance_settings, the switches that matter offline:
-// telemetry and EA's error reports only feed EA's servers, and the in-game advertising has nothing to show but still
-// costs frame time. Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked);
-// the value is written again whenever the game puts it back (notes/re/boot_engine_settings.md).
+// Engine settings ReSkate sets offline, each under its config key:
+// - offline_settings: Runtime/client_tick.cpp apply_performance_settings, the switches that matter offline: telemetry
+//   and EA's error reports only feed EA's servers, and the in-game advertising has nothing to show but costs frame time;
+// - the client_tick.cpp enable_saved_feature switches of the local features: FastTravelPointsEnabled (bus stops),
+//   EnableNeighborhoodRank (neighborhoods), BoardWearEnabled (board wear, notes/re/progression_board_wear.md).
+// Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked); the value is written
+// again whenever the game puts it back (notes/re/boot_engine_settings.md).
 static const struct {
+    const char *key;
     const char *site;
     uint64_t type;
     uint32_t size;
     uint8_t value;
 } RS_ENGINE_SETTINGS[] = {
-    {"setting_telemetry_enable", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
-    {"setting_telemetry_cpu_benchmark", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
-    {"setting_telemetry_performance_events", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
-    {"setting_telemetry_player_tick_events", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
-    {"setting_eadp_report_crashes", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 0},
-    {"setting_eadp_disable_all_events", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 1},
-    {"setting_eadp_auto_send_persisted", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 0},
-    {"setting_adtech_enable", ADDR_ADTECH_SETTINGS_TYPE, 0x50, 0},
-    {"setting_adtech_service_enable", ADDR_ADTECH_SERVICE_SETTINGS_TYPE, 0xd8, 0},
-    {"setting_dingo_adtech_enable", ADDR_DINGO_ADTECH_SETTINGS_TYPE, 0x50, 0},
+    {"offline_settings", "setting_telemetry_enable", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"offline_settings", "setting_telemetry_cpu_benchmark", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"offline_settings", "setting_telemetry_performance_events", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"offline_settings", "setting_telemetry_player_tick_events", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"offline_settings", "setting_eadp_report_crashes", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 0},
+    {"offline_settings", "setting_eadp_disable_all_events", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 1},
+    {"offline_settings", "setting_eadp_auto_send_persisted", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 0},
+    {"offline_settings", "setting_adtech_enable", ADDR_ADTECH_SETTINGS_TYPE, 0x50, 0},
+    {"offline_settings", "setting_adtech_service_enable", ADDR_ADTECH_SERVICE_SETTINGS_TYPE, 0xd8, 0},
+    {"offline_settings", "setting_dingo_adtech_enable", ADDR_DINGO_ADTECH_SETTINGS_TYPE, 0x50, 0},
+    {"board_wear", "setting_board_wear_enabled", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
+    {"local_bus_stops", "setting_fast_travel_points_enabled", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
+    {"unlock_neighborhoods", "setting_enable_neighborhood_rank", ADDR_PROGRESSION_SETTINGS_TYPE, 0x28, 1},
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
 
@@ -56,14 +63,14 @@ void apply_engine_settings(void) {
     static uint32_t offsets[RS_ENGINE_SETTING_COUNT];
     static uint64_t caches[RS_ENGINE_SETTING_COUNT];
     static uint32_t logged; // bit i: setting i written once
-    if (state < 0 || !cfg_enabled("offline_settings"))
+    if (state < 0)
         return;
     if (!state) {
         for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
             uint64_t record = checked_function(RS_ENGINE_SETTINGS[i].site);
             offsets[i] = record ? stall_u32(record + 8) : 0;
             if (!offsets[i] || offsets[i] >= RS_ENGINE_SETTINGS[i].size) {
-                rs_log("OrbiSkate: offline_settings: field record %s MISMATCH, feature off", RS_ENGINE_SETTINGS[i].site);
+                rs_log("OrbiSkate: engine settings: field record %s MISMATCH, all off", RS_ENGINE_SETTINGS[i].site);
                 state = -1;
                 return;
             }
@@ -71,6 +78,8 @@ void apply_engine_settings(void) {
         state = 1;
     }
     for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
+        if (!cfg_enabled(RS_ENGINE_SETTINGS[i].key))
+            continue;
         // Settings of one class share the cache of its first entry.
         size_t c = i;
         while (c > 0 && RS_ENGINE_SETTINGS[c - 1].type == RS_ENGINE_SETTINGS[i].type)
@@ -85,8 +94,8 @@ void apply_engine_settings(void) {
         *field = RS_ENGINE_SETTINGS[i].value;
         if (!(logged & (1u << i))) {
             logged |= 1u << i;
-            rs_log("OrbiSkate: [+%lu ms] offline_settings: %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
-                   RS_ENGINE_SETTINGS[i].site, (unsigned)was, (unsigned)RS_ENGINE_SETTINGS[i].value,
+            rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
+                   RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (unsigned)was, (unsigned)RS_ENGINE_SETTINGS[i].value,
                    (unsigned long)object, (unsigned)offsets[i]);
         }
     }
