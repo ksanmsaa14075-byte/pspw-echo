@@ -60,6 +60,7 @@ static void on_client_tick(uint64_t client) {
         apply_engine_settings();
         maintain_skater_slots();
         update_cosmetics();
+        deliver_object_categories();
         unlock_active_neighborhoods();
         if (cfg_enabled("log_challenges"))
             probe_challenge_owner(client);

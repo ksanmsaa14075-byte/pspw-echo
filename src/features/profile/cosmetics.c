@@ -439,6 +439,24 @@ static void publish_inventory(int catalog, int cosmetics_on, int objects_on) {
            (unsigned long)inventory, n, g_published_inventory_count);
 }
 
+// For the Object Browser categories (objects.c), game thread: the owned build-kit objects once the inventory is
+// published, with their key, family and catalog entry (NULL when absent). Returns the count, 0 before publication.
+int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max) {
+    const SaveDbCosmetic *list;
+    int catalog = save_db_cosmetics(&list), n = 0;
+    if (!g_published_inventory || catalog <= 0 || !unlock_option("ReSkate.UnlockObjects"))
+        return 0;
+    for (int i = 0; i < g_item_count && n < max; i++) {
+        const SaveDbCosmetic *entry = catalog_entry(g_items[i].key);
+        if (!g_items[i].build_kit || !owned(&g_items[i], entry, catalog, 1, 1))
+            continue;
+        keys[n] = g_items[i].key;
+        families[n] = g_items[i].category;
+        entries[n++] = entry;
+    }
+    return n;
+}
+
 // Game thread (client tick).
 void update_cosmetics(void) {
     static int state; // 0 unchecked, 1 ready, -1 off
@@ -474,4 +492,7 @@ void update_cosmetics(void) {
 }
 #else
 void update_cosmetics(void) {}
+int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max) {
+    return 0;
+}
 #endif

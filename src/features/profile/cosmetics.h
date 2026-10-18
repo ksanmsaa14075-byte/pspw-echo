@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "features/profile/save_db.h"
+
 void update_cosmetics(void);
+int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max);

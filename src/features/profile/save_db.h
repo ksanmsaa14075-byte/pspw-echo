@@ -145,3 +145,18 @@ typedef struct {
 // The catalog read once by the save thread, immutable afterwards. Returns -1 while loading, else the number of items
 // (0 without a readable catalog).
 int save_db_cosmetics(const SaveDbCosmetic **out);
+
+// Build-kit categories of cosmetics.json (ReSkate content_cache::ObjectCategory), in record order.
+typedef struct {
+    const char *id, *title;
+    uint32_t priority;
+} SaveDbObjectGroup;
+typedef struct {
+    const char *id, *title;
+    uint32_t priority;
+    int quick_drop; // listed by the Object Browser ("qdbuildkit")
+    int group_count;
+    const SaveDbObjectGroup *groups;
+} SaveDbObjectCategory;
+// Same life cycle as save_db_cosmetics: -1 while loading, else the number of categories.
+int save_db_object_categories(const SaveDbObjectCategory **out);
