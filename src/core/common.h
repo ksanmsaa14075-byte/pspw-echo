@@ -44,6 +44,7 @@
 #include "core/memory.h"
 #include "core/patch.h"
 #include "features/boot/boot.h"
+#include "features/boot/engine_settings.h"
 #include "features/boot/playgo.h"
 #include "features/profile/entitlements.h"
 #include "features/profile/hub.h"

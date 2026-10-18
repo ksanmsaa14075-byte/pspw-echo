@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/common.h"
+
+#if defined(ADDR_SETTINGS_REGISTRY)
+typedef uint64_t (*settings_lookup_fn)(uint64_t registry, uint64_t type, uint64_t *cache);
+
+// The settings object of `type` through the game's registry lookup, checked as ReSkate does: its TypeInfo at +8.
+// `cache` works like the game's own lookup caches (the lookup keeps the pointer). Game thread only.
+uint64_t settings_object(uint64_t type, uint64_t *cache) {
+    static int state; // 0 unchecked, 1 ready, -1 refused
+    static settings_lookup_fn lookup;
+    if (!state) {
+        lookup = (settings_lookup_fn)checked_function("settings_lookup");
+        state = lookup ? 1 : -1;
+    }
+    uint64_t registry = state > 0 ? stall_u64(g_base + ADDR_SETTINGS_REGISTRY) : 0;
+    if (!registry || registry == ~0ull)
+        return 0;
+    uint64_t object = *cache ? *cache : lookup(registry, type, cache);
+    return object && readable(object, 0x80, NULL, NULL) && stall_u64(object + 8) == type ? object : 0;
+}
+#else
+uint64_t settings_object(uint64_t type, uint64_t *cache) {
+    (void)type, (void)cache;
+    return 0;
+}
+#endif
+
+#if defined(ADDR_TELEMETRY_SETTINGS_TYPE)
+// offline_settings=1: ReSkate Runtime/client_tick.cpp apply_performance_settings, the switches that matter offline:
+// telemetry and EA's error reports only feed EA's servers, and the in-game advertising has nothing to show but still
+// costs frame time. Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked);
+// the value is written again whenever the game puts it back (notes/re/boot_engine_settings.md).
+static const struct {
+    const char *site;
+    uint64_t type;
+    uint32_t size;
+    uint8_t value;
+} RS_ENGINE_SETTINGS[] = {
+    {"setting_telemetry_enable", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"setting_telemetry_cpu_benchmark", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"setting_telemetry_performance_events", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"setting_telemetry_player_tick_events", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
+    {"setting_eadp_report_crashes", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 0},
+    {"setting_eadp_disable_all_events", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 1},
+    {"setting_eadp_auto_send_persisted", ADDR_EADP_ERRORS_SETTINGS_TYPE, 0xf0, 0},
+    {"setting_adtech_enable", ADDR_ADTECH_SETTINGS_TYPE, 0x50, 0},
+    {"setting_adtech_service_enable", ADDR_ADTECH_SERVICE_SETTINGS_TYPE, 0xd8, 0},
+    {"setting_dingo_adtech_enable", ADDR_DINGO_ADTECH_SETTINGS_TYPE, 0x50, 0},
+};
+#define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
+
+void apply_engine_settings(void) {
+    static int state; // 0 unchecked, 1 ready, -1 off
+    static uint32_t offsets[RS_ENGINE_SETTING_COUNT];
+    static uint64_t caches[RS_ENGINE_SETTING_COUNT];
+    static uint32_t logged; // bit i: setting i written once
+    if (state < 0 || !cfg_enabled("offline_settings"))
+        return;
+    if (!state) {
+        for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
+            uint64_t record = checked_function(RS_ENGINE_SETTINGS[i].site);
+            offsets[i] = record ? stall_u32(record + 8) : 0;
+            if (!offsets[i] || offsets[i] >= RS_ENGINE_SETTINGS[i].size) {
+                rs_log("OrbiSkate: offline_settings: field record %s MISMATCH, feature off", RS_ENGINE_SETTINGS[i].site);
+                state = -1;
+                return;
+            }
+        }
+        state = 1;
+    }
+    for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
+        // Settings of one class share the cache of its first entry.
+        size_t c = i;
+        while (c > 0 && RS_ENGINE_SETTINGS[c - 1].type == RS_ENGINE_SETTINGS[i].type)
+            c--;
+        uint64_t object = settings_object(g_base + RS_ENGINE_SETTINGS[i].type, &caches[c]);
+        if (!object || !readable(object, RS_ENGINE_SETTINGS[i].size, NULL, NULL))
+            continue;
+        volatile uint8_t *field = (volatile uint8_t *)(object + offsets[i]);
+        if (*field == RS_ENGINE_SETTINGS[i].value)
+            continue;
+        uint8_t was = *field;
+        *field = RS_ENGINE_SETTINGS[i].value;
+        if (!(logged & (1u << i))) {
+            logged |= 1u << i;
+            rs_log("OrbiSkate: [+%lu ms] offline_settings: %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
+                   RS_ENGINE_SETTINGS[i].site, (unsigned)was, (unsigned)RS_ENGINE_SETTINGS[i].value,
+                   (unsigned long)object, (unsigned)offsets[i]);
+        }
+    }
+}
+#else
+void apply_engine_settings(void) {}
+#endif

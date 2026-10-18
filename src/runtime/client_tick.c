@@ -57,6 +57,7 @@ static void on_client_tick(uint64_t client) {
     deliver_news();
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
+        apply_engine_settings();
         maintain_skater_slots();
         unlock_active_neighborhoods();
         if (cfg_enabled("log_challenges"))
