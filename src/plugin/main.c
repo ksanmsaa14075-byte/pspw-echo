@@ -11,6 +11,9 @@
 // You should have received a copy of the GNU General Public License along with this program.
 // If not, see <https://www.gnu.org/licenses/>.
 #define attr_public __attribute__((visibility("default")))
+// The loader calls module_start with a stack that is not 16-byte aligned (crash run 2026-10-18: movaps at
+// rs_thread_start+0x20, rbp-0x60 = 0x87998): realign it on entry, before any SSE spill or zeroing.
+#define attr_entry __attribute__((force_align_arg_pointer))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
 #include "core/common.h"
@@ -120,15 +123,15 @@ static int32_t do_plugin_init(void) {
     return 0;
 }
 
-int32_t attr_public plugin_load(int32_t argc, const char *argv[]) {
+int32_t attr_public attr_entry plugin_load(int32_t argc, const char *argv[]) {
     return do_plugin_init();
 }
 
-int32_t attr_public plugin_start(int32_t argc, const char *argv[]) {
+int32_t attr_public attr_entry plugin_start(int32_t argc, const char *argv[]) {
     return do_plugin_init();
 }
 
-int32_t attr_public module_start(int64_t argc, const void *args) {
+int32_t attr_public attr_entry module_start(int64_t argc, const void *args) {
     return do_plugin_init();
 }
 
