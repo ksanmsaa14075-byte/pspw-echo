@@ -34,3 +34,10 @@
 
 `travel.c` logs each call of the three functions with its arguments, the running expression key and the caller chain
 (rbp chain, IDA addresses), and every matchmaker state change from the client tick. Not validated on console.
+
+## Console run (2026-10-19, probe build `96cda75`)
+
+- Lu dans le log: the matchmaker is `state 4 busy 0` from the first client tick (`+4942 ms`) to the end; the ferry test
+  logged no `matchmaking_start` / `party_start` / `reset` call and no travel native call.
+- Déduit: the menu does not start a matchmaking; it reports the matchmaker's state, left "cancelled" by the failed boot
+  login. Fix tried: the client tick sets state 4 (busy 0) back to 0 (`watch_matchmaker`), not validated on console.
