@@ -131,23 +131,46 @@ static int queue_travel(int d, const char *route) {
     return 1;
 }
 
-// expressions.c, before and after every expression run. On 1.29 the ferry menu's NeighborhoodRank/OnEnterLocationSolo
-// graph does not reach travel_request offline (a branch before it in its bytecode, pc 964, condition not decoded):
-// take its destination from its page as soon as the graph runs (notes/re/travel_matchmaker_probe.md).
+// Matchmaker busy byte held by a local travel: set when a travel is queued from a graph, so the menu polls "in progress"
+// instead of reporting the idle matchmaker as "Session was cancelled"; released once the destination level is up.
+static volatile int g_busy_held; // 1 set, 2 level request sent, 3 left state 13
+
+static void hold_busy(int on) {
+    uint64_t mm = stall_u64(g_base + ADDR_MATCHMAKER);
+    if (!mm || mm == ~0ull)
+        return;
+    if (on && !g_busy_held && !*(volatile uint8_t *)(mm + ADDR_MATCHMAKER_BUSY)) {
+        *(volatile uint8_t *)(mm + ADDR_MATCHMAKER_BUSY) = 1;
+        g_busy_held = 1;
+    } else if (!on && g_busy_held) {
+        *(volatile uint8_t *)(mm + ADDR_MATCHMAKER_BUSY) = 0;
+        g_busy_held = 0;
+    }
+}
+
+// expressions.c, before and after every expression run. On 1.29 the ferry graphs (NeighborhoodRank/OnEnterLocationSolo
+// for Hedgemont, Matchmaker/OnInitiateLocationTravel expected for the way back) do not reach travel_request offline (a
+// branch before it, pc 964 in OnEnterLocationSolo, condition not decoded): take the destination from the graph's page
+// once it has run (notes/re/travel_matchmaker_probe.md).
 void travel_from_expression(uint64_t vm, int after) {
     // Runs for every expression on every thread: no syscall before the key test.
     if (!g_find || !vm)
         return;
     uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
-    if (!current || *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) != 0x7812457a)
+    uint32_t key = current ? *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) : 0;
+    if (key != 0x7812457a && key != 0xbbd6f228)
         return;
     static volatile int s_logged;
     int d = destination_in_vm(vm);
-    if (__sync_fetch_and_add(&s_logged, 1) < 8)
-        rs_log("OrbiSkate: [+%lu ms] travel: OnEnterLocationSolo %s run -> %s", elapsed_ms(), after ? "after" : "before",
+    if (__sync_fetch_and_add(&s_logged, 1) < 16)
+        rs_log("OrbiSkate: [+%lu ms] travel: %s %s run -> %s", elapsed_ms(),
+               key == 0x7812457a ? "OnEnterLocationSolo" : "OnInitiateLocationTravel", after ? "after" : "before",
                d >= 0 ? RS_DESTINATIONS[d].id : "no local destination");
-    if (d >= 0 && !g_travel_pending)
-        queue_travel(d, "OnEnterLocationSolo");
+    // Only after the run: set before, the busy byte could change the graph's branch and leave its page empty.
+    if (after && d >= 0 && !g_travel_pending) {
+        hold_busy(1);
+        queue_travel(d, key == 0x7812457a ? "OnEnterLocationSolo" : "OnInitiateLocationTravel");
+    }
 }
 
 // The native lookup returns two empty CStrings without the matchmaking catalog: keep the local destination in both, so
@@ -312,8 +335,16 @@ void update_travel(uint64_t client) {
         probe_expressions();
     }
     int pending = g_travel_pending;
-    if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0))
+    if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
         request_level(client, RS_DESTINATIONS[pending - 1].asset);
+        if (g_busy_held)
+            g_busy_held = 2;
+    }
+    uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
+    if (g_busy_held == 2 && state != 13)
+        g_busy_held = 3;
+    else if (g_busy_held == 3 && state == 13)
+        hold_busy(0);
     uint64_t owner = stall_u64(g_base + ADDR_LOCATION_OWNER);
     if (!owner || owner == ~0ull || owner == s_done_owner)
         return;

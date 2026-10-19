@@ -76,3 +76,12 @@
   `Levels/Game/DingoLevel_MPR/DingoLevel_MPR`, `placements: map 'mpr'`, client state 13 on MPR 26 s later, ~5 min of play.
 - Seen by the player: matchmaking error dialog ~0.5 s, sky box ~1 s, load screen, then SUMR Camp.
 - Not tested yet: Isle of Grom, the way back (`accesspoint_mpr_ferry` / `accesspoint_isleofgrom_ferry`), the stadium door.
+
+## Way back and error flash (2026-10-19)
+
+- Lu dans le log: from the SUMR Camp ferry, "matchmaking cancelled" again and no `travel:` line at all: the way back does
+  not run OnEnterLocationSolo. Tried next: the same page read on Matchmaker/OnInitiateLocationTravel (`0xbbd6f228`,
+  ReSkate id offset `0x10`), not validated.
+- Error flash: the matchmaker reads idle (state 4, busy 0) when the graph ends. When a travel is queued from a graph, the
+  plugin now sets the busy byte (`+0x1a`, as the travel natives do) so the poll reads "in progress", and clears it when
+  the client is back in state 13 on the new level. Not validated.

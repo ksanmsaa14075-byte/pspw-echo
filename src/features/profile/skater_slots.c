@@ -11,7 +11,6 @@
 #define RS_SLOT_TARGET 10
 #define RS_SLOT_FREE 3
 #define RS_SLOT_ENTRY 0x48
-#define RS_SELECTION_WAIT_US (60u * 1000000u) // ReSkate waits up to 60 s for the cosmetics catalog
 
 typedef void (*slot_resize_fn)(uint64_t manager, uint32_t count);
 typedef void (*slot_select_fn)(uint64_t manager, uint32_t index);
@@ -36,7 +35,7 @@ void maintain_skater_slots(void) {
     static slot_resize_fn s_resize;
     static slot_select_fn s_select;
     static model_value_fn s_value;
-    static uint64_t s_waiting_manager, s_waiting_since, s_logged_manager;
+    static uint64_t s_logged_manager;
     if (s_state < 0 || !cfg_enabled("unlock_slots"))
         return;
     if (!s_state) {
@@ -95,15 +94,12 @@ void maintain_skater_slots(void) {
     uint32_t category_count = categories ? stall_u32(categories - 4) & 0x7fffffff : 0;
     if (!category_count || category_count > 64)
         return;
-    // ponytail: no cosmetics catalog on the console yet, so the selection always waits ReSkate's 60 s limit.
-    uint64_t now = sceKernelGetProcessTime();
-    if (s_waiting_manager != manager) {
-        s_waiting_manager = manager;
-        s_waiting_since = now;
-    }
-    if (now - s_waiting_since < RS_SELECTION_WAIT_US)
+    // ReSkate also waits (up to 60 s) for its cosmetics catalog, because its outfit load checks every item against it;
+    // loadouts.c applies the saved outfit without that check, so only the appearance manager has to exist. The 60 s
+    // wait kept the default skater on screen after every level load.
+    uint64_t appearance = stall_u64(g_base + ADDR_APPEARANCE_MANAGER);
+    if (!appearance || appearance == ~0ull || !readable(appearance, 8, NULL, NULL))
         return;
-    s_waiting_manager = 0;
     s_select(manager, 0);
     rs_log("OrbiSkate: [+%lu ms] skater_slots: first selection on manager 0x%lx: slot %d", elapsed_ms(),
            (unsigned long)manager, selected_slot(manager, s_value));
