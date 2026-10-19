@@ -85,3 +85,9 @@
 - Error flash: the matchmaker reads idle (state 4, busy 0) when the graph ends. When a travel is queued from a graph, the
   plugin now sets the busy byte (`+0x1a`, as the travel natives do) so the poll reads "in progress", and clears it when
   the client is back in state 13 on the new level. Not validated.
+- Console run (`ddfd175`): way back from SUMR Camp still fails with no `travel:` line, so neither OnEnterLocationSolo nor
+  OnInitiateLocationTravel runs. Busy byte held as planned (`state 4 busy 1` at queue, `busy 0` on MPR). Skater: outfit
+  applied 12 s after state 13 in the city (73 s before), 22 s on MPR (82 s before).
+- Next probe: once a travel-loaded level is up, every new graph is scanned once for the travel_request natives
+  (`0x2402c60`, `0x29b6000`, `0x29b6030`) and the matchmaker status natives; matches are logged (`travel graph`) and
+  travel ones dumped to `/data/OrbiSkate/expr_<key>.bin`.

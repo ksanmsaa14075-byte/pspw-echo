@@ -9,3 +9,4 @@ void probe_playgo(void);
 extern volatile int g_trace_on;
 void trace_expression(uint64_t vm, uint32_t pc);
 void probe_expressions(void);
+void probe_travel_graphs(void);

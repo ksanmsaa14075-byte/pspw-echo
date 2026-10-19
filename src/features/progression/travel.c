@@ -134,6 +134,7 @@ static int queue_travel(int d, const char *route) {
 // Matchmaker busy byte held by a local travel: set when a travel is queued from a graph, so the menu polls "in progress"
 // instead of reporting the idle matchmaker as "Session was cancelled"; released once the destination level is up.
 static volatile int g_busy_held; // 1 set, 2 level request sent, 3 left state 13
+static int g_travel_finder; // probe_travel_graphs armed (first travel-loaded level up)
 
 static void hold_busy(int on) {
     uint64_t mm = stall_u64(g_base + ADDR_MATCHMAKER);
@@ -328,11 +329,18 @@ void update_travel(uint64_t client) {
     if (!g_find)
         return;
     watch_matchmaker();
-    // expr_trace=1: the graphs the ferry menu runs (its natives are none of the hooked travel ones on 1.29).
+    // expr_trace=1: full census of the graphs (lags the game).
     static unsigned long s_last_trace;
-    if (g_trace_on && elapsed_ms() - s_last_trace >= 5000) {
+    if (g_trace_on && cfg_enabled("expr_trace") && elapsed_ms() - s_last_trace >= 5000) {
         s_last_trace = elapsed_ms();
         probe_expressions();
+    }
+    // The way back from a travel-loaded level runs neither known travel graph: once such a level is up, count the
+    // graphs and log those that hold travel or matchmaker natives (probe_travel_graphs).
+    static unsigned long s_last_finder;
+    if (g_travel_finder && g_trace_on && elapsed_ms() - s_last_finder >= 5000) {
+        s_last_finder = elapsed_ms();
+        probe_travel_graphs();
     }
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
@@ -343,8 +351,14 @@ void update_travel(uint64_t client) {
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     if (g_busy_held == 2 && state != 13)
         g_busy_held = 3;
-    else if (g_busy_held == 3 && state == 13)
+    else if (g_busy_held == 3 && state == 13) {
         hold_busy(0);
+        if (!g_travel_finder) {
+            g_travel_finder = 1;
+            g_trace_on = 1;
+            rs_log("OrbiSkate: [+%lu ms] travel: graph finder armed on the destination level", elapsed_ms());
+        }
+    }
     uint64_t owner = stall_u64(g_base + ADDR_LOCATION_OWNER);
     if (!owner || owner == ~0ull || owner == s_done_owner)
         return;

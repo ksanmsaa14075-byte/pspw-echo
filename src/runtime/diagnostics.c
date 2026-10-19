@@ -676,6 +676,56 @@ static void dump_expression(uint32_t key, uint64_t res) {
            (unsigned long)n, (unsigned long)res, path, (long)w);
 }
 
+// Travel graph finder (travel.c arms g_trace_on once a travel-loaded level is up): each graph seen for the first time is
+// scanned once for the travel_request natives and the matchmaker status natives (any 4-byte offset of its code); a match
+// is logged and dumped like above. No per-run lines: the full census lagged the game.
+void probe_travel_graphs(void) {
+    static const uint64_t natives[] = {0x2402c60, 0x29b6000, 0x29b6030, 0x2e0b480, 0x2e0b4d0, 0x256ac70, 0x256ac90};
+    static const char *const names[] = {"travel_request", "travel_request", "travel_request", "mm_busy", "mm_in_progress",
+                                        "mm_busy", "mm_in_progress"};
+    static int s_dumps;
+    for (uint32_t i = 0; i < RS_TRACE_SLOTS; i++) {
+        TraceSlot *t = &g_trace[i];
+        uint64_t res = t->resource;
+        if (!t->key || !res || t->logged)
+            continue;
+        t->logged = 1;
+        uint64_t code = expression_code(res);
+        void *start, *end;
+        if (!readable(code, 16, &start, &end))
+            continue;
+        uint64_t n = (uintptr_t)end - code < 0x4000 ? (uintptr_t)end - code : 0x4000;
+        char found[160];
+        int len = 0, hit = 0;
+        found[0] = 0;
+        for (uint64_t o = 0; o + 8 <= n && len < (int)sizeof(found) - 40; o += 4) {
+            uint64_t q = *(const volatile uint64_t *)(code + o);
+            for (size_t k = 0; k < sizeof(natives) / sizeof(natives[0]); k++)
+                if (q == g_base + natives[k] - 0x400000) {
+                    len += snprintf(found + len, sizeof(found) - len, " %s@%lu", names[k], (unsigned long)o);
+                    hit |= k < 3 ? 1 : 2;
+                }
+        }
+        if (!hit)
+            continue;
+        rs_log("OrbiSkate: [+%lu ms] travel graph 0x%08x res 0x%lx layout %lu %lu %lu %lu:%s", elapsed_ms(), t->key,
+               (unsigned long)res, (unsigned long)stall_u32(res + 0x20), (unsigned long)stall_u32(res + 0x24),
+               (unsigned long)stall_u32(res + 0x28), (unsigned long)stall_u32(res + 0x2c), found);
+        if ((hit & 1) && s_dumps < 6) {
+            s_dumps++;
+            char path[64];
+            snprintf(path, sizeof(path), "/data/OrbiSkate/expr_%08x.bin", t->key);
+            uint64_t m = (uintptr_t)end - res < 0x10000 ? (uintptr_t)end - res : 0x10000;
+            int32_t fd = sceKernelOpen(path, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+            if (fd >= 0) {
+                sceKernelWrite(fd, (const void *)res, m);
+                sceKernelClose(fd);
+                rs_log("OrbiSkate: travel graph 0x%08x dumped to %s", t->key, path);
+            }
+        }
+    }
+}
+
 void probe_expressions(void) {
     char line[480];
     int len = 0, shown = 0;
