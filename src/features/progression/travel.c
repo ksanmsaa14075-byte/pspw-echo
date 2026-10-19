@@ -23,18 +23,18 @@ static const struct {
     uint32_t medium; // 0 road, 1 water, 2 door
 } RS_DESTINATIONS[] = {
     {"location_bam", RS_BAM_LEVEL, "San Van Downtown",
-     "The city of skate. Head back to complete Challenges, Missions, and more.", RS_TRAVEL_ART("location_bam.dds"), 1},
+     "The city of skate. Head back to complete Challenges, Missions, and more.", RS_TRAVEL_ART("location_bam.png"), 1},
     {"location_isleofgrom", "Levels/Game/DingoLevel_Isle_of_Grom/DingoLevel_Isle_of_Grom", "Isle of Grom",
      "Head back to the Isle of Grom and see what\xe2\x80\x99s new! Complete Challenges, Missions, and more.",
-     RS_TRAVEL_ART("location_isleofgrom.dds"), 1},
+     RS_TRAVEL_ART("location_isleofgrom.png"), 1},
     {"location_mpr", "Levels/Game/DingoLevel_MPR/DingoLevel_MPR", "SUMR Camp",
      "Get away from the city and set sail to the SUMR Camp, where the only thing to worry about is big airs and even "
      "bigger slams.",
-     RS_TRAVEL_ART("location_mpr.dds"), 1},
+     RS_TRAVEL_ART("location_mpr.png"), 1},
     {"location_stadium", "Levels/Game/DingoLevel_SDM/DingoLevel_SDM_Int_001/DingoLevel_SDM_Int_001", "San Van Open",
      "Welcome to the San Van Open! Head inside and check out the San Van inspired park and endless flow of the "
      "skatercross track.",
-     RS_TRAVEL_ART("location_stadium.dds"), 2},
+     RS_TRAVEL_ART("location_stadium.png"), 2},
 };
 #define RS_DESTINATION_COUNT (sizeof(RS_DESTINATIONS) / sizeof(RS_DESTINATIONS[0]))
 static const struct {

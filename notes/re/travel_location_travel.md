@@ -55,7 +55,8 @@
 8. ReSkate fields (`local_location_travel.cpp`): `0x40`/`0x88` large image, `0x10`/`0x68` small image (left empty),
    `0x30` black icon, `0x98` white icon; it passes `https://dingo-dev-assets.akamaized.net/cdn/production/<name>-windows-default`.
    Location layout matches the PC one (1. above).
-9. Offline the console must not reach EA: the `ps4-default` renditions (DDS 504x452, stadium 504x260) and the four medium
+9. Offline the console must not reach EA: the `ps4-default` renditions (BC7 DDS 504x452, stadium 504x260, stored as
+   PNG: the raw URLs serve `.dds` as `application/octet-stream` and the game drew nothing, the PNG icons did show) and the four medium
    icons (PNG, hash names, no platform) were downloaded once on PC from that CDN and copied into `orbiskate-assets/travel/`.
    Cache links (ReSkateCache `25414733`): bam `RaBJLO0H…`, grom `2s7lwTBY…`, mpr `hP7runSV…`, stadium `QE-BtJY_…`; water
    icons `c3257fa9…` (white) / `88d760b0…` (black); door icons `1aec0414…` / `912ffb99…`.
