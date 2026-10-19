@@ -111,3 +111,9 @@
 
 - The busy byte is held at each queue and released on the new level (`busy 1` / `busy 0`).
 - Outfit applied 11 to 42 s after state 13 (`loadouts: load`), not yet explained.
+
+## Probe removed (2026-10-19)
+
+The matchmaker hooks (`matchmaking_start` / `party_start` / `reset`), the state watcher, the graph finder and the bytecode
+dump are gone from the plugin; their addresses above stay as evidence. Kept: `ADDR_MATCHMAKER` and its busy byte
+(`+0x1a`), held while a graph-queued travel loads.

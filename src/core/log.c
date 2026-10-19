@@ -28,6 +28,9 @@ void rs_log(const char *fmt, ...) {
     }
 }
 
+// Plugin start: the log of the previous run is deleted, so the file holds one run.
+void rs_log_reset(void) { sceKernelUnlink(RS_LOG_FILE); }
+
 // Plugin threads used to inherit the creator's priority (the game's main thread, FIFO): the save thread's CPU-heavy
 // catalog parse at boot then froze the game for good, about one start in two. The lowest priority starved the save
 // thread instead (the game waits for the loaded save on its splash screen): normal priority, and the long SQLite work

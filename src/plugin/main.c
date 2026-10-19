@@ -48,6 +48,7 @@ static int32_t do_plugin_init(void) {
         return 0;
 
     g_t0_us = sceKernelGetProcessTime();
+    rs_log_reset();
     rs_log("OrbiSkate loaded (init called)");
 
     // Read-only on the game: no hook, no memory write.
