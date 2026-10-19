@@ -83,15 +83,14 @@ static int destination(const char *id) {
 }
 
 // ReSkate local_travel_request_map: the two graphs that pass the destination in their own page, not as an argument.
-static int destination_from_expression(void) {
+static int destination_in_vm(uint64_t vm) {
     static const struct {
         uint32_t key, id_offset, layout[10];
     } graphs[] = {
         {0xbbd6f228, 0x10, {48, 304, 101, 174, 3, 0, 1, 15, 1507328, 0}},                  // Matchmaker/OnInitiateLocationTravel
         {0x7812457a, 0x68, {64, 912, 341, 689, 7, 0, 9, 655414, 3211287, 264448}},         // NeighborhoodRank/OnEnterLocationSolo
     };
-    volatile uint64_t *slot = expression_slot();
-    uint64_t vm = slot ? *slot : 0, instance = vm ? stall_u64(vm + ADDR_VM_INSTANCE) : 0;
+    uint64_t instance = vm ? stall_u64(vm + ADDR_VM_INSTANCE) : 0;
     uint64_t resource = instance ? stall_u64(instance) : 0;
     if (!resource || stall_u64(vm + ADDR_VM_RESOURCE) != resource || !readable(resource + ADDR_EXPRESSION_LAYOUT, 40, NULL, NULL))
         return -1;
@@ -103,6 +102,11 @@ static int destination_from_expression(void) {
         return page && page != ~0ull ? destination((const char *)stall_u64(page + graphs[i].id_offset)) : -1;
     }
     return -1;
+}
+
+static int destination_from_expression(void) {
+    volatile uint64_t *slot = expression_slot();
+    return destination_in_vm(slot ? *slot : 0);
 }
 
 // Every travel native call, local or not: what the ferry menu passes is not known on the console yet.
@@ -125,6 +129,25 @@ static int queue_travel(int d, const char *route) {
     rs_log("OrbiSkate: [+%lu ms] travel: %s to '%s' queued (%s)", elapsed_ms(), RS_DESTINATIONS[d].name,
            RS_DESTINATIONS[d].asset, route);
     return 1;
+}
+
+// expressions.c, before and after every expression run. On 1.29 the ferry menu's NeighborhoodRank/OnEnterLocationSolo
+// graph does not reach travel_request offline (a branch before it in its bytecode, pc 964, condition not decoded):
+// take its destination from its page as soon as the graph runs (notes/re/travel_matchmaker_probe.md).
+void travel_from_expression(uint64_t vm, int after) {
+    // Runs for every expression on every thread: no syscall before the key test.
+    if (!g_find || !vm)
+        return;
+    uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
+    if (!current || *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) != 0x7812457a)
+        return;
+    static volatile int s_logged;
+    int d = destination_in_vm(vm);
+    if (__sync_fetch_and_add(&s_logged, 1) < 8)
+        rs_log("OrbiSkate: [+%lu ms] travel: OnEnterLocationSolo %s run -> %s", elapsed_ms(), after ? "after" : "before",
+               d >= 0 ? RS_DESTINATIONS[d].id : "no local destination");
+    if (d >= 0 && !g_travel_pending)
+        queue_travel(d, "OnEnterLocationSolo");
 }
 
 // The native lookup returns two empty CStrings without the matchmaking catalog: keep the local destination in both, so
@@ -382,5 +405,6 @@ void update_travel(uint64_t client) {
 }
 #else
 void hook_travel(void) { rs_log("OrbiSkate: local_travel: no address for this game version"); }
+void travel_from_expression(uint64_t vm, int after) {}
 void update_travel(uint64_t client) {}
 #endif

@@ -57,3 +57,14 @@
   `0xC00000`): `0x1c2af90 0x1bfac60 0x1bfc080 0x2feba00 0x5d3e320 0x5d4b620`, none of the travel natives.
 - Next: the plugin writes the whole resources of `0x7812457a`, `0xbbd6f228`, `0xe819f905` to
   `/data/OrbiSkate/expr_<key>.bin` to read every branch offline.
+
+## Bytecode of OnEnterLocationSolo (console dump, 2026-10-19)
+
+- `expr_7812457a.bin` (resource, 64 KiB; not in git): code at `+0x530` (locals 10/23/49). Every module pointer met in
+  the code (any 4-byte offset) includes, at pc 964, `0x29b6030` = the travel_request native variant (busy byte, then
+  `rs_travel_matchmaking_request`): the request is in the graph, as on PC, but its branch was not taken offline.
+- Natives just before it: pc 644 `0x28c0690` (`qword_CA25FA8`), pc 668 `0x2e0b9b0` (`qword_CA27638`, the Blaze game
+  manager, `[+0x98]+0x20 == 1`), pc 808 `0x2f8b6b0` (location owner), pc 920 `0x28f5680`. The VM's branch opcodes were
+  not decoded (IDA's analysis of the interpreter at `0x16b1970` is broken), so which test skips the request is open.
+- Workaround in the plugin: the expression hooks read the destination from this graph's page (ReSkate's offset `0x68`)
+  before and after it runs and queue the local travel, without waiting for travel_request.
