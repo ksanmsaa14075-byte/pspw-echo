@@ -94,3 +94,23 @@ Not shown to be needed (kept from earlier experiments): `patch_readiness`, `noti
 
 Still open for phase 1: hide the session-join dialog; save the profile and progression in `/data/ReSkate/` (play events send/load,
 onboarding replay #7, cosmetics/loadout #10, settings #9, progression #11); trim the diagnostic keys.
+
+## Comparison with ReSkate, 2026-10-19 (Skater/ and the ImGui overlay excluded: ported separately)
+
+Ported since the list above: placements save and restore (`local_placements`, `objects_placements.md`), challenge goals from the
+saved progress (`complete_challenges` now 0), plus everything in `RS_CONFIG`.
+
+Not ported, on purpose:
+- `progression_service_guard`: only needed with the `backend_predicate` OnlineEnabled site, which the plugin does not patch.
+- Gameplay settings ECS hooks (`gameplay_get/set_*`) and `get_bool`/`set_bool`: on PS4 the save services exist and
+  `local_user_values` saves and reloads their values (seen in the 2026-10-19 log). To check on console: that a gameplay setting
+  changed in the menu survives a restart; port the ECS hooks only if it does not.
+- Build Kit limits (`local_buildkit_limits`): optional in ReSkate, off by default.
+- Build Kit labels (`local_buildkit_labels`): fallback texts; only if names are missing in the Object Browser on console.
+- Local music (`Music/`), developer board/hoodie, item browser: comfort features, not offline.
+- PC guards (`load_error_guard`, `mesh_unload_guard`, `unload_guard`, `texture_handle_limit`, `preset_lookup_guard`):
+  fixes for PC crashes; only if the same crash shows on console.
+- User value type 6 (`Breadcrumbs_Bam`, "not saved" in the log): the UI's "new" markers, type not reversed.
+
+Open for phase 1 (needs a console test): the session-join dialog (`failure graph publish skipped` is in the log; does it still
+flash?), the placements restore thread condition, and a full restart keeping profile, skater, progression and objects.
