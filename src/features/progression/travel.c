@@ -289,6 +289,12 @@ void update_travel(uint64_t client) {
     if (!g_find)
         return;
     watch_matchmaker();
+    // expr_trace=1: the graphs the ferry menu runs (its natives are none of the hooked travel ones on 1.29).
+    static unsigned long s_last_trace;
+    if (g_trace_on && elapsed_ms() - s_last_trace >= 5000) {
+        s_last_trace = elapsed_ms();
+        probe_expressions();
+    }
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0))
         request_level(client, RS_DESTINATIONS[pending - 1].asset);

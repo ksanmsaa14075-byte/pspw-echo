@@ -654,7 +654,7 @@ static int trace_natives(uint64_t code, uint32_t pc, char *out, size_t n, int le
     return len < (int)n - 32 ? len : (int)n - 32; // room left for the " | from pc:" part
 }
 
-static void probe_expressions(void) {
+void probe_expressions(void) {
     char line[480];
     int len = 0, shown = 0;
     for (uint32_t i = 0; i < RS_TRACE_SLOTS; i++) {
