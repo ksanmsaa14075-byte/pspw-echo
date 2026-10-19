@@ -654,6 +654,28 @@ static int trace_natives(uint64_t code, uint32_t pc, char *out, size_t n, int le
     return len < (int)n - 32 ? len : (int)n - 32; // room left for the " | from pc:" part
 }
 
+// The travel graphs (ReSkate local_travel_request_map keys) and the ferry menu's matchmaker poll, written whole to
+// /data/OrbiSkate/expr_<key>.bin for offline reading: the census above follows the fall-through path only.
+static void dump_expression(uint32_t key, uint64_t res) {
+    static const uint32_t keys[] = {0x7812457a, 0xbbd6f228, 0xe819f905};
+    void *start, *end;
+    size_t i = 0;
+    while (i < sizeof(keys) / sizeof(keys[0]) && keys[i] != key)
+        i++;
+    if (i == sizeof(keys) / sizeof(keys[0]) || !readable(res, 16, &start, &end))
+        return;
+    size_t n = (uintptr_t)end - res < 0x10000 ? (uintptr_t)end - res : 0x10000;
+    char path[64];
+    snprintf(path, sizeof(path), "/data/OrbiSkate/expr_%08x.bin", key);
+    int32_t fd = sceKernelOpen(path, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd < 0)
+        return;
+    int64_t w = (int64_t)sceKernelWrite(fd, (const void *)res, n);
+    sceKernelClose(fd);
+    rs_log("OrbiSkate: [+%lu ms] expr dump 0x%08x: 0x%lx bytes from 0x%lx to %s (%ld written)", elapsed_ms(), key,
+           (unsigned long)n, (unsigned long)res, path, (long)w);
+}
+
 void probe_expressions(void) {
     char line[480];
     int len = 0, shown = 0;
@@ -668,6 +690,7 @@ void probe_expressions(void) {
                          elapsed_ms(), t->key, (unsigned long)res, (unsigned long)stall_u32(res + 0x20),
                          (unsigned long)stall_u32(res + 0x24), (unsigned long)stall_u32(res + 0x28),
                          (unsigned long)stall_u32(res + 0x2c), t->pc);
+        dump_expression(t->key, res);
         l = trace_natives(code, 0, line, sizeof(line), l);
         if (t->pc)
             l = trace_natives(code, t->pc, line, sizeof(line), l + snprintf(line + l, sizeof(line) - l, " | from pc:"));

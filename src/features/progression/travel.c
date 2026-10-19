@@ -197,19 +197,12 @@ static uint64_t mm_reset_hook(uint64_t a, uint64_t b, uint64_t c) {
     return ((mm3_fn)g_mm_reset_detour.StubPtr)(a, b, c);
 }
 
-// Client tick: every matchmaker state change. The failed boot login leaves the matchmaker "cancelled" (state 4) for the
-// whole session, and the ferry menu reports that state instead of starting a travel: put it back to idle (0) while
-// nothing is in progress (states 0-2 report no error, sub_256ACB0).
+// Client tick: every matchmaker state change. State 4 is the constructor's value (sub_1FF8C60), not a failure left by
+// the boot login; states 0-2 read as "in progress" (sub_256AC90), so the state is left alone.
 static void watch_matchmaker(void) {
     static uint64_t s_last = ~0ull;
     uint64_t mm = stall_u64(g_base + ADDR_MATCHMAKER);
     uint64_t now = mm && mm != ~0ull ? stall_u32(mm + ADDR_MATCHMAKER_STATE) | stall_u8(mm + ADDR_MATCHMAKER_BUSY) << 32 : 0;
-    if (now == 4) {
-        *(volatile uint32_t *)(mm + ADDR_MATCHMAKER_STATE) = 0;
-        rs_log("OrbiSkate: [+%lu ms] travel: matchmaker 0x%lx cancelled (4) and idle, set back to 0", elapsed_ms(),
-               (unsigned long)mm);
-        now = 0;
-    }
     if (now == s_last)
         return;
     s_last = now;

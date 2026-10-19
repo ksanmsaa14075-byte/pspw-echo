@@ -41,3 +41,19 @@
   logged no `matchmaking_start` / `party_start` / `reset` call and no travel native call.
 - Déduit: the menu does not start a matchmaking; it reports the matchmaker's state, left "cancelled" by the failed boot
   login. Fix tried: the client tick sets state 4 (busy 0) back to 0 (`watch_matchmaker`), not validated on console.
+
+## Matchmaker state meaning (IDA) and console run with expr_trace (2026-10-19)
+
+- `sub_1FF8C60` (constructor, sets `qword_CA271A0`) writes `0x400000000` at `+0x18`: **state 4 is the initial idle
+  value**, not a failure. The `state 4 → 0` reset of `f803688` was wrong: status natives `0x256ac90` / `0x2e0b4a0` /
+  `0x2e0b4d0` return "in progress" for `state < 3`, `0x256ac70` / `0x2e0b460` / `0x2e0b480` read the busy byte `+0x1a`,
+  `0x256b0f0` / `0x2e0b6f0` / `0x2e0b710` read `+0x1b`, `0x256b110` reads `+0x20 < 3`. Removed.
+- State setter `sub_1FFA480(mm, state, …)`: stores the state only while `+0x1a` is set, then clears it. Error texts of
+  `sub_256ACB0`: 3 "Session timed out", 4 "Session was cancelled", 5 "Session terminated due to reconfiguration",
+  10 "No Dedicated Game Server found".
+- Lu dans le log (census, `5e69793`): picking a ferry destination at `+152573 ms` starts `0x7812457a`
+  (NeighborhoodRank/OnEnterLocationSolo, layout `64 912 341 689` = ReSkate's) once, and `0xe819f905`, whose natives
+  include `0x2e0b480` (busy) and `0x2e0b4d0` (in progress). Fall-through natives of `0x7812457a` (IDA = Ghidra −
+  `0xC00000`): `0x1c2af90 0x1bfac60 0x1bfc080 0x2feba00 0x5d3e320 0x5d4b620`, none of the travel natives.
+- Next: the plugin writes the whole resources of `0x7812457a`, `0xbbd6f228`, `0xe819f905` to
+  `/data/OrbiSkate/expr_<key>.bin` to read every branch offline.
