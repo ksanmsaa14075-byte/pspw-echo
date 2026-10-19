@@ -97,3 +97,17 @@
   `+0x23f0`), whose constants hold `"location_bam"` (`+0x297` from its header): the ferry back, destination as a
   constant. Plugin: after `0x47b964e9` runs, the destination is looked for in its instance pages (pointer to a
   `location_` id other than the current level), then as a constant in the resource. Not validated.
+
+## Validé console (2026-10-19, build `1cc76a2`): every ferry and the stadium
+
+| Trip | Graph | Lu dans le log |
+|---|---|---|
+| Hedgemont → SUMR Camp | `0x7812457a` | `-> location_mpr`, state 13 on MPR 29 s later |
+| SUMR Camp → San Van | `0x47b964e9` | `-> location_bam`, state 13 on BAM_LevelRoot 18 s later |
+| Hedgemont → Isle of Grom | `0x7812457a` | `-> location_isleofgrom`, state 13 on Isle_Of_Grom 24 s later |
+| Isle of Grom → San Van | `0x47b964e9` | `-> location_bam`, state 13 20 s later |
+| San Van → San Van Open | `0x7812457a` | `-> location_stadium`, state 13 on SDM_INT_001 29 s later |
+| San Van Open → San Van | — | reported working by the player; the log copy ends before it |
+
+- The busy byte is held at each queue and released on the new level (`busy 1` / `busy 0`).
+- Outfit applied 11 to 42 s after state 13 (`loadouts: load`), not yet explained.

@@ -68,4 +68,4 @@
 The travel itself is a `rs_local_level_request` of Root + the destination level (`request_level`). From the splash, that
 path stalled at spawn phase 3 (runs 423–426, `runtime_client_tick.md`). Whether it does in the city is untested.
 
-Not validated on console.
+Validated on console for every ferry and the stadium door through the graph hooks (`travel_matchmaker_probe.md`, 2026-10-19); the three native hooks never fire on 1.29.
