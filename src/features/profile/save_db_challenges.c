@@ -82,6 +82,18 @@ int save_db_challenge_end(const char *id, uint32_t attempt, const char *const *g
     return ok;
 }
 
+int save_db_challenge_goal_done(const char *id, const char *goal) {
+    if (g_events_state != 1)
+        return 0;
+    int done = 0;
+    events_lock();
+    ChallengeProgress *p = find_progress(id, 0);
+    for (int i = 0; p && i < p->goal_count && !done; i++)
+        done = strcmp(p->goals[i], goal) == 0;
+    events_unlock();
+    return done;
+}
+
 void load_challenge_progress(sqlite3 *db) {
     sqlite3_stmt *st = NULL;
     int ok = sqlite3_prepare_v2(db,

@@ -96,6 +96,8 @@ uint32_t save_db_challenge_begin(const char *id);
 // Records the completed goals of `attempt` (merged into the challenge's completed criteria). 0 if refused
 // (not begun, stale attempt, conflicting receipt for the same attempt).
 int save_db_challenge_end(const char *id, uint32_t attempt, const char *const *goals, int count);
+// 1 if `goal` of challenge `id` was completed in a saved attempt (ReSkate challenge_completed_criteria), else 0.
+int save_db_challenge_goal_done(const char *id, const char *goal);
 
 // RIP score (table rip_score, ReSkate RipScore). The schema keeps score <= cap, cap > 0 and level >= 1.
 typedef struct {
