@@ -68,3 +68,11 @@
   not decoded (IDA's analysis of the interpreter at `0x16b1970` is broken), so which test skips the request is open.
 - Workaround in the plugin: the expression hooks read the destination from this graph's page (ReSkate's offset `0x68`)
   before and after it runs and queue the local travel, without waiting for travel_request.
+
+## Validé console (2026-10-19, build `9f6285a`): Hedgemont ferry → SUMR Camp
+
+- Lu dans le log: `OnEnterLocationSolo before run -> no local destination`, `after run -> location_mpr` (the page holds
+  the destination only once the graph has run), `SUMR Camp … queued (OnEnterLocationSolo)`, lm level
+  `Levels/Game/DingoLevel_MPR/DingoLevel_MPR`, `placements: map 'mpr'`, client state 13 on MPR 26 s later, ~5 min of play.
+- Seen by the player: matchmaking error dialog ~0.5 s, sky box ~1 s, load screen, then SUMR Camp.
+- Not tested yet: Isle of Grom, the way back (`accesspoint_mpr_ferry` / `accesspoint_isleofgrom_ferry`), the stadium door.
