@@ -115,7 +115,7 @@ static void log_travel_call(const char *what, const char *a, const char *b, int 
     volatile uint64_t *slot = expression_slot();
     uint64_t vm = slot ? *slot : 0, resource = vm ? stall_u64(vm + ADDR_VM_RESOURCE) : 0;
     rs_log("OrbiSkate: [+%lu ms] travel: %s '%s' '%s' -> %s (expression key 0x%x)", elapsed_ms(), what, ta, tb,
-           d >= 0 ? RS_DESTINATIONS[d].id : "not local", resource && resource != ~0ull ? stall_u32(resource + ADDR_EXPRESSION_KEY) : 0);
+           d >= 0 ? RS_DESTINATIONS[d].id : "not local", resource && resource != ~0ull ? (unsigned)stall_u32(resource + ADDR_EXPRESSION_KEY) : 0u);
 }
 
 static int queue_travel(int d, const char *route) {
@@ -156,6 +156,59 @@ static void attribute_request_hook(const char *const *attributes, uint64_t optio
         ((attribute_request_fn)g_attribute_detour.StubPtr)(attributes, options);
 }
 
+// Matchmaker probe: the ferry menu reaches "matchmaking cancelled" without any of the three travel natives above. Log
+// who starts and resets the matchmaker, with the caller chain (IDA addresses) and the running expression.
+typedef uint64_t (*mm3_fn)(uint64_t, uint64_t, uint64_t);
+static Detour g_mm_start_detour, g_mm_party_detour, g_mm_reset_detour;
+static volatile int g_mm_start_installed, g_mm_party_installed, g_mm_reset_installed;
+
+static void log_mm_call(const char *what, uint64_t a, uint64_t b, uint64_t c, const uint64_t *fp) {
+    char chain[256];
+    size_t n = 0;
+    chain[0] = 0;
+    for (int i = 0; i < 12 && fp && readable((uintptr_t)fp, 16, NULL, NULL) && n < sizeof(chain) - 20; i++) {
+        uint64_t ret = fp[1];
+        n += (size_t)snprintf(chain + n, sizeof(chain) - n, " %lx",
+                              (unsigned long)(ret >= g_base && ret < g_seg_end ? ret - g_base + 0x400000 : ret));
+        const uint64_t *next = (const uint64_t *)fp[0];
+        if (next <= fp)
+            break;
+        fp = next;
+    }
+    volatile uint64_t *slot = expression_slot();
+    uint64_t vm = slot ? *slot : 0, resource = vm ? stall_u64(vm + ADDR_VM_RESOURCE) : 0;
+    rs_log("OrbiSkate: [+%lu ms] travel probe: %s(0x%lx, 0x%lx, 0x%lx) expression key 0x%x, callers%s", elapsed_ms(), what,
+           (unsigned long)a, (unsigned long)b, (unsigned long)c,
+           resource && resource != ~0ull ? (unsigned)stall_u32(resource + ADDR_EXPRESSION_KEY) : 0u, chain);
+}
+
+static uint64_t mm_start_hook(uint64_t a, uint64_t b, uint64_t c) {
+    log_mm_call("matchmaking_start", a, b, c, __builtin_frame_address(0));
+    return ((mm3_fn)g_mm_start_detour.StubPtr)(a, b, c);
+}
+
+static uint64_t mm_party_hook(uint64_t a, uint64_t b, uint64_t c) {
+    log_mm_call("matchmaking_party_start", a, b, c, __builtin_frame_address(0));
+    return ((mm3_fn)g_mm_party_detour.StubPtr)(a, b, c);
+}
+
+static uint64_t mm_reset_hook(uint64_t a, uint64_t b, uint64_t c) {
+    log_mm_call("matchmaking_reset", a, b, c, __builtin_frame_address(0));
+    return ((mm3_fn)g_mm_reset_detour.StubPtr)(a, b, c);
+}
+
+// Client tick: every matchmaker state change.
+static void watch_matchmaker(void) {
+    static uint64_t s_last = ~0ull;
+    uint64_t mm = stall_u64(g_base + ADDR_MATCHMAKER);
+    uint64_t now = mm && mm != ~0ull ? stall_u32(mm + ADDR_MATCHMAKER_STATE) | stall_u8(mm + ADDR_MATCHMAKER_BUSY) << 32 : 0;
+    if (now == s_last)
+        return;
+    s_last = now;
+    rs_log("OrbiSkate: [+%lu ms] travel probe: matchmaker 0x%lx state %u busy %u", elapsed_ms(), (unsigned long)mm,
+           (unsigned)(uint32_t)now, (unsigned)(now >> 32));
+}
+
 void hook_travel(void) {
     if (!cfg_enabled("local_travel")) {
         rs_log("OrbiSkate: local_travel disabled (local_travel=0)");
@@ -186,6 +239,19 @@ void hook_travel(void) {
                          request, sizeof(request), &g_request_installed);
     install_logging_hook("local_travel", "travel_attribute_request", &g_attribute_detour, (void *)attribute_request_hook,
                          attribute, sizeof(attribute), &g_attribute_installed);
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x2b8 / 0x1c8 / 0x18  (20, 20, 17 bytes, no RIP use)
+    static const uint8_t start[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                      0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xb8, 0x02, 0x00, 0x00};
+    static const uint8_t party[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                      0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x01, 0x00, 0x00};
+    static const uint8_t reset[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                      0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
+    install_logging_hook("local_travel", "matchmaking_start", &g_mm_start_detour, (void *)mm_start_hook, start,
+                         sizeof(start), &g_mm_start_installed);
+    install_logging_hook("local_travel", "matchmaking_party_start", &g_mm_party_detour, (void *)mm_party_hook, party,
+                         sizeof(party), &g_mm_party_installed);
+    install_logging_hook("local_travel", "matchmaking_reset", &g_mm_reset_detour, (void *)mm_reset_hook, reset,
+                         sizeof(reset), &g_mm_reset_installed);
     g_track_expressions = 1; // destination_from_expression reads the running expression
 }
 
@@ -214,6 +280,7 @@ void update_travel(uint64_t client) {
     static int s_logged;
     if (!g_find)
         return;
+    watch_matchmaker();
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0))
         request_level(client, RS_DESTINATIONS[pending - 1].asset);

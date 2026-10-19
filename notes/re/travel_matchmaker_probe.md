@@ -1,0 +1,36 @@
+# Matchmaker: what the ferry menu calls (1.29) — diagnostic probe
+
+- Context: with `local_travel=1` the ferry menu lists Isle of Grom and SUMR Camp, but both end in
+  "Code d'erreur 3011715650 — Le matchmaking a été annulé" and none of the three travel hooks
+  (`travel_location_travel.md`) logged a call.
+- Tool: IDA 9.4, `tools/ida/eboot_129.i64` (offset `addr.h` = IDA ea − `0x400000`).
+
+## Result — confidence `probable` (addresses), `à vérifier` (role)
+
+| Name | IDA ea | `addr.h` | First bytes |
+|---|---|---|---|
+| matchmaker singleton | `0xca271a0` | `ADDR_MATCHMAKER 0xc6271a0` | state u32 `+0x1c`, busy byte `+0x1a` |
+| `matchmaking_start` (`sub_1FF6D60`) | `0x1ff6d60` | site `0x1bf6d60` | `554889e54157415641554154534881ecb8020000 4c8b2db5ec240a…` |
+| `matchmaking_party_start` (`sub_1FF98C0`) | `0x1ff98c0` | site `0x1bf98c0` | `554889e54157415641554154534881ecc8010000 4c8b2555c1240a…` |
+| `matchmaking_reset` (`sub_1FF6C10`) | `0x1ff6c10` | site `0x1bf6c10` | `554889e54157415641554154534883ec18 4c8b3d08ee240a` |
+
+## Evidence
+
+1. Error code: `3011715650` = `0xB383B642` = `-1283251646`, the code `sub_256ACB0` gives for matchmaker state 4
+   (`*(qword_CA271A0 + 28) == 4`, text ending in `"ancelled"`, `0x64656C6C65636E61`). States 0–2 report no error,
+   other states go through `"Matchmaking failed: %s"` (`0xa565827`). The second number in the dialog,
+   `-1792426401` (`0x9529BE5F`), was not found.
+2. `qword_CA271A0` users (RIP-relative scan of `.text`): the travel natives `0x2402c60` / `0x29b6000` (both jump to
+   `rs_travel_matchmaking_request`, hooked), status natives `0x256ac70…0x256b110` / `0x2e0b460…0x2e0b760`, and two more
+   natives: `0x256b5b0` / `0x2e0b9f0` → `sub_1FF98C0`, `0x256b5d0` / `0x2e0ba10` → `sub_1FFA300` (which ends in
+   `sub_1FF6C10`). Native table entries hold module offsets (e.g. `0xc59e060` = `0x2a0b9f0`, `0xc59e070` = `0x216b5b0`).
+3. `sub_1FF6D60` checks `"Platform/Nucleus/Amp/Blaze auth data is missing"` and calls `sub_1FF6C10` (reset) first: the
+   real matchmaking start, which fails offline. It is reached only through async callbacks
+   (`sub_2014840` ← `sub_1FF6040` ← `sub_20143A0` ← … vtables), so its static callers do not show the menu's path.
+4. `sub_1FF98C0(mgr, a2, a3)` looks a party up with `sub_6855C0(qword_CAA09C8, a2, a3)` and returns if none.
+5. Prologues: 20 / 20 / 17 bytes before the first RIP-relative load, so the SDK Detour can take them.
+
+## Probe (plugin)
+
+`travel.c` logs each call of the three functions with its arguments, the running expression key and the caller chain
+(rbp chain, IDA addresses), and every matchmaker state change from the client tick. Not validated on console.
