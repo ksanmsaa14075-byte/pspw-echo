@@ -104,6 +104,47 @@ static int destination_in_vm(uint64_t vm) {
     return -1;
 }
 
+static int g_current_destination; // index into RS_DESTINATIONS of the level we are on (the city at start)
+
+// Graphs whose destination offset is not known: after the run, look through the first pages of the instance for a
+// pointer to a destination id, other than the level we are on (its own id can sit in the page too).
+static int destination_scan(uint64_t vm) {
+    uint64_t instance = vm ? stall_u64(vm + ADDR_VM_INSTANCE) : 0;
+    uint64_t resource = instance ? stall_u64(instance) : 0;
+    if (!resource || resource == ~0ull || !readable(resource + ADDR_EXPRESSION_LAYOUT, 4, NULL, NULL))
+        return -1;
+    uint64_t pages = instance + ((stall_u32(resource + ADDR_EXPRESSION_LAYOUT) + 15ull) & ~15ull);
+    for (int p = 0; p < 4; p++) {
+        uint64_t page = stall_u64(pages + 8ull * p);
+        if (!page || page == ~0ull || !readable(page, 0x200, NULL, NULL))
+            continue;
+        for (uint64_t o = 0; o < 0x200; o += 8) {
+            uint64_t str = *(const volatile uint64_t *)(page + o);
+            if (str < 0x10000 || !readable(str, 16, NULL, NULL) ||
+                memcmp((const void *)str, "location_", 9) != 0)
+                continue;
+            int d = destination((const char *)str);
+            if (d >= 0 && d != g_current_destination)
+                return d;
+        }
+    }
+    // Some ferry graphs hold their destination as a constant in the resource (0x47b964e9, the SUMR Camp ferry back,
+    // has "location_bam" at +0x297 in the console dump).
+    void *start, *end;
+    if (!readable(resource, 16, &start, &end))
+        return -1;
+    uint64_t n = (uintptr_t)end - resource < 0x1000 ? (uintptr_t)end - resource : 0x1000;
+    for (uint64_t o = 0; o + 16 <= n; o++) {
+        const char *at = (const char *)(resource + o);
+        if (at[0] != 'l' || memcmp(at, "location_", 9) != 0)
+            continue;
+        int d = destination(at);
+        if (d >= 0 && d != g_current_destination)
+            return d;
+    }
+    return -1;
+}
+
 static int destination_from_expression(void) {
     volatile uint64_t *slot = expression_slot();
     return destination_in_vm(slot ? *slot : 0);
@@ -126,6 +167,7 @@ static int queue_travel(int d, const char *route) {
     if (d < 0)
         return 0;
     g_travel_pending = d + 1;
+    g_current_destination = d;
     rs_log("OrbiSkate: [+%lu ms] travel: %s to '%s' queued (%s)", elapsed_ms(), RS_DESTINATIONS[d].name,
            RS_DESTINATIONS[d].asset, route);
     return 1;
@@ -159,18 +201,32 @@ void travel_from_expression(uint64_t vm, int after) {
         return;
     uint64_t current = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
     uint32_t key = current ? *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) : 0;
-    if (key != 0x7812457a && key != 0xbbd6f228)
+    // The graphs ReSkate reads at a known offset, then 0x47b964e9: it holds travel_request and the constant
+    // "location_bam", and started when the SUMR Camp ferry was used (probe_travel_graphs, 2026-10-19); read by scanning.
+    int known = key == 0x7812457a || key == 0xbbd6f228;
+    if (!known && key != 0x47b964e9)
         return;
+    if (!after)
+        return;
+    // A scan costs up to ~260 memory queries: at most one every 500 ms in case the graph runs every frame.
+    static uint64_t s_scanned;
+    uint64_t now = sceKernelGetProcessTime();
+    if (!known) {
+        if (now - s_scanned < 500000)
+            return;
+        s_scanned = now;
+    }
+    int d = known ? destination_in_vm(vm) : destination_scan(vm);
     static volatile int s_logged;
-    int d = destination_in_vm(vm);
-    if (__sync_fetch_and_add(&s_logged, 1) < 16)
-        rs_log("OrbiSkate: [+%lu ms] travel: %s %s run -> %s", elapsed_ms(),
-               key == 0x7812457a ? "OnEnterLocationSolo" : "OnInitiateLocationTravel", after ? "after" : "before",
+    if (__sync_fetch_and_add(&s_logged, 1) < 24)
+        rs_log("OrbiSkate: [+%lu ms] travel: graph 0x%08x ran -> %s", elapsed_ms(), key,
                d >= 0 ? RS_DESTINATIONS[d].id : "no local destination");
     // Only after the run: set before, the busy byte could change the graph's branch and leave its page empty.
-    if (after && d >= 0 && !g_travel_pending) {
+    if (d >= 0 && !g_travel_pending) {
+        char route[24];
+        snprintf(route, sizeof(route), "graph 0x%08x", key);
         hold_busy(1);
-        queue_travel(d, key == 0x7812457a ? "OnEnterLocationSolo" : "OnInitiateLocationTravel");
+        queue_travel(d, route);
     }
 }
 
@@ -353,11 +409,7 @@ void update_travel(uint64_t client) {
         g_busy_held = 3;
     else if (g_busy_held == 3 && state == 13) {
         hold_busy(0);
-        if (!g_travel_finder) {
-            g_travel_finder = 1;
-            g_trace_on = 1;
-            rs_log("OrbiSkate: [+%lu ms] travel: graph finder armed on the destination level", elapsed_ms());
-        }
+        // probe_travel_graphs (g_travel_finder) is armed here by hand when looking for another travel graph.
     }
     uint64_t owner = stall_u64(g_base + ADDR_LOCATION_OWNER);
     if (!owner || owner == ~0ull || owner == s_done_owner)

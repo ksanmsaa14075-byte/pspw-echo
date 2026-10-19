@@ -91,3 +91,9 @@
 - Next probe: once a travel-loaded level is up, every new graph is scanned once for the travel_request natives
   (`0x2402c60`, `0x29b6000`, `0x29b6030`) and the matchmaker status natives; matches are logged (`travel graph`) and
   travel ones dumped to `/data/OrbiSkate/expr_<key>.bin`.
+- Console run (`9cb6ac0`): graphs holding travel_request first seen when the SUMR Camp ferry was used (`+391.75 s`):
+  `0x4a4701f6`, `0x36ec3cca`, `0x47b964e9`, `0x0677228e` (others at `+322..333 s` came with the level load). The finder's
+  6 dumps went to the level-load graphs, but `expr_c7da5306.bin` runs on into the next resource, `0x47b964e9` (header at
+  `+0x23f0`), whose constants hold `"location_bam"` (`+0x297` from its header): the ferry back, destination as a
+  constant. Plugin: after `0x47b964e9` runs, the destination is looked for in its instance pages (pointer to a
+  `location_` id other than the current level), then as a constant in the resource. Not validated.
