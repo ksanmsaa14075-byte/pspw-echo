@@ -25,3 +25,6 @@ tools/
 *.id2
 *.nam
 *.til
+
+# Expression bytecode dumps from the console (game data)
+expr_*.bin
