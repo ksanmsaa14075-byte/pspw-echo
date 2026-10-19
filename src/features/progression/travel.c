@@ -105,6 +105,19 @@ static int destination_from_expression(void) {
     return -1;
 }
 
+// Every travel native call, local or not: what the ferry menu passes is not known on the console yet.
+static void log_travel_call(const char *what, const char *a, const char *b, int d) {
+    char ta[96] = "", tb[96] = "";
+    if (a)
+        read_cstr((uint64_t)a, ta, sizeof(ta));
+    if (b)
+        read_cstr((uint64_t)b, tb, sizeof(tb));
+    volatile uint64_t *slot = expression_slot();
+    uint64_t vm = slot ? *slot : 0, resource = vm ? stall_u64(vm + ADDR_VM_RESOURCE) : 0;
+    rs_log("OrbiSkate: [+%lu ms] travel: %s '%s' '%s' -> %s (expression key 0x%x)", elapsed_ms(), what, ta, tb,
+           d >= 0 ? RS_DESTINATIONS[d].id : "not local", resource && resource != ~0ull ? stall_u32(resource + ADDR_EXPRESSION_KEY) : 0);
+}
+
 static int queue_travel(int d, const char *route) {
     if (d < 0)
         return 0;
@@ -119,6 +132,7 @@ static int queue_travel(int d, const char *route) {
 static uint64_t *prepare_hook(uint64_t *out, const char *const *id) {
     uint64_t *result = g_prepare(out, id);
     int d = id ? destination(*id) : -1;
+    log_travel_call("prepare", id ? *id : NULL, NULL, d);
     if (d >= 0 && out) {
         g_assign(&out[0], RS_DESTINATIONS[d].id, (uint32_t)strlen(RS_DESTINATIONS[d].id));
         g_assign(&out[1], RS_DESTINATIONS[d].id, (uint32_t)strlen(RS_DESTINATIONS[d].id));
@@ -128,12 +142,17 @@ static uint64_t *prepare_hook(uint64_t *out, const char *const *id) {
 
 static void matchmaking_request_hook(uint64_t mgr, const char *first, const char *second) {
     int d = destination(first);
-    if (!queue_travel(d >= 0 ? d : destination_from_expression(), "scenario"))
+    if (d < 0)
+        d = destination_from_expression();
+    log_travel_call("matchmaking request", first, second, d);
+    if (!queue_travel(d, "scenario"))
         ((matchmaking_request_fn)g_request_detour.StubPtr)(mgr, first, second);
 }
 
 static void attribute_request_hook(const char *const *attributes, uint64_t options) {
-    if (!queue_travel(attributes ? destination(*attributes) : -1, "attributes"))
+    int d = attributes ? destination(*attributes) : -1;
+    log_travel_call("attribute request", attributes ? *attributes : NULL, NULL, d);
+    if (!queue_travel(d, "attributes"))
         ((attribute_request_fn)g_attribute_detour.StubPtr)(attributes, options);
 }
 
