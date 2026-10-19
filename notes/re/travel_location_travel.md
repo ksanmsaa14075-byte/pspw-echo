@@ -47,6 +47,21 @@
 6. Expression layouts of the two graphs ReSkate reads (`OnInitiateLocationTravel`, `OnEnterLocationSolo`) are game data:
    the trigger graph layouts measured on the console are byte-identical to ReSkate's, so these are reused as is.
 
+## Artwork (thumbnails) — confidence `à vérifier`
+
+7. Image link schemes: `sub_21E6770` (IDA, xref of `baseitem:` at `0xa55f473`) registers the image loaders for `http:`,
+   `https:`, `vfs:`, `fb:`, `baseitem:`, `baseitembg:`. No `cdn:/` handler: the cache's `cdn:/` links cannot be passed as is
+   (the same reason `objects.c` leaves category icons empty).
+8. ReSkate fields (`local_location_travel.cpp`): `0x40`/`0x88` large image, `0x10`/`0x68` small image (left empty),
+   `0x30` black icon, `0x98` white icon; it passes `https://dingo-dev-assets.akamaized.net/cdn/production/<name>-windows-default`.
+   Location layout matches the PC one (1. above).
+9. Offline the console must not reach EA: the `ps4-default` renditions (DDS 504x452, stadium 504x260) and the four medium
+   icons (PNG, hash names, no platform) were downloaded once on PC from that CDN and copied into `orbiskate-assets/travel/`.
+   Cache links (ReSkateCache `25414733`): bam `RaBJLO0H…`, grom `2s7lwTBY…`, mpr `hP7runSV…`, stadium `QE-BtJY_…`; water
+   icons `c3257fa9…` (white) / `88d760b0…` (black); door icons `1aec0414…` / `912ffb99…`.
+10. TLS: `git.lbxmb.fr` serves WE1 → GTS Root R4 → GlobalSign Root CA; ProtoSSL trusts a GlobalSign root (ReSkate
+    `live_news.cpp`), not checked which one. Plain `http:` also answers 200 (fallback if `https:` images stay blank).
+
 ## Open risk
 
 The travel itself is a `rs_local_level_request` of Root + the destination level (`request_level`). From the splash, that

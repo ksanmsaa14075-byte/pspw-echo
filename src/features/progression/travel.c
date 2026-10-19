@@ -9,22 +9,32 @@
 
 #if defined(ADDR_TRAVEL_LOCATION_TYPE)
 // pc/catalog/travel.py output for the ReSkateCache build 25414733 (destinations the game can load locally).
+// Artwork: the live service's cdn:/ links (ps4-default renditions) copied into the orbiskate-assets repository, so the
+// game's own image loader fetches them from there instead of EA's CDN (ReSkate travel_artwork_url).
+#define RS_TRAVEL_ART(file) RS_ASSETS_URL "/travel/" file
+static const char *const RS_MEDIUM_ICONS[3][2] = {
+    // {white, black} per medium
+    {"", ""},
+    {RS_TRAVEL_ART("icon_water_white.png"), RS_TRAVEL_ART("icon_water_black.png")},
+    {RS_TRAVEL_ART("icon_door_white.png"), RS_TRAVEL_ART("icon_door_black.png")},
+};
 static const struct {
-    const char *id, *asset, *name, *description;
+    const char *id, *asset, *name, *description, *image;
     uint32_t medium; // 0 road, 1 water, 2 door
 } RS_DESTINATIONS[] = {
     {"location_bam", RS_BAM_LEVEL, "San Van Downtown",
-     "The city of skate. Head back to complete Challenges, Missions, and more.", 1},
+     "The city of skate. Head back to complete Challenges, Missions, and more.", RS_TRAVEL_ART("location_bam.dds"), 1},
     {"location_isleofgrom", "Levels/Game/DingoLevel_Isle_of_Grom/DingoLevel_Isle_of_Grom", "Isle of Grom",
-     "Head back to the Isle of Grom and see what\xe2\x80\x99s new! Complete Challenges, Missions, and more.", 1},
+     "Head back to the Isle of Grom and see what\xe2\x80\x99s new! Complete Challenges, Missions, and more.",
+     RS_TRAVEL_ART("location_isleofgrom.dds"), 1},
     {"location_mpr", "Levels/Game/DingoLevel_MPR/DingoLevel_MPR", "SUMR Camp",
      "Get away from the city and set sail to the SUMR Camp, where the only thing to worry about is big airs and even "
      "bigger slams.",
-     1},
+     RS_TRAVEL_ART("location_mpr.dds"), 1},
     {"location_stadium", "Levels/Game/DingoLevel_SDM/DingoLevel_SDM_Int_001/DingoLevel_SDM_Int_001", "San Van Open",
      "Welcome to the San Van Open! Head inside and check out the San Van inspired park and endless flow of the "
      "skatercross track.",
-     2},
+     RS_TRAVEL_ART("location_stadium.dds"), 2},
 };
 #define RS_DESTINATION_COUNT (sizeof(RS_DESTINATIONS) / sizeof(RS_DESTINATIONS[0]))
 static const struct {
@@ -226,6 +236,10 @@ void update_travel(uint64_t client) {
         v[0x18 / 8] = v[0x20 / 8] = (uint64_t)RS_DESTINATIONS[i].id; // id, matchmaking catalog key (resolved locally)
         v[0x28 / 8] = v[0x90 / 8] = (uint64_t)RS_DESTINATIONS[i].name;
         v[0x80 / 8] = (uint64_t)RS_DESTINATIONS[i].description;
+        // ReSkate's artwork fields: large image (+ default), black/white medium icons; the small image stays empty.
+        v[0x40 / 8] = v[0x88 / 8] = (uint64_t)RS_DESTINATIONS[i].image;
+        v[0x30 / 8] = (uint64_t)RS_MEDIUM_ICONS[RS_DESTINATIONS[i].medium][1];
+        v[0x98 / 8] = (uint64_t)RS_MEDIUM_ICONS[RS_DESTINATIONS[i].medium][0];
         uint8_t *b = (uint8_t *)v;
         *(uint32_t *)(b + 0xa8) = RS_DESTINATIONS[i].medium;
         *(uint32_t *)(b + 0xb0) = name_hash(RS_DESTINATIONS[i].id);
