@@ -460,6 +460,15 @@ static void publish_inventory(int catalog, int cosmetics_on, int objects_on) {
            (unsigned long)inventory, n, g_published_inventory_count);
 }
 
+// For the placements (placements.c), game thread: the key of the installed build-kit item `hash` (game case,
+// e.g. Own_bk_...), NULL when unknown or ambiguous.
+const char *cosmetics_build_kit_key(uint32_t hash) {
+    for (int i = 0; i < g_item_count; i++)
+        if (g_items[i].hash == hash)
+            return g_items[i].build_kit ? g_items[i].key : NULL;
+    return NULL;
+}
+
 // For the Object Browser categories (objects.c), game thread: the owned build-kit objects once the inventory is
 // published, with their key, family and catalog entry (NULL when absent). Returns the count, 0 before publication.
 int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max) {
@@ -516,4 +525,5 @@ void update_cosmetics(void) {}
 int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max) {
     return 0;
 }
+const char *cosmetics_build_kit_key(uint32_t hash) { return NULL; }
 #endif

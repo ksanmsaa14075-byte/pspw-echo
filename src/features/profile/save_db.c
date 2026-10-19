@@ -286,43 +286,47 @@ sqlite3 *open_db(const char *path, int flags) {
     return db;
 }
 
-// Builds an empty database next to the target, then renames it, as ReSkate's initialize().
-// A crash leaves only RS_SAVE_TMP, which the next attempt deletes.
-static int create_db(void) {
-    sceKernelUnlink(RS_SAVE_TMP);
-    sceKernelUnlink(RS_SAVE_TMP "-journal");
-    sqlite3 *db = open_db(RS_SAVE_TMP, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
+// Builds an empty database of `kind` next to `path` (at `tmp`), then renames it, as ReSkate's initialize().
+// A crash leaves only `tmp`, which the next attempt deletes. `seed` (may be NULL) runs in the same transaction.
+int sdb_create(const char *path, const char *tmp, const char *kind, const char *const *tables, int count,
+               const char *seed) {
+    char journal[96], meta[96];
+    snprintf(journal, sizeof(journal), "%s-journal", tmp);
+    snprintf(meta, sizeof(meta), "INSERT INTO metadata VALUES('kind','%s');", kind);
+    sceKernelUnlink(tmp);
+    sceKernelUnlink(journal);
+    sqlite3 *db = open_db(tmp, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE);
     if (!db)
         return 0;
     int ok = sdb_exec(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;"
                       "BEGIN IMMEDIATE; PRAGMA application_id=1381190484; PRAGMA user_version=1;"
-                      "CREATE TABLE metadata(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL) STRICT, WITHOUT ROWID;"
-                      "INSERT INTO metadata VALUES('kind','profile');");
-    for (int i = 0; ok && i < RS_PROFILE_TABLE_COUNT; i++)
-        ok = sdb_exec(db, RS_PROFILE_TABLES[i]);
-    ok = ok && sdb_exec(db, "COMMIT");
+                      "CREATE TABLE metadata(key TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL) STRICT, WITHOUT ROWID;") &&
+             sdb_exec(db, meta);
+    for (int i = 0; ok && i < count; i++)
+        ok = sdb_exec(db, tables[i]);
+    ok = ok && (!seed || sdb_exec(db, seed)) && sdb_exec(db, "COMMIT");
     sqlite3_close(db);
-    if (ok && sceKernelRename(RS_SAVE_TMP, RS_SAVE_DB_PATH) < 0) {
-        rs_log("OrbiSkate: save db: cannot rename %s", RS_SAVE_TMP);
+    if (ok && sceKernelRename(tmp, path) < 0) {
+        rs_log("OrbiSkate: save db: cannot rename %s", tmp);
         ok = 0;
     }
     return ok;
 }
 
-// Same checks as ReSkate's verify(), plus the table count.
-static int verify_db(void) {
-    sqlite3 *db = open_db(RS_SAVE_DB_PATH, SQLITE_OPEN_READWRITE);
+// Same checks as ReSkate's verify(), plus the table count (`count` tables and metadata).
+int sdb_verify(const char *path, const char *kind, int count) {
+    sqlite3 *db = open_db(path, SQLITE_OPEN_READWRITE);
     if (!db)
         return 0;
     int64_t app = sdb_query(db, "PRAGMA application_id", NULL);
     int64_t ver = sdb_query(db, "PRAGMA user_version", NULL);
-    int64_t kind = sdb_query(db, "SELECT value FROM metadata WHERE key='kind'", "profile");
+    int64_t is_kind = sdb_query(db, "SELECT value FROM metadata WHERE key='kind'", kind);
     int64_t check = sdb_query(db, "PRAGMA quick_check(1)", "ok");
     int64_t tables = sdb_query(db, "SELECT count(*) FROM sqlite_schema WHERE type='table'", NULL);
     sqlite3_close(db);
-    int ok = app == RS_APPLICATION_ID && ver == 1 && kind == 1 && check == 1 && tables == RS_PROFILE_TABLE_COUNT + 1;
-    rs_log("OrbiSkate: save db: %s application_id=0x%lx user_version=%ld kind=%ld quick_check=%ld tables=%ld",
-           ok ? "OK" : "INVALID, left untouched", (long)app, (long)ver, (long)kind, (long)check, (long)tables);
+    int ok = app == RS_APPLICATION_ID && ver == 1 && is_kind == 1 && check == 1 && tables == count + 1;
+    rs_log("OrbiSkate: save db: %s %s application_id=0x%lx user_version=%ld kind=%ld quick_check=%ld tables=%ld", path,
+           ok ? "OK" : "INVALID, left untouched", (long)app, (long)ver, (long)is_kind, (long)check, (long)tables);
     return ok;
 }
 
@@ -466,12 +470,12 @@ static void *save_thread(void *arg) {
         rs_log("OrbiSkate: save db: reopening %s (SQLite %s)", RS_SAVE_DB_PATH, sqlite3_libversion());
     } else {
         rs_log("OrbiSkate: save db: creating %s (SQLite %s)", RS_SAVE_DB_PATH, sqlite3_libversion());
-        if (!create_db()) {
+        if (!sdb_create(RS_SAVE_DB_PATH, RS_SAVE_TMP, "profile", RS_PROFILE_TABLES, RS_PROFILE_TABLE_COUNT, NULL)) {
             g_events_state = -1;
             return NULL;
         }
     }
-    sqlite3 *db = verify_db() ? open_db(RS_SAVE_DB_PATH, SQLITE_OPEN_READWRITE) : NULL;
+    sqlite3 *db = sdb_verify(RS_SAVE_DB_PATH, "profile", RS_PROFILE_TABLE_COUNT) ? open_db(RS_SAVE_DB_PATH, SQLITE_OPEN_READWRITE) : NULL;
     if (!db || !sdb_exec(db, "PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=EXTRA;")) {
         g_events_state = -1; // hydrate with nothing, record nothing
         return NULL;
@@ -485,6 +489,7 @@ static void *save_thread(void *arg) {
     load_rip_score(db);
     load_entitlements(db);
     load_native_options(db);
+    sqlite3 *objects_db = open_placements();
     g_events_state = 1;
     uint64_t game_since = 0;
     for (;;) {
@@ -505,6 +510,7 @@ static void *save_thread(void *arg) {
         flush_quests(db);
         flush_entitlements(db);
         flush_native_options(db);
+        flush_placements(objects_db);
     }
 }
 

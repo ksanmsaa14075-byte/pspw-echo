@@ -2,17 +2,61 @@
 
 #include "core/common.h"
 
-// log_placements=1: first step of ReSkate's Extension/Objects/local_placements_runtime.cpp, read only. The placement
-// manager's message handler (vtable [0]) is hooked to log each message's type and the manager's id -> entity table
-// count before and after, to check the PS4 layout before saving or restoring anything (notes/re/objects_placements.md).
+// local_placements=1: the saving half of ReSkate's Extension/Objects/local_placements_runtime.cpp
+// (placement_message_hook, placement_apply_hook, placement_finish_batch). The placement manager's message handler
+// (vtable [0]) and the recipe apply callback are hooked: during one message, every applied recipe is recorded with
+// its entity, then the manager's id -> entity table is read. Those hooks only copy; the client tick turns them into
+// the map's saved layout (objects.sqlite3, save_db_placements.c). Only explicit delete messages remove saved objects,
+// as ReSkate. Restoring a saved layout is not done yet. notes/re/objects_placements.md
+// log_placements=1 logs each message's type and the table count before and after.
 
 #if defined(ADDR_PLACEMENT_MANAGER_VTABLE)
 #define RS_MAX_LOGGED 200
+#define RS_MAX_APPLIED 64
+#define RS_MAX_LIVE 1024
 
 typedef void (*message_fn)(uint64_t manager, const void *message);
+// PS4 apply: the recipe in rdi, the 24-byte entity reference by value on the stack (PC: entity pointer, recipe).
+typedef struct {
+    uint64_t words[3];
+} EntityRef;
+typedef uint64_t (*apply_fn)(const uint32_t *recipe, EntityRef entity);
 
-static Detour g_message_detour;
-static volatile int g_message_installed;
+typedef struct {
+    uint64_t entity;
+    uint32_t words[20]; // ReSkate PlacementApplied::words: item hash [0], variant [1], position [8..10],
+                        // rotation [12..15], mode [16] (1 confirmed, 4 preview)
+} Applied;
+
+static Detour g_message_detour, g_apply_detour;
+static volatile int g_message_installed, g_apply_installed;
+
+// Filled by the hooks (any thread), drained by the client tick, under g_lock.
+static volatile int g_lock;
+static struct {
+    uint64_t manager;
+    int applied_count, dropped;
+    Applied applied[RS_MAX_APPLIED];
+    int deleted; // an explicit delete message ran; live[] is the table after it
+    int live_count;
+    uint64_t live[RS_MAX_LIVE];
+} g_queue;
+static volatile uint64_t g_batch_thread; // the thread inside the message handler, 0 outside
+
+// The current map's layout, client tick only. entity is 0 for a saved object not spawned this session.
+static struct {
+    SaveDbPlacedObject object;
+    uint64_t entity;
+} g_layout[SAVE_DB_MAX_PLACED_PER_MAP];
+static int g_layout_count, g_layout_loaded;
+static char g_map[16];
+static uint64_t g_layout_manager, g_next_id = 1;
+
+static void lock(void) {
+    while (__sync_lock_test_and_set(&g_lock, 1))
+        ;
+}
+static void unlock(void) { __sync_lock_release(&g_lock); }
 
 // The table count at +0x1c, or -1 when the manager is not the game's placement manager.
 static int64_t table_count(uint64_t manager) {
@@ -22,24 +66,280 @@ static int64_t table_count(uint64_t manager) {
     return size && size <= 65536 && count <= 65536 ? (int64_t)count : -1;
 }
 
+// ReSkate placement_manager_ids: the entities of the id -> entity table (node {u32 id, entity +8, next +0x18}).
+// Returns the count, -1 if unreadable or changed during the read (never an empty world by mistake).
+static int read_live(uint64_t manager, uint64_t *out, int max) {
+    int64_t count = table_count(manager);
+    if (count < 0 || count > max)
+        return -1;
+    uint64_t buckets = *(const volatile uint64_t *)(manager + 0x10);
+    uint32_t size = *(const volatile uint32_t *)(manager + 0x18);
+    int n = 0;
+    if (!readable(buckets, size * 8ull, NULL, NULL))
+        return -1;
+    for (uint32_t b = 0; b < size; b++)
+        for (uint64_t node = *(const volatile uint64_t *)(buckets + b * 8ull); node;
+             node = *(const volatile uint64_t *)(node + 0x18)) {
+            if (n == count || !readable(node, 0x20, NULL, NULL))
+                return -1; // a cycle or a list mutated mid-read
+            out[n++] = *(const volatile uint64_t *)(node + 8);
+        }
+    return n == count ? n : -1;
+}
+
+// Explicit object deletes (ReSkate placement_finish_batch).
+static int deletes_objects(uint32_t type) {
+    return type == 0x9a1d7771 || type == 0xe6f66136 || type == 0x8898bdc0 || type == 0xd124eaf0;
+}
+
+static uint64_t apply_hook(const uint32_t *recipe, EntityRef entity) {
+    uint64_t r = ((apply_fn)g_apply_detour.StubPtr)(recipe, entity);
+    if (g_batch_thread && g_batch_thread == (uint64_t)scePthreadSelf() && readable((uint64_t)recipe, 80, NULL, NULL)) {
+        lock();
+        if (g_queue.applied_count < RS_MAX_APPLIED) {
+            Applied *a = &g_queue.applied[g_queue.applied_count++];
+            a->entity = entity.words[0];
+            memcpy(a->words, recipe, sizeof(a->words));
+        } else {
+            g_queue.dropped++;
+        }
+        unlock();
+    }
+    return r;
+}
+
 static void message_hook(uint64_t manager, const void *message) {
     static volatile int logged;
-    int n = __sync_fetch_and_add(&logged, 1);
-    uint32_t type = n < RS_MAX_LOGGED ? *(const volatile uint32_t *)((uint64_t)message + 0xc) : 0;
+    static uint64_t live[RS_MAX_LIVE];
+    static volatile int live_lock;
+    int n = cfg_enabled("log_placements") ? __sync_fetch_and_add(&logged, 1) : RS_MAX_LOGGED;
+    uint32_t type = *(const volatile uint32_t *)((uint64_t)message + 0xc);
     int64_t before = n < RS_MAX_LOGGED ? table_count(manager) : 0;
+    int capture = g_apply_installed && table_count(manager) >= 0;
+    uint64_t previous = g_batch_thread;
+    if (capture)
+        g_batch_thread = (uint64_t)scePthreadSelf();
     ((message_fn)g_message_detour.StubPtr)(manager, message);
+    g_batch_thread = previous;
+    if (capture && deletes_objects(type)) {
+        while (__sync_lock_test_and_set(&live_lock, 1))
+            ;
+        int count = read_live(manager, live, RS_MAX_LIVE);
+        lock();
+        if (count >= 0 && (!g_queue.manager || g_queue.manager == manager)) {
+            g_queue.deleted = 1;
+            g_queue.live_count = count;
+            memcpy(g_queue.live, live, count * sizeof(live[0]));
+        }
+        unlock();
+        __sync_lock_release(&live_lock);
+    }
+    if (capture) {
+        static volatile int checked;
+        uint64_t entity = 0;
+        lock();
+        g_queue.manager = manager;
+        if (type == 0x705a6a69 && g_queue.applied_count)
+            entity = g_queue.applied[g_queue.applied_count - 1].entity;
+        unlock();
+        if (entity && __sync_fetch_and_add(&checked, 1) < 5) { // console check: apply's entity is the table's
+            while (__sync_lock_test_and_set(&live_lock, 1))
+                ;
+            int count = read_live(manager, live, RS_MAX_LIVE), found = 0;
+            for (int i = 0; i < count && !found; i++)
+                found = live[i] == entity;
+            __sync_lock_release(&live_lock);
+            rs_log("OrbiSkate: [+%lu ms] placements: created entity 0x%llx %s in the table (%d entries)", elapsed_ms(),
+                   (unsigned long long)entity, found ? "found" : "NOT found", count);
+        }
+    }
     if (n < RS_MAX_LOGGED)
         rs_log("OrbiSkate: [+%lu ms] placements: message 0x%08x, manager 0x%lx, objects %ld -> %ld", elapsed_ms(), type,
                (unsigned long)manager, (long)before, (long)table_count(manager));
 }
 
+// ReSkate world_map_key from the level's asset name (world_layer_scan.cpp maps), "" for other levels.
+static const char *map_key(const char *path) {
+    static const struct {
+        const char *level, *key;
+    } maps[] = {{"bam_levelroot", "bam"},      {"dingolevel_isle_of_grom", "grom"},     {"dingolevel_ftue_island", "ftue"},
+                {"dingolevel_sdm_int_001", "stadium_1"}, {"dingolevel_sdm_int_002", "stadium_2"}, {"dingolevel_mpr", "mpr"}};
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); i++)
+        if (ieq(name, maps[i].level))
+            return maps[i].key;
+    return "";
+}
+
+// ReSkate valid_placed_object, scale excepted.
+static int valid_object(const SaveDbPlacedObject *o) {
+    if (strncmp(o->item, "own_bk", 6) != 0)
+        return 0;
+    for (int i = 0; i < 3; i++)
+        if (!(o->position[i] > -100000.0f && o->position[i] < 100000.0f)) // false for NaN
+            return 0;
+    float norm = 0;
+    for (int i = 0; i < 4; i++)
+        norm += o->rotation[i] * o->rotation[i];
+    return norm > 0.98f && norm < 1.02f;
+}
+
+// ReSkate placement_from_applied: confirmed objects (mode 1) of variant 0 with a build-kit item.
+static int from_applied(const Applied *a, SaveDbPlacedObject *o) {
+    const char *key = a->words[16] == 1 && a->words[1] == 0 ? cosmetics_build_kit_key(a->words[0]) : NULL;
+    if (!key || strlen(key) >= sizeof(o->item))
+        return 0;
+    memset(o, 0, sizeof(*o));
+    for (size_t i = 0; key[i]; i++)
+        o->item[i] = (char)(key[i] >= 'A' && key[i] <= 'Z' ? key[i] | 0x20 : key[i]);
+    memcpy(o->position, a->words + 8, sizeof(o->position));
+    memcpy(o->rotation, a->words + 12, sizeof(o->rotation));
+    return valid_object(o);
+}
+
+static int same_pose(const SaveDbPlacedObject *a, const SaveDbPlacedObject *b) {
+    float distance = 0, dot = 0;
+    for (int i = 0; i < 3; i++)
+        distance += (a->position[i] - b->position[i]) * (a->position[i] - b->position[i]);
+    for (int i = 0; i < 4; i++)
+        dot += a->rotation[i] * b->rotation[i];
+    return strcmp(a->item, b->item) == 0 && distance < 0.0001f && (dot > 0.99999f || dot < -0.99999f);
+}
+
+static void save_layout(void) {
+    static SaveDbPlacedObject objects[SAVE_DB_MAX_PLACED_PER_MAP];
+    for (int i = 0; i < g_layout_count; i++)
+        objects[i] = g_layout[i].object;
+    int kept = save_db_set_placed_objects(g_map, objects, g_layout_count);
+    rs_log("OrbiSkate: [+%lu ms] placements: '%s' layout %s (%d object(s))", elapsed_ms(), g_map,
+           kept ? "queued for saving" : "NOT kept", g_layout_count);
+}
+
+// Client tick: the map's saved layout once per map, then the queued messages.
+void update_placements(uint64_t client) {
+    static int queue_logged;
+    if (!g_message_installed || !g_apply_installed)
+        return;
+    char level[160] = "", lm[160] = "";
+    read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10), level, sizeof(level));
+    read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+    const char *map = *map_key(lm) ? map_key(lm) : map_key(level);
+    if (strcmp(map, g_map) != 0) {
+        strcpy(g_map, map);
+        g_layout_count = g_layout_loaded = 0;
+        g_layout_manager = 0;
+    }
+    if (*g_map && !g_layout_loaded) {
+        static SaveDbPlacedObject saved[SAVE_DB_MAX_PLACED_PER_MAP];
+        int n = save_db_placed_objects(g_map, saved, SAVE_DB_MAX_PLACED_PER_MAP);
+        if (n < 0)
+            return; // save still loading: the queue waits
+        g_layout_loaded = 1;
+        g_next_id = 1;
+        for (int i = 0; i < n; i++) {
+            g_layout[i].object = saved[i];
+            g_layout[i].entity = 0;
+            if (saved[i].id >= g_next_id)
+                g_next_id = saved[i].id + 1;
+        }
+        g_layout_count = n;
+        rs_log("OrbiSkate: [+%lu ms] placements: map '%s', %d saved object(s) (not restored yet)", elapsed_ms(), g_map, n);
+    }
+    static Applied applied[RS_MAX_APPLIED];
+    static uint64_t live[RS_MAX_LIVE];
+    uint64_t manager;
+    int applied_count, live_count, deleted, dropped;
+    lock();
+    manager = g_queue.manager;
+    applied_count = g_queue.applied_count;
+    memcpy(applied, g_queue.applied, applied_count * sizeof(applied[0]));
+    deleted = g_queue.deleted;
+    live_count = g_queue.live_count;
+    if (deleted)
+        memcpy(live, g_queue.live, live_count * sizeof(live[0]));
+    dropped = g_queue.dropped;
+    g_queue.applied_count = g_queue.deleted = g_queue.dropped = 0;
+    unlock();
+    if (!*g_map || !g_layout_loaded) {
+        if (applied_count && queue_logged++ < 20)
+            rs_log("OrbiSkate: [+%lu ms] placements: %d applied recipe(s) outside a known map (level '%s', lm '%s'), "
+                   "not saved", elapsed_ms(), applied_count, level, lm);
+        return;
+    }
+    if (manager && manager != g_layout_manager) { // a new level: last session's entities are gone
+        for (int i = 0; i < g_layout_count; i++)
+            g_layout[i].entity = 0;
+        g_layout_manager = manager;
+    }
+    if (dropped)
+        rs_log("OrbiSkate: placements: %d applied recipe(s) dropped (queue full)", dropped);
+    int changed = 0;
+    for (int k = 0; k < applied_count; k++) {
+        SaveDbPlacedObject o;
+        if (!from_applied(&applied[k], &o)) {
+            if (queue_logged++ < 20)
+                rs_log("OrbiSkate: placements: recipe not saved: item 0x%08x variant %u mode %u", applied[k].words[0],
+                       applied[k].words[1], applied[k].words[16]);
+            continue;
+        }
+        int i = 0;
+        while (i < g_layout_count && g_layout[i].entity != applied[k].entity)
+            i++;
+        if (i < g_layout_count) { // a tracked object moved or changed
+            if (!same_pose(&g_layout[i].object, &o)) {
+                o.id = g_layout[i].object.id;
+                g_layout[i].object = o;
+                changed = 1;
+            }
+        } else if (g_layout_count < SAVE_DB_MAX_PLACED_PER_MAP) {
+            o.id = g_next_id++;
+            g_layout[g_layout_count].object = o;
+            g_layout[g_layout_count++].entity = applied[k].entity;
+            changed = 1;
+            rs_log("OrbiSkate: [+%lu ms] placements: '%s' object %llu %s at %.2f %.2f %.2f, entity 0x%llx", elapsed_ms(),
+                   g_map, (unsigned long long)o.id, o.item, o.position[0], o.position[1], o.position[2],
+                   (unsigned long long)applied[k].entity);
+        }
+    }
+    if (deleted) { // tracked objects missing from the table after an explicit delete
+        int n = 0;
+        for (int i = 0; i < g_layout_count; i++) {
+            int alive = !g_layout[i].entity;
+            for (int j = 0; !alive && j < live_count; j++)
+                alive = live[j] == g_layout[i].entity;
+            if (alive)
+                g_layout[n++] = g_layout[i];
+            else
+                rs_log("OrbiSkate: [+%lu ms] placements: '%s' object %llu %s deleted", elapsed_ms(), g_map,
+                       (unsigned long long)g_layout[i].object.id, g_layout[i].object.item);
+        }
+        changed |= n != g_layout_count;
+        g_layout_count = n;
+    }
+    if (changed)
+        save_layout();
+}
+
 void hook_placements(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x278  (20 bytes, no RIP use)
-    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x78, 0x02, 0x00, 0x00};
-    install_logging_hook("log_placements", "placement_message", &g_message_detour, (void *)message_hook, displaced,
-                         sizeof(displaced), &g_message_installed);
+    static const uint8_t message_displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                                  0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x78, 0x02, 0x00, 0x00};
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xd8  (20 bytes, no RIP use)
+    static const uint8_t apply_displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                                0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x00, 0x00, 0x00};
+    if (!cfg_enabled("local_placements") && !cfg_enabled("log_placements")) {
+        rs_log("OrbiSkate: placements disabled (local_placements=0, log_placements=0)");
+        return;
+    }
+    if (cfg_enabled("local_placements"))
+        install_logging_hook("local_placements", "placement_apply", &g_apply_detour, (void *)apply_hook,
+                             apply_displaced, sizeof(apply_displaced), &g_apply_installed);
+    install_logging_hook(cfg_enabled("local_placements") ? "local_placements" : "log_placements", "placement_message",
+                         &g_message_detour, (void *)message_hook, message_displaced, sizeof(message_displaced),
+                         &g_message_installed);
 }
 #else
-void hook_placements(void) { rs_log("OrbiSkate: log_placements: no address for this game version"); }
+void hook_placements(void) { rs_log("OrbiSkate: placements: no address for this game version"); }
+void update_placements(uint64_t client) {}
 #endif

@@ -48,3 +48,29 @@ id table count at `+0x1c` follows creates and deletes. Before that, 10 other typ
 `0x0f61ad95`, `0xb56ea798`, `0xe0bfd57a`).
 
 Next: the recipe apply callback (PC `0x718260`, gives the entity and the pose words) to save what is placed.
+
+## Apply callback and server create (2026-10-19) — confidence `probable`
+
+| Role | PC RVA | PS4 IDA | `addr.h` | Evidence |
+|---|---|---|---|---|
+| recipe apply callback | `0x718260` | `0x22ee010` `rs_placement_apply` | site `placement_apply` `0x1eee010` | the only function (≤ 0x800 bytes, IDA `0x1000000`–`0x3000000`) that copies recipe `+0`/`+4`/`+0x10`/`+0x40`/`+0x48`/byte `+8` into component `+0x30`/`+0x20`/`+0x10`/`+0x2c`/`+0x8`/byte `+0x3a` and the pose from recipe `+0x20`/`+0x30`, exactly as PC `0x718260` (whose byte `+0x3a` write is ReSkate's "BuildKitComponent +0x3a"). First 32 bytes `554889e5 41574156 41554154 534881ec d8000000 4c8b2505 7af50948 89fb488d`. |
+| server create | `0x87df80` | `0x25e1cc0` `rs_placement_server_create` | — | called three times from the dispatcher's create branches with the manager (`rdi`), a recipe array (`rsi`: count at `-4` masked `0x7fffffff`, `0x50`-byte recipes, as PC), a byte, the player `[x+0xd08]` (`rcx`) and `r8 = 0`; calls `rs_placement_apply` (`0x25e2128`). |
+
+**ABI difference:** PS4 `rs_placement_apply(recipe, …)` receives the recipe in `rdi` and the 24-byte entity reference **by value on the
+stack** (`a7..a9` in the decompile); PC receives `(entity*, recipe*)`. The plugin hook is declared
+`uint64_t (const uint32_t *recipe, EntityRef entity)` with `EntityRef` = 3 × `u64` (System V passes it in memory, first stack slot).
+ReSkate's `PlacementApplied::entity` is the first `u64` of that reference; the plugin logs on the first 5 creates whether it is
+found in the manager's id table (check on console).
+
+Recipe words (same as PC `PlacementCreateRecipe`): `[0]` item hash (djb2 of the build-kit key), `[1]` variant, `[2]` park context
+byte (127), `[4..5]` native owner, `[8..10]` position, `[11]` = 1.0, `[12..15]` rotation x,y,z,w, `[16]` mode (1 confirmed, 4 preview),
+`[17]` source.
+
+Player globals seen in the create branch: `[player+0xd08]` → server player; component = player − `dword_CC05048` (parent offset) +
+`dword_C531A90` (component offset), native owner at component `+0x98` (ReSkate `player_parent_offset` / `player_component_offset`).
+Not used yet (restore step).
+
+Plugin step 2 (`local_placements=1`, `src/features/profile/placements.c`): saves only. The hooks copy the applied recipes (only on
+the thread inside the message handler) and, after an explicit delete message, the table's entities; the client tick maps the level
+to ReSkate's map key (`bam`, `grom`, `mpr`, `stadium_1`…), turns confirmed build-kit recipes into objects and writes the map's layout
+to `/data/OrbiSkate/objects.sqlite3` (ReSkate's `placement_definitions` schema, kind `placements`). Restore not done.

@@ -113,6 +113,22 @@ int save_db_entitlement(const char *id);
 // Saves an entitlement. Returns 0 if refused (database not loaded, bad id, table full).
 int save_db_set_entitlement(const char *id, int owned);
 
+// Placed objects (ReSkate's objects.sqlite3, Extension/Objects/placements_store.cpp): one layout per map ("bam",
+// "grom", "mpr", "stadium_1"...), item = the build-kit item's lower-case own_bk key, rotation x,y,z,w.
+#define RS_PLACEMENTS_DB_PATH "/data/OrbiSkate/objects.sqlite3"
+// ponytail: fixed tables, raise them if the log reports a layout not kept.
+#define SAVE_DB_MAX_PLACED 2048
+#define SAVE_DB_MAX_PLACED_PER_MAP 1024 // ReSkate's limit
+typedef struct {
+    uint64_t id; // ReSkate layout identity, never an entity handle
+    char map[16], item[80];
+    float position[3], rotation[4];
+} SaveDbPlacedObject;
+// Copies up to `max` saved objects of `map`. Returns -1 while loading, else the number copied (0 without a database).
+int save_db_placed_objects(const char *map, SaveDbPlacedObject *out, int max);
+// Replaces the saved layout of `map` (thread-safe, written by the save thread). Returns 0 if not kept.
+int save_db_set_placed_objects(const char *map, const SaveDbPlacedObject *objects, int count);
+
 // 1 once the save thread has loaded the database (the get/record functions are live), else 0.
 int save_db_ready(void);
 

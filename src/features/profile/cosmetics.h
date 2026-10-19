@@ -5,3 +5,4 @@
 
 void update_cosmetics(void);
 int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max);
+const char *cosmetics_build_kit_key(uint32_t hash);

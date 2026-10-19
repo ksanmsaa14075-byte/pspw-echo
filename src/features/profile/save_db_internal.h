@@ -36,6 +36,9 @@ int sdb_exec(sqlite3 *db, const char *sql);
 int64_t sdb_query(sqlite3 *db, const char *sql, const char *text);
 sqlite3 *open_db(const char *path, int flags);
 int valid_id(const char *id);
+int sdb_create(const char *path, const char *tmp, const char *kind, const char *const *tables, int count,
+               const char *seed);
+int sdb_verify(const char *path, const char *kind, int count);
 void sdb_put(char *buf, size_t cap, size_t *len, int *ok, const char *fmt, ...) __attribute__((format(printf, 5, 6)));
 char *sdb_read_file(const char *path);
 void sdb_put_words(char *buf, size_t cap, size_t *len, int *ok, const uint32_t *w, uint32_t n);
@@ -56,6 +59,8 @@ void load_entitlements(sqlite3 *db);
 void flush_entitlements(sqlite3 *db);
 void load_native_options(sqlite3 *db);
 void flush_native_options(sqlite3 *db);
+sqlite3 *open_placements(void);
+void flush_placements(sqlite3 *db);
 
 // save_db_challenges.c: the challenge catalog, loaded by the save thread before the database.
 extern volatile int g_challenge_count;
