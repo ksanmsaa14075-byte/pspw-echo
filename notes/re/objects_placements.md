@@ -74,3 +74,22 @@ Plugin step 2 (`local_placements=1`, `src/features/profile/placements.c`): saves
 the thread inside the message handler) and, after an explicit delete message, the table's entities; the client tick maps the level
 to ReSkate's map key (`bam`, `grom`, `mpr`, `stadium_1`…), turns confirmed build-kit recipes into objects and writes the map's layout
 to `/data/OrbiSkate/objects.sqlite3` (ReSkate's `placement_definitions` schema, kind `placements`). Restore not done.
+
+## Restore (2026-10-19) — confidence `probable`, nothing `validé console`
+
+- Server: constructor `sub_548010` writes vtables `off_BDB0098` (+0), `off_BDB0180` (+0x40), `off_BDB01B0` (+0x1a8), zeroes
+  +0x1b0..+0x1c0 and stores itself in `qword_CA30928`; destructor `sub_25FBFE0` writes them back and clears it: PC
+  `0x88baa0` / `0x88d1e0`, `engine::game_server` `0x71f8ad0`. Not used by the plugin (kept for reference).
+- Park manager tick (PC `0x88a2e0`): `sub_25DEB00`, the only function testing manager bytes `+0x40`, `+0x41`, `+0x43`, `+0x42`
+  in that order; one caller `sub_2744790`. Not hooked.
+- Local player of the native create branch (PC `0x142eb5790`, inlined): `message+0x18` = connection; first entry of its
+  `+0x6c8`..`+0x6d0` vector with `[entry+0xd68] == 0`, player = `[entry+0xd08]` (IDA `0x25e95b4`..`0x25ea07b`).
+- Native owner: `[player − u32 [0xCC05048] + u32 [0xC531A90] + 0x98]` (`0x25ea099`, `0x25ea092`, `0x25eb3df`, read `0x25eb84d`).
+- Server create arguments (PC create handler `0x87deeb`: `(manager, &recipes, byte msg+0x54, player, 0)`, PS4 `0x25ebc77`): the
+  plugin passes `(manager, recipe words, 0, player, 0)`, the recipe being ReSkate's `PlacementCreateRecipe` (count 1 at words−4).
+
+Plugin: the client tick sends one saved object at a time, 5 s after a new placement manager is seen, only when the placement
+messages ran on the client tick's thread (otherwise it logs `restore … waits: placement messages run on another thread` and does
+nothing: CLAUDE.md allows game calls from the client tick only). The applied recipe of a restored object is matched to its saved
+entry by item and pose (ReSkate `claim_restore`), so it is not saved twice. To check on console: that thread condition, the
+`created entity … found in the table` line, and a restored object visible where it was placed.
