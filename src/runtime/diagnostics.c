@@ -604,7 +604,7 @@ static void probe_state9(void) {
 // rs_execute_expression (notes/re/profile_onboarding_starter.md): code = resource + align4([+0x24] +
 // align16(([+0x3e] + [+0x40] + [+0x42]) * 4 + 0x5f)); instruction dword = opcode | next pc << 8; native calls take the
 // function pointer at instruction + 4.
-#define RS_TRACE_SLOTS 512u
+#define RS_TRACE_SLOTS 8192u // 512 were full 25 s after arming (run of 2026-10-19)
 typedef struct {
     volatile uint32_t key, count, pc;
     volatile uint64_t resource;
@@ -620,7 +620,7 @@ void trace_expression(uint64_t vm, uint32_t pc) {
     uint32_t key = current ? *(const volatile uint32_t *)(current + ADDR_EXPRESSION_KEY) : 0;
     if (!key)
         return;
-    for (uint32_t i = 0, h = (key * 2654435761u) >> 23; i < 32; i++) { // ponytail: fixed table, full = graph dropped
+    for (uint32_t i = 0, h = (key * 2654435761u) >> 19; i < 32; i++) { // ponytail: fixed table, full = graph dropped
         TraceSlot *t = &g_trace[(h + i) % RS_TRACE_SLOTS];
         if (t->key == key || (!t->key && __sync_bool_compare_and_swap(&t->key, 0, key))) {
             t->resource = current;
