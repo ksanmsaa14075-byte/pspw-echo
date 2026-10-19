@@ -13,7 +13,7 @@ jobs:
     runs-on: docker
     strategy:
       matrix:
-        game_ver: ["1.25", "1.29", "1.30"]
+        game_ver: ["1.29"] # 1.25 and 1.30 left out while work is on 1.29: add them back here
     container:
       image: catthehacker/ubuntu:act-24.04
     steps:

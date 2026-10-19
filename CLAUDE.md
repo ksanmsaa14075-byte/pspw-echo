@@ -105,8 +105,8 @@ Ne jamais lancer de ré-analyse complète du programme dans IDA. Pour une foncti
 **Compilation de référence : la CI Forgejo** (`.forgejo/workflows/build.yml`, `runs-on: docker`,
 conteneur `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull request vers `main`.
 Étapes : `apt-get install clang-18 lld-18`, `scripts/ci/setup-toolchain.sh`, puis `make CC=clang-18 LD_LLD=ld.lld-18`.
-La CI construit les 3 versions (matrice `game_ver`). Artefacts : **`orbiskate-1.25`**, **`orbiskate-1.29`**, **`orbiskate-1.30`**
-(chacun contient `orbiskate.prx`), à télécharger depuis la page du run :
+La CI ne construit que la 1.29 pour l'instant (matrice `game_ver`, 1.25 et 1.30 retirées). Artefact : **`orbiskate-1.29`**
+(contient `orbiskate.prx`), à télécharger depuis la page du run :
 `https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
