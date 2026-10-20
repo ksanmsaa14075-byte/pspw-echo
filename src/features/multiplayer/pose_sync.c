@@ -203,7 +203,7 @@ static int sync_on(void) {
 static uint64_t g_local;
 static qbone g_cur[RS_POSE_BONES], g_ref[RS_POSE_BONES];
 static unsigned g_seq, g_key_in;
-static uint32_t g_sent_datagrams, g_sent_bytes, g_sent_poses;
+static uint32_t g_sent_datagrams, g_sent_bytes, g_sent_poses, g_blocked;
 
 static uint64_t rd64(uint64_t a) {
     uint64_t v = 0;
@@ -281,9 +281,11 @@ void pose_sync_capture(uint64_t comp) {
     if (now - last_us < RS_POSE_PERIOD_US || online_state() != ONLINE_IN_SESSION || !any_peer())
         return;
     last_us = now;
-    uint64_t buf = pose_buffer(comp), coll = rd64(rd64(comp + 0x18) + 0x70), entity = rd64(comp + 0x18) ? rd64(rd64(comp + 0x18)) : 0;
-    if (!buf || !entity || !coll)
+    uint64_t buf = pose_buffer(comp), coll = rd64(comp + 0x18); // [comp+0x18] is the entity's collection, [collection] the entity
+    if (!buf || !coll || !rd64(coll)) {
+        g_blocked++;
         return;
+    }
     uint8_t first = (uint8_t)rd32(coll + 9), extra = (uint8_t)rd32(coll + 0xa);
     uint64_t m = coll + 0x10 + (uint64_t)(first + 2 * extra) * 0x20;
     float root[16];
@@ -337,14 +339,14 @@ void pose_sync_tick(void) {
     if (now - log_us < 5000000u)
         return;
     log_us = now;
-    if (g_sent_poses || rx_datagrams)
-        rs_log("OrbiSkate: [+%lu ms] pose sync: sent %u poses %u datagrams %u B; received %u datagrams %u B (%u bad, %u not ours); local %p",
-               elapsed_ms(), g_sent_poses, g_sent_datagrams, g_sent_bytes, rx_datagrams, rx_bytes, rx_bad, rx_other, (void *)g_local);
+    if (g_sent_poses || rx_datagrams || g_blocked)
+        rs_log("OrbiSkate: [+%lu ms] pose sync: sent %u poses %u datagrams %u B; received %u datagrams %u B (%u bad, %u not ours); local %p, %u blocked",
+               elapsed_ms(), g_sent_poses, g_sent_datagrams, g_sent_bytes, rx_datagrams, rx_bytes, rx_bad, rx_other, (void *)g_local, g_blocked);
     for (int s = 0; s < RS_POSE_PEERS; s++)
         if (g_rx[s].datagrams)
             rs_log("OrbiSkate: pose sync:   slot %d: %u datagrams, %u entries, %u seq gaps, %u bad, root %.2f %.2f %.2f", s, g_rx[s].datagrams,
                    g_rx[s].entries, g_rx[s].gaps, g_rx[s].bad, g_rx[s].root[12], g_rx[s].root[13], g_rx[s].root[14]);
-    g_sent_poses = g_sent_datagrams = g_sent_bytes = rx_datagrams = rx_bytes = rx_other = rx_bad = 0;
+    g_blocked = g_sent_poses = g_sent_datagrams = g_sent_bytes = rx_datagrams = rx_bytes = rx_other = rx_bad = 0;
     for (int s = 0; s < RS_POSE_PEERS; s++)
         g_rx[s].datagrams = g_rx[s].entries = g_rx[s].gaps = g_rx[s].bad = 0;
 }
