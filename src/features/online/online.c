@@ -124,7 +124,8 @@ static int validate_token(void) {
     return 0;
 }
 
-// Resolves `host` (name or dotted quad) to a network-order IPv4 address.
+// Resolves `host` (name or dotted quad) to a network-order IPv4 address. Same call as the game's own name lookup
+// (notes/re/boot_ea_block.md: StartNtoa(rid, host, &out, 0, 5, 1)); logged step by step because it blocks.
 static int resolve(const char *host, uint32_t *addr) {
     OrbisNetInAddr ip = {0};
     if (sceNetInetPton(ORBIS_NET_AF_INET, host, &ip) == 1) {
@@ -133,11 +134,13 @@ static int resolve(const char *host, uint32_t *addr) {
     }
     int32_t pool = rs_net_pool();
     int32_t rid = pool >= 0 ? sceNetResolverCreate("orbiskate", pool, 0) : -1;
-    int ok = rid >= 0 && sceNetResolverStartNtoa(rid, host, &ip, 0, 0, 0) >= 0;
+    rs_log("OrbiSkate: online: resolve %s (pool %d, resolver %d)", host, pool, rid);
+    int32_t rc = rid >= 0 ? sceNetResolverStartNtoa(rid, host, &ip, 0, 5, 1) : -1;
     if (rid >= 0)
         sceNetResolverDestroy(rid);
+    rs_log("OrbiSkate: online: resolve %s -> 0x%x ip 0x%08x", host, (unsigned)rc, (unsigned)ip.s_addr);
     *addr = ip.s_addr;
-    return ok;
+    return rc >= 0;
 }
 
 // Relay datagram, see backend/relay.go: [0] 0xA5 [1] type [2] source slot [3] destination slot [4..7] peer id (LE).
@@ -356,6 +359,7 @@ static int relay_open(const char *reply) {
         return 0;
     }
     int32_t sock = sceNetSocket("orbiskate_relay", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_DGRAM, 0);
+    rs_log("OrbiSkate: online: relay socket %d", sock);
     if (sock < 0)
         return 0;
     int32_t timeout_us = 1000 * 1000;
@@ -365,8 +369,9 @@ static int relay_open(const char *reply) {
     relay_header(hello, R_HELLO, 0, 0);
     for (int attempt = 0; attempt < 5; attempt++) {
         uint8_t ack[64];
-        sceNetSendto(sock, hello, sizeof(hello), 0, &s_to_raw, sizeof(to));
+        int32_t sent = sceNetSendto(sock, hello, sizeof(hello), 0, &s_to_raw, sizeof(to));
         int32_t n = sceNetRecvfrom(sock, ack, sizeof(ack), 0, NULL, NULL);
+        rs_log("OrbiSkate: online: hello %d: sent %d, received %d", attempt + 1, sent, n);
         if (n >= 8 && ack[0] == RELAY_MAGIC && ack[1] == R_ACK) {
             memcpy(&s_peer_id, ack + 4, 4);
             s_slot = ack[2];
