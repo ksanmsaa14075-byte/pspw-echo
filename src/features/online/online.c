@@ -465,10 +465,12 @@ static void pump(void) {
             uint32_t i = s_ring_head % RING_SIZE;
             s_ring[i].len = (uint16_t)(n - 8);
             s_ring[i].slot = pkt[2];
+            s_present[pkt[2] >> 3] |= (uint8_t)(1u << (pkt[2] & 7)); // events are sent once and may be lost: data from a slot proves it is there
             memcpy(s_ring[i].data, pkt + 8, (size_t)(n - 8));
             __sync_synchronize();
             s_ring_head++;
         } else if (pkt[1] == R_EVENT && n >= 10) {
+            rs_log("OrbiSkate: online: relay event %s slot %d", pkt[8] == 1 ? "joined" : pkt[8] == 2 ? "left" : "?", pkt[9]);
             if (pkt[8] == 1)
                 s_present[pkt[9] >> 3] |= (uint8_t)(1u << (pkt[9] & 7));
             else if (pkt[8] == 2)
