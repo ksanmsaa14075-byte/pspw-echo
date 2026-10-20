@@ -46,6 +46,7 @@
 #include "features/boot/boot.h"
 #include "features/boot/engine_settings.h"
 #include "features/boot/playgo.h"
+#include "features/multiplayer/probe.h"
 #include "features/online/online.h"
 #include "features/profile/cosmetics.h"
 #include "features/profile/entitlements.h"
