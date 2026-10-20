@@ -120,3 +120,20 @@ void install_logging_hook(const char *name, const char *site_name, Detour *det, 
     dump_bytes("trampoline (stub)", (uintptr_t)stub, det->StubSize);
     dump_bytes("patched function start", at, 16);
 }
+
+int hook_got_import(const char *name, const char *key, const char *site_name, void *hook, void **orig) {
+    const AddrSite *site = find_site(site_name);
+    uint64_t stub = checked_site(site, name);
+    if (!stub)
+        return 0;
+    // the stub is `jmp [rip+rel32]`: its GOT slot holds the library function
+    uintptr_t slot = stub + 6 + (uintptr_t)(int64_t)*(const int32_t *)(stub + 2);
+    if (!readable(slot, 8, NULL, NULL) || !*(const uint64_t *)slot) {
+        rs_log("OrbiSkate: %s: GOT slot 0x%lx unreadable or empty", name, (unsigned long)slot);
+        return 0;
+    }
+    *orig = (void *)*(const uint64_t *)slot;
+    uint64_t target = (uint64_t)hook;
+    apply_patch(name, key, slot, site->bytes, site->length, stub, (const uint8_t *)&target, 8);
+    return *(const uint64_t *)slot == target;
+}

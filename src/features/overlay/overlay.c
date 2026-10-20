@@ -113,7 +113,7 @@ static int coherence(const uint8_t *buf, const layout *l) {
 }
 
 // Picks the layout that reads the picture best; accepted once the same one wins twice in a row, clearly (under 0.5 and under 0.7 of the next).
-static int detect_tiling(const uint8_t *buf) {
+static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
     static int last_mode = -1, last_gpu = -1;
     int best = 100000, second = 100000, best_mode = -1, best_gpu = -1;
     layout cand, bestl;
@@ -156,53 +156,81 @@ static int detect_tiling(const uint8_t *buf) {
 
 // ---- the ImGui panel (ui.cpp) copied into the displayed buffer ----
 // The panel sits bottom left: the display scans from the top after the flip, so the lower part of the screen gives the longest head start.
+// The copy runs in the order of the addresses: video memory is write-combined, scattered stores (row by row in a tiled buffer) were too slow.
 #define RS_UI_X 48
 #define RS_UI_Y (1080 - 48 - RS_UI_H)
-static uint32_t *g_offsets; // byte offset of each panel pixel in the buffer (the layout is tiled), ~0u outside
-static int g_offsets_gen;
-static int g_detected;
+typedef struct {
+    uint32_t off, idx; // byte offset in the display buffer, pixel index in the panel image
+} blit_entry;
+static blit_entry *g_order;
+static uint32_t g_order_n;
+static int g_order_gen;
+#define RS_OVERLAY_DETECT 0 // the layout is known on this console; detection costs CPU every frame it runs
+static int g_detected = !RS_OVERLAY_DETECT;
 
-static int build_offsets(void) {
-    if (!g_offsets)
-        g_offsets = (uint32_t *)malloc((size_t)RS_UI_W * RS_UI_H * sizeof(uint32_t));
-    if (!g_offsets)
+static int cmp_order(const void *a, const void *b) {
+    uint32_t x = ((const blit_entry *)a)->off, y = ((const blit_entry *)b)->off;
+    return x < y ? -1 : x > y;
+}
+
+static int build_order(void) {
+    if (!g_order)
+        g_order = (blit_entry *)malloc((size_t)RS_UI_W * RS_UI_H * sizeof(blit_entry));
+    if (!g_order)
         return 0;
+    g_order_n = 0;
     for (uint32_t y = 0; y < RS_UI_H; y++)
         for (uint32_t x = 0; x < RS_UI_W; x++) {
             uint64_t off = pixel_offset(&g_layout, RS_UI_X + x, RS_UI_Y + y);
-            g_offsets[y * RS_UI_W + x] = off < 0xffffffffull ? (uint32_t)off : ~0u;
+            if (off < 0xffffffffull)
+                g_order[g_order_n++] = (blit_entry){(uint32_t)off, y * RS_UI_W + x};
         }
-    g_offsets_gen = g_layout_gen;
-    rs_log("OrbiSkate: [+%lu ms] overlay: panel offsets built for layout 0x%x gpu %d", elapsed_ms(), g_layout.mode, g_layout.gpu);
+    qsort(g_order, g_order_n, sizeof(blit_entry), cmp_order);
+    g_order_gen = g_layout_gen;
+    rs_log("OrbiSkate: [+%lu ms] overlay: panel blit order built (%u pixels) for layout 0x%x gpu %d", elapsed_ms(), g_order_n, g_layout.mode,
+           g_layout.gpu);
     return 1;
 }
 
-// One 32-bit pixel in the buffer's format; 0 if the format is not known.
-static uint32_t pack_pixel(uint32_t rgba) {
-    uint32_t r = rgba & 0xff, g = (rgba >> 8) & 0xff, b = (rgba >> 16) & 0xff;
-    if (g_attr.format == (int32_t)0x88000000) // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
-        return 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
-    if (g_attr.format == (int32_t)0x80000000) // A8R8G8B8
-        return 0xff000000u | r << 16 | g << 8 | b;
+// Copies the panel image into the buffer in its pixel format; 0 if the format is not handled.
+static int blit(uint8_t *base, const uint32_t *img) {
+    if (g_attr.format == (int32_t)0x88000000) { // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
+        for (uint32_t i = 0; i < g_order_n; i++) {
+            uint32_t p = img[g_order[i].idx], r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
+            *(volatile uint32_t *)(base + g_order[i].off) = 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
+        }
+        return 1;
+    }
+    if (g_attr.format == (int32_t)0x80000000) { // A8R8G8B8
+        for (uint32_t i = 0; i < g_order_n; i++) {
+            uint32_t p = img[g_order[i].idx];
+            *(volatile uint32_t *)(base + g_order[i].off) = 0xff000000u | (p & 0xff) << 16 | (p & 0xff00) | (p >> 16 & 0xff);
+        }
+        return 1;
+    }
     return 0;
 }
 
+// On a flip: copy the image prepared after the previous flip (fast), then prepare the next one while the game renders.
 static void draw_ui(void *buf) {
-    static int warned;
-    if (!buf || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H)
+    static const uint32_t *next;
+    static int warned, was_open;
+    int open = overlay_menu_open();
+    if (!open || !buf || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H) {
+        was_open = 0;
         return;
-    if (!pack_pixel(0xffffffffu)) {
+    }
+    if ((!g_order || g_order_gen != g_layout_gen) && !build_order())
+        return;
+    if (!was_open || !next)
+        next = rs_ui_frame();
+    was_open = 1;
+    if (!blit((uint8_t *)buf, next)) {
         if (!warned++)
             rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
         return;
     }
-    if ((!g_offsets || g_offsets_gen != g_layout_gen) && !build_offsets())
-        return;
-    const uint32_t *img = rs_ui_frame();
-    uint8_t *base = (uint8_t *)buf;
-    for (uint32_t i = 0; i < (uint32_t)RS_UI_W * RS_UI_H; i++)
-        if (g_offsets[i] != ~0u)
-            *(volatile uint32_t *)(base + g_offsets[i]) = pack_pixel(img[i]);
+    next = rs_ui_frame();
 }
 
 static void *overlay_thread(void *arg) {
@@ -253,25 +281,11 @@ static void *overlay_thread(void *arg) {
 }
 
 void hook_overlay(void) {
-    if (!cfg_enabled("overlay_probe"))
+    if (!hook_got_import("overlay_got", "overlay_probe", "vo_register_buffers_plt", (void *)voreg_hook, (void **)&g_orig_voreg))
         return;
-    const AddrSite *site = find_site("vo_register_buffers_plt");
-    uint64_t stub = checked_site(site, "overlay");
-    if (!stub)
-        return;
-    // The stub is `jmp [rip+rel32]`: its GOT slot holds the library function.
-    uintptr_t slot = stub + 6 + (uintptr_t)(int64_t)*(const int32_t *)(stub + 2);
-    if (!readable(slot, 8, NULL, NULL) || !*(const uint64_t *)slot) {
-        rs_log("OrbiSkate: overlay: GOT slot 0x%lx unreadable or empty", (unsigned long)slot);
-        return;
-    }
-    g_orig_voreg = (voreg_fn)*(const uint64_t *)slot;
-    uint64_t hook = (uint64_t)voreg_hook;
-    apply_patch("overlay_got", "overlay_probe", slot, site->bytes, site->length, stub, (const uint8_t *)&hook, 8);
-    if (*(const uint64_t *)slot != hook)
-        return;
-    rs_log("OrbiSkate: overlay: RegisterBuffers hooked (GOT 0x%lx, original %p)", (unsigned long)slot, (void *)g_orig_voreg);
-    if (!rs_thread_start(overlay_thread, NULL, 128 * 1024, "orbiskate_overlay"))
+    rs_log("OrbiSkate: overlay: RegisterBuffers hooked (original %p)", (void *)g_orig_voreg);
+    hook_overlay_pad();
+    if (!rs_thread_start(overlay_thread, NULL, 256 * 1024, "orbiskate_overlay"))
         rs_log("OrbiSkate: overlay: cannot start the thread");
 }
 

@@ -111,28 +111,93 @@ static void render(ImDrawData *dd) {
     }
 }
 
+// C side (overlay/pad.c, features/online/online.c). The online states are ONLINE_OFFLINE 0, LOGGED_IN 1, JOINING 2, IN_SESSION 3, PAIRING 4.
+extern "C" {
+void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
+int online_state(void);
+int online_slot(void);
+const char *online_pairing_code(void);
+int online_request_create(const char *name, int capacity, const char *map, const char *password);
+void online_request_leave(void);
+uint64_t sceKernelGetProcessTime(void);
+}
+
+// Orbis pad buttons (orbis/_types/pad.h) to ImGui gamepad keys.
+static void feed_pad(ImGuiIO &io) {
+    static const struct {
+        uint32_t bit;
+        ImGuiKey key;
+    } k_map[] = {{0x10, ImGuiKey_GamepadDpadUp},   {0x20, ImGuiKey_GamepadDpadRight}, {0x40, ImGuiKey_GamepadDpadDown},
+                 {0x80, ImGuiKey_GamepadDpadLeft}, {0x4000, ImGuiKey_GamepadFaceDown}, {0x2000, ImGuiKey_GamepadFaceRight},
+                 {0x8000, ImGuiKey_GamepadFaceLeft}, {0x1000, ImGuiKey_GamepadFaceUp}, {0x400, ImGuiKey_GamepadL1},
+                 {0x800, ImGuiKey_GamepadR1}};
+    uint32_t buttons;
+    int lx, ly;
+    overlay_pad_state(&buttons, &lx, &ly);
+    for (const auto &m : k_map)
+        io.AddKeyEvent(m.key, (buttons & m.bit) != 0);
+    auto axis = [](int v) { return v > 250 ? (float)(v - 250) / 750.f : 0.f; };
+    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, lx < 0, axis(-lx));
+    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, lx > 0, axis(lx));
+    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, ly < 0, axis(-ly));
+    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, ly > 0, axis(ly));
+}
+
+static void online_panel(void) {
+    int state = online_state();
+    const char *code = online_pairing_code();
+    if (code) {
+        ImGui::Text("Link code: %s", code);
+        ImGui::TextWrapped("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
+        return;
+    }
+    switch (state) {
+    case 2:
+        ImGui::Text("Joining...");
+        break;
+    case 3:
+        ImGui::Text("In a session, slot %d", online_slot());
+        if (ImGui::Button("Leave session"))
+            online_request_leave();
+        break;
+    default:
+        ImGui::Text(state == 1 ? "Online: linked" : "Online: not started");
+        if (ImGui::Button("Create session"))
+            online_request_create("OrbiSkate", 8, "", "");
+        break;
+    }
+    ImGui::SetItemDefaultFocus();
+}
+
 extern "C" const uint32_t *rs_ui_frame(void) {
-    static unsigned frames;
+    static uint64_t last_us;
     if (!g_ready) {
         ImGui::CreateContext();
         ImGuiIO &io = ImGui::GetIO();
         io.IniFilename = nullptr;
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         ImGui::StyleColorsDark();
         ImGui::GetStyle().FontSizeBase = 22.f;
         g_ready = true;
     }
     ImGuiIO &io = ImGui::GetIO();
+    uint64_t now = sceKernelGetProcessTime();
+    bool reopened = now - last_us > 500000u; // the menu was closed in between
+    float dt = reopened ? 1.f / 60.f : (float)(now - last_us) / 1e6f;
+    last_us = now;
     io.DisplaySize = ImVec2((float)RS_UI_W, (float)RS_UI_H);
-    io.DeltaTime = 1.f / 60.f;
+    io.DeltaTime = dt < 0.001f ? 0.001f : dt > 0.1f ? 0.1f : dt;
+    feed_pad(io);
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2((float)RS_UI_W, (float)RS_UI_H));
+    if (reopened)
+        ImGui::SetNextWindowFocus();
     ImGui::Begin("OrbiSkate", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
-    ImGui::Text("Overlay ok, frame %u", frames++);
-    ImGui::Text("ImGui %s, software renderer", ImGui::GetVersion());
+    online_panel();
     ImGui::Separator();
-    ImGui::TextWrapped("No GPU and no official SDK: the panel is drawn by the CPU into the displayed buffer.");
+    ImGui::TextWrapped("L1+R1 close, D-pad move, X select");
     ImGui::End();
     ImGui::Render();
     for (int i = 0; i < RS_UI_W * RS_UI_H; i++)
