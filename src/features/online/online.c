@@ -562,7 +562,7 @@ static void *online_thread(void *arg) {
         handle_command();
         if (s_state == ONLINE_IN_SESSION) {
             pump();
-            if (cfg_enabled("online_selftest")) {
+            if (cfg_enabled("online_selftest") && !cfg_enabled("mp_sync")) { // mp_sync keeps the room open for the pose test
                 if (!selftest_end)
                     selftest_end = sceKernelGetProcessTime() + 4u * 1000000u;
                 else if (sceKernelGetProcessTime() > selftest_end) {

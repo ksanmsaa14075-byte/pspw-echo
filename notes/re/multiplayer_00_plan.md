@@ -193,3 +193,15 @@ local player object (the entry of the players vector with `u32[+0x40]==0`) for a
 Implemented in `src/features/multiplayer/probe.c`: hook on `rs_entity_create_core` (site `entity_create_core`, bytes re-read from IDA; logs only entities
 whose vtable is `0xbd7be50`, `ADDR_MP_SKATER_ENTITY_VTABLE`), plus `[entity+0xf8]`, `[comp+0x68]` and the local-player scan in the per-component dump.
 Same config keys (`mp_probe`, `mp_probe_create`). **Not yet run on console.**
+
+## 9. S2 status
+
+Implemented in `src/features/multiplayer/pose_sync.c` (config `mp_sync`, which also keeps the `online_selftest` room open instead of leaving after 4 s).
+- Local skater = the skater component that has a physics core (`[comp+0x78] != 0`). From the S1b log: only the spawn at the world position got
+  `core after 120b0cb9e0` from `rs_skater_component_create`; the menu/preview skaters at (1, -70, -5) stayed at 0. **Deduced, not validated**:
+  the log line `pose sync: local skater component` and the root coordinates received by the second client will show it.
+- Wire format and rate: see the comment at the top of `pose_sync.c` (20 Hz, key pose every 20 poses in 7 parts, deltas in one datagram).
+  Host-side self check of the codec (key + delta roundtrip) runs at the first capture and logs `codec self check ok`.
+- Receive: `pose_sync_tick()` from the client tick, counts datagrams, bytes and seq gaps per slot (slots 0..7), applies nothing to the game.
+- One console test: `go run ./cmd/posebot https://api.orbiskate.interverti.fr` (in `backend/`) joins the console's room as a second player and prints
+  the datagram rate. Expected: about 20 poses/s, each one datagram once the deltas are small.

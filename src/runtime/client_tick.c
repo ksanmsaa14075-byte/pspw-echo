@@ -55,6 +55,7 @@ static void on_client_tick(uint64_t client) {
     init_starter_loadout();
     update_challenge_requests();
     deliver_news();
+    pose_sync_tick();
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();
