@@ -4,4 +4,10 @@
 // Public repository of the files the plugin needs besides the .prx (icon, challenge catalog): interverti/orbiskate-assets.
 #define RS_ASSETS_URL "https://git.lbxmb.fr/interverti/orbiskate-assets/raw/branch/main"
 
+#include <stdint.h>
+
+// Our own SceNet pool and SceHttp context (also used by features/online). Created on first call; < 0 on failure.
+int32_t rs_net_pool(void);
+int32_t rs_http_context(void);
+
 int rs_download(const char *url, const char *path);

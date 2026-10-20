@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// A real API and relay on loopback, driven like a client does.
+type rig struct {
+	t    *testing.T
+	api  *httptest.Server
+	hub  *Hub
+	port int
+}
+
+func newRig(t *testing.T) *rig {
+	cfg := loadConfig()
+	cfg.PeerIdle = 2 * time.Second
+	dir := t.TempDir()
+	store, err := openStore(filepath.Join(dir, "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := newHub(cfg, bytes.Repeat([]byte{7}, 32))
+	relay, err := listenRelay(hub, "127.0.0.1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := httptest.NewServer(newAPI(cfg, newAuth(store, 30), hub, relay.port).Handler())
+	t.Cleanup(func() { api.Close(); relay.Close(); store.Close() })
+	return &rig{t, api, hub, relay.port}
+}
+
+type resp struct {
+	status int
+	body   map[string]any
+	raw    []byte
+}
+
+func (r *rig) call(method, path string, body any, token string) resp {
+	var rd bytes.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = *bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, r.api.URL+path, &rd)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var buf bytes.Buffer
+	buf.ReadFrom(res.Body)
+	out := resp{status: res.StatusCode, raw: buf.Bytes()}
+	json.Unmarshal(out.raw, &out.body)
+	return out
+}
+
+func (r *rig) register(name string) string {
+	res := r.call("POST", "/v1/register", map[string]string{"name": name, "password": "password123"}, "")
+	if res.status != 201 {
+		r.t.Fatalf("register %s: %d %s", name, res.status, res.raw)
+	}
+	return res.body["token"].(string)
+}
+
+type client struct {
+	t    *testing.T
+	c    *net.UDPConn
+	id   uint32
+	slot byte
+}
+
+func dial(t *testing.T, port int) *client {
+	c, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return &client{t: t, c: c}
+}
+
+func hdr(typ, dst byte, id uint32) []byte {
+	h := []byte{magic, typ, 0, dst, 0, 0, 0, 0}
+	binary.LittleEndian.PutUint32(h[4:], id)
+	return h
+}
+
+func (c *client) next(d time.Duration) ([]byte, bool) {
+	c.c.SetReadDeadline(time.Now().Add(d))
+	b := make([]byte, 2048)
+	n, err := c.c.Read(b)
+	return b[:n], err == nil
+}
+
+func (c *client) hello(res resp) {
+	tk, _ := base64.RawURLEncoding.DecodeString(res.body["relay"].(map[string]any)["ticket"].(string))
+	c.c.Write(append(hdr(typeHello, 0, 0), tk...))
+	ack, ok := c.next(time.Second)
+	if !ok || ack[1] != typeAck {
+		c.t.Fatalf("no ack: %v", ack)
+	}
+	c.id, c.slot = binary.LittleEndian.Uint32(ack[4:]), ack[2]
+}
+
+func TestAccounts(t *testing.T) {
+	r := newRig(t)
+	if s := r.call("POST", "/v1/register", map[string]string{"name": "ab", "password": "longenough"}, "").status; s != 400 {
+		t.Fatalf("short name: %d", s)
+	}
+	r.register("Alice")
+	if s := r.call("POST", "/v1/register", map[string]string{"name": "alice", "password": "whatever pw"}, "").status; s != 409 {
+		t.Fatalf("duplicate: %d", s)
+	}
+	if s := r.call("POST", "/v1/login", map[string]string{"name": "alice", "password": "wrong password"}, "").status; s != 401 {
+		t.Fatalf("wrong password: %d", s)
+	}
+	l := r.call("POST", "/v1/login", map[string]string{"name": "alice", "password": "password123"}, "")
+	tok, _ := l.body["token"].(string)
+	if l.status != 200 || r.call("GET", "/v1/me", nil, tok).body["name"] != "Alice" {
+		t.Fatalf("login/me failed: %d %s", l.status, l.raw)
+	}
+	if r.call("GET", "/v1/me", nil, "").status != 401 {
+		t.Fatal("anonymous /me accepted")
+	}
+	r.call("POST", "/v1/logout", nil, tok)
+	if r.call("GET", "/v1/me", nil, tok).status != 401 {
+		t.Fatal("token valid after logout")
+	}
+}
+
+func TestSessionsAndRelay(t *testing.T) {
+	r := newRig(t)
+	a, b, c := r.register("host1"), r.register("guest1"), r.register("guest2")
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Test room", "capacity": 2, "password": "pw"}, a)
+	if made.status != 201 {
+		t.Fatalf("create: %d %s", made.status, made.raw)
+	}
+	sid := int(made.body["session"].(map[string]any)["id"].(float64))
+	path := "/v1/sessions/" + itoa(sid) + "/"
+	if s := r.call("POST", path+"join", map[string]string{"password": "nope"}, b).status; s != 403 {
+		t.Fatalf("wrong room password: %d", s)
+	}
+	joined := r.call("POST", path+"join", map[string]string{"password": "pw"}, b)
+	if joined.status != 200 || joined.body["slot"].(float64) != 1 {
+		t.Fatalf("join: %d %s", joined.status, joined.raw)
+	}
+	if e := r.call("POST", path+"join", map[string]string{"password": "pw"}, c).body["error"]; e != "session_full" {
+		t.Fatalf("full room: %v", e)
+	}
+	list := r.call("GET", "/v1/sessions", nil, a)
+	var rows []SessionInfo
+	json.Unmarshal(list.raw, &rows)
+	if len(rows) != 1 || rows[0].Players != 2 || !rows[0].Locked {
+		t.Fatalf("list: %s", list.raw)
+	}
+
+	ca, cb := dial(t, r.port), dial(t, r.port)
+	ca.hello(made)
+	cb.hello(joined)
+	if ev, ok := ca.next(time.Second); !ok || ev[1] != typeEvent || ev[8] != 1 || ev[9] != 1 {
+		t.Fatalf("A did not hear B join: %v", ev)
+	}
+	if ev, ok := cb.next(time.Second); !ok || ev[1] != typeEvent || ev[9] != 0 {
+		t.Fatalf("B did not hear A: %v", ev)
+	}
+
+	// Unicast and broadcast; the relay stamps the sender's slot.
+	cb.c.Write(append(hdr(typeData, 0, cb.id), "hi"...))
+	if got, ok := ca.next(time.Second); !ok || got[1] != typeData || got[2] != 1 || string(got[8:]) != "hi" {
+		t.Fatalf("unicast: %v", got)
+	}
+	ca.c.Write(append(hdr(typeData, broadcast, ca.id), "all"...))
+	if got, ok := cb.next(time.Second); !ok || string(got[8:]) != "all" {
+		t.Fatalf("broadcast: %v", got)
+	}
+
+	// A forged peer id from another address is ignored; a ping needs no ticket and is echoed.
+	evil := dial(t, r.port)
+	evil.c.Write(append(hdr(typeData, 0, cb.id), "x"...))
+	if got, ok := ca.next(300 * time.Millisecond); ok {
+		t.Fatalf("forged packet delivered: %v", got)
+	}
+	evil.c.Write(append(hdr(typePing, 0, 0), "p"...))
+	if got, ok := evil.next(time.Second); !ok || got[1] != typePing {
+		t.Fatalf("ping: %v", got)
+	}
+
+	// Leaving frees the slot and tells the others; an empty room closes.
+	r.call("POST", path+"leave", nil, b)
+	if ev, ok := ca.next(time.Second); !ok || ev[1] != typeEvent || ev[8] != 2 {
+		t.Fatalf("A did not hear B leave: %v", ev)
+	}
+	r.call("POST", path+"leave", nil, a)
+	if s, _ := r.hub.Counts(); s != 0 {
+		t.Fatalf("room still open: %d", s)
+	}
+}
+
+func TestIdlePeerDropped(t *testing.T) {
+	r := newRig(t)
+	a := r.register("idler")
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Idle", "capacity": 4}, a)
+	dial(t, r.port).hello(made)
+	time.Sleep(2500 * time.Millisecond)
+	r.hub.Sweep()
+	if s, _ := r.hub.Counts(); s != 0 {
+		t.Fatal("silent peer kept its session")
+	}
+}
+
+func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }

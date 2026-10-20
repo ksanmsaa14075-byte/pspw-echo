@@ -12,11 +12,18 @@
 #define RS_DOWNLOAD_TIMEOUT_US (5u * 1000000u)
 
 // Our own net pool, SSL and HTTP contexts: the game keeps its own. Created once, never freed.
-static int32_t http_context(void) {
+static int32_t s_pool = -1;
+
+int32_t rs_net_pool(void) {
+    rs_http_context();
+    return s_pool;
+}
+
+int32_t rs_http_context(void) {
     static int32_t s_http = -1;
     if (s_http >= 0)
         return s_http;
-    int32_t pool = sceNetPoolCreate("orbiskate_net", 16 * 1024, 0);
+    int32_t pool = s_pool = sceNetPoolCreate("orbiskate_net", 16 * 1024, 0);
     int32_t ssl = pool >= 0 ? sceSslInit(256 * 1024) : -1;
     s_http = ssl >= 0 ? sceHttpInit(pool, ssl, 256 * 1024) : -1;
     if (s_http < 0)
@@ -28,7 +35,7 @@ static int32_t http_context(void) {
 // timeouts. Returns 1 on success; on any failure the existing file is left as is.
 int rs_download(const char *url, const char *path) {
     rs_log("OrbiSkate: download %s: start", url);
-    int32_t http = http_context();
+    int32_t http = rs_http_context();
     if (http < 0)
         return 0;
     char part[160];

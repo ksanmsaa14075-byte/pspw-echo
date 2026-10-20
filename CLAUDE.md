@@ -48,6 +48,7 @@ src/core/              # log, config RS_CONFIG, lectures mémoire, sites/patchs/
 src/runtime/           # client_tick, requêtes de niveau, menu (session join), hooks d'expressions, diagnostics
 src/features/          # une zone par dossier : boot/, profile/ (dont save_db*.c, une table par fichier), progression/
 src/build/ps4-<ver>/   # TOUTES les adresses, signatures et patchs liés à un eboot
+backend/               # serveur en ligne (Go) : comptes, sessions, relais UDP ; egg Pterodactyl/Calagopus ; voir backend/README.md
 pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
 notes/re/              # notes de reverse : une fiche par fonction identifiée
 docs/readme/fr/        # README en français (le README.md racine est en anglais)
@@ -56,7 +57,7 @@ docs/readme/fr/        # README en français (le README.md racine est en anglais
 1.30/                  # eboot.bin déchiffré de l'Update 1.30
 input/                 # fichiers du jeu (vide depuis l'abandon de la 1.25)
 game/                  # jeu PS4 extrait (vide depuis l'abandon de 1.00/1.25)
-tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself) et bases IDA (ida/eboot_129.i64, ida/eboot_130.i64)
+tools/                 # toolchain de build (OpenOrbis, SDK GoldHEN, make_fself, Go 1.27.3 dans go-dl/) et bases IDA (ida/eboot_129.i64, ida/eboot_130.i64)
 ```
 
 ## Environnement IDA

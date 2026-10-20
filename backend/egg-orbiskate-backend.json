@@ -1,0 +1,97 @@
+{
+    "_comment": "OrbiSkate backend egg (PTDL_v2): works on Pterodactyl and Calagopus.",
+    "meta": { "version": "PTDL_v2", "update_url": null },
+    "exported_at": "2026-10-20T00:00:00+00:00",
+    "name": "OrbiSkate Backend",
+    "author": "comptes@interverti.fr",
+    "description": "Accounts, game sessions and a UDP relay (TURN-like) for the OrbiSkate PS4 plugin.",
+    "features": null,
+    "docker_images": { "Debian": "ghcr.io/parkervcp/yolks:debian" },
+    "file_denylist": [],
+    "startup": "./orbiskate-backend",
+    "config": {
+        "files": "{}",
+        "startup": "{\"done\": \"orbiskate backend: http\"}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "container": "ghcr.io/pterodactyl/installers:alpine",
+            "entrypoint": "ash",
+            "script": "#!/bin/ash\n# Downloads the prebuilt static binary (make -C backend dist). Re-run the install (reinstall) to update it.\nset -e\ncd /mnt/server\nmkdir -p data\ncurl -fsSL -o orbiskate-backend.new \"${BINARY_URL}\"\nchmod +x orbiskate-backend.new\nmv -f orbiskate-backend.new orbiskate-backend\necho \"installed $(ls -l orbiskate-backend)\""
+        }
+    },
+    "variables": [
+        {
+            "name": "Binary URL",
+            "description": "Where the install script downloads the linux/amd64 binary from.",
+            "env_variable": "BINARY_URL",
+            "default_value": "https://git.lbxmb.fr/interverti/orbiskate-assets/raw/branch/main/orbiskate-backend-linux-amd64",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:500",
+            "field_type": "text"
+        },
+        {
+            "name": "Relay UDP port",
+            "description": "UDP port of the relay: add it as a second allocation of the server and open it in the firewall. The HTTP API uses the primary allocation (SERVER_PORT).",
+            "env_variable": "RELAY_PORT",
+            "default_value": "7777",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1024,65535",
+            "field_type": "text"
+        },
+        {
+            "name": "Public relay host",
+            "description": "Host name or IP the game connects to for the relay (UDP). It must reach this node directly: Nginx Proxy Manager does not carry it unless you add a UDP stream.",
+            "env_variable": "PUBLIC_HOST",
+            "default_value": "api.orbiskate.interverti.fr",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:253",
+            "field_type": "text"
+        },
+        {
+            "name": "Behind a proxy",
+            "description": "1 when a reverse proxy (Nginx Proxy Manager) terminates TLS and sets X-Forwarded-For.",
+            "env_variable": "TRUST_PROXY",
+            "default_value": "1",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|in:0,1",
+            "field_type": "text"
+        },
+        {
+            "name": "Max sessions",
+            "description": "Most game sessions at once.",
+            "env_variable": "MAX_SESSIONS",
+            "default_value": "2000",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,100000",
+            "field_type": "text"
+        },
+        {
+            "name": "Peer packets per second",
+            "description": "Sustained packets/s the relay accepts from one player.",
+            "env_variable": "PEER_PPS",
+            "default_value": "200",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:10,5000",
+            "field_type": "text"
+        },
+        {
+            "name": "Peer bytes per second",
+            "description": "Sustained bytes/s the relay accepts from one player.",
+            "env_variable": "PEER_BPS",
+            "default_value": "400000",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:10000,50000000",
+            "field_type": "text"
+        }
+    ]
+}

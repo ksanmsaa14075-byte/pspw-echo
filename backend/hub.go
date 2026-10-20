@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/binary"
+	"encoding/json"
+	"net/http"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+)
+
+const (
+	ticketTTL  = 60 * time.Second // time to send the first UDP packet after joining
+	pendingTTL = 30 * time.Second // a reserved slot nobody said hello on is freed after this
+)
+
+type apiError struct {
+	Status int
+	Code   string
+}
+
+func (e *apiError) Error() string { return e.Code }
+
+// Peer is one player's UDP endpoint, created by a valid HELLO. Immutable except for the rate-limit state.
+type Peer struct {
+	id      uint32
+	addr    netip.AddrPort
+	slot    uint8
+	account uint32
+	sess    *Session
+	last    atomic.Int64 // unix ms of the last packet
+	mu      sync.Mutex
+	pk, by  float64 // token buckets: packets, bytes
+	t       int64   // unix ms of the last refill
+}
+
+// allow spends one packet of n bytes from the peer's buckets (refilled at pps / bps, one second of burst).
+func (p *Peer) allow(n int, now int64, pps, bps int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	dt := float64(now-p.t) / 1000
+	p.t = now
+	p.pk = min(p.pk+dt*float64(pps), float64(pps))
+	p.by = min(p.by+dt*float64(bps), float64(bps))
+	if p.pk < 1 || p.by < float64(n) {
+		return false
+	}
+	p.pk--
+	p.by -= float64(n)
+	return true
+}
+
+type member struct {
+	account uint32
+	name    string
+	at      time.Time
+	peer    *Peer // nil until the player's first UDP packet
+}
+
+type Session struct {
+	id       uint32
+	name     string
+	mapName  string
+	capacity int
+	pass     *passwordHash
+	mu       sync.RWMutex // guards members, count, host
+	members  []*member    // index = slot
+	count    int
+	host     int
+}
+
+type passwordHash struct{ salt, hash []byte }
+
+func hashPass(salt []byte, pw string) []byte {
+	h := sha256.Sum256(append(append([]byte{}, salt...), pw...)) // ponytail: a room password is low value; argon2 if it ever guards more
+	return h[:]
+}
+
+type SessionInfo struct {
+	ID       uint32 `json:"id"`
+	Name     string `json:"name"`
+	Map      string `json:"map"`
+	Capacity int    `json:"capacity"`
+	Players  int    `json:"players"`
+	Locked   bool   `json:"locked"`
+	Host     string `json:"host"`
+}
+
+// Joined is what create and join return; the API adds the relay address.
+type Joined struct {
+	Session SessionInfo `json:"session"`
+	Slot    int         `json:"slot"`
+	Ticket  string      `json:"-"`
+}
+
+// Hub holds the sessions and the relay's peer table. Lock order: Hub.mu, then Session.mu.
+// The relay's hot path takes only Session.mu (read) and the lock-free peers map.
+type Hub struct {
+	cfg  Config
+	key  []byte
+	send func(b []byte, to netip.AddrPort)
+
+	mu        sync.RWMutex
+	byID      map[uint32]*Session
+	byAccount map[uint32]struct {
+		sid  uint32
+		slot int
+	}
+	nextID uint32
+	peers  sync.Map // peer id (uint32) -> *Peer
+
+	listMu   sync.Mutex
+	listAt   time.Time
+	listJSON []byte
+}
+
+func newHub(cfg Config, key []byte) *Hub {
+	return &Hub{cfg: cfg, key: key, byID: map[uint32]*Session{}, byAccount: map[uint32]struct {
+		sid  uint32
+		slot int
+	}{}}
+}
+
+func printable(s string, min, max int) bool {
+	if len(s) < min || len(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Session) info() SessionInfo { // s.mu held
+	return SessionInfo{s.id, s.name, s.mapName, s.capacity, s.count, s.pass != nil, s.members[s.host].name}
+}
+
+// joined reserves nothing: the caller has already put the member in its slot.
+func (h *Hub) joined(s *Session, slot int) *Joined {
+	s.mu.RLock()
+	info := s.info()
+	acc := s.members[slot].account
+	s.mu.RUnlock()
+	t := makeTicket(h.key, ticket{acc, s.id, uint8(slot), uint32(time.Now().Add(ticketTTL).Unix())})
+	return &Joined{Session: info, Slot: slot, Ticket: base64RawURL(t)}
+}
+
+// take puts a new member in the lowest free slot. Hub.mu and s.mu held.
+func (h *Hub) take(s *Session, acc Account) int {
+	slot := 0
+	for s.members[slot] != nil {
+		slot++
+	}
+	s.members[slot] = &member{account: acc.ID, name: acc.Name, at: time.Now()}
+	s.count++
+	h.byAccount[acc.ID] = struct {
+		sid  uint32
+		slot int
+	}{s.id, slot}
+	return slot
+}
+
+func (h *Hub) Create(acc Account, name string, capacity int, mapName, password string) (*Joined, error) {
+	if !printable(name, 1, 48) || capacity < 2 || capacity > h.cfg.MaxPlayers ||
+		!printable(mapName, 0, 128) || !printable(password, 0, 64) {
+		return nil, &apiError{http.StatusBadRequest, "bad_session"}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.byID) >= h.cfg.MaxSessions {
+		return nil, &apiError{http.StatusServiceUnavailable, "server_full"}
+	}
+	h.leaveLocked(acc.ID)
+	h.nextID++
+	s := &Session{id: h.nextID, name: name, mapName: mapName, capacity: capacity, members: make([]*member, capacity)}
+	if password != "" {
+		salt := randBytes(8)
+		s.pass = &passwordHash{salt, hashPass(salt, password)}
+	}
+	h.byID[s.id] = s
+	s.mu.Lock()
+	slot := h.take(s, acc)
+	s.mu.Unlock()
+	return h.joined(s, slot), nil
+}
+
+func (h *Hub) Join(acc Account, id uint32, password string) (*Joined, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := h.byID[id]
+	if s == nil {
+		return nil, &apiError{http.StatusNotFound, "no_session"}
+	}
+	if at, ok := h.byAccount[acc.ID]; ok && at.sid == id {
+		return h.joined(s, at.slot), nil // reconnect: same slot, fresh ticket
+	}
+	if s.pass != nil && subtle.ConstantTimeCompare(hashPass(s.pass.salt, password), s.pass.hash) != 1 {
+		return nil, &apiError{http.StatusForbidden, "wrong_password"}
+	}
+	s.mu.RLock()
+	full := s.count >= s.capacity
+	s.mu.RUnlock()
+	if full {
+		return nil, &apiError{http.StatusConflict, "session_full"}
+	}
+	h.leaveLocked(acc.ID)
+	s.mu.Lock()
+	slot := h.take(s, acc)
+	s.mu.Unlock()
+	return h.joined(s, slot), nil
+}
+
+func (h *Hub) Leave(account uint32) {
+	h.mu.Lock()
+	h.leaveLocked(account)
+	h.mu.Unlock()
+}
+
+func (h *Hub) leaveLocked(account uint32) {
+	if at, ok := h.byAccount[account]; ok {
+		h.removeLocked(h.byID[at.sid], at.slot)
+	}
+}
+
+// removeLocked frees a slot, tells the others, hands over the host role and closes an empty session. Hub.mu held.
+func (h *Hub) removeLocked(s *Session, slot int) {
+	s.mu.Lock()
+	m := s.members[slot]
+	if m == nil {
+		s.mu.Unlock()
+		return
+	}
+	s.members[slot] = nil
+	s.count--
+	if m.peer != nil {
+		h.peers.Delete(m.peer.id)
+		h.announce(s, slot, 2, nil)
+	}
+	if s.count > 0 && s.host == slot {
+		for i, o := range s.members { // the lowest slot takes over
+			if o != nil {
+				s.host = i
+				break
+			}
+		}
+	}
+	empty := s.count == 0
+	s.mu.Unlock()
+	delete(h.byAccount, m.account)
+	if empty {
+		delete(h.byID, s.id)
+	}
+}
+
+// announce sends an EVENT (1 joined, 2 left) about slot to everyone else in s. s.mu held.
+func (h *Hub) announce(s *Session, slot int, what byte, except *Peer) {
+	ev := [10]byte{magic, typeEvent, byte(slot), 0, 0, 0, 0, 0, what, byte(slot)}
+	for _, q := range s.members {
+		if q != nil && q.peer != nil && q.peer != except {
+			h.send(ev[:], q.peer.addr)
+		}
+	}
+}
+
+// hello turns a valid ticket plus the packet's source address into a peer.
+func (h *Hub) hello(payload []byte, from netip.AddrPort, now time.Time) {
+	t, ok := readTicket(h.key, payload)
+	if !ok || int64(t.exp) < now.Unix() {
+		return
+	}
+	h.mu.RLock()
+	s := h.byID[t.session]
+	h.mu.RUnlock()
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if int(t.slot) >= len(s.members) || s.members[t.slot] == nil || s.members[t.slot].account != t.account {
+		return
+	}
+	m := s.members[t.slot]
+	old := m.peer
+	if old != nil {
+		h.peers.Delete(old.id) // same player again (reconnect, new NAT port): the new address replaces the old
+	}
+	p := &Peer{addr: from, slot: t.slot, account: t.account, sess: s, pk: float64(h.cfg.PeerPPS), by: float64(h.cfg.PeerBPS), t: now.UnixMilli()}
+	p.last.Store(now.UnixMilli())
+	for {
+		p.id = binary.LittleEndian.Uint32(randBytes(4))
+		if _, dup := h.peers.LoadOrStore(p.id, p); p.id != 0 && !dup {
+			break
+		}
+	}
+	m.peer = p
+	ack := [8]byte{magic, typeAck, t.slot, byte(s.capacity)}
+	binary.LittleEndian.PutUint32(ack[4:], p.id)
+	h.send(ack[:], from)
+	if old == nil {
+		h.announce(s, int(t.slot), 1, p)
+		for i, q := range s.members { // tell the newcomer who is already there
+			if q != nil && q.peer != nil && q != m {
+				h.send([]byte{magic, typeEvent, byte(i), 0, 0, 0, 0, 0, 1, byte(i)}, from)
+			}
+		}
+	}
+}
+
+// Bye removes a peer that said goodbye.
+func (h *Hub) Bye(p *Peer) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p.sess.mu.RLock()
+	m := p.sess.members[p.slot]
+	p.sess.mu.RUnlock()
+	if m != nil && m.peer == p {
+		h.removeLocked(p.sess, int(p.slot))
+	}
+}
+
+// Sweep drops peers that went silent and slots that were reserved but never used.
+func (h *Hub) Sweep() {
+	now := time.Now()
+	idle := now.Add(-h.cfg.PeerIdle).UnixMilli()
+	pending := now.Add(-pendingTTL)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.byID {
+		var stale []int
+		s.mu.RLock()
+		for slot, m := range s.members {
+			if m != nil && ((m.peer != nil && m.peer.last.Load() < idle) || (m.peer == nil && m.at.Before(pending))) {
+				stale = append(stale, slot)
+			}
+		}
+		s.mu.RUnlock()
+		for _, slot := range stale { // removeLocked deletes map keys only: safe while ranging
+			h.removeLocked(s, slot)
+		}
+	}
+}
+
+// List is the JSON of all sessions, rebuilt at most once a second however many clients poll.
+func (h *Hub) List() []byte {
+	h.listMu.Lock()
+	defer h.listMu.Unlock()
+	if h.listJSON == nil || time.Since(h.listAt) > time.Second {
+		h.mu.RLock()
+		rows := make([]SessionInfo, 0, len(h.byID))
+		for _, s := range h.byID {
+			s.mu.RLock()
+			rows = append(rows, s.info())
+			s.mu.RUnlock()
+		}
+		h.mu.RUnlock()
+		h.listJSON, _ = json.Marshal(rows)
+		h.listAt = time.Now()
+	}
+	return h.listJSON
+}
+
+func (h *Hub) Counts() (sessions, players int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.byID), len(h.byAccount)
+}
+
+func base64RawURL(b []byte) string { return b64.EncodeToString(b) }

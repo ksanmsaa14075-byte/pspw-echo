@@ -1,0 +1,268 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// HTTP/JSON API. Put it behind a reverse proxy for TLS (TRUST_PROXY=1).
+//
+//	POST /v1/register {name, password}                   -> {token, account}
+//	POST /v1/login    {name, password}                   -> {token, account}
+//	POST /v1/logout                                      (Bearer token)
+//	GET  /v1/me                                          -> {id, name}
+//	GET  /v1/sessions                                    -> [{id, name, map, capacity, players, locked, host}]
+//	POST /v1/sessions {name, capacity, map?, password?}  -> {session, slot, relay: {host, port, ticket}}
+//	POST /v1/sessions/{id}/join {password?}              -> same
+//	POST /v1/sessions/{id}/leave
+//	GET  /healthz
+const maxBody = 4096
+
+type API struct {
+	cfg        Config
+	auth       *Auth
+	hub        *Hub
+	relayPort  int
+	authLimit  *limiter
+	generalLim *limiter
+}
+
+// limiter counts hits per key in fixed windows.
+type limiter struct {
+	mu    sync.Mutex
+	hits  map[string]int
+	limit int
+}
+
+func newLimiter(limit int, window time.Duration) *limiter {
+	l := &limiter{hits: map[string]int{}, limit: limit}
+	go func() {
+		for range time.Tick(window) {
+			l.mu.Lock()
+			clear(l.hits)
+			l.mu.Unlock()
+		}
+	}()
+	return l
+}
+
+func (l *limiter) hit(key string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.hits[key]++
+	if l.hits[key] > l.limit {
+		return &apiError{http.StatusTooManyRequests, "rate_limited"}
+	}
+	return nil
+}
+
+func newAPI(cfg Config, auth *Auth, hub *Hub, relayPort int) *API {
+	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute)}
+}
+
+func reply(w http.ResponseWriter, status int, body any) {
+	var data []byte
+	if raw, ok := body.([]byte); ok {
+		data = raw
+	} else {
+		data, _ = json.Marshal(body)
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	w.Write(data)
+}
+
+func (a *API) clientIP(r *http.Request) string {
+	if a.cfg.TrustProxy {
+		if f := r.Header.Get("X-Forwarded-For"); f != "" {
+			return strings.TrimSpace(f[strings.LastIndex(f, ",")+1:]) // the hop our own proxy appended
+		}
+	}
+	host, _, _ := net.SplitHostPort(r.RemoteAddr)
+	return host
+}
+
+func (a *API) relayHost(r *http.Request) string {
+	if a.cfg.PublicHost != "" {
+		return a.cfg.PublicHost
+	}
+	if host, _, err := net.SplitHostPort(r.Host); err == nil {
+		return host
+	}
+	return r.Host
+}
+
+func readBody(w http.ResponseWriter, r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if err := dec.Decode(v); err != nil && err.Error() != "EOF" { // an empty body is an empty object
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return &apiError{http.StatusRequestEntityTooLarge, "too_large"}
+		}
+		return &apiError{http.StatusBadRequest, "bad_json"}
+	}
+	return nil
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, acc Account, token string) error
+
+func (a *API) wrap(needAuth, strict bool, h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := a.generalLim.hit(a.clientIP(r))
+		if err == nil && strict {
+			err = a.authLimit.hit(a.clientIP(r))
+		}
+		var acc Account
+		var token string
+		if err == nil && needAuth {
+			tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if acc, ok = a.auth.Authenticate(tok); ok {
+				token = tok
+			} else {
+				err = &apiError{http.StatusUnauthorized, "unauthorized"}
+			}
+		}
+		if err == nil {
+			err = h(w, r, acc, token)
+		}
+		if err == nil {
+			return
+		}
+		var ae *apiError
+		switch {
+		case errors.As(err, &ae):
+			reply(w, ae.Status, map[string]string{"error": ae.Code})
+		case errors.Is(err, errBusy):
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "busy"})
+		default:
+			log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+			reply(w, http.StatusInternalServerError, map[string]string{"error": "internal"})
+		}
+	}
+}
+
+type credentials struct{ Name, Password string }
+
+func (a *API) credentials(w http.ResponseWriter, r *http.Request) (credentials, error) {
+	var c credentials
+	if err := readBody(w, r, &c); err != nil {
+		return c, err
+	}
+	if !validName(c.Name) || !validPassword(c.Password) {
+		return c, &apiError{http.StatusBadRequest, "bad_credentials"}
+	}
+	return c, nil
+}
+
+func (a *API) joinReply(w http.ResponseWriter, r *http.Request, status int, j *Joined) {
+	reply(w, status, map[string]any{"session": j.Session, "slot": j.Slot, "relay": map[string]any{
+		"host": a.relayHost(r), "port": a.relayPort, "ticket": j.Ticket}})
+}
+
+func (a *API) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		s, p := a.hub.Counts()
+		reply(w, 200, map[string]any{"ok": true, "sessions": s, "players": p})
+	})
+	session := func(status int, tok string, acc Account) map[string]any {
+		return map[string]any{"token": tok, "account": acc}
+	}
+	mux.HandleFunc("POST /v1/register", a.wrap(false, true, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
+		c, err := a.credentials(w, r)
+		if err != nil {
+			return err
+		}
+		tok, acc, err := a.auth.Register(c.Name, c.Password)
+		if errors.Is(err, errNameTaken) {
+			return &apiError{http.StatusConflict, "name_taken"}
+		}
+		if err != nil {
+			return err
+		}
+		reply(w, http.StatusCreated, session(201, tok, acc))
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/login", a.wrap(false, true, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
+		c, err := a.credentials(w, r)
+		if err != nil {
+			return err
+		}
+		tok, acc, err := a.auth.Login(c.Name, c.Password)
+		switch {
+		case errors.Is(err, errBadCreds):
+			return &apiError{http.StatusUnauthorized, "wrong_credentials"}
+		case errors.Is(err, errBanned):
+			return &apiError{http.StatusForbidden, "banned"}
+		case err != nil:
+			return err
+		}
+		reply(w, 200, session(200, tok, acc))
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/logout", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, tok string) error {
+		a.hub.Leave(acc.ID)
+		a.auth.Logout(tok)
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("GET /v1/me", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		reply(w, 200, acc)
+		return nil
+	}))
+	mux.HandleFunc("GET /v1/sessions", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
+		reply(w, 200, a.hub.List())
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		var b struct {
+			Name     string
+			Capacity int
+			Map      string
+			Password string
+		}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		j, err := a.hub.Create(acc, b.Name, b.Capacity, b.Map, b.Password)
+		if err != nil {
+			return err
+		}
+		a.joinReply(w, r, http.StatusCreated, j)
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/join", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+		var b struct{ Password string }
+		if err != nil {
+			return &apiError{http.StatusNotFound, "no_session"}
+		}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		j, err := a.hub.Join(acc, uint32(id), b.Password)
+		if err != nil {
+			return err
+		}
+		a.joinReply(w, r, 200, j)
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/leave", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		a.hub.Leave(acc.ID)
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusNotFound, map[string]string{"error": "not_found"})
+	})
+	return mux
+}
