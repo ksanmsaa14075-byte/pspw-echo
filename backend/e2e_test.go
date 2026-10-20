@@ -21,6 +21,7 @@ type rig struct {
 	api  *httptest.Server
 	hub  *Hub
 	port int
+	dev  *Devices
 }
 
 func newRig(t *testing.T) *rig {
@@ -36,9 +37,10 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := httptest.NewServer(newAPI(cfg, newAuth(store, 30), hub, relay.port).Handler())
+	a := newAPI(cfg, newAuth(store, 30), hub, relay.port)
+	api := httptest.NewServer(a.Handler())
 	t.Cleanup(func() { api.Close(); relay.Close(); store.Close() })
-	return &rig{t, api, hub, relay.port}
+	return &rig{t, api, hub, relay.port, a.devices}
 }
 
 type resp struct {

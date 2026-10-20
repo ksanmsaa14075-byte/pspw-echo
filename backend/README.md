@@ -3,6 +3,7 @@
 Go, standard library plus `modernc.org/sqlite` (pure Go, no cgo) and `x/crypto/argon2`. Three parts in one process:
 
 - **Accounts** (SQLite, argon2id, bearer tokens): `POST /v1/register`, `/v1/login`, `/v1/logout`, `GET /v1/me`.
+- **Console pairing** (device flow, in memory) and a **web page** at `GET /` (register / log in, then enter the console's code).
 - **Sessions** (in memory): `GET/POST /v1/sessions`, `POST /v1/sessions/{id}/join|leave`. Join and create return a relay ticket.
 - **UDP relay** (TURN-like, game traffic only): header format in `relay.go`. Auth is a 60 s HMAC ticket; no per-packet crypto.
 
@@ -10,6 +11,26 @@ Load design: the relay hot path takes one session read lock and one lock-free ma
 Several readers share one socket (one per CPU), 4 MiB socket buffers, per-peer token buckets (`PEER_PPS`, `PEER_BPS`).
 Ceiling: one process, one socket. Past that, shard sessions over several instances (ticket carries the session id).
 Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's larger packets itself.
+
+## API
+
+| Route | Auth | Reply |
+|---|---|---|
+| `POST /v1/register`, `/v1/login` `{name, password}` | none, 10/min/IP | `{token, account}` |
+| `POST /v1/logout`, `GET /v1/me` | Bearer | |
+| `POST /v1/device/code` | none, 10/min/IP | `{code, device_secret, expires_in: 600, interval: 3}` |
+| `POST /v1/device/poll` `{device_secret}` | none | `202 {status:"pending"}`, `200 {token, account}` once (365-day token), `410` expired or unknown |
+| `POST /v1/device/approve` `{code}` | Bearer (web user) | `200`, or `404` unknown/expired/used code; 8 tries/min per account and per IP |
+| `GET/POST /v1/sessions`, `POST /v1/sessions/{id}/join\|leave` | Bearer | see `hub.go` |
+| `GET /` | none | the web page (single file `page.html`, CSP by hash, no external asset) |
+| `GET /healthz` | none | |
+
+## Pairing a console
+
+1. The plugin calls `/v1/device/code` and shows the 6-character code (alphabet without 0/O/1/I) in the log and as a PS4 notification.
+2. The player opens the site, registers or logs in (token kept in the browser's `localStorage`), types the code in "Link a console".
+3. The console polls every `interval` seconds, receives its token once and stores it in `/data/OrbiSkate/online.token`.
+   The same account can pair several consoles. Codes and secrets live in memory only (secret stored as SHA-256): a restart just invalidates pending codes.
 
 ```bash
 make test    # go vet + go test -race (API + relay on loopback)

@@ -73,10 +73,12 @@ func (a *Auth) derive(pw string, salt []byte) ([]byte, error) {
 	}
 }
 
-func (a *Auth) issue(acc Account) (string, error) {
+func (a *Auth) issue(acc Account) (string, error) { return a.issueFor(acc, a.ttl) }
+
+func (a *Auth) issueFor(acc Account, ttl time.Duration) (string, error) {
 	tok := randBytes(32)
 	h := sha256.Sum256(tok)
-	if err := a.store.insertToken(h[:], acc.ID, time.Now().Add(a.ttl)); err != nil {
+	if err := a.store.insertToken(h[:], acc.ID, time.Now().Add(ttl)); err != nil {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(tok), nil

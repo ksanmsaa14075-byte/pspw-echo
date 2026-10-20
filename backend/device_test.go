@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDevicePairing(t *testing.T) {
+	r := newRig(t)
+	web := r.register("webuser")
+
+	c := r.call("POST", "/v1/device/code", nil, "")
+	code, secret := c.body["code"].(string), c.body["device_secret"].(string)
+	if c.status != 200 || len(code) != 6 || strings.ContainsAny(code, "01OI") || c.body["interval"].(float64) != 3 {
+		t.Fatalf("code: %d %s", c.status, c.raw)
+	}
+	poll := map[string]string{"device_secret": secret}
+	if s := r.call("POST", "/v1/device/poll", poll, "").status; s != 202 {
+		t.Fatalf("pending poll: %d", s)
+	}
+	if s := r.call("POST", "/v1/device/approve", map[string]string{"code": code}, "").status; s != 401 {
+		t.Fatalf("anonymous approve: %d", s)
+	}
+	// lower case and a dash are tolerated
+	if s := r.call("POST", "/v1/device/approve", map[string]string{"code": strings.ToLower(code[:3]) + "-" + code[3:]}, web).status; s != 200 {
+		t.Fatalf("approve: %d", s)
+	}
+	got := r.call("POST", "/v1/device/poll", poll, "")
+	tok, _ := got.body["token"].(string)
+	if got.status != 200 || tok == "" {
+		t.Fatalf("approved poll: %d %s", got.status, got.raw)
+	}
+	if me := r.call("GET", "/v1/me", nil, tok); me.status != 200 || me.body["name"] != "webuser" {
+		t.Fatalf("device token: %d %s", me.status, me.raw)
+	}
+	if s := r.call("POST", "/v1/device/poll", poll, "").status; s != 410 {
+		t.Fatalf("token handed out twice: %d", s)
+	}
+	if s := r.call("POST", "/v1/device/approve", map[string]string{"code": code}, web).status; s != 404 {
+		t.Fatalf("used code approved again: %d", s)
+	}
+}
+
+func TestDeviceExpiryAndWrongCode(t *testing.T) {
+	r := newRig(t)
+	web := r.register("webuser")
+	c := r.call("POST", "/v1/device/code", nil, "")
+	code, secret := c.body["code"].(string), c.body["device_secret"].(string)
+	if s := r.call("POST", "/v1/device/approve", map[string]string{"code": "ZZZZZZ"}, web).status; s != 404 {
+		t.Fatalf("wrong code: %d", s)
+	}
+	if s := r.call("POST", "/v1/device/poll", map[string]string{"device_secret": "nope"}, "").status; s != 410 {
+		t.Fatalf("bad secret: %d", s)
+	}
+	r.dev.mu.Lock()
+	r.dev.byCode[code].expires = time.Now().Add(-time.Second)
+	r.dev.mu.Unlock()
+	if s := r.call("POST", "/v1/device/approve", map[string]string{"code": code}, web).status; s != 404 {
+		t.Fatalf("expired code approved: %d", s)
+	}
+	if s := r.call("POST", "/v1/device/poll", map[string]string{"device_secret": secret}, "").status; s != 410 {
+		t.Fatalf("expired poll: %d", s)
+	}
+}
+
+func TestDeviceBruteForceLimited(t *testing.T) {
+	r := newRig(t)
+	web := r.register("webuser")
+	last := 0
+	for i := 0; i < 12; i++ {
+		last = r.call("POST", "/v1/device/approve", map[string]string{"code": "AAAAAA"}, web).status
+	}
+	if last != 429 {
+		t.Fatalf("no rate limit on approve: %d", last)
+	}
+}
+
+func TestPage(t *testing.T) {
+	r := newRig(t)
+	p := r.call("GET", "/", nil, "")
+	if p.status != 200 || !strings.Contains(string(p.raw), "Link a console") {
+		t.Fatalf("page: %d", p.status)
+	}
+	if r.call("GET", "/nope", nil, "").status != 404 || r.call("GET", "/healthz", nil, "").status != 200 {
+		t.Fatal("routing broken")
+	}
+	if !strings.Contains(pageCSP, "default-src 'self'") || !strings.Contains(pageCSP, "sha256-") {
+		t.Fatal(pageCSP)
+	}
+}

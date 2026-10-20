@@ -24,6 +24,10 @@ import (
 //	POST /v1/sessions {name, capacity, map?, password?}  -> {session, slot, relay: {host, port, ticket}}
 //	POST /v1/sessions/{id}/join {password?}              -> same
 //	POST /v1/sessions/{id}/leave
+//	POST /v1/device/code                                 -> {code, device_secret, expires_in, interval}
+//	POST /v1/device/poll {device_secret}                 -> 202 pending | 200 {token, account} | 410
+//	POST /v1/device/approve {code}                       (Bearer token of a web user)
+//	GET  /                                               web page: sign in, pair a console
 //	GET  /healthz
 const maxBody = 4096
 
@@ -34,6 +38,8 @@ type API struct {
 	relayPort  int
 	authLimit  *limiter
 	generalLim *limiter
+	approveLim *limiter
+	devices    *Devices
 }
 
 // limiter counts hits per key in fixed windows.
@@ -66,7 +72,7 @@ func (l *limiter) hit(key string) error {
 }
 
 func newAPI(cfg Config, auth *Auth, hub *Hub, relayPort int) *API {
-	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute)}
+	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute), newLimiter(8, time.Minute), newDevices()}
 }
 
 func reply(w http.ResponseWriter, status int, body any) {
@@ -261,6 +267,8 @@ func (a *API) Handler() http.Handler {
 		reply(w, 200, map[string]bool{"ok": true})
 		return nil
 	}))
+	a.deviceRoutes(mux)
+	mux.HandleFunc("GET /{$}", servePage)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 	})

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OrbiSkate</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#ccc;--acc:#e8590c}
+@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#999;--line:#444}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:26rem;margin:0 auto;padding:2rem 16px}
+h1{margin:0 0 .25rem}p{color:var(--mut)}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.25rem 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
+button.alt{background:none;color:var(--fg);border-color:var(--line)}
+#code{text-transform:uppercase;letter-spacing:.3em;text-align:center;font-size:1.6rem}
+#msg{min-height:1.5rem;font-weight:600}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<h1>OrbiSkate</h1>
+<p>Account for online play.</p>
+<div id="msg" role="status"></div>
+<form id="auth" hidden>
+<input id="name" placeholder="Name (3-20: letters, digits, _ -)" autocomplete="username" required>
+<input id="pw" type="password" placeholder="Password (8 characters min.)" autocomplete="current-password" required>
+<button data-act="login">Log in</button>
+<button data-act="register" class="alt">Create account</button>
+</form>
+<form id="pair" hidden>
+<p>Logged in as <b id="who"></b></p>
+<h2>Link a console</h2>
+<p>Enter the 6-character code shown on the PS4.</p>
+<input id="code" maxlength="7" autocomplete="off" placeholder="ABC123" required>
+<button>Link</button>
+<button type="button" id="out" class="alt">Log out</button>
+</form>
+</main>
+<script>
+const $=id=>document.getElementById(id),msg=(t,bad)=>{$("msg").textContent=t;$("msg").style.color=bad?"#d33":""};
+const errs={wrong_credentials:"Wrong name or password.",name_taken:"That name is already taken.",bad_credentials:"Invalid name or password.",no_such_code:"Unknown or expired code.",rate_limited:"Too many attempts, wait a minute.",banned:"Account banned."};
+let tok=null;try{tok=localStorage.getItem("tok")}catch(e){}
+async function api(path,body,auth){
+ const h={"Content-Type":"application/json"};if(auth&&tok)h.Authorization="Bearer "+tok;
+ const r=await fetch(path,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined});
+ let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,status:r.status,j};
+}
+function show(me){$("auth").hidden=!!me;$("pair").hidden=!me;if(me)$("who").textContent=me.name}
+function setTok(t){tok=t;try{t?localStorage.setItem("tok",t):localStorage.removeItem("tok")}catch(e){}}
+$("auth").addEventListener("submit",async e=>{
+ e.preventDefault();const act=e.submitter&&e.submitter.dataset.act||"login";
+ const r=await api("/v1/"+act,{name:$("name").value,password:$("pw").value});
+ if(!r.ok){msg(errs[r.j.error]||"Error "+r.status,1);return}
+ setTok(r.j.token);$("pw").value="";msg("");show(r.j.account);
+});
+$("pair").addEventListener("submit",async e=>{
+ e.preventDefault();const r=await api("/v1/device/approve",{code:$("code").value},1);
+ if(r.status==401){setTok(null);show(null);msg("Session expired, log in again.",1);return}
+ if(!r.ok){msg(errs[r.j.error]||"Error "+r.status,1);return}
+ $("code").value="";msg("Console linked. It connects within a few seconds.");
+});
+$("out").onclick=async()=>{await api("/v1/logout",{},1);setTok(null);show(null);msg("")};
+(async()=>{if(!tok)return show(null);const r=await api("/v1/me",null,1);if(r.ok)show(r.j);else{setTok(null);show(null)}})();
+</script>
+</body>
+</html>

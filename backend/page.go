@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package main
+
+import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/base64"
+	"net/http"
+	"strings"
+)
+
+//go:embed page.html
+var pageHTML []byte
+
+// CSP allows exactly the page's own inline <style> and <script>, by hash.
+var pageCSP = func() string {
+	h := func(tag string) string {
+		s := string(pageHTML)
+		i := strings.Index(s, "<"+tag+">") + len(tag) + 2
+		sum := sha256.Sum256([]byte(s[i : i+strings.Index(s[i:], "</"+tag+">")]))
+		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+	}
+	return "default-src 'self'; script-src " + h("script") + "; style-src " + h("style") +
+		"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+}()
+
+func servePage(w http.ResponseWriter, r *http.Request) {
+	hd := w.Header()
+	hd.Set("Content-Type", "text/html; charset=utf-8")
+	hd.Set("Content-Security-Policy", pageCSP)
+	hd.Set("X-Content-Type-Options", "nosniff")
+	hd.Set("X-Frame-Options", "DENY")
+	hd.Set("Referrer-Policy", "no-referrer")
+	hd.Set("Cache-Control", "no-store")
+	w.Write(pageHTML)
+}
