@@ -5,9 +5,33 @@
 #define RS_ONLINE_URL "https://api.orbiskate.interverti.fr"
 #define RS_ONLINE_RELAY_HOST "api.orbiskate.interverti.fr"
 #define RS_ONLINE_RELAY_PORT 7777
-// Device account (name and password made on first run), kept here. Not the PSN account: the plugin never contacts PSN.
-#define RS_ONLINE_ACCOUNT_FILE RS_LOG_DIR "/online.acc"
+// Device token (made by pairing, see online_request_pairing), kept here. Not the PSN account: the plugin never contacts PSN.
+#define RS_ONLINE_TOKEN_FILE RS_LOG_DIR "/online.token"
 
-// Starts the online thread: registers or logs in the device account, then pings the relay. Returns 0 if the thread
-// could not be created. The login token stays in the thread's memory until the game transport needs it.
+// Starts the net thread: checks the saved token (with none, nothing is contacted), then serves pairing and session
+// requests and the relay socket. Returns 0 if the thread could not be created.
 int online_start(void);
+
+enum { ONLINE_OFFLINE, ONLINE_LOGGED_IN, ONLINE_JOINING, ONLINE_IN_SESSION, ONLINE_PAIRING };
+
+// Pairing: the console shows a 6-character code, the player types it on the website while logged in. Valid while
+// online_state() == ONLINE_PAIRING (about 10 minutes), then ONLINE_LOGGED_IN (paired) or ONLINE_OFFLINE (expired).
+int online_request_pairing(void);      // 0 unless offline
+const char *online_pairing_code(void); // NULL outside ONLINE_PAIRING
+#define ONLINE_BROADCAST 0xff
+
+// Everything below is safe to call from the game thread: requests only queue work for the net thread (latest wins), and
+// sends and receives never block. Follow a request with online_state() / online_slot().
+int online_request_create(const char *name, int capacity, const char *map, const char *password); // 0 if refused
+int online_request_join(uint32_t session_id, const char *password);
+void online_request_leave(void);
+
+int online_state(void);
+int online_slot(void);            // our slot, -1 outside a session
+uint32_t online_session_id(void); // 0 outside a session
+int online_peer_present(int slot);
+
+// Datagrams of up to 1492 bytes, relayed to a slot or to everyone else (ONLINE_BROADCAST). Unreliable, unordered.
+int online_send(int dst_slot, const void *data, size_t len);
+// Next received datagram: its length (0: none), sender slot in *src_slot.
+int online_recv(int *src_slot, void *buf, size_t cap);

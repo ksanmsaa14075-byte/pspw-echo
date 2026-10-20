@@ -82,110 +82,480 @@ static int http_json(int post, const char *path, const char *body, const char *t
     return status;
 }
 
-static int random_hex(char *out, size_t bytes) {
-    uint8_t raw[16];
-    int32_t fd = sceKernelOpen("/dev/urandom", 0, 0);
-    if (fd < 0 || bytes > sizeof(raw))
-        return 0;
-    int ok = (size_t)sceKernelRead(fd, raw, bytes) == bytes;
+// The device token (never a password) is all the console keeps: made by pairing, see online_request_pairing().
+static void load_token(void) {
+    char buf[sizeof(s_token)] = {0};
+    int32_t fd = sceKernelOpen(RS_ONLINE_TOKEN_FILE, 0, 0);
+    s_token[0] = 0;
+    if (fd < 0)
+        return;
+    sceKernelRead(fd, buf, sizeof(buf) - 1);
     sceKernelClose(fd);
-    for (size_t i = 0; ok && i < bytes; i++)
-        snprintf(out + 2 * i, 3, "%02x", raw[i]);
+    for (char *p = buf; *p; p++)
+        if (*p <= ' ') {
+            *p = 0;
+            break;
+        }
+    snprintf(s_token, sizeof(s_token), "%s", buf);
+}
+
+// An empty token truncates the file: that is how a token the server dropped is forgotten.
+static void save_token(const char *token) {
+    int32_t fd = sceKernelOpen(RS_ONLINE_TOKEN_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0600);
+    if (fd < 0)
+        return;
+    sceKernelWrite(fd, token, strlen(token));
+    sceKernelClose(fd);
+}
+
+// Asks the server whether the token still works. 1 yes, 0 no (token forgotten), -1 server unreachable (token kept).
+static int validate_token(void) {
+    static char reply[256];
+    if (!s_token[0])
+        return 0;
+    int st = http_json(0, "/v1/me", NULL, s_token, reply, sizeof(reply));
+    rs_log("OrbiSkate: online: token check -> HTTP %d", st);
+    if (st == 200)
+        return 1;
+    if (st != 401)
+        return -1;
+    s_token[0] = 0;
+    save_token("");
+    return 0;
+}
+
+// Resolves `host` (name or dotted quad) to a network-order IPv4 address.
+static int resolve(const char *host, uint32_t *addr) {
+    OrbisNetInAddr ip = {0};
+    if (sceNetInetPton(ORBIS_NET_AF_INET, host, &ip) == 1) {
+        *addr = ip.s_addr;
+        return 1;
+    }
+    int32_t pool = rs_net_pool();
+    int32_t rid = pool >= 0 ? sceNetResolverCreate("orbiskate", pool, 0) : -1;
+    int ok = rid >= 0 && sceNetResolverStartNtoa(rid, host, &ip, 0, 0, 0) >= 0;
+    if (rid >= 0)
+        sceNetResolverDestroy(rid);
+    *addr = ip.s_addr;
     return ok;
 }
 
-// The device account is "name password" on one line; made once, on the first successful registration.
-static int load_account(char *name, char *pass) {
-    char buf[128] = {0};
-    int32_t fd = sceKernelOpen(RS_ONLINE_ACCOUNT_FILE, 0, 0);
-    if (fd < 0)
-        return 0;
-    sceKernelRead(fd, buf, sizeof(buf) - 1);
-    sceKernelClose(fd);
-    return sscanf(buf, "%24s %48s", name, pass) == 2;
-}
+// Relay datagram, see backend/relay.go: [0] 0xA5 [1] type [2] source slot [3] destination slot [4..7] peer id (LE).
+#define RELAY_MAGIC 0xa5
+enum { R_HELLO = 1, R_ACK, R_DATA, R_KEEPALIVE, R_BYE, R_PING, R_EVENT };
+#define RELAY_MAX 1500
+#define RELAY_KEEPALIVE_US (5u * 1000000u)
+#define RELAY_LOST_US (15u * 1000000u)
 
-static void save_account(const char *name, const char *pass) {
-    char line[96];
-    int32_t fd = sceKernelOpen(RS_ONLINE_ACCOUNT_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0600);
-    if (fd < 0)
-        return;
-    int n = snprintf(line, sizeof(line), "%s %s\n", name, pass);
-    sceKernelWrite(fd, line, (size_t)n);
-    sceKernelClose(fd);
-}
-
-static int login(void) {
-    static char reply[1024];
-    char name[32], pass[64], body[160];
-    if (!load_account(name, pass)) {
-        char suffix[9], secret[25];
-        if (!random_hex(suffix, 4) || !random_hex(secret, 12)) {
-            rs_log("OrbiSkate: online: no random source");
-            return 0;
+static int b64url_decode(const char *s, uint8_t *out, size_t cap) {
+    uint32_t acc = 0;
+    int bits = 0;
+    size_t n = 0;
+    for (; *s; s++) {
+        int v;
+        if (*s >= 'A' && *s <= 'Z') v = *s - 'A';
+        else if (*s >= 'a' && *s <= 'z') v = *s - 'a' + 26;
+        else if (*s >= '0' && *s <= '9') v = *s - '0' + 52;
+        else if (*s == '-') v = 62;
+        else if (*s == '_') v = 63;
+        else return -1;
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n >= cap)
+                return -1;
+            out[n++] = (uint8_t)(acc >> bits);
         }
-        snprintf(name, sizeof(name), "ps4-%s", suffix);
-        snprintf(pass, sizeof(pass), "%s", secret);
-        snprintf(body, sizeof(body), "{\"name\":\"%s\",\"password\":\"%s\"}", name, pass);
-        int st = http_json(1, "/v1/register", body, NULL, reply, sizeof(reply));
-        rs_log("OrbiSkate: online: register %s -> HTTP %d", name, st);
-        if (st != 201 || !json_str(reply, "token", s_token, sizeof(s_token)))
-            return 0;
-        save_account(name, pass); // only once the server has it
-        return 1;
     }
-    snprintf(body, sizeof(body), "{\"name\":\"%s\",\"password\":\"%s\"}", name, pass);
-    int st = http_json(1, "/v1/login", body, NULL, reply, sizeof(reply));
-    rs_log("OrbiSkate: online: login %s -> HTTP %d", name, st);
-    return st == 200 && json_str(reply, "token", s_token, sizeof(s_token));
+    return (int)n;
 }
 
-// PING needs no ticket and is echoed by the relay: proves UDP reaches it, and measures the round trip.
-static void relay_ping(void) {
-    int32_t pool = rs_net_pool();
-    OrbisNetInAddr ip = {0};
-    int32_t rid = pool >= 0 ? sceNetResolverCreate("orbiskate", pool, 0) : -1;
-    if (rid < 0 || sceNetResolverStartNtoa(rid, RS_ONLINE_RELAY_HOST, &ip, 0, 0, 0) < 0) {
-        rs_log("OrbiSkate: online: cannot resolve %s", RS_ONLINE_RELAY_HOST);
-        if (rid >= 0)
-            sceNetResolverDestroy(rid);
-        return;
+static void relay_header(uint8_t *h, int type, int dst, uint32_t peer) {
+    h[0] = RELAY_MAGIC;
+    h[1] = (uint8_t)type;
+    h[2] = 0;
+    h[3] = (uint8_t)dst;
+    memcpy(h + 4, &peer, 4); // x86-64: little endian
+}
+
+// ---- state shared with the game thread -------------------------------------------------------------------------
+
+static volatile int s_state = ONLINE_OFFLINE;
+static volatile int s_slot = -1;
+static volatile uint32_t s_session;
+static volatile int s_sock = -1;
+static uint32_t s_peer_id;
+static OrbisNetSockaddr s_to_raw;
+static uint8_t s_present[32]; // bit per slot, written by the net thread only
+
+// Commands from the game thread: latest wins, taken by the net thread.
+static struct {
+    int kind; // 0 none, 1 create, 2 join, 3 leave
+    char name[49], map[129], pass[65];
+    int capacity;
+    uint32_t id;
+} s_cmd;
+static volatile int s_cmd_lock;
+static void cmd_lock(void) { while (__sync_lock_test_and_set(&s_cmd_lock, 1)) sceKernelUsleep(50); }
+static void cmd_unlock(void) { __sync_lock_release(&s_cmd_lock); }
+
+// Packets received: single producer (net thread), single consumer (the game thread).
+#define RING_SIZE 64
+static struct {
+    uint16_t len;
+    uint8_t slot, data[RELAY_MAX];
+} s_ring[RING_SIZE];
+static volatile uint32_t s_ring_head, s_ring_tail;
+
+static volatile int s_pair_req;
+static char s_code[8];
+
+int online_state(void) { return s_state; }
+int online_request_pairing(void) {
+    if (s_state != ONLINE_OFFLINE)
+        return 0;
+    s_pair_req = 1;
+    return 1;
+}
+const char *online_pairing_code(void) { return s_state == ONLINE_PAIRING && s_code[0] ? s_code : NULL; }
+int online_slot(void) { return s_state == ONLINE_IN_SESSION ? s_slot : -1; }
+uint32_t online_session_id(void) { return s_state == ONLINE_IN_SESSION ? s_session : 0; }
+int online_peer_present(int slot) {
+    return slot >= 0 && slot < 256 && s_state == ONLINE_IN_SESSION && (s_present[slot >> 3] >> (slot & 7) & 1);
+}
+
+static int json_safe(const char *s) {
+    for (; *s; s++)
+        if (*s == '"' || *s == '\\' || (unsigned char)*s < 0x20)
+            return 0;
+    return 1;
+}
+
+int online_request_create(const char *name, int capacity, const char *map, const char *password) {
+    if (!name || !*name || !json_safe(name) || strlen(name) > 48 || capacity < 2 || capacity > 250)
+        return 0;
+    map = map ? map : "";
+    password = password ? password : "";
+    if (!json_safe(map) || strlen(map) > 128 || !json_safe(password) || strlen(password) > 64)
+        return 0;
+    cmd_lock();
+    s_cmd.kind = 1;
+    s_cmd.capacity = capacity;
+    snprintf(s_cmd.name, sizeof(s_cmd.name), "%s", name);
+    snprintf(s_cmd.map, sizeof(s_cmd.map), "%s", map);
+    snprintf(s_cmd.pass, sizeof(s_cmd.pass), "%s", password);
+    cmd_unlock();
+    return 1;
+}
+
+int online_request_join(uint32_t id, const char *password) {
+    password = password ? password : "";
+    if (!json_safe(password) || strlen(password) > 64)
+        return 0;
+    cmd_lock();
+    s_cmd.kind = 2;
+    s_cmd.id = id;
+    snprintf(s_cmd.pass, sizeof(s_cmd.pass), "%s", password);
+    cmd_unlock();
+    return 1;
+}
+
+void online_request_leave(void) {
+    cmd_lock();
+    s_cmd.kind = 3;
+    cmd_unlock();
+}
+
+// Sends from any thread. UDP sendto on the net thread's socket; dst is a slot or ONLINE_BROADCAST.
+int online_send(int dst, const void *data, size_t len) {
+    int sock = s_sock;
+    if (s_state != ONLINE_IN_SESSION || sock < 0 || len == 0 || len > RELAY_MAX - 8)
+        return 0;
+    uint8_t pkt[RELAY_MAX];
+    relay_header(pkt, R_DATA, dst, s_peer_id);
+    memcpy(pkt + 8, data, len);
+    return sceNetSendto(sock, pkt, len + 8, 0, &s_to_raw, sizeof(rs_sockaddr_in)) == (int32_t)(len + 8);
+}
+
+// Next received packet, or 0 if none. Game thread only.
+int online_recv(int *src_slot, void *buf, size_t cap) {
+    if (s_ring_tail == s_ring_head)
+        return 0;
+    uint32_t i = s_ring_tail % RING_SIZE;
+    int n = s_ring[i].len;
+    if ((size_t)n > cap) {
+        s_ring_tail++;
+        return 0;
     }
-    sceNetResolverDestroy(rid);
+    *src_slot = s_ring[i].slot;
+    memcpy(buf, s_ring[i].data, (size_t)n);
+    __sync_synchronize();
+    s_ring_tail++;
+    return n;
+}
+
+// ---- net thread ------------------------------------------------------------------------------------------------
+
+static char s_reply[2048];
+
+// 401 means the token is gone (expired, revoked): forget it and go back offline, the player pairs again.
+static int api_call(int post, const char *path, const char *body) {
+    int st = http_json(post, path, body, s_token, s_reply, sizeof(s_reply));
+    if (st == 401) {
+        s_token[0] = 0;
+        save_token("");
+        s_state = ONLINE_OFFLINE;
+        rs_log("OrbiSkate: online: token rejected, pair the console again");
+    }
+    return st;
+}
+
+static int json_num(const char *json, const char *key, long *out) {
+    char pat[40];
+    snprintf(pat, sizeof(pat), "\"%s\":", key);
+    const char *p = strstr(json, pat);
+    if (!p)
+        return 0;
+    *out = strtol(p + strlen(pat), NULL, 10);
+    return 1;
+}
+
+static void relay_close(void) {
+    int sock = s_sock;
+    if (sock >= 0) {
+        uint8_t bye[8];
+        relay_header(bye, R_BYE, 0, s_peer_id);
+        sceNetSendto(sock, bye, sizeof(bye), 0, &s_to_raw, sizeof(rs_sockaddr_in));
+        s_state = ONLINE_LOGGED_IN;
+        s_sock = -1;
+        sceNetSocketClose(sock);
+    }
+    memset(s_present, 0, sizeof(s_present));
+    s_ring_tail = s_ring_head;
+    s_slot = -1;
+    s_session = 0;
+}
+
+// The reply of create / join holds the relay address and ticket: open the socket and say hello until acked.
+static int relay_open(const char *reply) {
+    const char *relay = strstr(reply, "\"relay\":{");
+    const char *session = strstr(reply, "\"session\":{");
+    char host[96], ticket_b64[64];
+    uint8_t hello[8 + 29];
+    long port = 0, slot = 0, sid = 0;
+    uint32_t addr;
+    if (!relay || !session || !json_str(relay, "host", host, sizeof(host)) || !json_num(relay, "port", &port) ||
+        !json_str(relay, "ticket", ticket_b64, sizeof(ticket_b64)) || !json_num(session, "id", &sid) ||
+        !json_num(reply, "slot", &slot) || b64url_decode(ticket_b64, hello + 8, 29) != 29) {
+        rs_log("OrbiSkate: online: unreadable session reply");
+        return 0;
+    }
+    if (!resolve(host, &addr)) {
+        rs_log("OrbiSkate: online: cannot resolve relay %s", host);
+        return 0;
+    }
     int32_t sock = sceNetSocket("orbiskate_relay", ORBIS_NET_AF_INET, ORBIS_NET_SOCK_DGRAM, 0);
-    if (sock < 0) {
-        rs_log("OrbiSkate: online: socket 0x%x", sock);
+    if (sock < 0)
+        return 0;
+    int32_t timeout_us = 1000 * 1000;
+    sceNetSetsockopt(sock, RS_SOL_SOCKET, RS_SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
+    rs_sockaddr_in to = {.len = sizeof(to), .family = ORBIS_NET_AF_INET, .port = sceNetHtons((uint16_t)port), .addr = addr};
+    memcpy(&s_to_raw, &to, sizeof(to));
+    relay_header(hello, R_HELLO, 0, 0);
+    for (int attempt = 0; attempt < 5; attempt++) {
+        uint8_t ack[64];
+        sceNetSendto(sock, hello, sizeof(hello), 0, &s_to_raw, sizeof(to));
+        int32_t n = sceNetRecvfrom(sock, ack, sizeof(ack), 0, NULL, NULL);
+        if (n >= 8 && ack[0] == RELAY_MAGIC && ack[1] == R_ACK) {
+            memcpy(&s_peer_id, ack + 4, 4);
+            s_slot = ack[2];
+            s_session = (uint32_t)sid;
+            timeout_us = 100 * 1000; // pump() polls
+            sceNetSetsockopt(sock, RS_SOL_SOCKET, RS_SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
+            s_sock = sock;
+            s_state = ONLINE_IN_SESSION;
+            rs_log("OrbiSkate: online: session %ld slot %ld (capacity %d), relay %s:%ld", sid, slot, ack[3], host, port);
+            return 1;
+        }
+    }
+    sceNetSocketClose(sock);
+    rs_log("OrbiSkate: online: relay %s:%ld did not ack", host, port);
+    return 0;
+}
+
+static void handle_command(void) {
+    cmd_lock();
+    struct { int kind, capacity; char name[49], map[129], pass[65]; uint32_t id; } c;
+    c.kind = s_cmd.kind;
+    c.capacity = s_cmd.capacity;
+    c.id = s_cmd.id;
+    memcpy(c.name, s_cmd.name, sizeof(c.name));
+    memcpy(c.map, s_cmd.map, sizeof(c.map));
+    memcpy(c.pass, s_cmd.pass, sizeof(c.pass));
+    s_cmd.kind = 0;
+    cmd_unlock();
+    if (!c.kind)
+        return;
+    if (c.kind == 3) {
+        uint32_t sid = s_session;
+        relay_close();
+        if (sid) {
+            char path[64];
+            snprintf(path, sizeof(path), "/v1/sessions/%lu/leave", (unsigned long)sid);
+            api_call(1, path, "");
+        }
+        rs_log("OrbiSkate: online: left session %lu", (unsigned long)sid);
         return;
     }
-    int32_t timeout_us = 2 * 1000 * 1000;
-    sceNetSetsockopt(sock, RS_SOL_SOCKET, RS_SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
-    rs_sockaddr_in to = {.len = sizeof(to), .family = ORBIS_NET_AF_INET, .port = sceNetHtons(RS_ONLINE_RELAY_PORT), .addr = ip.s_addr};
-    uint8_t pkt[12] = {0xa5, 6, 0, 0, 0, 0, 0, 0, 'O', 'S', 'K', 'A'}; // magic, PING, header, payload
-    uint8_t echo[32];
-    for (int attempt = 1; attempt <= 3; attempt++) {
-        uint64_t t0 = sceKernelGetProcessTime();
-        sceNetSendto(sock, pkt, sizeof(pkt), 0, (OrbisNetSockaddr *)&to, sizeof(to));
-        int32_t n = sceNetRecvfrom(sock, echo, sizeof(echo), 0, NULL, NULL);
-        if (n == (int32_t)sizeof(pkt) && echo[0] == 0xa5 && echo[1] == 6) {
-            rs_log("OrbiSkate: online: relay ping %lu us", (unsigned long)(sceKernelGetProcessTime() - t0));
-            sceNetSocketClose(sock);
+    if (s_state == ONLINE_OFFLINE) { // a failed boot check (server unreachable) is retried here
+        if (validate_token() != 1) {
+            rs_log("OrbiSkate: online: not logged in, pair the console first");
             return;
         }
+        s_state = ONLINE_LOGGED_IN;
     }
-    rs_log("OrbiSkate: online: relay did not answer (UDP %d)", RS_ONLINE_RELAY_PORT);
-    sceNetSocketClose(sock);
+    relay_close(); // one session at a time; the server also drops the old membership
+    s_state = ONLINE_JOINING;
+    static char body[400], path[64];
+    int st;
+    if (c.kind == 1) {
+        snprintf(body, sizeof(body), "{\"name\":\"%s\",\"capacity\":%d,\"map\":\"%s\",\"password\":\"%s\"}", c.name,
+                 c.capacity, c.map, c.pass);
+        st = api_call(1, "/v1/sessions", body);
+    } else {
+        snprintf(path, sizeof(path), "/v1/sessions/%lu/join", (unsigned long)c.id);
+        snprintf(body, sizeof(body), "{\"password\":\"%s\"}", c.pass);
+        st = api_call(1, path, body);
+    }
+    rs_log("OrbiSkate: online: %s -> HTTP %d", c.kind == 1 ? "create session" : "join session", st);
+    if (st / 100 != 2 || !relay_open(s_reply)) {
+        if (s_state == ONLINE_JOINING) // a 401 already sent us back to ONLINE_OFFLINE
+            s_state = ONLINE_LOGGED_IN;
+    }
+}
+
+// One poll of the relay socket (100 ms): store DATA, track EVENTs, keep the connection alive, notice a lost relay.
+static void pump(void) {
+    static uint64_t last_rx, last_ka;
+    static uint8_t pkt[RELAY_MAX + 8];
+    uint64_t now = sceKernelGetProcessTime();
+    if (!last_rx || s_state != ONLINE_IN_SESSION)
+        last_rx = last_ka = now;
+    int32_t n = sceNetRecvfrom(s_sock, pkt, sizeof(pkt), 0, NULL, NULL);
+    if (n >= 8 && pkt[0] == RELAY_MAGIC) {
+        last_rx = now;
+        if (pkt[1] == R_DATA && n > 8 && s_ring_head - s_ring_tail < RING_SIZE) {
+            uint32_t i = s_ring_head % RING_SIZE;
+            s_ring[i].len = (uint16_t)(n - 8);
+            s_ring[i].slot = pkt[2];
+            memcpy(s_ring[i].data, pkt + 8, (size_t)(n - 8));
+            __sync_synchronize();
+            s_ring_head++;
+        } else if (pkt[1] == R_EVENT && n >= 10) {
+            if (pkt[8] == 1)
+                s_present[pkt[9] >> 3] |= (uint8_t)(1u << (pkt[9] & 7));
+            else if (pkt[8] == 2)
+                s_present[pkt[9] >> 3] &= (uint8_t) ~(1u << (pkt[9] & 7));
+        }
+    }
+    if (now - last_ka >= RELAY_KEEPALIVE_US) {
+        uint8_t ka[8];
+        relay_header(ka, R_KEEPALIVE, 0, s_peer_id);
+        sceNetSendto(s_sock, ka, sizeof(ka), 0, &s_to_raw, sizeof(rs_sockaddr_in));
+        last_ka = now;
+    }
+    if (now - last_rx >= RELAY_LOST_US) {
+        rs_log("OrbiSkate: online: relay silent for %u s, session dropped", RELAY_LOST_US / 1000000u);
+        relay_close();
+    }
+}
+
+static void notify_code(const char *code) {
+    static OrbisNotificationRequest req; // 3 KiB: not on the stack
+    memset(&req, 0, sizeof(req));
+    req.type = NotificationRequest;
+    req.targetId = -1;
+    snprintf(req.message, sizeof(req.message), "OrbiSkate\nPairing code: %s\napi.orbiskate.interverti.fr", code);
+    sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
+}
+
+// Device flow: get a code, show it, poll until the player approves it on the web page. Returns 1 once logged in.
+static int pair(void) {
+    static char reply[512];
+    char secret[64], body[96];
+    long interval = 3, expires = 600;
+    s_state = ONLINE_PAIRING;
+    s_code[0] = 0;
+    int st = http_json(1, "/v1/device/code", "{}", NULL, reply, sizeof(reply));
+    if (st != 200 || !json_str(reply, "code", s_code, sizeof(s_code)) ||
+        !json_str(reply, "device_secret", secret, sizeof(secret))) {
+        rs_log("OrbiSkate: online: pairing code request -> HTTP %d", st);
+        s_code[0] = 0;
+        s_state = ONLINE_OFFLINE;
+        return 0;
+    }
+    json_num(reply, "interval", &interval);
+    json_num(reply, "expires_in", &expires);
+    interval = interval < 1 ? 1 : interval > 30 ? 30 : interval;
+    rs_log("OrbiSkate: online: pairing code %s at https://api.orbiskate.interverti.fr/", s_code);
+    notify_code(s_code);
+    snprintf(body, sizeof(body), "{\"device_secret\":\"%s\"}", secret);
+    uint64_t deadline = sceKernelGetProcessTime() + (uint64_t)expires * 1000000u;
+    while (sceKernelGetProcessTime() < deadline) {
+        sceKernelUsleep((unsigned)interval * 1000000u);
+        st = http_json(1, "/v1/device/poll", body, NULL, reply, sizeof(reply));
+        if (st == 200 && json_str(reply, "token", s_token, sizeof(s_token))) {
+            save_token(s_token);
+            s_code[0] = 0;
+            s_state = ONLINE_LOGGED_IN;
+            rs_log("OrbiSkate: online: paired, logged in");
+            return 1;
+        }
+        if (st == 410) // expired; 202 (pending) and transport errors (0) keep waiting
+            break;
+    }
+    rs_log("OrbiSkate: online: pairing code expired");
+    s_code[0] = 0;
+    s_state = ONLINE_OFFLINE;
+    return 0;
 }
 
 static void *online_thread(void *arg) {
-    if (!login()) {
-        rs_log("OrbiSkate: online: login failed, staying offline");
-        return NULL;
+    load_token();
+    // No token: contact nothing until the player asks to pair (or online_pair_on_boot says to).
+    if (s_token[0] && validate_token() == 1) {
+        s_state = ONLINE_LOGGED_IN;
+        rs_log("OrbiSkate: online: logged in");
+    } else if (!s_token[0] && cfg_enabled("online_pair_on_boot"))
+        s_pair_req = 1;
+    uint64_t selftest_end = 0;
+    if (cfg_enabled("online_selftest") && s_state == ONLINE_LOGGED_IN)
+        online_request_create("OrbiSkate selftest", 2, "", "");
+    for (;;) {
+        if (s_pair_req) {
+            s_pair_req = 0;
+            if (s_state == ONLINE_OFFLINE)
+                pair();
+        }
+        handle_command();
+        if (s_state == ONLINE_IN_SESSION) {
+            pump();
+            if (cfg_enabled("online_selftest")) {
+                if (!selftest_end)
+                    selftest_end = sceKernelGetProcessTime() + 4u * 1000000u;
+                else if (sceKernelGetProcessTime() > selftest_end) {
+                    online_request_leave(); // 4 s in the room: acked, kept alive, then left
+                    selftest_end = ~0ull;
+                }
+            }
+        } else {
+            sceKernelUsleep(50 * 1000);
+        }
     }
-    rs_log("OrbiSkate: online: logged in");
-    relay_ping();
     return NULL;
 }
 
 int online_start(void) {
-    return rs_thread_start(online_thread, NULL, 128 * 1024, "orbiskate_online");
+    return rs_thread_start(online_thread, NULL, 192 * 1024, "orbiskate_online");
 }
