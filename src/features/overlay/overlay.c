@@ -79,25 +79,40 @@ static const struct {
     const char *name;
 } k_modes[] = {{GNM_TM_DISPLAY_LINEAR_ALIGNED, "linear-aligned"}, {GNM_TM_DISPLAY_1D_THIN, "1d-thin"}, {GNM_TM_DISPLAY_2D_THIN, "2d-thin"}};
 
-// Mean absolute difference between horizontal neighbours in a 96x96 block (about 3 on a photo-like picture, 40+ when scrambled).
-static int roughness(const uint8_t *buf, const layout *l, uint32_t x0, uint32_t y0) {
-    uint64_t sum = 0, n = 0;
-    for (uint32_t y = y0; y < y0 + 96; y++)
-        for (uint32_t x = x0; x < x0 + 96; x++) {
-            uint64_t a = pixel_offset(l, x, y), b = pixel_offset(l, x + 1, y);
-            if (a == ~0ull || b == ~0ull)
-                return -1;
-            const volatile uint8_t *pa = buf + a, *pb = buf + b;
-            for (int c = 0; c < 3; c++)
-                sum += (uint64_t)(pa[c] > pb[c] ? pa[c] - pb[c] : pb[c] - pa[c]);
-            n += 3;
-        }
-    return (int)(sum * 100 / n); // hundredths
+// Coherence of the picture read through a layout: the sum of differences between a pixel and its right and lower neighbours (near), against
+// the same with pixels 24 away (far). A correct layout reads a picture, so near is much smaller than far; a wrong one reads scrambled memory,
+// near is about far. A flat picture has far = 0: it fits every layout and says nothing. Returns near*1000/far, or -1 if there is no detail.
+static const uint32_t k_blocks[][2] = {{320, 240}, {600, 430}, {700, 560}, {960, 600}, {1000, 500}, {1280, 540}, {1500, 800}, {200, 900}};
+
+static int coherence(const uint8_t *buf, const layout *l) {
+    uint64_t near_sum = 0, far_sum = 0;
+    for (unsigned k = 0; k < sizeof(k_blocks) / sizeof(k_blocks[0]); k++)
+        for (uint32_t y = k_blocks[k][1]; y < k_blocks[k][1] + 40; y++)
+            for (uint32_t x = k_blocks[k][0]; x < k_blocks[k][0] + 40; x++) {
+                uint64_t o[5] = {pixel_offset(l, x, y), pixel_offset(l, x + 1, y), pixel_offset(l, x, y + 1), pixel_offset(l, x + 24, y),
+                                 pixel_offset(l, x, y + 24)};
+                for (int i = 0; i < 5; i++)
+                    if (o[i] == ~0ull)
+                        return -1;
+                const volatile uint8_t *p = buf + o[0];
+                for (int i = 1; i < 5; i++) {
+                    const volatile uint8_t *q = buf + o[i];
+                    uint64_t d = 0;
+                    for (int c = 0; c < 3; c++)
+                        d += (uint64_t)(p[c] > q[c] ? p[c] - q[c] : q[c] - p[c]);
+                    if (i < 3)
+                        near_sum += d;
+                    else
+                        far_sum += d;
+                }
+            }
+    return far_sum < 20000 ? -1 : (int)(near_sum * 1000 / far_sum);
 }
 
-// Returns 1 once the layout is chosen: the picture must have detail (a flat picture, black or a loading screen, fits every layout).
+// Picks the layout that reads the picture best; accepted once the same one wins twice in a row, clearly (under 0.5 and under 0.7 of the next).
 static int detect_tiling(const uint8_t *buf) {
-    int best = -1, worst = -1;
+    static int last_mode = -1, last_gpu = -1;
+    int best = 100000, second = 100000, best_mode = -1, best_gpu = -1;
     layout cand, bestl;
     rs_log("OrbiSkate: overlay: tiling detection on %ux%u pitch %u tmode %d format 0x%x", g_attr.width, g_attr.height, g_attr.pixelPitch,
            g_attr.tmode, (unsigned)g_attr.format);
@@ -107,26 +122,29 @@ static int detect_tiling(const uint8_t *buf) {
                 rs_log("OrbiSkate: overlay:   %s gpu %d: surface info failed", k_modes[i].name, gpu);
                 continue;
             }
-            int a = roughness(buf, &cand, 320, 240), b = roughness(buf, &cand, 960, 600);
-            rs_log("OrbiSkate: overlay:   %s gpu %d: pitch %u size %lu roughness %d / %d (hundredths)", k_modes[i].name, gpu, cand.pitch,
-                   (unsigned long)cand.size, a, b);
-            if (a >= 0 && b >= 0 && a + b > worst)
-                worst = a + b;
-            if (a >= 0 && b >= 0 && (best < 0 || a + b < best)) {
-                best = a + b;
+            int c = coherence(buf, &cand);
+            rs_log("OrbiSkate: overlay:   %s gpu %d: pitch %u size %lu near/far %d (per mille)", k_modes[i].name, gpu, cand.pitch,
+                   (unsigned long)cand.size, c);
+            if (c < 0)
+                continue;
+            if (c < best) {
+                second = best;
+                best = c;
                 bestl = cand;
-            }
+                best_mode = k_modes[i].mode;
+                best_gpu = gpu;
+            } else if (c < second)
+                second = c;
         }
-    if (best >= 0 && worst >= 200 && worst > 2 * best) { // the best layout is clearly smoother than the worst
+    int clear = best_mode >= 0 && best < 500 && best * 10 < second * 7;
+    int same = clear && best_mode == last_mode && best_gpu == last_gpu;
+    last_mode = clear ? best_mode : -1, last_gpu = clear ? best_gpu : -1;
+    if (same) {
         g_layout = bestl;
-        const char *name = "?";
-        for (unsigned i = 0; i < sizeof(k_modes) / sizeof(k_modes[0]); i++)
-            if (k_modes[i].mode == bestl.mode)
-                name = k_modes[i].name;
-        rs_log("OrbiSkate: overlay: best %s gpu %d (sum %d, worst %d)", name, bestl.gpu, best, worst);
+        rs_log("OrbiSkate: overlay: layout chosen: mode 0x%x gpu %d (near/far %d, next %d)", best_mode, best_gpu, best, second);
         return 1;
     }
-    rs_log("OrbiSkate: overlay: picture too flat to tell (best %d, worst %d), will retry", best, worst);
+    rs_log("OrbiSkate: overlay: no clear layout yet (best %d, next %d, %s), will retry", best, second, clear ? "once" : "unclear");
     return 0;
 }
 
@@ -176,7 +194,7 @@ static void *overlay_thread(void *arg) {
         flips++;
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
-            if (!g_layout.valid && g_attr.tmode != 1 && flips >= 120 && flips % 120 == 0 && tries < 30) { // until the picture has detail
+            if (!g_layout.valid && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 60) { // until the picture has detail
                 tries++;
                 detect_tiling(g_buffers[cur]);
             }
