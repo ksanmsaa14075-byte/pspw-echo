@@ -95,8 +95,9 @@ static int roughness(const uint8_t *buf, const layout *l, uint32_t x0, uint32_t 
     return (int)(sum * 100 / n); // hundredths
 }
 
-static void detect_tiling(const uint8_t *buf) {
-    int best = -1;
+// Returns 1 once the layout is chosen: the picture must have detail (a flat picture, black or a loading screen, fits every layout).
+static int detect_tiling(const uint8_t *buf) {
+    int best = -1, worst = -1;
     layout cand, bestl;
     rs_log("OrbiSkate: overlay: tiling detection on %ux%u pitch %u tmode %d format 0x%x", g_attr.width, g_attr.height, g_attr.pixelPitch,
            g_attr.tmode, (unsigned)g_attr.format);
@@ -109,24 +110,31 @@ static void detect_tiling(const uint8_t *buf) {
             int a = roughness(buf, &cand, 320, 240), b = roughness(buf, &cand, 960, 600);
             rs_log("OrbiSkate: overlay:   %s gpu %d: pitch %u size %lu roughness %d / %d (hundredths)", k_modes[i].name, gpu, cand.pitch,
                    (unsigned long)cand.size, a, b);
+            if (a >= 0 && b >= 0 && a + b > worst)
+                worst = a + b;
             if (a >= 0 && b >= 0 && (best < 0 || a + b < best)) {
                 best = a + b;
                 bestl = cand;
             }
         }
-    if (best >= 0) {
+    if (best >= 0 && worst >= 200 && worst > 2 * best) { // the best layout is clearly smoother than the worst
         g_layout = bestl;
         const char *name = "?";
         for (unsigned i = 0; i < sizeof(k_modes) / sizeof(k_modes[0]); i++)
             if (k_modes[i].mode == bestl.mode)
                 name = k_modes[i].name;
-        rs_log("OrbiSkate: overlay: best %s gpu %d (sum %d)", name, bestl.gpu, best);
+        rs_log("OrbiSkate: overlay: best %s gpu %d (sum %d, worst %d)", name, bestl.gpu, best, worst);
+        return 1;
     }
+    rs_log("OrbiSkate: overlay: picture too flat to tell (best %d, worst %d), will retry", best, worst);
+    return 0;
 }
 
 // Marker: a 64x64 red square at (16,16) drawn through the detected layout (none yet: plain linear).
 static void draw_marker(void *buf) {
     uint32_t pitch = g_attr.pixelPitch ? g_attr.pixelPitch : g_attr.width;
+    if (!g_layout.valid && g_attr.tmode != 1) // tiled and not known yet: nothing, a wrong layout only scatters dots
+        return;
     if (!buf || !g_attr.width || g_attr.height < 96 || !readable((uintptr_t)buf, (size_t)pitch * 96 * 4, NULL, NULL))
         return;
     for (uint32_t y = 16; y < 80; y++)
@@ -154,7 +162,7 @@ static void *overlay_thread(void *arg) {
     rs_log("OrbiSkate: overlay: equeue 0x%x, AddFlipEvent(handle %d) 0x%x", (unsigned)rc, g_vo_handle, (unsigned)rc2);
     if (rc2 != 0)
         return NULL;
-    uint32_t flips = 0, shown = 0;
+    uint32_t flips = 0, shown = 0, tries = 0;
     for (;;) {
         OrbisKernelEvent ev;
         int32_t n = 0;
@@ -168,8 +176,10 @@ static void *overlay_thread(void *arg) {
         flips++;
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
-            if (flips == 120 && g_attr.tmode != 1) // once, a few seconds in: the picture is stable
+            if (!g_layout.valid && g_attr.tmode != 1 && flips >= 120 && flips % 120 == 0 && tries < 30) { // until the picture has detail
+                tries++;
                 detect_tiling(g_buffers[cur]);
+            }
             draw_marker(g_buffers[cur]);
             if (shown++ < 3 || flips % 600 == 0)
                 rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u)", flips, cur, st.numGpuFlipPending,
