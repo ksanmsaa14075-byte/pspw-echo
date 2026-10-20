@@ -204,6 +204,8 @@ static uint64_t g_local;
 static qbone g_cur[RS_POSE_BONES], g_ref[RS_POSE_BONES];
 static unsigned g_seq, g_key_in;
 static uint32_t g_sent_datagrams, g_sent_bytes, g_sent_poses, g_blocked;
+// why capture did not send, per 5 s window: local component calls, other components, local core lost, not in session, no peer, throttled
+static uint32_t g_x_local, g_x_other, g_x_nocore, g_x_state, g_x_nopeer, g_x_wait;
 
 static uint64_t rd64(uint64_t a) {
     uint64_t v = 0;
@@ -255,7 +257,7 @@ static int any_peer(void) {
 
 void pose_sync_capture(uint64_t comp) {
     static int checked;
-    static uint64_t last_us;
+    static uint64_t next_us;
     if (!sync_on() || !comp)
         return;
     if (!checked) {
@@ -263,11 +265,15 @@ void pose_sync_capture(uint64_t comp) {
         self_check();
     }
     // the local skater: the component the game built a physics core for (only it gets one, notes/re/multiplayer_00_plan.md section 7)
-    if (!rd64(comp + 0x78))
+    if (!rd64(comp + 0x78)) {
+        comp == g_local ? g_x_nocore++ : g_x_other++;
         return;
+    }
     if (comp != g_local) {
-        if (g_local && rd64(g_local + 0x78))
+        if (g_local && rd64(g_local + 0x78)) {
+            g_x_other++;
             return; // another component already is the local skater
+        }
         if (rd64(comp) != g_base + ADDR_MP_SKATER_COMPONENT_VTABLE)
             return;
         unsigned n = bone_count(comp);
@@ -277,10 +283,22 @@ void pose_sync_capture(uint64_t comp) {
             return;
         g_local = comp, g_key_in = 0;
     }
+    g_x_local++;
     uint64_t now = sceKernelGetProcessTime();
-    if (now - last_us < RS_POSE_PERIOD_US || online_state() != ONLINE_IN_SESSION || !any_peer())
+    if (online_state() != ONLINE_IN_SESSION) {
+        g_x_state++;
         return;
-    last_us = now;
+    }
+    if (!any_peer()) {
+        g_x_nopeer++;
+        return;
+    }
+    if (now < next_us) {
+        g_x_wait++;
+        return;
+    }
+    // fixed schedule, so a hook slower than the period still averages the target rate (no burst after a long gap)
+    next_us = now > next_us + RS_POSE_PERIOD_US ? now + RS_POSE_PERIOD_US : next_us + RS_POSE_PERIOD_US;
     uint64_t buf = pose_buffer(comp), coll = rd64(comp + 0x18); // [comp+0x18] is the entity's collection, [collection] the entity
     if (!buf || !coll || !rd64(coll)) {
         g_blocked++;
@@ -346,6 +364,9 @@ void pose_sync_tick(void) {
         if (g_rx[s].datagrams)
             rs_log("OrbiSkate: pose sync:   slot %d: %u datagrams, %u entries, %u seq gaps, %u bad, root %.2f %.2f %.2f", s, g_rx[s].datagrams,
                    g_rx[s].entries, g_rx[s].gaps, g_rx[s].bad, g_rx[s].root[12], g_rx[s].root[13], g_rx[s].root[14]);
+    rs_log("OrbiSkate: pose sync: capture local %u, other %u, core lost %u, not in session %u, no peer %u, waiting %u", g_x_local, g_x_other,
+           g_x_nocore, g_x_state, g_x_nopeer, g_x_wait);
+    g_x_local = g_x_other = g_x_nocore = g_x_state = g_x_nopeer = g_x_wait = 0;
     g_blocked = g_sent_poses = g_sent_datagrams = g_sent_bytes = rx_datagrams = rx_bytes = rx_other = rx_bad = 0;
     for (int s = 0; s < RS_POSE_PEERS; s++)
         g_rx[s].datagrams = g_rx[s].entries = g_rx[s].gaps = g_rx[s].bad = 0;

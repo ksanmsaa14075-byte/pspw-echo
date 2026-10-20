@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -145,7 +146,8 @@ func runSession() error {
 	}
 	var dgrams, bytesIn, keys, bad, gaps int
 	lastSeq := -1
-	tick, kt, heard := time.Now(), time.Now(), time.Now()
+	tick, kt, heard, sent := time.Now(), time.Now(), time.Now(), time.Now()
+	var seq uint16
 	for {
 		conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 		if n, err := conn.Read(buf); err == nil && n > 8 && buf[1] == 3 {
@@ -166,6 +168,22 @@ func runSession() error {
 					lastSeq = seq
 				}
 			}
+		}
+		if time.Since(sent) >= time.Second { // one fake pose: part 0 + root (identity, x=1 m) + bone 5, so the console's decoder gets exercised
+			sent = time.Now()
+			seq++
+			p := make([]byte, 6+64+9)
+			p[0], p[1] = poseMagic, 7
+			binary.LittleEndian.PutUint16(p[2:], seq)
+			binary.LittleEndian.PutUint16(p[4:], 1)
+			for i := 0; i < 4; i++ {
+				binary.LittleEndian.PutUint32(p[6+20*i:], math.Float32bits(1))
+			}
+			binary.LittleEndian.PutUint32(p[6+48:], math.Float32bits(1))
+			binary.LittleEndian.PutUint16(p[6+64:], 5)
+			d := append([]byte{0xA5, 3, byte(j.Slot), 0xFF, 0, 0, 0, 0}, p...)
+			binary.LittleEndian.PutUint32(d[4:], peer)
+			conn.Write(d)
 		}
 		if time.Since(kt) > 5*time.Second {
 			keep(4)
