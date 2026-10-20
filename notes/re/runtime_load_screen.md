@@ -168,3 +168,24 @@ Deduced: the post-spawn progression graph is evaluated every frame. Its native b
 records it locally, caches it and applies `:start` / `:complete` to the onboarding manager. Offline on PS4 nothing comes
 back: the onboarding probably never advances. The natives list follows the fall-through chain only, so whether the send
 really runs each frame is not proven: `log_event_send` logs it next.
+
+## 1.29: `rs_load_screen_exit` — module `0x7a29210` (IDA `0x7e29210`) — confidence `probable` (2026-10-19)
+
+Candidate hook "the player is fully in game" (one-shot UI init, e.g. ImGui). Static only, not tested on the console.
+
+- From `ADDR_LOAD_SCREEN_VTABLE` `0xbcd6718` (IDA `0xc0d6718`; vtable entries are unrelocated module offsets, add
+  `0x400000` in IDA): primary slot `+0x28` → `0x7a28200` = exit(reason, immediate), same body as 1.25 `0x0858f950`
+  (`[rdi+0x28] != [rdi+0x20]`, `[rax-0x58] == 2`, `mov [rdi+0x88], esi`, `jnz` → exit, else fade `+0x96 = 1`).
+  Secondary (object + 8) slot `+0x08` → `0x7a28270`, same with `this - 8`.
+- Both tail-jump to IDA `0x7e29210`. Decompiled: releases `+0x70`, `+0x78`, `+0x10`, sets the last info entry state to 3
+  (`*(v2 - 88) = 3`), posts a message (vtable IDA `0xc0e5e70`) with the reason `+0x88` on the context bus (`dword_C91B3E8`,
+  `+0x38` active test). Same as 1.25 `rs_load_screen_exit`.
+- Callers (all in the load screen class): `rs_load_screen_update` IDA `0x7e26c40` at `0x7e27047` (state 6 = shutdown) and
+  `0x7e274d1` (fade reached 0, last entry shown = normal close after a load); exit slots `0x7e28218/60/91/db`;
+  `0x7e286f0` (`sub_7E284A0`); `0x7e28f15` (message handler path, includes "client leaves level").
+- 32 bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 68 4c 8b 25 08 c8 41 04 48 89 fb 49 8b 04 24 48`.
+  The first 17 bytes (`push rbp` … `sub rsp,0x68`) have no RIP-relative operand; byte 17 starts `mov r12,[rip+..]`.
+- Signature: `void exit(LoadScreen *this)` (`rdi`). Game/UI thread (called from the load screen update and its message handler).
+- Called once per load-screen close: boot load, each travel, and also when leaving a level or shutting down. To keep only
+  "level loaded", test the reason `[this+0x88]` on entry (`0x61616576` LevelLoaded, `0xaa041e8a` ExitFromEntity — what the
+  level entity sends on a normal load in 1.25 —, `0x888264fd` ExitFromScreen) or simply init once.

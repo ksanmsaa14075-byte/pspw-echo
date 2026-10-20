@@ -522,6 +522,11 @@ static int pair(void) {
 }
 
 static void *online_thread(void *arg) {
+    // The plugin patches game code while the game boots on its own threads: no network (TLS handshake, DNS, new threads) in
+    // that window. Wait for the client tick (the game is running), then a little more; 60 s at most if it never comes.
+    for (int i = 0; i < 300 && !g_client; i++)
+        sceKernelUsleep(200 * 1000);
+    sceKernelUsleep(3 * 1000 * 1000);
     load_token();
     // No token: contact nothing until the player asks to pair (or online_pair_on_boot says to).
     if (s_token[0] && validate_token() == 1) {
