@@ -60,7 +60,7 @@ func main() {
 		base = os.Args[1]
 	}
 	// Runs forever (as a second Calagopus server with this binary as BINARY_URL): joins an open session, leaves it after
-	// 30 s without a datagram, looks again. A new account on every start; ponytail: no cleanup of old posebot accounts.
+	// its session is gone, looks again. A new account on every start; ponytail: no cleanup of old posebot accounts.
 	for {
 		if err := register(); err != nil {
 			log.Print(err)
@@ -146,6 +146,7 @@ func runSession() error {
 	}
 	var dgrams, bytesIn, keys, bad, gaps int
 	lastSeq := -1
+	checked := time.Now()
 	tick, kt, heard, sent := time.Now(), time.Now(), time.Now(), time.Now()
 	var seq uint16
 	for {
@@ -193,9 +194,19 @@ func runSession() error {
 			log.Printf("rx %d datagrams %d B (%d key parts, %d bad, %d pose seq gaps) in %.1fs", dgrams, bytesIn, keys, bad, gaps, time.Since(tick).Seconds())
 			dgrams, bytesIn, keys, bad, gaps, tick = 0, 0, 0, 0, 0, time.Now()
 		}
-		if time.Since(heard) > 30*time.Second {
-			log.Print("nothing heard for 30 s, leaving")
-			return nil
+		if time.Since(heard) > 30*time.Second && time.Since(checked) > 30*time.Second { // silence is normal while the console sees no peer; leave only when the session is gone
+			checked = time.Now()
+			var list []struct{ ID int }
+			if err := call("GET", "/v1/sessions", nil, &list); err == nil {
+				found := false
+				for _, s := range list {
+					found = found || s.ID == id
+				}
+				if !found {
+					log.Print("session closed, leaving")
+					return nil
+				}
+			}
 		}
 	}
 }
