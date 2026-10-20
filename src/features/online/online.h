@@ -8,9 +8,9 @@
 // Device token (made by pairing, see online_request_pairing), kept here. Not the PSN account: the plugin never contacts PSN.
 #define RS_ONLINE_TOKEN_FILE RS_LOG_DIR "/online.token"
 
-// Starts the net thread: checks the saved token (with none, nothing is contacted), then serves pairing and session
-// requests and the relay socket. Returns 0 if the thread could not be created.
-int online_start(void);
+// Nothing online runs at boot. The net thread (saved token check, pairing, sessions, relay socket) starts on the first
+// online_request_*; with no token, a create or join first shows the pairing code and runs once the console is paired.
+int online_start(void); // starts the thread now (same as the first request)
 
 enum { ONLINE_OFFLINE, ONLINE_LOGGED_IN, ONLINE_JOINING, ONLINE_IN_SESSION, ONLINE_PAIRING };
 

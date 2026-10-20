@@ -227,7 +227,16 @@ static volatile int s_pair_req;
 static char s_code[8];
 
 int online_state(void) { return s_state; }
+static void *online_thread(void *arg);
+// The net thread starts on the first request (nothing online runs at boot: offline stays offline). Game thread only.
+static void ensure_thread(void) {
+    static volatile int started;
+    if (cfg_enabled("online") && __sync_bool_compare_and_swap(&started, 0, 1) && !rs_thread_start(online_thread, NULL, 192 * 1024, "orbiskate_online"))
+        rs_log("OrbiSkate: online: cannot start the net thread");
+}
+
 int online_request_pairing(void) {
+    ensure_thread();
     if (s_state != ONLINE_OFFLINE)
         return 0;
     s_pair_req = 1;
@@ -254,6 +263,7 @@ int online_request_create(const char *name, int capacity, const char *map, const
     password = password ? password : "";
     if (!json_safe(map) || strlen(map) > 128 || !json_safe(password) || strlen(password) > 64)
         return 0;
+    ensure_thread();
     cmd_lock();
     s_cmd.kind = 1;
     s_cmd.capacity = capacity;
@@ -268,6 +278,7 @@ int online_request_join(uint32_t id, const char *password) {
     password = password ? password : "";
     if (!json_safe(password) || strlen(password) > 64)
         return 0;
+    ensure_thread();
     cmd_lock();
     s_cmd.kind = 2;
     s_cmd.id = id;
@@ -561,6 +572,13 @@ static void *online_thread(void *arg) {
             if (s_state == ONLINE_OFFLINE)
                 pair();
         }
+        // A create or join with no token (or a rejected one): show the pairing code first; the request waits and runs once paired.
+        if (s_state == ONLINE_OFFLINE && !s_token[0] && (s_cmd.kind == 1 || s_cmd.kind == 2))
+            if (!pair()) { // code expired or server unreachable: drop the request instead of asking again
+                cmd_lock();
+                s_cmd.kind = 0;
+                cmd_unlock();
+            }
         handle_command();
         if (s_state == ONLINE_IN_SESSION) {
             pump();
@@ -580,5 +598,6 @@ static void *online_thread(void *arg) {
 }
 
 int online_start(void) {
-    return rs_thread_start(online_thread, NULL, 192 * 1024, "orbiskate_online");
+    ensure_thread();
+    return 1;
 }
