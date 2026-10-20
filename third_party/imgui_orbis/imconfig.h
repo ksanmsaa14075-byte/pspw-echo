@@ -15,10 +15,8 @@
 
 #include <assert.h>
 
-#ifdef _DEBUG
-#define IM_ASSERT(test) ((test) ? (void)0 \
-    : (void)printf("Assertion failed: %s, file %s, line %d\n", #test, __FILE__, __LINE__), (void)assert(test))
-#endif
+// A failed assert would abort the game: asserts do nothing.
+#define IM_ASSERT(_EXPR) ((void)0)
 
 //#define IM_ASSERT(_EXPR)  ASSERT(_EXPR)
 //---- Define assertion handler. Defaults to calling assert().

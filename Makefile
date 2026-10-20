@@ -9,6 +9,9 @@ GOLDHEN_SDK      ?= $(CURDIR)/tools/goldhen-plugins-sdk
 ifeq ($(origin CC),default)
 CC := clang-18
 endif
+ifeq ($(origin CXX),default)
+CXX = $(CC) --driver-mode=g++
+endif
 LD_LLD           ?= ld.lld
 OPENGNM          ?= $(CURDIR)/tools/opengnm
 export OO_PS4_TOOLCHAIN
@@ -26,6 +29,10 @@ OBJS     += $(patsubst %,$(OBJDIR)/sdk/%.o,$(SDK_SRC))
 # opengnm surface/tiling code (MIT, tools/opengnm, pinned by scripts/ci/setup-toolchain.sh): where a pixel lives in a tiled display buffer.
 GNM_SRC  := gpuaddr/decompress gpuaddr/error gpuaddr/surface gpuaddr/surfgen gpuaddr/tilemodes gpuaddr/tiler dataformat error
 OBJS     += $(patsubst %,$(OBJDIR)/opengnm/%.o,$(GNM_SRC))
+# Dear ImGui (third_party/imgui_orbis) and its software renderer, the only C++ of the plugin: no exceptions, no RTTI, no libc++ library.
+IMGUI    := third_party/imgui_orbis
+IMGUI_SRC := imgui imgui_draw imgui_tables imgui_widgets
+OBJS     += $(OBJDIR)/features/overlay/ui.o $(patsubst %,$(OBJDIR)/imgui/%.o,$(IMGUI_SRC))
 # SQLite, built from the ReSkate submodule. The OS layer (VFS) is in src/features/profile/save_db.c.
 SQLITE   := reference/ReSkate/External/sqlite
 OBJS     += $(OBJDIR)/sqlite3.o
@@ -58,6 +65,18 @@ $(OBJDIR)/sqlite3.o: $(SQLITE)/sqlite3.c
 $(OBJDIR)/features/%.o: src/features/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(SQLITE_DEFS) -c $< -o $@
+
+CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wno-unused-parameter -O2 -std=c++17 -fno-exceptions -fno-rtti \
+            -fno-threadsafe-statics -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include/c++/v1 -isystem $(OO_PS4_TOOLCHAIN)/include \
+            -I$(IMGUI) -Isrc
+
+$(OBJDIR)/features/overlay/ui.o: src/features/overlay/ui.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OBJDIR)/imgui/%.o: $(IMGUI)/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -w -c $< -o $@
 
 $(OBJDIR)/opengnm/%.o: $(OPENGNM)/src/%.c
 	@mkdir -p $(dir $@)

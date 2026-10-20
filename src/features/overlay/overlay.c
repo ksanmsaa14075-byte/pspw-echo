@@ -7,6 +7,8 @@
 #include <gpuaddr.h> // opengnm (MIT), see notes/re/overlay_00_plan.md
 #include <orbis/VideoOut.h>
 
+#include "features/overlay/ui.h"
+
 // Stage 1 probe (config overlay_probe). The game registers its display buffers with sceVideoOutRegisterBuffers: the GOT slot behind the
 // game's import stub is replaced to read the handle, the addresses and the attribute (format, tiling mode, size). A thread then waits for
 // the video-out flip event of that handle (a second event queue: the game's own is not touched). After a flip the displayed buffer is no
@@ -46,6 +48,7 @@ typedef struct {
     uint64_t size;
 } layout;
 static layout g_layout;
+static volatile int g_layout_gen; // bumped when the layout changes: the panel offsets are rebuilt
 
 static int layout_init(layout *l, int mode, int gpu) {
     GpaTilingParams tp;
@@ -140,7 +143,10 @@ static int detect_tiling(const uint8_t *buf) {
     int same = clear && best_mode == last_mode && best_gpu == last_gpu;
     last_mode = clear ? best_mode : -1, last_gpu = clear ? best_gpu : -1;
     if (same) {
-        g_layout = bestl;
+        if (bestl.mode != g_layout.mode || bestl.gpu != g_layout.gpu) {
+            g_layout = bestl;
+            g_layout_gen++;
+        }
         rs_log("OrbiSkate: overlay: layout chosen: mode 0x%x gpu %d (near/far %d, next %d)", best_mode, best_gpu, best, second);
         return 1;
     }
@@ -148,19 +154,55 @@ static int detect_tiling(const uint8_t *buf) {
     return 0;
 }
 
-// Marker: a 64x64 red square at (16,16) drawn through the detected layout (none yet: plain linear).
-static void draw_marker(void *buf) {
-    uint32_t pitch = g_attr.pixelPitch ? g_attr.pixelPitch : g_attr.width;
-    if (!g_layout.valid && g_attr.tmode != 1) // tiled and not known yet: nothing, a wrong layout only scatters dots
-        return;
-    if (!buf || !g_attr.width || g_attr.height < 96 || !readable((uintptr_t)buf, (size_t)pitch * 96 * 4, NULL, NULL))
-        return;
-    for (uint32_t y = 16; y < 80; y++)
-        for (uint32_t x = 16; x < 80; x++) {
-            uint64_t off = g_layout.valid ? pixel_offset(&g_layout, x, y) : (uint64_t)(y * pitch + x) * 4;
-            if (off != ~0ull)
-                *(volatile uint32_t *)((uint8_t *)buf + off) = 0xffff0000u;
+// ---- the ImGui panel (ui.cpp) copied into the displayed buffer ----
+// The panel sits bottom left: the display scans from the top after the flip, so the lower part of the screen gives the longest head start.
+#define RS_UI_X 48
+#define RS_UI_Y (1080 - 48 - RS_UI_H)
+static uint32_t *g_offsets; // byte offset of each panel pixel in the buffer (the layout is tiled), ~0u outside
+static int g_offsets_gen;
+static int g_detected;
+
+static int build_offsets(void) {
+    if (!g_offsets)
+        g_offsets = (uint32_t *)malloc((size_t)RS_UI_W * RS_UI_H * sizeof(uint32_t));
+    if (!g_offsets)
+        return 0;
+    for (uint32_t y = 0; y < RS_UI_H; y++)
+        for (uint32_t x = 0; x < RS_UI_W; x++) {
+            uint64_t off = pixel_offset(&g_layout, RS_UI_X + x, RS_UI_Y + y);
+            g_offsets[y * RS_UI_W + x] = off < 0xffffffffull ? (uint32_t)off : ~0u;
         }
+    g_offsets_gen = g_layout_gen;
+    rs_log("OrbiSkate: [+%lu ms] overlay: panel offsets built for layout 0x%x gpu %d", elapsed_ms(), g_layout.mode, g_layout.gpu);
+    return 1;
+}
+
+// One 32-bit pixel in the buffer's format; 0 if the format is not known.
+static uint32_t pack_pixel(uint32_t rgba) {
+    uint32_t r = rgba & 0xff, g = (rgba >> 8) & 0xff, b = (rgba >> 16) & 0xff;
+    if (g_attr.format == (int32_t)0x88000000) // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
+        return 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
+    if (g_attr.format == (int32_t)0x80000000) // A8R8G8B8
+        return 0xff000000u | r << 16 | g << 8 | b;
+    return 0;
+}
+
+static void draw_ui(void *buf) {
+    static int warned;
+    if (!buf || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H)
+        return;
+    if (!pack_pixel(0xffffffffu)) {
+        if (!warned++)
+            rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
+        return;
+    }
+    if ((!g_offsets || g_offsets_gen != g_layout_gen) && !build_offsets())
+        return;
+    const uint32_t *img = rs_ui_frame();
+    uint8_t *base = (uint8_t *)buf;
+    for (uint32_t i = 0; i < (uint32_t)RS_UI_W * RS_UI_H; i++)
+        if (g_offsets[i] != ~0u)
+            *(volatile uint32_t *)(base + g_offsets[i]) = pack_pixel(img[i]);
 }
 
 static void *overlay_thread(void *arg) {
@@ -194,11 +236,14 @@ static void *overlay_thread(void *arg) {
         flips++;
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
-            if (!g_layout.valid && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 60) { // until the picture has detail
+            if (!g_layout.valid) { // first guess, validated on the console of 2026-10-21: display 2D thin, GPU base (a linear attribute: linear)
+                if (layout_init(&g_layout, g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN, 0))
+                    g_layout_gen++;
+            } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 20) { // check it once the picture has detail
                 tries++;
-                detect_tiling(g_buffers[cur]);
+                g_detected = detect_tiling(g_buffers[cur]);
             }
-            draw_marker(g_buffers[cur]);
+            draw_ui(g_buffers[cur]);
             if (shown++ < 3 || flips % 600 == 0)
                 rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u)", flips, cur, st.numGpuFlipPending,
                        st.numFlipPending, shown);
