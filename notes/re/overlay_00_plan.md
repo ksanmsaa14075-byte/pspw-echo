@@ -26,3 +26,15 @@ Ex's renderer used the Gnm/Gnmx helper classes of the official SDK; those are th
 2. Input: `scePadReadState` (OpenOrbis `orbis/Pad.h`), menu toggled by a combo, game input masked while open.
 3. Menu: create session (online), pairing code, travel destinations, noclip.
 Confidence: `à vérifier` (nothing tested on console).
+
+## What Ex's debug UI work found (1.29 and 1.25 console runs, 2026-10-16/17)
+- The game presents through `sceGnmSubmitAndFlipCommandBuffersForWorkload` of `Engine.Render.Core2.PlatformPs4.prx` (stub +0xA48), not through
+  the eboot's Submit imports (idle). The video-out handle is opaque (`0x4e100200`), `GetRes` works with it, plain `0..255` handles do not.
+- Display slots 0-2 are taken by the game: a 4th buffer gets `NO_EMPTY_SLOT`, `UnregisterBuffers` on the live set stalls the present.
+  An extra DCB spliced into ForWorkload crashed the game. A CPU paint into a *scraped* render target closed the game: wrong object.
+- Consequence for the CPU overlay (this plan): hook only `sceVideoOutRegisterBuffers` through the eboot GOT slot at plugin load
+  (it fires once at boot, +2.8 s in run of 2026-10-21, before anything else), use the registered addresses, never register, unregister
+  or submit anything. The pad stubs below were re-checked in IDA 2026-10-21 (`ff 25` stubs, GOT slots match):
+  `scePadReadState` 0xA03FEE0 (GOT 0xBE46FA0), `scePadRead` 0xA03FF00 (GOT 0xBE46FB0).
+- Pad design from Ex (BO2 parity): hook `scePadRead` (primary) and `scePadReadState`, L1+R1 edge with ~350 ms debounce, copy the state for ImGui,
+  return a zeroed pad to the game while the menu is open and ~350 ms after it closes.
