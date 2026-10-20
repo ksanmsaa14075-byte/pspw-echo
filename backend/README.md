@@ -47,3 +47,9 @@ make run
    (or add an NPM UDP stream). Check with the plugin log line `online: relay ping`.
 
 Settings are environment variables, see `config.go`. Data (`data/orbiskate.db`, `data/relay.key`) must persist.
+
+## HTTPS only
+
+With `TRUST_PROXY=1` the API refuses any request that lacks `X-Forwarded-Proto: https` (`403 https_only`), so the node's raw
+HTTP port serves nothing in clear text. Nginx Proxy Manager sets that header. To also hide the port itself, bind the HTTP
+allocation to `127.0.0.1` in Calagopus (allocation IP) or firewall it; the relay UDP port must stay public.

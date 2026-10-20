@@ -13,6 +13,9 @@ import (
 //go:embed page.html
 var pageHTML []byte
 
+//go:embed banner.png
+var bannerPNG []byte
+
 // CSP allows exactly the page's own inline <style> and <script>, by hash.
 var pageCSP = func() string {
 	h := func(tag string) string {
@@ -34,4 +37,11 @@ func servePage(w http.ResponseWriter, r *http.Request) {
 	hd.Set("Referrer-Policy", "no-referrer")
 	hd.Set("Cache-Control", "no-store")
 	w.Write(pageHTML)
+}
+
+func serveBanner(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Write(bannerPNG)
 }

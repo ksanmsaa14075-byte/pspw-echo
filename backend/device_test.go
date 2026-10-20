@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +90,22 @@ func TestPage(t *testing.T) {
 	}
 	if !strings.Contains(pageCSP, "default-src 'self'") || !strings.Contains(pageCSP, "sha256-") {
 		t.Fatal(pageCSP)
+	}
+}
+
+func TestHTTPSOnlyBehindProxy(t *testing.T) {
+	cfg := loadConfig()
+	cfg.TrustProxy = true
+	h := newAPI(cfg, nil, newHub(cfg, nil), 0).Handler()
+	for proto, want := range map[string]int{"": 403, "http": 403, "https": 200} {
+		req := httptest.NewRequest("GET", "/healthz", nil)
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("X-Forwarded-Proto %q: %d, want %d", proto, w.Code, want)
+		}
 	}
 }

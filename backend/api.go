@@ -269,8 +269,19 @@ func (a *API) Handler() http.Handler {
 	}))
 	a.deviceRoutes(mux)
 	mux.HandleFunc("GET /{$}", servePage)
+	mux.HandleFunc("GET /banner.png", serveBanner)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, map[string]string{"error": "not_found"})
 	})
+	// Behind the TLS proxy only: a request that did not come through it (the node's raw HTTP port) is refused.
+	if a.cfg.TrustProxy {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Forwarded-Proto") != "https" {
+				reply(w, http.StatusForbidden, map[string]string{"error": "https_only"})
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
 	return mux
 }

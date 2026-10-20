@@ -34,7 +34,7 @@ Each phase starts only once the previous one works on a console.
 | Phase | Goal | Status |
 |---|---|---|
 | 1. Offline | The game boots and plays without EA's servers. Profile, skater and progression are saved locally in `/data/OrbiSkate/`. | In progress |
-| 2. Custom server | Connect to ReSkateServer with plain sockets instead of Steam. | Planned |
+| 2. Custom server | Our own backend (`backend/`) replaces ReSkateServer and Steam: accounts (a console is linked to an account with a short code entered on a web page), game sessions and a UDP relay. The plugin side (login, relay transport) is being written; carrying players' skaters through the relay is not done yet. | In progress |
 | 3. Mods | Load modified files through file redirection. Mods are merged on PC, the console only loads the result. | Planned |
 | 4. Custom maps | | Planned |
 

@@ -2,17 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="theme-color" content="#018dfd">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OrbiSkate</title>
 <style>
-:root{color-scheme:light dark;--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#ccc;--acc:#e8590c}
-@media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#999;--line:#444}}
+:root{color-scheme:dark;--bg:#018dfd;--fg:#fff;--mut:#d6ebff;--line:rgba(255,255,255,.55)}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
-main{max-width:26rem;margin:0 auto;padding:2rem 16px}
-h1{margin:0 0 .25rem}p{color:var(--mut)}
-input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.25rem 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
-button{background:var(--acc);border-color:var(--acc);color:#fff;cursor:pointer}
-button.alt{background:none;color:var(--fg);border-color:var(--line)}
+main{max-width:26rem;margin:0 auto;padding:1.5rem 16px 2rem}
+.banner{display:block;width:100%;height:auto;margin:0 0 .5rem}
+h2{margin:1rem 0 0}p{color:var(--mut)}
+input,button{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.25rem 0;border:1px solid var(--line);border-radius:6px}
+input{background:#fff;color:#0b2a4a}
+input::placeholder{color:#6b86a3}
+button{background:#fff;border-color:#fff;color:#016fc9;font-weight:600;cursor:pointer}
+button:hover{background:#e8f4ff}
+button.alt{background:none;color:#fff;border-color:var(--line)}
+button.alt:hover{background:rgba(255,255,255,.12)}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
 #code{text-transform:uppercase;letter-spacing:.3em;text-align:center;font-size:1.6rem}
 #msg{min-height:1.5rem;font-weight:600}
 [hidden]{display:none}
@@ -20,7 +26,7 @@ button.alt{background:none;color:var(--fg);border-color:var(--line)}
 </head>
 <body>
 <main>
-<h1>OrbiSkate</h1>
+<img class="banner" src="/banner.png" width="665" height="205" alt="OrbiSkate">
 <p>Account for online play.</p>
 <div id="msg" role="status"></div>
 <form id="auth" hidden>
@@ -39,7 +45,7 @@ button.alt{background:none;color:var(--fg);border-color:var(--line)}
 </form>
 </main>
 <script>
-const $=id=>document.getElementById(id),msg=(t,bad)=>{$("msg").textContent=t;$("msg").style.color=bad?"#d33":""};
+const $=id=>document.getElementById(id),msg=(t,bad)=>{$("msg").textContent=(bad?"\u26a0 ":"")+t};
 const errs={wrong_credentials:"Wrong name or password.",name_taken:"That name is already taken.",bad_credentials:"Invalid name or password.",no_such_code:"Unknown or expired code.",rate_limited:"Too many attempts, wait a minute.",banned:"Account banned."};
 let tok=null;try{tok=localStorage.getItem("tok")}catch(e){}
 async function api(path,body,auth){
