@@ -10,6 +10,7 @@ ifeq ($(origin CC),default)
 CC := clang-18
 endif
 LD_LLD           ?= ld.lld
+OPENGNM          ?= $(CURDIR)/tools/opengnm
 export OO_PS4_TOOLCHAIN
 
 # Game update targeted (selects src/build/ps4-<ver>/addr.h): 1.25, 1.29 (default) or 1.30.
@@ -22,6 +23,9 @@ OBJS     := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
 # GoldHEN SDK sources used by the plugin: Detour (hooks) and its instruction-length decoder.
 SDK_SRC  := Detour HDE64
 OBJS     += $(patsubst %,$(OBJDIR)/sdk/%.o,$(SDK_SRC))
+# opengnm surface/tiling code (MIT, tools/opengnm, pinned by scripts/ci/setup-toolchain.sh): where a pixel lives in a tiled display buffer.
+GNM_SRC  := gpuaddr/decompress gpuaddr/error gpuaddr/surface gpuaddr/surfgen gpuaddr/tilemodes gpuaddr/tiler dataformat error
+OBJS     += $(patsubst %,$(OBJDIR)/opengnm/%.o,$(GNM_SRC))
 # SQLite, built from the ReSkate submodule. The OS layer (VFS) is in src/features/profile/save_db.c.
 SQLITE   := reference/ReSkate/External/sqlite
 OBJS     += $(OBJDIR)/sqlite3.o
@@ -54,6 +58,12 @@ $(OBJDIR)/sqlite3.o: $(SQLITE)/sqlite3.c
 $(OBJDIR)/features/%.o: src/features/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(SQLITE_DEFS) -c $< -o $@
+
+$(OBJDIR)/opengnm/%.o: $(OPENGNM)/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -w -DOPENGNM_ORBIS -I$(OPENGNM)/include -I$(OPENGNM)/src -c $< -o $@
+
+$(OBJDIR)/features/overlay/%.o: CFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
 
 $(OBJDIR)/sdk/%.o: $(GOLDHEN_SDK)/source/%.c
 	@mkdir -p $(dir $@)

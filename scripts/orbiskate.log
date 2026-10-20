@@ -1,0 +1,6 @@
+OrbiSkate loaded (init called)
+OrbiSkate: module 0 'eboot.bin' seg0=400000
+OrbiSkate:   segment 0: 400000 size 0xb66c000 prot 0x5
+OrbiSkate:   segment 1: c400000 size 0xbb8000 prot 0x3
+OrbiSkate:   segment 2: bc00000 size 0x64c000 prot 0x1
+OrbiSkate: main module base = 0x400000, end = 0xcfb8000

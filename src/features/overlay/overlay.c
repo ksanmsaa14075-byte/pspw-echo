@@ -4,6 +4,7 @@
 
 #if defined(ADDR_VO_REGISTER_BUFFERS_PLT)
 
+#include <gpuaddr.h> // opengnm (MIT), see notes/re/overlay_00_plan.md
 #include <orbis/VideoOut.h>
 
 // Stage 1 probe (config overlay_probe). The game registers its display buffers with sceVideoOutRegisterBuffers: the GOT slot behind the
@@ -36,14 +37,104 @@ static int32_t voreg_hook(int32_t handle, int32_t start, void *const *addrs, int
     return rc;
 }
 
-// Marker: a 64x64 red square at (16,16), assuming a linear 32-bit layout. If the buffer is tiled the square comes out as scattered dots.
+// Where pixel (x, y) of a displayed buffer lives. The attribute only says tiled or linear; the tile mode of a tiled display buffer is
+// found by trying the display modes and keeping the one that gives a smooth picture (detect_tiling).
+typedef struct {
+    int mode, gpu, valid; // GnmTileMode, GnmGpuMode
+    GpaSurfaceContext ctx;
+    uint32_t pitch;
+    uint64_t size;
+} layout;
+static layout g_layout;
+
+static int layout_init(layout *l, int mode, int gpu) {
+    GpaTilingParams tp;
+    GpaSurfaceInfo si;
+    memset(&tp, 0, sizeof(tp));
+    memset(l, 0, sizeof(*l));
+    tp.tilemode = (GnmTileMode)mode;
+    tp.mingpumode = (GnmGpuMode)gpu;
+    tp.linearwidth = g_attr.pixelPitch ? g_attr.pixelPitch : g_attr.width;
+    tp.linearheight = g_attr.height;
+    tp.lineardepth = 1;
+    tp.numfragsperpixel = 1;
+    tp.bitsperfrag = 32;
+    tp.surfaceflags.display = 1;
+    if (sceGpaComputeSurfaceInfo(&si, &tp) != GPA_ERR_OK || sceGpaInitSurfaceContext(&l->ctx, si.surfacesize, &tp) != GPA_ERR_OK)
+        return 0;
+    l->mode = mode, l->gpu = gpu, l->pitch = si.pitch, l->size = si.surfacesize, l->valid = 1;
+    return 1;
+}
+
+// Byte offset of the pixel in the buffer, or ~0 outside it.
+static uint64_t pixel_offset(const layout *l, uint32_t x, uint32_t y) {
+    uint64_t off = 0, bits = 0;
+    if (sceGpaComputeSurfaceCoord(&off, &bits, &l->ctx, x, y, 0, 0) != GPA_ERR_OK || off + 4 > l->size)
+        return ~0ull;
+    return off;
+}
+
+static const struct {
+    int mode;
+    const char *name;
+} k_modes[] = {{GNM_TM_DISPLAY_LINEAR_ALIGNED, "linear-aligned"}, {GNM_TM_DISPLAY_1D_THIN, "1d-thin"}, {GNM_TM_DISPLAY_2D_THIN, "2d-thin"}};
+
+// Mean absolute difference between horizontal neighbours in a 96x96 block (about 3 on a photo-like picture, 40+ when scrambled).
+static int roughness(const uint8_t *buf, const layout *l, uint32_t x0, uint32_t y0) {
+    uint64_t sum = 0, n = 0;
+    for (uint32_t y = y0; y < y0 + 96; y++)
+        for (uint32_t x = x0; x < x0 + 96; x++) {
+            uint64_t a = pixel_offset(l, x, y), b = pixel_offset(l, x + 1, y);
+            if (a == ~0ull || b == ~0ull)
+                return -1;
+            const volatile uint8_t *pa = buf + a, *pb = buf + b;
+            for (int c = 0; c < 3; c++)
+                sum += (uint64_t)(pa[c] > pb[c] ? pa[c] - pb[c] : pb[c] - pa[c]);
+            n += 3;
+        }
+    return (int)(sum * 100 / n); // hundredths
+}
+
+static void detect_tiling(const uint8_t *buf) {
+    int best = -1;
+    layout cand, bestl;
+    rs_log("OrbiSkate: overlay: tiling detection on %ux%u pitch %u tmode %d format 0x%x", g_attr.width, g_attr.height, g_attr.pixelPitch,
+           g_attr.tmode, (unsigned)g_attr.format);
+    for (unsigned i = 0; i < sizeof(k_modes) / sizeof(k_modes[0]); i++)
+        for (int gpu = 0; gpu < 2; gpu++) {
+            if (!layout_init(&cand, k_modes[i].mode, gpu)) {
+                rs_log("OrbiSkate: overlay:   %s gpu %d: surface info failed", k_modes[i].name, gpu);
+                continue;
+            }
+            int a = roughness(buf, &cand, 320, 240), b = roughness(buf, &cand, 960, 600);
+            rs_log("OrbiSkate: overlay:   %s gpu %d: pitch %u size %lu roughness %d / %d (hundredths)", k_modes[i].name, gpu, cand.pitch,
+                   (unsigned long)cand.size, a, b);
+            if (a >= 0 && b >= 0 && (best < 0 || a + b < best)) {
+                best = a + b;
+                bestl = cand;
+            }
+        }
+    if (best >= 0) {
+        g_layout = bestl;
+        const char *name = "?";
+        for (unsigned i = 0; i < sizeof(k_modes) / sizeof(k_modes[0]); i++)
+            if (k_modes[i].mode == bestl.mode)
+                name = k_modes[i].name;
+        rs_log("OrbiSkate: overlay: best %s gpu %d (sum %d)", name, bestl.gpu, best);
+    }
+}
+
+// Marker: a 64x64 red square at (16,16) drawn through the detected layout (none yet: plain linear).
 static void draw_marker(void *buf) {
     uint32_t pitch = g_attr.pixelPitch ? g_attr.pixelPitch : g_attr.width;
     if (!buf || !g_attr.width || g_attr.height < 96 || !readable((uintptr_t)buf, (size_t)pitch * 96 * 4, NULL, NULL))
         return;
     for (uint32_t y = 16; y < 80; y++)
-        for (uint32_t x = 16; x < 80; x++)
-            ((volatile uint32_t *)buf)[y * pitch + x] = 0xffff0000u;
+        for (uint32_t x = 16; x < 80; x++) {
+            uint64_t off = g_layout.valid ? pixel_offset(&g_layout, x, y) : (uint64_t)(y * pitch + x) * 4;
+            if (off != ~0ull)
+                *(volatile uint32_t *)((uint8_t *)buf + off) = 0xffff0000u;
+        }
 }
 
 static void *overlay_thread(void *arg) {
@@ -77,6 +168,8 @@ static void *overlay_thread(void *arg) {
         flips++;
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
+            if (flips == 120 && g_attr.tmode != 1) // once, a few seconds in: the picture is stable
+                detect_tiling(g_buffers[cur]);
             draw_marker(g_buffers[cur]);
             if (shown++ < 3 || flips % 600 == 0)
                 rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u)", flips, cur, st.numGpuFlipPending,

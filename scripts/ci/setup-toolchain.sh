@@ -20,6 +20,10 @@ SDK_URL="https://github.com/GoldHEN/GoldHEN_Plugins_SDK.git"
 SDK_COMMIT="bcea3c7ef0"
 SDK_DIR="$TOOLS/goldhen-plugins-sdk"
 
+GNM_URL="https://github.com/PS4-OpenGNM/opengnm.git"
+GNM_COMMIT="4b295ca54c82c83acf308d1c646a2dfa9ae57350"
+GNM_DIR="$TOOLS/opengnm"
+
 mkdir -p "$TOOLS"
 
 # OpenOrbis toolchain: download, verify, extract.
@@ -50,5 +54,18 @@ if [ "$actual" != "$SDK_COMMIT" ]; then
     exit 1
 fi
 
+# opengnm (MIT, clean-room GNM): only its surface/tiling code (src/gpuaddr) is built into the plugin, see notes/re/overlay_00_plan.md.
+if [ ! -d "$GNM_DIR/.git" ]; then
+    echo "Cloning opengnm"
+    git clone --quiet "$GNM_URL" "$GNM_DIR"
+fi
+git -C "$GNM_DIR" fetch --quiet origin
+git -C "$GNM_DIR" -c advice.detachedHead=false checkout --quiet "$GNM_COMMIT"
+if [ "$(git -C "$GNM_DIR" rev-parse HEAD)" != "$GNM_COMMIT" ]; then
+    echo "opengnm is not at $GNM_COMMIT" >&2
+    exit 1
+fi
+
 echo "OO_PS4_TOOLCHAIN=$OO_DIR/OpenOrbis/PS4Toolchain"
 echo "GOLDHEN_SDK=$SDK_DIR"
+echo "OPENGNM=$GNM_DIR"
