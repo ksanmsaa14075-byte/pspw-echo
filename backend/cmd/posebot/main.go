@@ -24,7 +24,7 @@ const poseMagic = 0x50 // first payload byte of a pose datagram (plugin: src/fea
 var base string
 var token string
 
-func call(method, path string, in, out any) {
+func call(method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, _ := json.Marshal(in)
@@ -37,34 +37,60 @@ func call(method, path string, in, out any) {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode >= 300 {
-		log.Fatalf("%s %s -> %d %s", method, path, res.StatusCode, b)
+		return fmt.Errorf("%s %s -> %d %s", method, path, res.StatusCode, b)
 	}
 	if out != nil {
-		if err := json.Unmarshal(b, out); err != nil {
-			log.Fatal(err)
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+func main() {
+	base = "https://api.orbiskate.interverti.fr"
+	if v := os.Getenv("API_URL"); v != "" {
+		base = v
+	}
+	if len(os.Args) > 1 {
+		base = os.Args[1]
+	}
+	// Runs forever (as a second Calagopus server with this binary as BINARY_URL): joins an open session, leaves it after
+	// 30 s without a datagram, looks again. A new account on every start; ponytail: no cleanup of old posebot accounts.
+	for {
+		if err := register(); err != nil {
+			log.Print(err)
+			time.Sleep(10 * time.Second)
+			continue
+		}
+		for {
+			if err := runSession(); err != nil {
+				log.Print(err)
+			}
+			time.Sleep(5 * time.Second)
 		}
 	}
 }
 
-func main() {
-	if len(os.Args) < 2 {
-		log.Fatal("usage: posebot <api base url>")
-	}
-	base = os.Args[1]
+func register() error {
 	var reg struct{ Token string }
-	call("POST", "/v1/register", map[string]string{"name": "posebot" + strconv.Itoa(int(time.Now().Unix()%100000)), "password": "posebot-password"}, &reg)
+	err := call("POST", "/v1/register", map[string]string{"name": "posebot" + strconv.Itoa(int(time.Now().Unix()%100000)), "password": "posebot-password"}, &reg)
 	token = reg.Token
+	return err
+}
+
+func runSession() error {
 	var list []struct {
 		ID                int
 		Capacity, Players int
 		Name              string
 	}
-	call("GET", "/v1/sessions", nil, &list)
+	if err := call("GET", "/v1/sessions", nil, &list); err != nil {
+		return err
+	}
 	id := -1
 	for _, s := range list {
 		if s.Players < s.Capacity {
@@ -74,7 +100,7 @@ func main() {
 		}
 	}
 	if id < 0 {
-		log.Fatal("no open session: start the game first")
+		return nil
 	}
 	var j struct {
 		Slot  int
@@ -84,21 +110,25 @@ func main() {
 			Ticket string
 		}
 	}
-	call("POST", fmt.Sprintf("/v1/sessions/%d/join", id), map[string]string{}, &j)
+	if err := call("POST", fmt.Sprintf("/v1/sessions/%d/join", id), map[string]string{}, &j); err != nil {
+		return err
+	}
+	defer call("POST", fmt.Sprintf("/v1/sessions/%d/leave", id), map[string]string{}, nil)
 	ticket, err := base64.RawURLEncoding.DecodeString(j.Relay.Ticket)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	conn, err := net.Dial("udp", net.JoinHostPort(j.Relay.Host, strconv.Itoa(j.Relay.Port)))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+	defer conn.Close()
 	hello := append([]byte{0xA5, 1, 0, 0xFF, 0, 0, 0, 0}, ticket...)
 	buf := make([]byte, 1600)
 	var peer uint32
 	for try := 0; ; try++ {
 		if try == 5 {
-			log.Fatal("no ack from the relay")
+			return fmt.Errorf("no ack from the relay %s:%d", j.Relay.Host, j.Relay.Port)
 		}
 		conn.Write(hello)
 		conn.SetReadDeadline(time.Now().Add(time.Second))
@@ -114,11 +144,12 @@ func main() {
 		conn.Write(p)
 	}
 	var dgrams, bytesIn, keys, bad, gaps int
-	var lastSeq = -1
-	tick, kt := time.Now(), time.Now()
+	lastSeq := -1
+	tick, kt, heard := time.Now(), time.Now(), time.Now()
 	for {
 		conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
 		if n, err := conn.Read(buf); err == nil && n > 8 && buf[1] == 3 {
+			heard = time.Now()
 			p := buf[8:n]
 			dgrams++
 			bytesIn += n
@@ -143,6 +174,10 @@ func main() {
 		if time.Since(tick) >= 2*time.Second {
 			log.Printf("rx %d datagrams %d B (%d key parts, %d bad, %d pose seq gaps) in %.1fs", dgrams, bytesIn, keys, bad, gaps, time.Since(tick).Seconds())
 			dgrams, bytesIn, keys, bad, gaps, tick = 0, 0, 0, 0, 0, time.Now()
+		}
+		if time.Since(heard) > 30*time.Second {
+			log.Print("nothing heard for 30 s, leaving")
+			return nil
 		}
 	}
 }
