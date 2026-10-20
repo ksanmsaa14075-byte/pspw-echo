@@ -34,3 +34,10 @@ Hook `rs_skater_anim_update` (`multiplayer_skater_anim_update.md`); the local sk
 (physics core). From it: `collection = [component+0x18]`, `entity = [collection]`, `entity vtable = [entity]`,
 world matrix at `[entity+0x70] + 0x10 + (byte[+9] + 2*byte[+0xa]) * 0x20` (`multiplayer_entity_transform.md`). This avoids the player chain and works
 on whatever entity class is behind it. Probe check: `[[entity+0x70]] == entity`.
+
+## S1 addendum (2026-10-20)
+
+Logged: `[comp+0x78]` (core) is 0 for all 7 components in the S0 session, so the core does not identify the local player in that state; entity vtable is
+`0xbd7be50` for all of them (`multiplayer_entity_factory_chain.md`). The player -> entity link is still **not located** statically. Hypotheses to test with a probe
+(`à vérifier`): `[entity+0xf8]` (PC owner field; non-zero for the local skater), a scan of the player object found with `u32[+0x40]==0` for a qword equal to a logged
+entity, `core != 0` once skating in the world. See `multiplayer_skater_flags.md`.

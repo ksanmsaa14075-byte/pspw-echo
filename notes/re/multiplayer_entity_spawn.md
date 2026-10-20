@@ -1,4 +1,10 @@
-# multiplayer: spawning / destroying a remote skater entity — 1.29 — NOT FOUND, partial evidence
+# multiplayer: spawning / destroying a remote skater entity — 1.29 — SUPERSEDED by S1 (2026-10-20)
+
+> **Superseded**: the functions were found after the S0 log, see `multiplayer_entity_create.md`, `multiplayer_entity_descriptor.md`, `multiplayer_entity_init.md`,
+> `multiplayer_entity_destroy.md`, `multiplayer_entity_factory_chain.md`, `multiplayer_skater_flags.md`. Corrections: `descriptor_init` is `0x5f83d70` (the `0x5f83dc0` below is inside it);
+> `release_reference` is `0x588e450` (`lock xadd [rdi+0x40]`, not `+0x90`); `create_entity` is `0x5f7d7b0`; the entity class `0xbd7be50` is proven.
+> The text below is the pre-S1 state, kept for history.
+
 
 - Reference (`Extension/Multiplayer/Remote/native_skater_spawn.cpp`, `create_actor`, `spawn`): `descriptor_init(desc, 0, parentBus, matrix)`
   (PC `0x2e90d90`, 0x190-byte descriptor), `desc+0x38 = 255`, `desc[0x151] = 0`, `desc+0x158 = creationList`,

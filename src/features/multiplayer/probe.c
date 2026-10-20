@@ -9,8 +9,8 @@
 // originals unchanged. Everything read from game memory goes through readable().
 
 typedef float v4f __attribute__((vector_size(16)));
-static Detour g_anim_detour, g_factory_detour, g_create_detour;
-static volatile int g_anim_installed, g_factory_installed, g_create_installed;
+static Detour g_anim_detour, g_factory_detour, g_create_detour, g_core_detour;
+static volatile int g_anim_installed, g_factory_installed, g_create_installed, g_core_installed;
 
 static uint64_t q64(uint64_t a) {
     uint64_t v = 0;
@@ -46,7 +46,33 @@ static void log_bone(const char *what, uint64_t b) {
            qf(b + 40));
 }
 
+// Looks for the entity in the local player object (players vector of the manager, entry with u32 [+0x40] == 0).
+static void scan_local_player(uint64_t entity, uint64_t coll) {
+    uint64_t client = g_client;
+    if (!client) {
+        rs_log("OrbiSkate: mp probe:   player scan: no client yet");
+        return;
+    }
+    uint64_t ctx = q64(client + 8), mgr = q64(ctx + q32(g_base + ADDR_MP_PLAYER_MANAGER_OFFSET));
+    uint64_t b = q64(mgr + 0x4c8), e = q64(mgr + 0x4d0);
+    rs_log("OrbiSkate: mp probe:   player scan: context %p manager %p players %p..%p (%lu)", (void *)ctx, (void *)mgr, (void *)b,
+           (void *)e, e > b ? (unsigned long)((e - b) / 8) : 0ul);
+    int n = 0;
+    for (uint64_t p = b; p && p < e && n < 8; p += 8, n++) {
+        uint64_t pl = q64(p);
+        uint32_t flag = q32(pl + 0x40);
+        rs_log("OrbiSkate: mp probe:   player %p [+40] %u%s", (void *)pl, flag, flag == 0 ? " (local)" : "");
+        for (uint32_t o = 0; flag == 0 && o < 0x200; o += 8) {
+            uint64_t v = q64(pl + o);
+            if (v && (v == entity || v == coll))
+                rs_log("OrbiSkate: mp probe:   player +0x%x = %p (%s)", o, (void *)v, v == entity ? "this entity" : "this collection");
+        }
+    }
+}
+
 // Layout of notes/re/multiplayer_skater_anim_update.md ("Pose buffer"), read the way rs_skater_anim_update reads it.
+static uint64_t coll2_of(uint64_t entity) { return q64(entity + 0x70); }
+
 static void describe_component(uint64_t comp, uint64_t info) {
     uint64_t vt = q64(comp);
     rs_log("OrbiSkate: mp probe: component %p vtable %p (%s skater_component_vtable) +38 %p +40 %p, update info %p", (void *)comp,
@@ -69,6 +95,8 @@ static void describe_component(uint64_t comp, uint64_t info) {
                (void *)m, qf(m), qf(m + 4), qf(m + 8), qf(m + 12), qf(m + 16), qf(m + 20), qf(m + 24), qf(m + 28), qf(m + 32),
                qf(m + 36), qf(m + 40), qf(m + 44), qf(m + 48), qf(m + 52), qf(m + 56), qf(m + 60));
     }
+    rs_log("OrbiSkate: mp probe:   entity +f8 %p comp +68 %p cf %u", (void *)q64(entity + 0xf8), (void *)q64(comp + 0x68), q8(comp + 0xcf));
+    scan_local_player(entity, coll2_of(entity));
     uint64_t holder = q64(comp + 0xa8), rig = q64(holder + 0x78), def = q64(rig + 0x18), header = q64(rig + 0x20);
     uint64_t tagged = q64(header + 0x10);
     int64_t value = (int64_t)(tagged << 4) >> 4;
@@ -168,6 +196,41 @@ static uint64_t create_hook(uint64_t comp, uint64_t a2, v4f xmm0) {
     return r;
 }
 
+
+// What the game passes when it creates a skater entity: the blueprint, the parent bus, the descriptor (notes/re/multiplayer_entity_create.md).
+typedef uint64_t *(*core_fn)(uint64_t *, uint64_t, uint64_t *, uint64_t, uint32_t *);
+static void log_skater_creation(uint64_t *result, uint64_t desc, uint64_t *params, uint64_t bus, uint32_t *a5) {
+    uint64_t e = q64((uint64_t)result);
+    log_callers("entity_create_core(skater)", (uint64_t)result, desc, (uint64_t)params);
+    rs_log("OrbiSkate: mp probe:   entity %p result[1] %p result[2] %p bus %p a5 %p", (void *)e, (void *)q64((uint64_t)result + 8),
+           (void *)q64((uint64_t)result + 16), (void *)bus, (void *)a5);
+    rs_log("OrbiSkate: mp probe:   desc +10 %p +20 %p +38 %08x +140 %p +150 %p +158 %p", (void *)q64(desc + 0x10), (void *)q64(desc + 0x20),
+           q32(desc + 0x38), (void *)q64(desc + 0x140), (void *)q64(desc + 0x150), (void *)q64(desc + 0x158));
+    rs_log("OrbiSkate: mp probe:   desc transform %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f | %.3f %.3f %.3f %.3f",
+           qf(desc + 0x40), qf(desc + 0x44), qf(desc + 0x48), qf(desc + 0x4c), qf(desc + 0x50), qf(desc + 0x54), qf(desc + 0x58),
+           qf(desc + 0x5c), qf(desc + 0x60), qf(desc + 0x64), qf(desc + 0x68), qf(desc + 0x6c), qf(desc + 0x70), qf(desc + 0x74),
+           qf(desc + 0x78), qf(desc + 0x7c));
+    rs_log("OrbiSkate: mp probe:   params %p %p %p %p %p %p, [params[0]+8] %p", (void *)q64((uint64_t)params), (void *)q64((uint64_t)params + 8),
+           (void *)q64((uint64_t)params + 16), (void *)q64((uint64_t)params + 24), (void *)q64((uint64_t)params + 32),
+           (void *)q64((uint64_t)params + 40), (void *)q64(q64((uint64_t)params) + 8));
+    uint64_t owner = q64(e + 0x40), mgr = q64(owner + 8), mvt = q64(mgr), bmgr = q64(bus + 8), bvt = q64(bmgr);
+    rs_log("OrbiSkate: mp probe:   owner [e+40] %p manager [owner+8] %p vtable %p slot+20 %p (IDA 0x%lx); [bus+8] %p vtable %p slot+20 %p "
+           "(IDA 0x%lx); [e+f8] %p",
+           (void *)owner, (void *)mgr, (void *)mvt, (void *)q64(mvt + 0x20), ida(q64(mvt + 0x20)), (void *)bmgr, (void *)bvt,
+           (void *)q64(bvt + 0x20), ida(q64(bvt + 0x20)), (void *)q64(e + 0xf8));
+}
+
+static uint64_t *core_hook(uint64_t *result, uint64_t desc, uint64_t *params, uint64_t bus, uint32_t *a5) {
+    uint64_t *r = ((core_fn)g_core_detour.StubPtr)(result, desc, params, bus, a5);
+    static volatile int logged;
+    uint64_t e = result ? q64((uint64_t)result) : 0;
+    if (e && q64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE && __sync_fetch_and_add(&logged, 1) < 8) {
+        rs_log("OrbiSkate: [+%lu ms] mp probe: the game created a skater entity (#%d)", elapsed_ms(), logged);
+        log_skater_creation(result, desc, params, bus, a5);
+    }
+    return r;
+}
+
 void hook_multiplayer_probe(void) {
     // push rbp; mov rbp,rsp; push r15,r14,r13,r12,rbx; sub rsp,0x58  (17 bytes, no RIP-relative operand)
     static const uint8_t anim[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
@@ -175,11 +238,15 @@ void hook_multiplayer_probe(void) {
     // same, then sub rsp,0xc8 / 0x248 (20 bytes)
     static const uint8_t factory[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                         0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00};
+    static const uint8_t core[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                     0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x08, 0x03, 0x00, 0x00};
     static const uint8_t create[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
                                        0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x48, 0x02, 0x00, 0x00};
     install_logging_hook("mp_probe", "skater_anim_update", &g_anim_detour, (void *)anim_hook, anim, sizeof(anim), &g_anim_installed);
     install_logging_hook("mp_probe_create", "skater_component_factory", &g_factory_detour, (void *)factory_hook, factory,
                          sizeof(factory), &g_factory_installed);
+    install_logging_hook("mp_probe_create", "entity_create_core", &g_core_detour, (void *)core_hook, core, sizeof(core),
+                         &g_core_installed);
     install_logging_hook("mp_probe_create", "skater_component_create", &g_create_detour, (void *)create_hook, create,
                          sizeof(create), &g_create_installed);
 }

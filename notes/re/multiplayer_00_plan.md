@@ -20,7 +20,7 @@ PC addresses are `Engine/Game/Build/20260929/`. "Fiche" = file in `notes/re/`.
 | component -> entity -> collection | find entity, world matrix | `read_native_skater_component` layout | **found by analysis**: comp `+0x18` = collection, `[collection]` = entity, `[entity+0x70]` = collection, same as PC, `probable` | `multiplayer_entity_transform` |
 | root matrix read | local root transform | (`root_matrix`, no addr) | **found**: `[entity+0x70] + 0x10 + (byte[+9] + 2*byte[+0xa])*0x20`, `sûr` (read from the setter) | `multiplayer_entity_transform` |
 | pose buffer layout (holder `+0xa8` -> rig `+0x78` -> header `[rig+0x20]` -> tagged table) | read the 395 bones (48 B each) | `engine::animation_count_getter` `0x11e5040`, `native_skater::pose_output_resolve` `0x12e2e50` | **found** the decode in `rs_skater_anim_update` and `rs_rig_set_bone_matrix` IDA `0x11d6640` (`0xdd6640`), `probable`; bone count = virtual call `def->vtable[0x90]`, address **not resolved** (virtual) | `multiplayer_rig_set_bone` |
-| local client / player / entity chain | find the local skater without hooking | `engine::client_vtable`, `context_player_manager_offset`, `local_player_vtable`, `local_player_manager_vtable` | manager chain **found** (`dword_CC11A40`, vector `+0x4c8`), player -> entity link **not located**; not needed with the hook approach | `multiplayer_local_player` |
+| local client / player / entity chain | find the local skater without hooking | `engine::client_vtable`, `context_player_manager_offset`, `local_player_vtable`, `local_player_manager_vtable` | manager chain **found** (`dword_CC11A40`, vector `+0x4c8`), player -> entity link **not located** (S1); candidates `[entity+0xf8]` owner / scan of the player object: `à vérifier`, needs a probe | `multiplayer_local_player` |
 | board capture | board root + 16 bones | `board_entity_vtable`, `board_component_vtable`, `board_holder_vtable`, `board_from_component`, `board_animation_holder`, `board_render_pose` | **not searched** (out of budget) | |
 
 ### B. Writing a pose / placing the remote entity
@@ -31,19 +31,20 @@ PC addresses are `Engine/Game/Build/20260929/`. "Fiche" = file in `notes/re/`.
 | `place_entity` | set the entity world matrix | `skater_entities::place_entity` `0x53ed70` (vtable `+0x158`) | **found**: vtable slot `+0x178`, code `rs_entity_set_world_transform` IDA `0x616b460` (`0x5d6b460`), `sûr` semantics, `à vérifier` which vtable is the skater's | `multiplayer_entity_transform` |
 | `place_board`, `set_blueprint_transform`, `board_render_pose` hook | board placement and bones | `native_skater::*` | **not searched** | |
 
-### C. Spawning / destroying (ReSkate `native_skater_spawn.cpp`)
+### C. Spawning / destroying (ReSkate `native_skater_spawn.cpp`) — S1 done 2026-10-20 (static, IDA only)
 
 | ReSkate function | Purpose | `addr::` (PC) | PS4 1.29 | Fiche |
 |---|---|---|---|---|
-| `descriptor_init` / `descriptor_destroy` | build the 0x190-byte creation descriptor | `skater_entities::descriptor_init` `0x2e90d90` / `descriptor_destroy` `0x4ca880` | **not found** (inlined clones with the same offsets at IDA `0x604dfa0`, `0x5f83dc0`, `0x8716207`, `à vérifier`) | `multiplayer_entity_spawn` |
-| `create_entity` | create the entity from the blueprint | `skater_entities::create_entity` `0x2e93070` | **not found** | `multiplayer_entity_spawn` |
-| `release_reference` | drop the temporary reference | `skater_entities::release_reference` `0x2b808d0` | **not found** | |
-| `initialize_placement` | run entity lifecycle callbacks, bind components | `skater_entities::initialize_placement` `0x2f7d670` | **not found** | |
-| `destroy_entity` (hooked) | destroy and forget | `skater_entities::destroy_entity` `0x2b689f0` | **inlined**; formula: `if !(byte[entity+0x29]&4): bus=[[entity+0x40]+8]; bus->vtable[0x20](bus, entity)`; bus slot address read at runtime | `multiplayer_entity_transform` |
-| `find_source` (blueprint lookup) | get `CharacterBlueprint_Physics_Skater_RSP_CAS` and its parent bus | `engine::source_managers`, `client_skater_source_vtable`, `source_manager_vtable`, `context_partition_offset` | **not found** (EBX names not in the eboot) | `multiplayer_entity_spawn` |
-| skater entity vtable | validate the entity class | `engine::skater_entity_vtable` `0x6087908` | **candidate** IDA `0xbd7be50` (202 slots) derived from `0xbf7c500`, `à vérifier` | `multiplayer_entity_spawn` |
-| physics flags (no physics for a puppet) | `physics_c7_setter` + byte `+0xcb` | `skater_entities::physics_c7_setter` `0xf9cac0` / `physics_cb_setter` `0xf9d020` | flags located at component `+0xcf` / `+0xd3` (`+0xd3` inferred); setters **not found** (plain byte writes are the fallback) | `multiplayer_skater_component` |
-| creation-ready gate / TLS check | `entity_creation_ready`, `tls_index` | `engine::entity_creation_ready`, `engine::tls_index` | **not searched**; PS4 rule instead: call from the `rs_client_update` hook | |
+| `descriptor_init` | build the 0x190-byte creation descriptor | `0x2e90d90` | **found** `rs_entity_descriptor_init` IDA `0x5f83d70` (`0x5b83d70`), **no matrix argument** (identity default, write `desc+0x40` after), `probable` | `multiplayer_entity_descriptor` |
+| `descriptor_destroy` | release the descriptor | `0x4ca880` | **found** `rs_entity_descriptor_base_destroy` IDA `0x129ff40` (`0xe9ff40`), arg `desc+0x10`, `probable` | `multiplayer_entity_descriptor` |
+| `create_entity` | create the entity from the blueprint | `0x2e93070` | **found** `rs_entity_create` IDA `0x5f7d7b0` (`0x5b7d7b0`, `rdi=result[3], rsi=desc, rdx=params[6]`) and core `rs_entity_create_core` `0x5f831d0` (`0x5b831d0`), `probable` | `multiplayer_entity_create` |
+| `release_reference` | drop the retained bus | `0x2b808d0` | **found** `rs_bus_release` IDA `0x588e450` (`0x548e450`), `sûr` | `multiplayer_entity_destroy` |
+| `initialize_placement` | run lifecycle callbacks, place | `0x2f7d670` | **no single function**: reproducible as `if !(u64[E+0x28]&8) { vt[0x90](E,&InitData); vt[0xd0](E,&InitData); }` then `vt[0x178](E,matrix)`; InitData layout from `rs_entity_init_collection` `0x6049ee0`, `probable` | `multiplayer_entity_init` |
+| `destroy_entity` | destroy and forget | `0x2b689f0` | formula `mgr=[[E+0x40]+8]; if !(byte[E+0x29]&4) mgr->vt[0x20](mgr,E[,bus])`; slot address read at runtime (class of `mgr` not resolved), `probable` | `multiplayer_entity_destroy` |
+| `find_source` (blueprint + parent bus) | get `CharacterBlueprint_Physics_Skater_RSP_CAS` and parent | `source_managers`, `client_skater_source_vtable`, ... | **not found statically** (EBX names not in the eboot): **capture at runtime** from the game's own skater creation (probe below) | `multiplayer_entity_create` |
+| skater entity vtable | validate the entity class | `0x6087908` | **found** `0xbd7be50` (`0xbd7be50`): built by the skater type singleton `qword_CA25340` ctor `sub_1F9F620`; logged for all 7 entities, `sûr` | `multiplayer_entity_factory_chain` |
+| physics flags (no physics for a puppet) | `physics_c7_setter` / `physics_cb_setter` | `0xf9cac0` / `0xf9d020` | `d3` (+0xd3) default 1 = no physics core (`sûr`, decompile of `0xb99550`), `cf` (+0xcf) = plain byte store, game itself uses `cf 1 d3 1` (logged); no setter functions | `multiplayer_skater_flags` |
+| creation-ready gate / TLS check | `entity_creation_ready`, `tls_index` | | not searched; rule kept: call from the `rs_client_update` hook | |
 
 ### D. Appearance / cosmetics
 
@@ -87,7 +88,7 @@ recorder. None is needed for a first visible remote skater.
 | Step | Work | Console test |
 |---|---|---|
 | S0 | Observe-only probe: fingerprint then hook `rs_skater_anim_update`; log once per component: `[comp]` vs `base+0xb854dc8`, `[+0x78]`, `[+0xa8]`, rig `[holder+0x78]`, `[rig+0x20]` vs `def->vtable[0x90]` result, bone count, first/last bone, `entity=[[comp+0x18]]`, `[entity]`, `[entity+0x28]`, `[entity+0x40]`, `[[entity+0x70]]==entity`, root matrix. Also observe `rs_skater_component_factory` `0xbc52f0` and `rs_skater_component_create` `0xb99550` at level load with the `rbp` chain. | Load the Isle of Grom; paste the log. Confirms layouts and gives the creator addresses. |
-| S1 | Resolve the creator chain offline in IDA from the logged return addresses: `create_entity`, `initialize_placement`, the skater source `create`, entity vtable, physics setters. New fiches `multiplayer_*`, then `src/build/ps4-1.29/addr.h`. | none |
+| S1 | **DONE (static) 2026-10-20**, see section 7. Resolved from the logged callers: entity creation chain, descriptor init/destroy, create, release, init pair, entity class, flags. Not found: blueprint + parent bus (capture), manager destroy slot address, local player link. | none |
 | S2 | Local capture 20 Hz + port of `pose_codec` + send on the relay (`online_send`, broadcast); receive and decode only (log sizes, rate, decode errors). | Two consoles (or one console and a PC test client): log rate and loss. |
 | S3 | Spawn one remote skater from `rs_client_update` (static pose at the local root + offset), physics flags set, then destroy on leave/level change. | Skater visible, no crash, no leftover on level exit. |
 | S4 | Apply the received pose in the animation hook and the root via vtable `+0x178`. | Remote skater moves and animates. |
@@ -95,7 +96,7 @@ recorder. None is needed for a first visible remote skater.
 | S6 | Board entity and its 16 bones. | Board follows. |
 | S7 | Collision capsules, audio, name tags, party UI, puppet cost savings. | one by one |
 
-Next implementation step recommended: **S0** (observe-only probe); it needs no unknown address and unlocks S1.
+Next implementation step recommended: **S1b** (observe-only capture probe, section 7); then S2.
 
 ## 5. Not verified
 
@@ -109,4 +110,86 @@ Next implementation step recommended: **S0** (observe-only probe); it needs no u
 
 Implemented in `src/features/multiplayer/probe.c` (config keys `mp_probe`, `mp_probe_create`; sites `skater_anim_update`,
 `skater_component_factory`, `skater_component_create` in `src/build/ps4-1.29/addr.h`, bytes re-read from the IDA database, vtable
-slot `+0x140` of `0xb854dc8` checked to hold `0x79b6f0`). Observe-only; **not yet run on console**. Log lines start with `mp probe:`.
+slot `+0x140` of `0xb854dc8` checked to hold `0x79b6f0`). Observe-only. **Ran on console** (log `orbiskate.log`, lines `mp probe`): hook fine, 7 components, all vtable `base+0xb854dc8`, all entities vtable `0xbd7be50`, collection back-pointer ok, 395 bones, buffer decode right. Results used in section 7.
+
+## 7. S1 status and concrete S3 design (2026-10-20, IDA only)
+
+Fiches: `multiplayer_entity_create`, `multiplayer_entity_descriptor`, `multiplayer_entity_init`, `multiplayer_entity_destroy`,
+`multiplayer_entity_factory_chain`, `multiplayer_skater_flags`. IDA names (all `rs_`, comments carry the PC `addr::`): `rs_entity_create`,
+`rs_entity_create_core`, `rs_entity_descriptor_init` (function created at `0x5f83d70`), `rs_entity_descriptor_base_destroy`, `rs_bus_release`,
+`rs_entity_init_*`, `rs_entity_type_create`, `rs_entity_component_create`, `rs_skater_entity_ctor`, `rs_skater_entity_type_singleton` (data).
+
+| Item | Result | Confidence |
+|---|---|---|
+| creator chain walked from the logged callers | `rs_entity_type_create 0x592c3a0 -> rs_entity_component_create 0x592c730 -> ... -> rs_skater_component_factory`; entity built by `rs_skater_entity_ctor`; `rs_entity_create -> core -> rs_entity_instantiate_data -> type +8 -> +0x88` | `sûr` |
+| create the entity | `rs_entity_create(result[3], desc, params[6])` | `probable` |
+| descriptor | `rs_entity_descriptor_init`, `rs_entity_descriptor_base_destroy` | `probable` |
+| release | `rs_bus_release(result[1])` | `sûr` |
+| initialise + place | init pair + `vt[0x178]` | `probable` |
+| destroy | manager vtable `+0x20` through `[[E+0x40]+8]` | `probable` (slot address unknown) |
+| blueprint + parent bus | **not found statically** | capture required |
+| local player's skater | **not found** | needs a probe |
+| puppet flags | `d3=1` default; `cf=1` plain store | `sûr` / `probable` |
+| `skater_component_create` chain | per-tick simulation job (`sub_B9A980 <- 0x6167190 <- 0x6169930 <- 0x1afaf60 <- 0x59c4620 "GameSimulation"`), not a spawn path | `sûr` |
+
+### S3 design: spawn one remote skater from `rs_client_update` (game thread)
+
+Prerequisite (captured once, by an observe-only hook on `rs_entity_create_core`, `addr.h` `0x5b831d0`, 20 safe bytes, see "probe" in
+`multiplayer_entity_create.md`): `blueprint params[0..5]`, `a5` (r8), `parent_bus` (`desc[0x10]`) of any creation whose result has vtable `base+0xbd7be50`.
+The game itself creates such skaters (6 of them in the logged menu session), so a capture is available long before a session starts.
+
+```
+// base = module base; every function pointer = base + addr::multiplayer::<name> (SysV)
+alignas(32) u8 desc[0x190] = {0};
+rs_entity_descriptor_init(0, desc, 0, parent_bus);        // 0x5b83d70   (rdx = 0)
+memcpy(desc + 0x40, matrix64, 64);                         // identity was written by init
+desc[0x151] = 0; *(u32*)(desc + 0x38) = 0xff; *(u64*)(desc + 0x158) = 0;   // already the defaults
+u64 params[6]; memcpy(params, captured_params, 0x30);     // {blueprint, ...} as the game passed them
+u64 result[3] = {0};
+rs_entity_create(result, desc, params);                   // 0x5b7d7b0   (rdi, rsi, rdx)
+if (result[1]) rs_bus_release(result[1]);                 // 0x548e450
+rs_entity_descriptor_base_destroy(desc + 0x10);           // 0xe9ff40
+E = result[0];                                             // check: *(void**)E == base+0xbd7be50, E != local, [E+0x20] == context, [E+0x28]&8 or init below
+comp = collection scan for vtable base+0xb854dc8          // [[E+0x70]] == E, entries at +0x10+i*0x20 -> [entry+0x10]
+*(u8*)(comp + 0xcf) = 1;  /* d3 stays 1 */                // before init, so no core is created
+InitData id = {vtable: base+0xbf57830, +0x28: 1, +0x2c: 0x0101, rest 0};
+if (!(*(u64*)(E+0x28) & 8)) { vt[0x90/8](E,&id); vt[0xd0/8](E,&id); }   // 0xa8 instead if flag 0x40
+vt[0x178/8](E, matrix64);
+```
+
+Verifications to do after the call and before anything else (abort and log otherwise): `*(void**)E == base+0xbd7be50`, `[comp] == base+0xb854dc8`,
+`[comp+0x78] == 0`, `[comp+0xd3] == 1`. If `rs_entity_create` returns 0, do nothing (no retry loop).
+
+### S3 design: destroy
+
+```
+if (!(*(u8*)(E+0x29) & 4)) {
+    owner = vt[0x58/8](E);                    // == [E+0x40]
+    mgr   = *(void**)((u8*)owner + 8);
+    (*(void(***)(void*,void*,void*))mgr)[0x20/8](mgr, E, owner);   // PC passes (mgr, E, owner); PS4 sites pass (mgr, E)
+}
+```
+Call it from the same hook, never while the component's animation hook is running for that entity. Forget the pointer first (clear the table used by
+the animation hook), as ReSkate does.
+
+### Remaining unknowns after S1
+
+1. The six `params` and `parent_bus` of a skater creation (capture; ReSkate's `{blueprint,0,0,0,0,0}` is `à vérifier` on PS4).
+2. The `InitData` values `+0x28` / `+0x2c` for a skater (collection loop uses `1`/`0x0101`; creation-list loop `0`/`0x0101`; PC context dword/`1`).
+3. Class of the bus manager and the real address of its destroy slot (`+0x20`); the exact 3rd argument.
+4. How to identify the local player's skater among the entities; `[entity+0xf8]` is the best static hypothesis.
+5. Whether a skater created this way gets its animation holder (`[comp+0xa8]`) filled by the init pair (PC: "allocating the blueprint leaves +0x628 and the
+   animation holder empty" until `initialize_placement`); the S0 probe's checks on a freshly spawned component answer it.
+
+### Next console probe (S1b, observe only, cheapest)
+
+Add to `src/features/multiplayer/probe.c` (config `mp_probe_create`): a hook on `rs_entity_create_core` (`0x5b831d0`, 20 bytes) that, for results with vtable
+`0xbd7be50`, logs the items in "Capture of the arguments" (`multiplayer_entity_create.md`) plus `[entity+0xf8]` and the vtable and slot `+0x20` of
+`[[entity+0x40]+8]`; and, in the existing per-component dump, add `[entity+0xf8]`, `[comp+0x68]`, `[comp+0xcf]` and a scan of the first `0x200` bytes of the
+local player object (the entry of the players vector with `u32[+0x40]==0`) for any qword equal to a logged entity. Test: boot to the hub, then enter the Isle of Grom, paste the log.
+
+## 8. S1b status
+
+Implemented in `src/features/multiplayer/probe.c`: hook on `rs_entity_create_core` (site `entity_create_core`, bytes re-read from IDA; logs only entities
+whose vtable is `0xbd7be50`, `ADDR_MP_SKATER_ENTITY_VTABLE`), plus `[entity+0xf8]`, `[comp+0x68]` and the local-player scan in the per-component dump.
+Same config keys (`mp_probe`, `mp_probe_create`). **Not yet run on console.**
