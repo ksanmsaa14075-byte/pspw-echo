@@ -11,6 +11,7 @@
 // FreeBSD socket option numbers (SceNet uses the same): SOL_SOCKET, SO_RCVTIMEO (microseconds in SceNet).
 #define RS_SOL_SOCKET 0xffff
 #define RS_SO_RCVTIMEO 0x1006
+#define RS_SO_NBIO 0x1200 // non-blocking: the 1.29 console log showed sceNetRecvfrom blocking past a SO_RCVTIMEO of 1 s
 
 typedef struct {
     uint8_t len, family;
@@ -172,6 +173,17 @@ static int b64url_decode(const char *s, uint8_t *out, size_t cap) {
         }
     }
     return (int)n;
+}
+
+// Receive with our own timeout: the socket is non-blocking (SO_RCVTIMEO did not stop a blocked sceNetRecvfrom on the console).
+static int32_t recv_wait(int32_t sock, void *buf, size_t cap, uint32_t timeout_ms) {
+    uint64_t end = sceKernelGetProcessTime() + (uint64_t)timeout_ms * 1000u;
+    for (;;) {
+        int32_t n = sceNetRecvfrom(sock, buf, cap, 0, NULL, NULL);
+        if (n > 0 || sceKernelGetProcessTime() >= end)
+            return n > 0 ? n : 0;
+        sceKernelUsleep(5 * 1000);
+    }
 }
 
 static void relay_header(uint8_t *h, int type, int dst, uint32_t peer) {
@@ -362,22 +374,21 @@ static int relay_open(const char *reply) {
     rs_log("OrbiSkate: online: relay socket %d", sock);
     if (sock < 0)
         return 0;
-    int32_t timeout_us = 1000 * 1000;
-    sceNetSetsockopt(sock, RS_SOL_SOCKET, RS_SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
+    int32_t nbio = 1;
+    int32_t rc_nbio = sceNetSetsockopt(sock, RS_SOL_SOCKET, RS_SO_NBIO, &nbio, sizeof(nbio));
+    rs_log("OrbiSkate: online: non-blocking socket -> 0x%x", (unsigned)rc_nbio);
     rs_sockaddr_in to = {.len = sizeof(to), .family = ORBIS_NET_AF_INET, .port = sceNetHtons((uint16_t)port), .addr = addr};
     memcpy(&s_to_raw, &to, sizeof(to));
     relay_header(hello, R_HELLO, 0, 0);
     for (int attempt = 0; attempt < 5; attempt++) {
         uint8_t ack[64];
         int32_t sent = sceNetSendto(sock, hello, sizeof(hello), 0, &s_to_raw, sizeof(to));
-        int32_t n = sceNetRecvfrom(sock, ack, sizeof(ack), 0, NULL, NULL);
+        int32_t n = recv_wait(sock, ack, sizeof(ack), 1000);
         rs_log("OrbiSkate: online: hello %d: sent %d, received %d", attempt + 1, sent, n);
         if (n >= 8 && ack[0] == RELAY_MAGIC && ack[1] == R_ACK) {
             memcpy(&s_peer_id, ack + 4, 4);
             s_slot = ack[2];
             s_session = (uint32_t)sid;
-            timeout_us = 100 * 1000; // pump() polls
-            sceNetSetsockopt(sock, RS_SOL_SOCKET, RS_SO_RCVTIMEO, &timeout_us, sizeof(timeout_us));
             s_sock = sock;
             s_state = ONLINE_IN_SESSION;
             rs_log("OrbiSkate: online: session %ld slot %ld (capacity %d), relay %s:%ld", sid, slot, ack[3], host, port);
@@ -447,7 +458,7 @@ static void pump(void) {
     uint64_t now = sceKernelGetProcessTime();
     if (!last_rx || s_state != ONLINE_IN_SESSION)
         last_rx = last_ka = now;
-    int32_t n = sceNetRecvfrom(s_sock, pkt, sizeof(pkt), 0, NULL, NULL);
+    int32_t n = recv_wait(s_sock, pkt, sizeof(pkt), 100);
     if (n >= 8 && pkt[0] == RELAY_MAGIC) {
         last_rx = now;
         if (pkt[1] == R_DATA && n > 8 && s_ring_head - s_ring_tail < RING_SIZE) {
