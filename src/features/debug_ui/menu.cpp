@@ -1,0 +1,746 @@
+#include "menu.h"
+#include "controller.h"
+#include "debug_ui.h"
+#include "skate_theme.h"
+
+extern "C" {
+#include "core/config.h"
+#include "features/profile/save_db.h"
+#include "features/progression/bus_stops.h"
+#include "features/progression/travel.h"
+#include "features/skater/noclip.h"
+}
+
+#include "imgui.h"
+
+#include <stdio.h>
+#include <string.h>
+
+using Controller::Input::BUTTON_CIRCLE;
+using Controller::Input::BUTTON_CROSS;
+using Controller::Input::BUTTON_DOWN;
+using Controller::Input::BUTTON_L1;
+using Controller::Input::BUTTON_R1;
+using Controller::Input::BUTTON_SQUARE;
+using Controller::Input::BUTTON_UP;
+using Controller::Input::g_pad;
+using namespace orbiskate::skate_theme;
+
+enum Page {
+    PAGE_HOME = 0,
+    PAGE_MAP,
+    PAGE_BUILD,
+    PAGE_SKATER,
+    PAGE_SANDBOX,
+    PAGE_ADDONS,
+    PAGE_ONLINE,
+    PAGE_PROGRESS,
+    PAGE_MODS,
+    PAGE_SETTINGS,
+    PAGE_COUNT
+};
+
+enum Focus {
+    FOCUS_RAIL = 0, /* D-pad picks a page; Cross opens it */
+    FOCUS_PAGE = 1  /* Page body active; Circle returns to rail */
+};
+
+static const char *const k_page_names[PAGE_COUNT] = {
+    "HOME", "MAP", "BUILD", "SKATER", "SANDBOX", "ADDONS", "ONLINE", "PROGRESS", "MODS", "SETTINGS"};
+
+static const char *const k_page_subtitles[PAGE_COUNT] = {
+    "Everything, a button away.",
+    "Pick your spot. Set the vibe.",
+    "Make the park yours.",
+    "Ride it your way.",
+    "Tune it. Drill it.",
+    "What OrbiSkate adds to skate.",
+    "Bring your crew.",
+    "Pick up where you want.",
+    "Bring your own.",
+    "Your controls, your screen.",
+};
+
+static int s_want_close;
+static int s_page;
+static int s_cursor; /* rail highlight */
+static int s_focus;
+static int s_l1_held, s_r1_held;
+static int s_up_held, s_down_held;
+static int s_cross_held, s_circle_held;
+static int s_shoulders_armed;
+static int s_page_focus_pending; /* focus first widget after Cross opens a page */
+static int s_page_nav_gate;      /* wait for Cross release so Activate doesn't fire on enter */
+
+extern "C" int debug_ui_menu_consume_close(void) {
+    int v = s_want_close;
+    s_want_close = 0;
+    return v;
+}
+
+static const char *group_of(int page) {
+    switch (page) {
+    case PAGE_MAP:
+        return "PLAY";
+    case PAGE_SKATER:
+        return "RIDE";
+    case PAGE_ADDONS:
+        return "EXTRAS";
+    case PAGE_ONLINE:
+        return "CREW";
+    case PAGE_MODS:
+        return "SYSTEM";
+    default:
+        return nullptr;
+    }
+}
+
+static int edge(int down, int *held) {
+    const int e = down && !*held;
+    *held = down;
+    return e;
+}
+
+static void draw_wordmark(ImDrawList *dl, ImVec2 at) {
+    dl->AddText(ImGui::GetFont(), 24.0f, ImVec2(at.x + 1.5f, at.y + 2.0f), IM_COL32(0, 0, 0, 180), "ORBISKATE");
+    dl->AddText(ImGui::GetFont(), 24.0f, at, white, "ORBISKATE");
+    const ImVec2 ext = ImGui::GetFont()->CalcTextSizeA(24.0f, FLT_MAX, 0.0f, "ORBISKATE");
+    dl->AddRectFilled(ImVec2(at.x, at.y + ext.y + 3.0f), ImVec2(at.x + ext.x * 0.55f, at.y + ext.y + 6.0f), bar);
+}
+
+static void draw_page_title(ImDrawList *dl, ImVec2 at, const char *title, const char *subtitle) {
+    dl->AddText(ImGui::GetFont(), 30.0f, ImVec2(at.x + 1.5f, at.y + 2.0f), IM_COL32(0, 0, 0, 160), title);
+    dl->AddText(ImGui::GetFont(), 30.0f, at, white, title);
+    if (subtitle && subtitle[0]) {
+        const ImVec2 ext = ImGui::GetFont()->CalcTextSizeA(30.0f, FLT_MAX, 0.0f, title);
+        dl->AddText(ImGui::GetFont(), 13.0f, ImVec2(at.x + ext.x + 14.0f, at.y + 11.0f), grey_text, subtitle);
+    }
+}
+
+static void info_row(const char *label, const char *value) {
+    const float x0 = ImGui::GetCursorPosX();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextUnformatted(label);
+    ImGui::PopStyleColor();
+    ImGui::SameLine(0.0f, 0.0f);
+    ImGui::SetCursorPosX(x0 + 210.0f);
+    ImGui::TextUnformatted(value);
+}
+
+static int page_nav_allowed(void) {
+    /* D-pad always walks page widgets after Cross opens a tab (mouse is optional cursor). */
+    return s_focus == FOCUS_PAGE;
+}
+
+static void claim_page_item_focus(void) {
+    if (!s_page_focus_pending)
+        return;
+    ImGui::SetItemDefaultFocus();
+    s_page_focus_pending = 0;
+}
+
+static void begin_card(const char *title, const char *subtitle) {
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(tile));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+    /* Flatten so D-pad walks checkboxes across cards; NoNav while rail / mouse mode. */
+    const ImGuiChildFlags child_flags = ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
+                                        (page_nav_allowed() ? ImGuiChildFlags_NavFlattened : ImGuiChildFlags_None);
+    const ImGuiWindowFlags card_flags = page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav;
+    ImGui::BeginChild(title, ImVec2(0.0f, 0.0f), child_flags, card_flags);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::TextUnformatted(title);
+    if (subtitle && subtitle[0]) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("%s", subtitle);
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopItemFlag();
+    ImGui::Spacing();
+}
+
+static void end_card(void) {
+    /* Accent drawn inside the child (clipped) — drawing on the parent after
+     * EndChild left a tall blue streak down the panel when pages changed. */
+    {
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 ws = ImGui::GetWindowSize();
+        ImDrawList *dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), true);
+        dl->AddRectFilled(wp, ImVec2(wp.x + 3.0f, wp.y + ws.y), blue);
+        dl->PopClipRect();
+    }
+    ImGui::Spacing();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+}
+
+static void draw_home_page(void) {
+    RsDebugUiStatus st = {};
+    rs_debug_ui_fill_status(&st);
+    char buf[96];
+
+    begin_card("STATUS", "Offline boot diagnostics");
+    snprintf(buf, sizeof(buf), "%llu ms", (unsigned long long)st.elapsed_ms);
+    info_row("Uptime", buf);
+    info_row("client_tick", st.client_tick_hooked ? "hooked" : "no");
+    info_row("menu_execute", st.exec_hook_installed ? "hooked" : "no");
+    info_row("menu_expression", st.menu_hook_installed ? "hooked" : "no");
+    snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)st.client_ptr);
+    info_row("Client", buf);
+    snprintf(buf, sizeof(buf), "0x%08x", g_pad.buttons);
+    info_row("Pad", buf);
+    end_card();
+
+    begin_card("CONTROLS", nullptr);
+    ImGui::BulletText("D-pad — move rail highlight");
+    ImGui::BulletText("Cross — open highlighted page");
+    ImGui::BulletText("Circle — back to rail / close");
+    ImGui::BulletText("Square + left stick — move window");
+    ImGui::BulletText("Cross on a tab — then D-pad / Cross for that page");
+    if (cfg_enabled("debug_ui_mouse"))
+        ImGui::BulletText("R-stick cursor, R2 click (optional)");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("MAP, PROGRESS, BUILD, SETTINGS, and SKATER noclip are live. Other pages stay stubs.");
+    ImGui::PopStyleColor();
+    end_card();
+}
+
+static void draw_stub_page(const char *feature, const char *pc_note) {
+    begin_card(feature, "Coming to OrbiSkate — not wired on PS4 yet");
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("%s", pc_note);
+    ImGui::PopStyleColor();
+    ImGui::Spacing();
+    ImGui::BeginDisabled(true);
+    bool off = false;
+    ImGui::Checkbox("Enable when ready", &off);
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextUnformatted("Circle — back to page list");
+    ImGui::PopStyleColor();
+    end_card();
+}
+
+static void cfg_toggle(const char *label, const char *hint, const char *key) {
+    bool on = cfg_enabled(key) != 0;
+    if (ImGui::Checkbox(label, &on))
+        cfg_set(key, on ? 1 : 0);
+    claim_page_item_focus();
+    if (hint && hint[0]) {
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("%s", hint);
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+    }
+}
+
+static void draw_map_page(void) {
+    begin_card("TRAVEL", "Ferry maps + dump extras (SDM Int B, FTUE). Loads Root + level.");
+    if (!cfg_enabled("local_travel")) {
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("local_travel is off (config.ini).");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+    } else {
+        const int n = travel_destination_count();
+        if (n <= 0) {
+            ImGui::TextUnformatted("No destinations for this game version.");
+        } else {
+            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+            ImGui::TextWrapped("Use in-world after splash. Extras past San Van Open are experimental.");
+            ImGui::PopStyleColor();
+            ImGui::PopItemFlag();
+            ImGui::Spacing();
+            for (int i = 0; i < n; i++) {
+                ImGui::PushID(i);
+                if (ImGui::Button(travel_destination_name(i), ImVec2(-1.0f, 0.0f))) {
+                    if (!travel_queue_destination(i))
+                        ImGui::OpenPopup("travel-fail");
+                }
+                claim_page_item_focus();
+                ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+                ImGui::TextUnformatted(travel_destination_id(i));
+                ImGui::PopStyleColor();
+                ImGui::PopItemFlag();
+                ImGui::Spacing();
+                ImGui::PopID();
+            }
+            if (ImGui::BeginPopup("travel-fail")) {
+                ImGui::TextUnformatted("Travel not queued (hook off or bad index).");
+                ImGui::EndPopup();
+            }
+        }
+    }
+    end_card();
+}
+
+static void draw_build_page(void) {
+    begin_card("PLACEMENTS", "Save and restore placed objects (objects.sqlite3)");
+    cfg_toggle("Save and restore placed objects",
+               "local_placements — friend's offline placements path. Needs a map load to apply.",
+               "local_placements");
+    cfg_toggle("Log placement events", "log_placements — verbose placement hooks.", "log_placements");
+    end_card();
+
+    begin_card("NOT YET", nullptr);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("Park editor viewport and park mods — PC-only for now.");
+    ImGui::PopStyleColor();
+    end_card();
+}
+
+static void draw_progress_page(void) {
+    begin_card("DISTRICTS", "Neighborhood ranks");
+    cfg_toggle("Keep all districts maxed",
+               "unlock_neighborhoods — default ON with friend's offline build.",
+               "unlock_neighborhoods");
+    end_card();
+
+    begin_card("BUS STOPS", nullptr);
+    bool bus = cfg_enabled("unlock_bus_stops") != 0;
+    if (ImGui::Checkbox("Unlock all bus stops", &bus)) {
+        cfg_set("unlock_bus_stops", bus ? 1 : 0);
+        if (bus)
+            unlock_bus_stops();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("unlock_bus_stops — default ON. Turning on again grants any missing stop entitlements.");
+    ImGui::PopStyleColor();
+    end_card();
+
+    begin_card("CHALLENGES", nullptr);
+    cfg_toggle("Local challenges", "local_challenges — catalog + save progress.", "local_challenges");
+    cfg_toggle("Start every goal completed",
+               "complete_challenges — marks every criterion done in-game (all districts). Takes effect next tick.",
+               "complete_challenges");
+    if (cfg_enabled("local_challenges") && save_db_ready()) {
+        const SaveDbChallenge *list = nullptr;
+        int total = save_db_challenges(&list);
+        if (total < 0)
+            ImGui::TextUnformatted("Catalog still loading…");
+        else if (total == 0)
+            ImGui::TextUnformatted("No challenges.json on console.");
+        else {
+            const int force = cfg_enabled("complete_challenges") != 0;
+            int fully = 0;
+            for (int i = 0; i < total; i++) {
+                if (force) {
+                    if (list[i].goal_count > 0)
+                        fully++;
+                    continue;
+                }
+                int done = 0;
+                for (int g = 0; g < list[i].goal_count; g++)
+                    if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
+                        done++;
+                if (list[i].goal_count > 0 && done >= list[i].goal_count)
+                    fully++;
+            }
+            char summary[96];
+            snprintf(summary, sizeof(summary),
+                     force ? "%d challenges, %d fully complete (complete_challenges)"
+                           : "%d challenges, %d fully complete (saved)",
+                     total, fully);
+            ImGui::TextUnformatted(summary);
+            const ImGuiWindowFlags list_flags = page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav;
+            ImGui::BeginChild("challenge-list", ImVec2(0.0f, 180.0f), ImGuiChildFlags_Borders, list_flags);
+            const int show = total < 40 ? total : 40;
+            for (int i = 0; i < show; i++) {
+                int done = 0;
+                if (force)
+                    done = list[i].goal_count;
+                else {
+                    for (int g = 0; g < list[i].goal_count; g++)
+                        if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
+                            done++;
+                }
+                ImGui::Text("%s  %d/%d", list[i].id, done, list[i].goal_count);
+            }
+            if (total > show)
+                ImGui::TextDisabled("…and %d more", total - show);
+            ImGui::EndChild();
+        }
+    }
+    end_card();
+
+    begin_card("RIP SCORE", "Read-only on console for now (save has no write path yet)");
+    if (!save_db_ready()) {
+        ImGui::TextUnformatted("Save DB not ready.");
+    } else {
+        SaveDbRipScore rip = {};
+        int rc = save_db_rip_score(&rip);
+        if (rc < 0)
+            ImGui::TextUnformatted("Loading…");
+        else if (rc == 0)
+            ImGui::TextUnformatted("No saved RIP score row.");
+        else {
+            char buf[96];
+            snprintf(buf, sizeof(buf), "%lld", (long long)rip.score);
+            info_row("Score", buf);
+            snprintf(buf, sizeof(buf), "%lld", (long long)rip.cap);
+            info_row("Cap", buf);
+            snprintf(buf, sizeof(buf), "%d", rip.level);
+            info_row("Level", buf);
+        }
+    }
+    end_card();
+}
+
+static void draw_skater_page(void) {
+    RsNoclipStatus nc = {};
+    rs_noclip_fill_status(&nc);
+    char buf[96];
+
+    begin_card("NOCLIP", "ReSkate-style velocity flight");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped(
+        "Starts OFF each boot. Character only — never the board. Does nothing while riding "
+        "(status: hop off). Close menu, then LS relative to facing, L2/R2 down/up, L3 boost. "
+        "Idle holds altitude. Right stick scrolls this page.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+
+    bool fly = cfg_enabled("noclip") != 0;
+    if (ImGui::Checkbox("Noclip", &fly)) {
+        cfg_set("noclip", fly ? 1 : 0);
+        rs_noclip_set_armed(fly ? 1 : 0);
+    }
+    claim_page_item_focus();
+
+    float speed = nc.fly_speed;
+    if (ImGui::SliderFloat("Fly speed (m/s)", &speed, 0.6f, 150.0f, "%.0f"))
+        rs_noclip_set_fly_speed(speed);
+    claim_page_item_focus();
+
+    ImGui::Spacing();
+    info_row("hooks", nc.step_hooked && nc.motion_hooked ? "ready" : "missing");
+    info_row("armed", nc.noclip_armed ? "yes" : "no");
+    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.step_calls);
+    info_row("physics ticks", buf);
+    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.motion_calls);
+    info_row("motion ticks", buf);
+    snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.apply_ok, (unsigned long long)nc.apply_fail);
+    info_row("apply ok/fail", buf);
+    snprintf(buf, sizeof(buf), "%u / %u (want 9/26)", nc.last_board_parts, nc.last_rig_parts);
+    info_row("board/rig parts", buf);
+    snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)nc.sticky_core);
+    info_row("sticky core", buf);
+    info_row("status", nc.status[0] ? nc.status : "-");
+    end_card();
+
+    begin_card("NO BAIL", "Filter wipeout causes - not wired on PS yet");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped(
+        "choose_physics_state is mapped (0x82D40A0). record/reset/skeleton/publish still open. "
+        "Leave off until those sites are locked.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    ImGui::BeginDisabled(true);
+    bool nobail = false;
+    ImGui::Checkbox("No Bail", &nobail);
+    ImGui::EndDisabled();
+    end_card();
+
+    begin_card("MORE", "Coming later");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("Freecam, first person, boosts - same SKATER page on PC.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    end_card();
+}
+
+static void draw_settings_page(void) {
+    begin_card("MENU", "Controls for this overlay");
+    cfg_toggle("On-screen mouse (right stick)",
+               "Optional cursor. R-stick moves it, R2 clicks. D-pad / Cross still work on page options.",
+               "debug_ui_mouse");
+    static float s_scale = 1.0f;
+    ImGui::SliderFloat("Menu scale (session)", &s_scale, 0.75f, 1.35f, "%.2fx");
+    ImGui::GetStyle().FontScaleMain = s_scale;
+    claim_page_item_focus(); /* if toggle somehow skipped */
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("Mouse toggle saves to config.ini. Scale is session-only. Circle — back to the rail.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    end_card();
+}
+
+static void draw_page_body(void) {
+    switch (s_page) {
+    case PAGE_HOME:
+        draw_home_page();
+        break;
+    case PAGE_MAP:
+        draw_map_page();
+        break;
+    case PAGE_BUILD:
+        draw_build_page();
+        break;
+    case PAGE_SKATER:
+        draw_skater_page();
+        break;
+    case PAGE_SANDBOX:
+        draw_stub_page("SANDBOX", "Trainer tools (sandbox drills).");
+        break;
+    case PAGE_ADDONS:
+        draw_stub_page("ADDONS", "Drone, Board Break, Road Rash, Hall of Meat, grind exits, music.");
+        break;
+    case PAGE_ONLINE:
+        draw_stub_page("ONLINE", "Custom sessions / browser — after offline is solid.");
+        break;
+    case PAGE_PROGRESS:
+        draw_progress_page();
+        break;
+    case PAGE_MODS:
+        draw_stub_page("MODS", "VFS and mod list — later phase.");
+        break;
+    case PAGE_SETTINGS:
+        draw_settings_page();
+        break;
+    default:
+        break;
+    }
+}
+
+/* Custom-drawn rail row — one highlight only, clipped to this row. */
+static void rail_row(ImDrawList *dl, const char *label, bool highlighted, float width, float height) {
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(width, height));
+
+    /* Keep the highlighted row on-screen (stops a blue bar sitting under empty space). */
+    if (highlighted)
+        ImGui::SetScrollHereY(0.35f);
+
+    const ImVec2 z(at.x + width, at.y + height - 2.0f);
+    dl->PushClipRect(at, z, true);
+    if (highlighted) {
+        dl->AddRectFilled(at, z, blue);
+        dl->AddRectFilled(at, ImVec2(at.x + 3.0f, z.y), white);
+    }
+    dl->AddText(ImGui::GetFont(), 15.0f, ImVec2(at.x + 14.0f, at.y + (height - 17.0f) * 0.5f),
+                highlighted ? black : white, label);
+    dl->PopClipRect();
+}
+
+static void handle_pad(void) {
+    const int square = g_pad.isButtonDown(0, BUTTON_SQUARE) ? 1 : 0;
+
+    /* Square + left stick moves the window (ReSkate-style grab). */
+    if (square) {
+        float lx = g_pad.getLeftStickX(0);
+        float ly = g_pad.getLeftStickY(0);
+        if (lx > -0.15f && lx < 0.15f)
+            lx = 0.0f;
+        if (ly > -0.15f && ly < 0.15f)
+            ly = 0.0f;
+        if (lx != 0.0f || ly != 0.0f) {
+            ImVec2 p = ImGui::GetWindowPos();
+            const float spd = 14.0f;
+            ImGui::SetWindowPos(ImVec2(p.x + lx * spd, p.y + ly * spd));
+        }
+    }
+
+    const int up = g_pad.isButtonDown(0, BUTTON_UP) ? 1 : 0;
+    const int down = g_pad.isButtonDown(0, BUTTON_DOWN) ? 1 : 0;
+    const int cross = g_pad.isButtonDown(0, BUTTON_CROSS) ? 1 : 0;
+    const int circle = g_pad.isButtonDown(0, BUTTON_CIRCLE) ? 1 : 0;
+    const int l1 = g_pad.isButtonDown(0, BUTTON_L1) ? 1 : 0;
+    const int r1 = g_pad.isButtonDown(0, BUTTON_R1) ? 1 : 0;
+    const int both = (l1 && r1) ? 1 : 0;
+
+    if (!s_shoulders_armed) {
+        if (!l1 && !r1)
+            s_shoulders_armed = 1;
+    }
+
+    if (s_focus == FOCUS_RAIL) {
+        if (edge(up, &s_up_held))
+            s_cursor = (s_cursor + PAGE_COUNT - 1) % PAGE_COUNT;
+        if (edge(down, &s_down_held))
+            s_cursor = (s_cursor + 1) % PAGE_COUNT;
+
+        if (s_shoulders_armed && !both && !square) {
+            if (edge(l1, &s_l1_held))
+                s_cursor = (s_cursor + PAGE_COUNT - 1) % PAGE_COUNT;
+            if (edge(r1, &s_r1_held))
+                s_cursor = (s_cursor + 1) % PAGE_COUNT;
+        } else {
+            s_l1_held = l1;
+            s_r1_held = r1;
+        }
+
+        if (edge(cross, &s_cross_held) && !square) {
+            s_page = s_cursor;
+            s_focus = FOCUS_PAGE;
+            s_page_focus_pending = 1;
+            s_page_nav_gate = 1; /* don't Activate until Cross is released */
+        }
+        if (edge(circle, &s_circle_held) && !square)
+            s_want_close = 1;
+    } else {
+        s_up_held = up;
+        s_down_held = down;
+        s_l1_held = l1;
+        s_r1_held = r1;
+        s_cross_held = cross;
+        if (s_page_nav_gate && !cross)
+            s_page_nav_gate = 0;
+        if (edge(circle, &s_circle_held) && !square) {
+            s_focus = FOCUS_RAIL;
+            s_cursor = s_page;
+            s_page_focus_pending = 0;
+            s_page_nav_gate = 0;
+        }
+    }
+}
+
+extern "C" void debug_ui_menu_draw(int just_opened) {
+    s_want_close = 0;
+    if (just_opened) {
+        s_page = PAGE_HOME;
+        s_cursor = PAGE_HOME;
+        s_focus = FOCUS_RAIL;
+        s_shoulders_armed = 0;
+        s_page_focus_pending = 0;
+        s_page_nav_gate = 0;
+        s_l1_held = s_r1_held = 1;
+        s_up_held = s_down_held = s_cross_held = s_circle_held = 0;
+    }
+
+    ImGuiIO &io = ImGui::GetIO();
+    const int square = g_pad.isButtonDown(0, BUTTON_SQUARE) ? 1 : 0;
+
+    const float max_w = io.DisplaySize.x > 48.0f ? io.DisplaySize.x - 40.0f : 900.0f;
+    const float max_h = io.DisplaySize.y > 48.0f ? io.DisplaySize.y - 40.0f : 640.0f;
+    const float want_w = max_w < 1080.0f ? max_w : 1080.0f;
+    const float want_h = max_h < 720.0f ? max_h : 720.0f;
+    ImGui::SetNextWindowSize(ImVec2(want_w, want_h), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f < max_w ? 720.0f : max_w, 520.0f < max_h ? 520.0f : max_h),
+                                        ImVec2(max_w, max_h));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver,
+                            ImVec2(0.5f, 0.5f));
+    if (just_opened)
+        ImGui::SetNextWindowFocus();
+
+    /* NoNav on the shell — page child owns gamepad focus after Cross. */
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav;
+    if (!ImGui::Begin("OrbiSkate###orbiskate-menu", nullptr, flags)) {
+        ImGui::End();
+        return;
+    }
+
+    handle_pad();
+
+    /* After pad: enable ImGui gamepad for the next NewFrame once Cross is released. */
+    if (page_nav_allowed() && !s_page_nav_gate)
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    else
+        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+
+    /* Square-move / rail: never treat Cross as a mouse click. R2 clicks when mouse is on. */
+    if (s_focus == FOCUS_RAIL || square)
+        io.MouseDown[0] = false;
+    io.MouseDown[1] = false;
+
+    const ImVec2 size = ImGui::GetWindowSize();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const float sidebar = 188.0f;
+
+    /* Keep on-screen after Square move / mouse drag. */
+    {
+        ImVec2 p = ImGui::GetWindowPos();
+        const float bx = p.x < 0.0f ? 0.0f : (p.x > io.DisplaySize.x - size.x ? io.DisplaySize.x - size.x : p.x);
+        const float by = p.y < 0.0f ? 0.0f : (p.y > io.DisplaySize.y - size.y ? io.DisplaySize.y - size.y : p.y);
+        if (bx != p.x || by != p.y)
+            ImGui::SetWindowPos(ImVec2(bx, by));
+    }
+
+    const ImVec2 o = ImGui::GetWindowPos();
+    draw->AddRectFilled(o, ImVec2(o.x + sidebar, o.y + size.y), sidebar_bg);
+    draw->AddRectFilled(ImVec2(o.x + sidebar - 1.0f, o.y), ImVec2(o.x + sidebar, o.y + size.y),
+                        IM_COL32(40, 41, 44, 255));
+    draw_wordmark(draw, ImVec2(o.x + 14.0f, o.y + 14.0f));
+    draw->AddText(ImGui::GetFont(), 10.0f, ImVec2(o.x + 14.0f, o.y + 50.0f), grey_text, "YOUR SESSION. YOUR RULES.");
+
+    ImGui::SetCursorPos(ImVec2(8.0f, 72.0f));
+    const float rail_h = size.y - 114.0f;
+    ImGui::BeginChild("navigation", ImVec2(sidebar - 16.0f, rail_h > 80.0f ? rail_h : 80.0f), ImGuiChildFlags_None,
+                      ImGuiWindowFlags_NoNav);
+    ImDrawList *rail_dl = ImGui::GetWindowDrawList();
+    const float rail = sidebar - 16.0f;
+    const float row_h = 26.0f;
+
+    /* Only one blue highlight: rail cursor, or the open page while inside it. */
+    const int hi = (s_focus == FOCUS_RAIL) ? s_cursor : s_page;
+
+    for (int i = 0; i < PAGE_COUNT; ++i) {
+        if (const char *group = group_of(i)) {
+            ImGui::Dummy(ImVec2(0.0f, 6.0f));
+            const ImVec2 gat = ImGui::GetCursorScreenPos();
+            rail_dl->AddText(ImGui::GetFont(), 10.0f, ImVec2(gat.x + 10.0f, gat.y), IM_COL32(100, 102, 108, 255), group);
+            ImGui::Dummy(ImVec2(rail, 14.0f));
+        }
+        ImGui::PushID(i);
+        rail_row(rail_dl, k_page_names[i], hi == i, rail, row_h);
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+
+    {
+        const float py = o.y + size.y - 34.0f;
+        const char *hint = s_focus == FOCUS_RAIL ? "Close" : "Back";
+        draw->AddRectFilled(ImVec2(o.x + 12.0f, py), ImVec2(o.x + 38.0f, py + 20.0f), white, 2.0f);
+        draw->AddText(ImGui::GetFont(), 12.0f, ImVec2(o.x + 20.0f, py + 3.0f), black, "O");
+        draw->AddText(ImGui::GetFont(), 12.0f, ImVec2(o.x + 46.0f, py + 3.0f), white, hint);
+    }
+
+    draw_page_title(draw, ImVec2(o.x + sidebar + 22.0f, o.y + 12.0f), k_page_names[s_page], k_page_subtitles[s_page]);
+
+    ImGui::SetCursorPos(ImVec2(size.x - 44.0f, 14.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(tile_grey));
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    if (ImGui::Button("X##close", ImVec2(28.0f, 28.0f)))
+        s_want_close = 1;
+    ImGui::PopItemFlag();
+    ImGui::PopStyleColor();
+
+    /* Dim page body while picking from the rail. */
+    const float page_alpha = s_focus == FOCUS_RAIL ? 0.55f : 1.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, page_alpha);
+    ImGui::SetCursorPos(ImVec2(sidebar + 18.0f, 66.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
+    /* Own nav window (not flattened into NoNav parent) so D-pad reaches widgets. */
+    ImGui::BeginChild("page", ImVec2(size.x - sidebar - 32.0f, size.y - 84.0f),
+                      ImGuiChildFlags_AlwaysUseWindowPadding,
+                      page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav);
+    if (s_page_focus_pending && page_nav_allowed())
+        ImGui::SetWindowFocus();
+    /* Right stick scrolls the page body (left stick is ImGui nav / noclip steer). */
+    if (page_nav_allowed() && !square) {
+        float ry = g_pad.getRightStickY(0);
+        if (ry > 0.18f || ry < -0.18f)
+            ImGui::SetScrollY(ImGui::GetScrollY() + ry * 48.0f);
+    }
+    draw_page_body();
+    if (s_page_focus_pending)
+        s_page_focus_pending = 0; /* stubs / empty pages */
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+
+    ImGui::End();
+}
+
+/* Pause Multiplayer / Mod Options use native Page_Widget in hub.c — not ImGui. */
+void debug_ui_pause_pages_draw(void) {}
