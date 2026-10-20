@@ -74,7 +74,7 @@ static cstring_assign_fn g_assign;
 static prepare_fn g_prepare;
 static Detour g_request_detour, g_attribute_detour;
 static volatile int g_request_installed, g_attribute_installed;
-static volatile int g_travel_pending; // index + 1 into RS_DESTINATIONS, taken by the client tick
+static volatile int g_travel_pending; // index + 1 into RS_DESTINATIONS then RS_MENU_EXTRAS, taken by the client tick
 
 static uint32_t name_hash(const char *s) {
     uint32_t h = 5381;
@@ -328,7 +328,8 @@ void update_travel(uint64_t client) {
         return;
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
-        request_level(client, RS_DESTINATIONS[pending - 1].asset);
+        request_level(client, pending <= (int)RS_DESTINATION_COUNT ? RS_DESTINATIONS[pending - 1].asset
+                                                                   : RS_MENU_EXTRAS[pending - 1 - RS_DESTINATION_COUNT].asset);
         if (g_busy_held)
             g_busy_held = 2;
     }
@@ -453,17 +454,10 @@ int travel_queue_destination(int index) {
         return 0;
     if (index < 0 || index >= RS_MENU_DEST_COUNT)
         return 0;
-    const char *asset;
-    if (index < RS_DESTINATION_COUNT)
-        asset = RS_DESTINATIONS[index].asset;
-    else
-        asset = RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].asset;
-    if (!g_travel_pending && asset) {
-        snprintf(g_pending_asset, sizeof(g_pending_asset), "%s", asset);
-        g_travel_pending = 1;
-        return 1;
-    }
-    return 0;
+    if (g_travel_pending)
+        return 0;
+    g_travel_pending = index + 1;
+    return 1;
 }
 #else
 void hook_travel(void) { rs_log("OrbiSkate: local_travel: no address for this game version"); }

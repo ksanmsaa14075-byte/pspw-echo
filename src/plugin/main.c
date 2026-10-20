@@ -114,6 +114,7 @@ static int32_t do_plugin_init(void) {
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
     hook_load_screen_exit();    // observe-only, probe_load_screen_exit
     hook_noclip();              // noclip_hooks
+    hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {

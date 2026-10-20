@@ -47,6 +47,7 @@
 #include "features/boot/engine_settings.h"
 #include "features/boot/playgo.h"
 #include "features/multiplayer/probe.h"
+#include "features/overlay/overlay.h"
 #include "features/multiplayer/pose_sync.h"
 #include "features/online/online.h"
 #include "features/profile/cosmetics.h"
