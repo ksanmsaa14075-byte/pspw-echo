@@ -37,6 +37,16 @@ static const struct {
      RS_TRAVEL_ART("location_stadium.png"), 2},
 };
 #define RS_DESTINATION_COUNT (sizeof(RS_DESTINATIONS) / sizeof(RS_DESTINATIONS[0]))
+// MAP-only extras from the PS4 Gen4b dump / level registry — not published to ferry catalogs.
+static const struct {
+    const char *id, *asset, *name;
+} RS_MENU_EXTRAS[] = {
+    // ReSkate world_names.h: Stadium 2 / Tutorial Island — loadable maps, not in ferry travel catalog.
+    {"extra_sdm_int_002", "Levels/Game/DingoLevel_SDM/DingoLevel_SDM_Int_002/DingoLevel_SDM_Int_002", "Stadium 2"},
+    {"extra_ftue_island", "Levels/Game/DingoLevel_FTUE_Island/DingoLevel_FTUE_Island", "Tutorial Island"},
+};
+#define RS_MENU_EXTRA_COUNT (sizeof(RS_MENU_EXTRAS) / sizeof(RS_MENU_EXTRAS[0]))
+#define RS_MENU_DEST_COUNT (RS_DESTINATION_COUNT + RS_MENU_EXTRA_COUNT)
 static const struct {
     const char *id;
     uint8_t destinations[RS_DESTINATION_COUNT]; // indexes + 1 into RS_DESTINATIONS, 0 ends
@@ -416,8 +426,51 @@ void update_travel(uint64_t client) {
     rs_log("OrbiSkate: [+%lu ms] travel: owner 0x%lx, %u destination(s) and %u access point(s) published (%d/2 list(s))",
            elapsed_ms(), (unsigned long)owner, (unsigned)RS_DESTINATION_COUNT, (unsigned)RS_ACCESS_COUNT, listed);
 }
+
+// Debug UI / MAP teleports: local destinations (same catalog as ferry travel). Safe to call from the game thread.
+int travel_destination_count(void) {
+    return RS_MENU_DEST_COUNT;
+}
+
+const char *travel_destination_name(int index) {
+    if (index < 0 || index >= RS_MENU_DEST_COUNT)
+        return "";
+    if (index < RS_DESTINATION_COUNT)
+        return RS_DESTINATIONS[index].name;
+    return RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].name;
+}
+
+const char *travel_destination_id(int index) {
+    if (index < 0 || index >= RS_MENU_DEST_COUNT)
+        return "";
+    if (index < RS_DESTINATION_COUNT)
+        return RS_DESTINATIONS[index].id;
+    return RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].id;
+}
+
+int travel_queue_destination(int index) {
+    if (!cfg_enabled("local_travel"))
+        return 0;
+    if (index < 0 || index >= RS_MENU_DEST_COUNT)
+        return 0;
+    const char *asset;
+    if (index < RS_DESTINATION_COUNT)
+        asset = RS_DESTINATIONS[index].asset;
+    else
+        asset = RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].asset;
+    if (!g_travel_pending && asset) {
+        snprintf(g_pending_asset, sizeof(g_pending_asset), "%s", asset);
+        g_travel_pending = 1;
+        return 1;
+    }
+    return 0;
+}
 #else
 void hook_travel(void) { rs_log("OrbiSkate: local_travel: no address for this game version"); }
 void travel_from_expression(uint64_t vm, int after) {}
 void update_travel(uint64_t client) {}
+int travel_destination_count(void) { return 0; }
+const char *travel_destination_name(int index) { (void)index; return ""; }
+const char *travel_destination_id(int index) { (void)index; return ""; }
+int travel_queue_destination(int index) { (void)index; return 0; }
 #endif

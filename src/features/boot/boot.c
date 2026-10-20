@@ -127,3 +127,19 @@ void hook_async_prepare(void) {
     install_logging_hook("log_async_prepare", "async_prepare_character", &g_async_detour, (void *)async_prepare_hook, displaced,
                          sizeof(displaced), &g_async_hook_installed);
 }
+
+// Observe-only hook on RimeLoadScreen exit (load-in / travel / quit), probe_load_screen_exit. Logs the first exit only.
+static Detour g_load_exit_detour;
+static volatile int g_load_exit_hook_installed;
+static void load_screen_exit_hook(void) {
+    static volatile int logged;
+    if (__sync_bool_compare_and_swap(&logged, 0, 1))
+        rs_log("OrbiSkate: [+%lu ms] RimeLoadScreen exited (load-in / travel / quit)", elapsed_ms());
+}
+
+void hook_load_screen_exit(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x68 (17 bytes, no RIP use)
+    static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68};
+    install_logging_hook("probe_load_screen_exit", "load_screen_exit", &g_load_exit_detour, (void *)load_screen_exit_hook, displaced,
+                         sizeof(displaced), &g_load_exit_hook_installed);
+}

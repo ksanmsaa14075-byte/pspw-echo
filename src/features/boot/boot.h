@@ -8,3 +8,4 @@ void patch_readiness(void);
 void patch_async_prepare(void);
 void hook_async_prepare(void);
 void patch_ea_block(void);
+void hook_load_screen_exit(void);

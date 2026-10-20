@@ -73,6 +73,7 @@
 #include "features/progression/rip_score.h"
 #include "features/progression/travel.h"
 #include "features/progression/triggers.h"
+#include "features/skater/noclip.h"
 #include "runtime/client_tick.h"
 #include "runtime/diagnostics.h"
 #include "runtime/expressions.h"
