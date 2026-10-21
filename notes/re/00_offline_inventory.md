@@ -118,3 +118,9 @@ Not ported, on purpose:
 
 Open for phase 1 (needs a console test): the session-join dialog (`failure graph publish skipped` is in the log; does it still
 flash?), the placements restore thread condition, and a full restart keeping profile, skater, progression and objects.
+
+## Phase 1 closed (2026-10-21)
+
+Declared finished by the user. Validated on console: offline boot, profile, hub tiles, RIP score, no session-join dialog.
+Left out on purpose: Breadcrumbs trail (type 6), gameplay settings ECS hooks, PC crash guards, Build Kit limits/labels, throwdowns,
+replay keyframes, world/graphics controls (see `00_triage_world_rendering_throwdowns.md`). Reopen any of them if a console test shows a need.
