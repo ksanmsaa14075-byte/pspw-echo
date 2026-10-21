@@ -39,6 +39,8 @@ void rs_noclip_set_fly_speed(float speed);
 void rs_noclip_set_flight_input(float right, float forward, float up, int boost);
 /* Legacy world velocity (clears stick input). Prefer set_flight_input. */
 void rs_noclip_set_desired_vel(float x, float y, float z);
+/* One-shot velocity added to the skater (not the board) at the next physics step, off-board only. */
+void rs_skater_boost(float forward, float up);
 /* Sync armed from cfg; no-op when menu open (overlay owns stick → vel). */
 void rs_noclip_on_tick(int menu_open);
 

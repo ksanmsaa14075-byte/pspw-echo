@@ -24,6 +24,10 @@ static volatile float g_vel_x, g_vel_y, g_vel_z;
 static volatile uint64_t g_physics_calls, g_motion_calls, g_step_calls;
 static volatile uint64_t g_apply_ok, g_apply_fail;
 static volatile uint64_t g_sticky_core;
+/* One-shot boost request (m/s along the skater facing and up), applied at the next physics step while off-board. */
+static volatile float g_boost_forward, g_boost_up;
+static volatile int g_boost_pending;
+static volatile uint32_t g_boost_done;
 static volatile uint32_t g_last_board_parts, g_last_rig_parts;
 static volatile uint32_t g_fail_stage;
 static volatile uint32_t g_last_wrote;
@@ -370,6 +374,39 @@ static void apply_velocity(uint64_t core) {
     snprintf(g_status, sizeof(g_status), "apply fail stage=%u state=%u", g_fail_stage, (unsigned)state);
 }
 
+
+/* Adds a velocity to every body of the skater rig (never the board), once. Off-board only. */
+static void apply_boost(uint64_t core) {
+    uint64_t rig = 0, parts = 0;
+    uint32_t n = 0, i, hit = 0;
+    float add[3] = {0, 0, 0}, fwd = g_boost_forward, up = g_boost_up;
+    if (!g_boost_pending || !core_is_offboard(core))
+        return;
+    if (!peek_u64(core + kCoreRig, &rig) || !rig || !resolve_rig_parts(rig, &parts, &n) || n != (uint32_t)kRigPartCount)
+        return;
+    if (readable(rig + kRigTransform, 64, NULL, NULL)) {
+        const float *view = (const float *)(rig + kRigTransform);
+        for (i = 0; i < 3; i++)
+            add[i] = -view[8 + i] * fwd;
+    }
+    add[1] += up;
+    for (i = 0; i < n; i++) {
+        uint64_t body = parts + (uint64_t)i * kBodyStride;
+        float v[3];
+        if (!readable(body + kBodyVel, 12, NULL, NULL))
+            continue;
+        memcpy(v, (const void *)(body + kBodyVel), sizeof(v));
+        v[0] += add[0];
+        v[1] += add[1];
+        v[2] += add[2];
+        hit += write_body_vel(body, v);
+    }
+    g_boost_pending = 0;
+    g_boost_done++;
+    rs_log("OrbiSkate: [+%lu ms] boost: forward %.1f up %.1f on %u/%u bodies (core 0x%lx)", elapsed_ms(), (double)fwd, (double)up, hit,
+           n, (unsigned long)core);
+}
+
 static void try_apply(uint64_t core) {
     uint64_t board = 0;
     if (!armed_now())
@@ -396,6 +433,8 @@ static void physics_core_step_hook(uint64_t core) {
     ((core_fn)g_step_detour.StubPtr)(core);
     if (g_step_calls < 120)
         return;
+    if (g_boost_pending && (!g_sticky_core || core == g_sticky_core))
+        apply_boost(core);
     try_apply(core);
 }
 
@@ -534,4 +573,10 @@ void rs_noclip_on_tick(int menu_open) {
     if (!g_armed)
         g_alt_valid = 0;
     (void)menu_open;
+}
+
+void rs_skater_boost(float forward, float up) {
+    g_boost_forward = clampf(forward, -200.0f, 200.0f);
+    g_boost_up = clampf(up, -200.0f, 200.0f);
+    g_boost_pending = 1;
 }

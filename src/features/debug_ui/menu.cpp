@@ -456,6 +456,26 @@ static void draw_skater_page(void) {
     info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
     end_card();
 
+    begin_card("BOOSTS", "Off-board velocity kick");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("Adds speed to the skater once, only while off the board (bailed or on foot). Untested on console.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    static float boost_forward = 15.0f, boost_up = 8.0f;
+    ImGui::SliderFloat("Forward (m/s)", &boost_forward, 1.0f, 100.0f, "%.0f");
+    claim_page_item_focus();
+    ImGui::SliderFloat("Up (m/s)", &boost_up, 1.0f, 60.0f, "%.0f");
+    claim_page_item_focus();
+    if (ImGui::Button("Forward boost"))
+        rs_skater_boost(boost_forward, 0.0f);
+    claim_page_item_focus();
+    ImGui::SameLine();
+    if (ImGui::Button("Up boost"))
+        rs_skater_boost(0.0f, boost_up);
+    claim_page_item_focus();
+    end_card();
+
     begin_card("MORE", "Coming later");
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
