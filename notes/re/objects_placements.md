@@ -100,3 +100,9 @@ messages do not run on the client tick's thread on 1.29, so the restore never st
 the placement message hook sends the server create right after the original handler returns, on the message thread (CLAUDE.md exception:
 hook called by the game, thread that calls it, result awaited at once). To check on console: `restore create N sent on the message thread`,
 `created entity … found in the table`, the objects visible after a restart.
+
+### Run 2026-10-21 15:29 — console log — restore `validé console`
+`restore of 'bam' object 1 … queued` (+34217 ms), `restore create 0 sent on the message thread` (+40011 ms), `objects 0 -> 1`,
+`'bam' object 1 own_bkrails_generic_rainbowraillarge_00004 restored, entity 0x250000000501`; the user sees the object after the restart.
+The queue waited about 6 s for the next placement message. The native owner read was 0 (`owner 0x0`) and the create worked anyway.
+Only one object was in the save for that run.
