@@ -93,3 +93,10 @@ messages ran on the client tick's thread (otherwise it logs `restore … waits: 
 nothing: CLAUDE.md allows game calls from the client tick only). The applied recipe of a restored object is matched to its saved
 entry by item and pose (ReSkate `claim_restore`), so it is not saved twice. To check on console: that thread condition, the
 `created entity … found in the table` line, and a restored object visible where it was placed.
+
+## Restore thread (2026-10-21, console log)
+Log: `restore of 'bam' waits: placement messages run on another thread` (5 times, 12 saved objects, messages every few seconds): the placement
+messages do not run on the client tick's thread on 1.29, so the restore never started. Fix: the tick prepares the recipe (`g_send_recipe`),
+the placement message hook sends the server create right after the original handler returns, on the message thread (CLAUDE.md exception:
+hook called by the game, thread that calls it, result awaited at once). To check on console: `restore create N sent on the message thread`,
+`created entity … found in the table`, the objects visible after a restart.

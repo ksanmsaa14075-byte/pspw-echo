@@ -8,9 +8,10 @@
 // its entity, then the manager's id -> entity table is read. Those hooks only copy; the client tick turns them into
 // the map's saved layout (objects.sqlite3, save_db_placements.c). Only explicit delete messages remove saved objects,
 // as ReSkate. Restore (ReSkate update_placement_restore / update_placement_creates): once the level has run a few
-// seconds, the client tick hands each saved object, one at a time, to the server create with the recipe the native
-// create message builds (PlacementCreateRecipe), and only when placement messages run on the client tick's thread
-// (CLAUDE.md: game functions from the client tick only). The local player is found as the native create branch does,
+// seconds, the client tick prepares each saved object, one at a time, as the recipe the native create message builds
+// (PlacementCreateRecipe); the placement message hook then sends it to the server create on the message thread, where
+// the game runs its placement messages (not the client tick's thread on 1.29, console log 2026-10-21; CLAUDE.md allows a
+// game call from a hook, on the calling thread, when the game waits for the result). The local player is found as the native create branch does,
 // from the connection of the placement messages. notes/re/objects_placements.md
 // log_placements=1 logs each message's type and the table count before and after.
 
@@ -133,6 +134,16 @@ static int native_owner(uint64_t player, uint64_t *owner) {
     return 1;
 }
 
+// A restore create prepared by the client tick, sent by the placement message hook on the message thread (the one the
+// game runs its placement messages on; the client tick is another thread on 1.29). The game waits for the create there.
+static struct {
+    uint32_t header[4];
+    uint32_t words[20];
+} __attribute__((aligned(16))) g_send_recipe;
+static volatile int g_send_ready;
+static volatile uint64_t g_send_manager, g_send_player;
+static volatile int g_send_index;
+
 static uint64_t apply_hook(const uint32_t *recipe, EntityRef entity) {
     uint64_t r = ((apply_fn)g_apply_detour.StubPtr)(recipe, entity);
     if (g_batch_thread && g_batch_thread == (uint64_t)scePthreadSelf() && readable((uint64_t)recipe, 80, NULL, NULL)) {
@@ -168,6 +179,15 @@ static void message_hook(uint64_t manager, const void *message) {
         g_batch_thread = (uint64_t)scePthreadSelf();
     ((message_fn)g_message_detour.StubPtr)(manager, message);
     g_batch_thread = previous;
+    if (capture && g_send_ready && g_server_create && manager == g_send_manager) {
+        g_send_ready = 0;
+        __sync_synchronize();
+        g_batch_thread = (uint64_t)scePthreadSelf(); // the apply hook records the create
+        g_server_create(manager, g_send_recipe.words, 0, g_send_player, 0);
+        g_batch_thread = previous;
+        rs_log("OrbiSkate: [+%lu ms] placements: restore create %d sent on the message thread (player 0x%llx)", elapsed_ms(),
+               g_send_index, (unsigned long long)g_send_player);
+    }
     if (capture && deletes_objects(type)) {
         while (__sync_lock_test_and_set(&live_lock, 1))
             ;
@@ -371,14 +391,17 @@ static void restore_next(void) {
         rs_log("OrbiSkate: [+%lu ms] placements: object %llu did not acknowledge its restore, skipped", elapsed_ms(),
                (unsigned long long)g_layout[g_inflight].object.id);
         g_inflight = -1;
+        g_send_ready = 0;
     }
+    if (g_send_ready)
+        return; // prepared, waiting for the next placement message
     int i = 0;
     while (i < g_layout_count && (g_layout[i].entity || g_layout[i].restore_tried))
         i++;
     if (i == g_layout_count)
         return;
     uint64_t player = local_player(g_connection);
-    const char *why = g_message_thread != (uint64_t)scePthreadSelf() ? "placement messages run on another thread"
+    const char *why = !g_message_thread ? "no placement message seen yet"
                       : table_count(g_layout_manager) < 0                ? "no placement manager"
                       : !player                                          ? "no local player"
                       : !native_owner(player, &owner)                    ? "no native owner"
@@ -398,27 +421,24 @@ static void restore_next(void) {
         return;
     }
     // PlacementCreateRecipe: header {0, 0, 1, 1} (count 1 at words - 4), then the 20 recipe words.
-    static struct {
-        uint32_t header[4];
-        uint32_t words[20];
-    } __attribute__((aligned(16))) recipe;
-    memset(&recipe, 0, sizeof(recipe));
-    recipe.header[2] = recipe.header[3] = 1;
-    recipe.words[0] = hash;
-    recipe.words[2] = 0x7f; // the free-roam drop's park context
-    memcpy(recipe.words + 4, &owner, sizeof(owner));
-    memcpy(recipe.words + 8, o->position, sizeof(o->position));
-    recipe.words[11] = 0x3f800000; // w = 1
-    memcpy(recipe.words + 12, o->rotation, sizeof(o->rotation));
-    recipe.words[16] = 1; // confirmed object
-    recipe.words[17] = 3; // retail scripted-create source
+    memset(&g_send_recipe, 0, sizeof(g_send_recipe));
+    g_send_recipe.header[2] = g_send_recipe.header[3] = 1;
+    g_send_recipe.words[0] = hash;
+    g_send_recipe.words[2] = 0x7f; // the free-roam drop's park context
+    memcpy(g_send_recipe.words + 4, &owner, sizeof(owner));
+    memcpy(g_send_recipe.words + 8, o->position, sizeof(o->position));
+    g_send_recipe.words[11] = 0x3f800000; // w = 1
+    memcpy(g_send_recipe.words + 12, o->rotation, sizeof(o->rotation));
+    g_send_recipe.words[16] = 1; // confirmed object
+    g_send_recipe.words[17] = 3; // retail scripted-create source
     g_inflight = i;
     g_inflight_since = now;
-    uint64_t previous = g_batch_thread;
-    g_batch_thread = (uint64_t)scePthreadSelf(); // the apply hook records the create
-    g_server_create(g_layout_manager, recipe.words, 0, player, 0);
-    g_batch_thread = previous;
-    rs_log("OrbiSkate: [+%lu ms] placements: restore of '%s' object %llu %s sent (player 0x%llx owner 0x%llx)",
+    g_send_manager = g_layout_manager;
+    g_send_player = player;
+    g_send_index = i;
+    __sync_synchronize();
+    g_send_ready = 1;
+    rs_log("OrbiSkate: [+%lu ms] placements: restore of '%s' object %llu %s queued for the message thread (player 0x%llx owner 0x%llx)",
            elapsed_ms(), g_map, (unsigned long long)o->id, o->item, (unsigned long long)player, (unsigned long long)owner);
 }
 
