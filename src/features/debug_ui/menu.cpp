@@ -9,6 +9,7 @@ extern "C" {
 #include "features/progression/bus_stops.h"
 #include "features/progression/travel.h"
 #include "features/skater/noclip.h"
+#include "features/skater/no_bail.h"
 }
 
 #include "imgui.h"
@@ -436,18 +437,23 @@ static void draw_skater_page(void) {
     info_row("status", nc.status[0] ? nc.status : "-");
     end_card();
 
-    begin_card("NO BAIL", "Filter wipeout causes - not wired on PS yet");
+    begin_card("NO BAIL", "Never wipe out");
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
     ImGui::TextWrapped(
-        "choose_physics_state is mapped (0x82D40A0). record/reset/skeleton/publish still open. "
-        "Leave off until those sites are locked.");
+        "First step: the physics state selector never picks wipeout, the skater keeps its state. "
+        "The bail animation and sound may still play. Untested on console.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
-    ImGui::BeginDisabled(true);
-    bool nobail = false;
-    ImGui::Checkbox("No Bail", &nobail);
+    bool nobail = cfg_enabled("no_bail") != 0;
+    ImGui::BeginDisabled(!rs_no_bail_hooked());
+    if (ImGui::Checkbox("No Bail", &nobail))
+        cfg_set("no_bail", nobail ? 1 : 0);
+    claim_page_item_focus();
     ImGui::EndDisabled();
+    snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
+    info_row("wipeouts refused", buf);
+    info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
     end_card();
 
     begin_card("MORE", "Coming later");

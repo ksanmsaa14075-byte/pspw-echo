@@ -75,6 +75,7 @@
 #include "features/progression/travel.h"
 #include "features/progression/triggers.h"
 #include "features/skater/noclip.h"
+#include "features/skater/no_bail.h"
 #include "runtime/client_tick.h"
 #include "runtime/diagnostics.h"
 #include "runtime/expressions.h"

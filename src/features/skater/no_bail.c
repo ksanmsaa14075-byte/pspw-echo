@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// No Bail, first step: the physics state selector never picks WipeoutGround (300), the skater keeps its current state.
+// ReSkate: Extension/Skater/no_bail.cpp `choose_state`. notes/re/skater_no_bail.md
+
+#include "core/common.h"
+#include "features/skater/no_bail.h"
+
+enum { kWipeoutGround = 300 };
+
+// The two doubles carry the selector's xmm0/xmm1 inputs through the hook unchanged.
+typedef uint32_t (*choose_fn)(uint64_t selector, uint32_t current, double x0, double x1);
+
+static Detour g_detour;
+static volatile int g_hooked;
+static volatile uint64_t g_filtered;
+
+static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, double x1) {
+    uint32_t next = ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1);
+    // ponytail: every selector, not only the local skater's (ReSkate checks the owner); fine offline, add the check with multiplayer
+    if (next == kWipeoutGround && cfg_enabled("no_bail")) {
+        if (__sync_add_and_fetch(&g_filtered, 1) <= 5)
+            rs_log("OrbiSkate: [+%lu ms] no_bail: wipeout refused, selector 0x%lx stays in state %u", elapsed_ms(),
+                   (unsigned long)selector, (unsigned)current);
+        return current;
+    }
+    return next;
+}
+
+void hook_no_bail(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0xc8  (20 bytes, no RIP use)
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00};
+    install_logging_hook("no_bail_hooks", "choose_physics_state", &g_detour, (void *)choose_hook, displaced,
+                         sizeof(displaced), &g_hooked);
+}
+
+int rs_no_bail_hooked(void) { return g_hooked; }
+unsigned long long rs_no_bail_filtered(void) { return g_filtered; }
