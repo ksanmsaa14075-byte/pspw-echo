@@ -31,4 +31,4 @@
    they come from the UI data loaded at run time. Checked only at run time: schema size (392, 120), empty fill asset name
    `UI/Foundations/Styles/FIll/Common/FillStyle_Empty`; any difference logs `hub tiles: …` and changes nothing more.
 
-Not validated on console.
+`validé console` (user report, 2026-10-21).

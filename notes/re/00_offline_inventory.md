@@ -110,7 +110,11 @@ Not ported, on purpose:
 - Local music (`Music/`), developer board/hoodie, item browser: comfort features, not offline.
 - PC guards (`load_error_guard`, `mesh_unload_guard`, `unload_guard`, `texture_handle_limit`, `preset_lookup_guard`):
   fixes for PC crashes; only if the same crash shows on console.
-- User value type 6 (`Breadcrumbs_Bam`, "not saved" in the log): the UI's "new" markers, type not reversed.
+- User value type 6 (`Breadcrumbs_Bam`, "not saved" in the log): reversed 2026-10-21 (IDA 1.29). It is the breadcrumb trail of the
+  skater (`BreadcrumbAgent` ctor `0x1fc07f0`, prefix `"Breadcrumbs_"` + level, key `LastLevelSpawn` is the same agent). The writer
+  `0x1fc10c0` packs 12 floats per breadcrumb (a 3x4 transform) into a `dingo.local.BreadcrumbState` message, wraps it in a
+  `eadp.foundation.protobuf.Any` (`type.googleapis.com/…`) and calls `rs_user_value_save` with a Value of type 6 (Any at value `+0x80`).
+  Not ported: saving it needs the Any serializer and rebuilding the Value on load, for a purely visual trail. `probable`.
 
 Open for phase 1 (needs a console test): the session-join dialog (`failure graph publish skipped` is in the log; does it still
 flash?), the placements restore thread condition, and a full restart keeping profile, skater, progression and objects.

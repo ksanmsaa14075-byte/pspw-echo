@@ -32,4 +32,4 @@
    `0x60 0x58`, `0xc8b6960` (Bool) at `0x68`, `0xc8b68b8` (CString) at `0x18`, `0xc691110` at `0x50 0x20` (not touched).
    These are exactly the offsets and widths `update_rip_score` writes on PC: same layout.
 
-Not validated on console.
+`validé console` (user report, 2026-10-21).

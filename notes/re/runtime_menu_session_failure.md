@@ -237,7 +237,9 @@ Run 454: `session_fail_bam` + `async_prepare` → the game leaves the front-end 
 (`global_offline_online_enabled.md`, run 454). Detection on `rs_menu_expression_execute` and the BAM request from the tick:
 **`validé console`**. The session-join error dialog still flashes before the load (not addressed yet).
 
-## Update 1.29: the dialog comes from the publish still run after the skipped execute (2026-10-17, not tested)
+## Update 1.29: the dialog comes from the publish still run after the skipped execute (2026-10-17)
+
+**`validé console` (user report, 2026-10-21): the session-join dialog no longer appears.**
 
 `rs_menu_expression` (IDA `0x5d27db0`, site `menu_expression`) is the PC `menu_expression`: optional reset, then
 `rs_menu_expression_execute(a1[1] graph, a1[4], a4, a2, v)` and `rs_menu_expression_publish(a1[0], a1[4], v)`
