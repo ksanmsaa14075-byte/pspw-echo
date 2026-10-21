@@ -124,3 +124,8 @@ flash?), the placements restore thread condition, and a full restart keeping pro
 Declared finished by the user. Validated on console: offline boot, profile, hub tiles, RIP score, no session-join dialog.
 Left out on purpose: Breadcrumbs trail (type 6), gameplay settings ECS hooks, PC crash guards, Build Kit limits/labels, throwdowns,
 replay keyframes, world/graphics controls (see `00_triage_world_rendering_throwdowns.md`). Reopen any of them if a console test shows a need.
+
+## Console checklist, user report 2026-10-21
+OK: full restart keeps profile/progression (1), settings (2), quests and neighborhoods (6), cosmetics and loadouts (7), board wear (8).
+Placed objects (3): saved, but **not restored after a restart** (restore thread condition suspected, `placements.c` `restore_next`; log needed).
+Challenges (4) and news/RIP card (5) not retested here (Ex's work, not in the repo). Throwdowns (9): not shown (Ex works on it). Replay drafts (10): unknown.
