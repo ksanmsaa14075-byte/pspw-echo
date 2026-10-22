@@ -465,7 +465,7 @@ static void log_pause_tabs(Value core) {
 // ReSkate has no store: the Store item is taken out and its place is taken by our own tab, appended last (the pause menu
 // needs >= 5 items). ponytail: the new item is a copy of Social's, so its page is Social's until an owned page exists.
 
-static uint8_t g_store_item[MENU_STACK_STRIDE];
+static uint32_t g_store_key;
 static uint64_t g_store_copy_since; // a copy of the Store item was left last at this time (ms); 0: none
 
 // The engine deep-copies the elements synchronously: {u32 count, u32 capacity} then the items.
@@ -496,7 +496,8 @@ static void replace_store(Value core) {
     // Drops the Store copy left last, a few frames after the stack saw it there.
     if (g_store_copy_since && elapsed_ms() >= g_store_copy_since + 50) {
         g_store_copy_since = 0;
-        if (count >= 6 && memcmp(items + (size_t)(count - 1) * MENU_STACK_STRIDE, g_store_item, MENU_STACK_STRIDE) == 0) {
+        // by key, as ReSkate: the engine's own copy of the item is not byte for byte the one written
+        if (count >= 6 && tab_key(data, count - 1) == g_store_key) {
             if (selected == (int32_t)count - 1) {
                 int32_t previous = (int32_t)count - 2;
                 set(target, &previous, 4);
@@ -536,8 +537,8 @@ static void replace_store(Value core) {
     // The stack shows the page of the tab now at the selected index only if its length changes too: keep a Store copy last.
     int copy = selected >= store;
     if (copy) {
-        memcpy(g_store_item, items + (size_t)store * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
-        memcpy(out + (size_t)n++ * MENU_STACK_STRIDE, g_store_item, MENU_STACK_STRIDE);
+        g_store_key = tab_key(data, (uint32_t)store);
+        memcpy(out + (size_t)n++ * MENU_STACK_STRIDE, items + (size_t)store * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
     }
     set_items(list, out, n);
     if (g_err)
