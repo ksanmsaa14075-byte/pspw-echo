@@ -388,7 +388,17 @@ static void *find_gnm_symbol(const char *symbol) {
         rs_log("OrbiSkate: overlay gpu: module '%s' %s -> %p (0x%x)", info.name, symbol, at, (unsigned)rc);
         return rc == 0 ? at : NULL;
     }
-    rs_log("OrbiSkate: overlay gpu: no GnmDriver module in the module list (%zu modules)", count);
+    // The module list holds the eboot only (run of 2026-10-22). Loading an already loaded module returns its handle.
+    static const char *const names[] = {"libSceGnmDriver.sprx", "/system/common/lib/libSceGnmDriver.sprx", "libSceGnmDriverForNeoMode.sprx"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        int32_t handle = (int32_t)sceKernelLoadStartModule(names[i], 0, NULL, 0, NULL, NULL);
+        void *at = NULL;
+        int32_t rc = handle > 0 ? sceKernelDlsym(handle, symbol, &at) : handle;
+        rs_log("OrbiSkate: overlay gpu: LoadStartModule('%s') -> handle %d, %s -> %p (0x%x), %zu modules in the list", names[i], handle, symbol, at,
+               (unsigned)rc, count);
+        if (rc == 0 && at)
+            return at;
+    }
     return NULL;
 }
 
