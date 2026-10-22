@@ -505,7 +505,7 @@ static void *overlay_thread(void *arg) {
                 build_order(); // once, before the menu is first opened (it takes about a second)
             if (g_gpu_active)
                 gpu_update(flips);
-            else
+            else if (!g_gpu_mem_ok) // gpu_overlay on but not hooked (yet): draw nothing, the CPU copy of 1080x720 into video memory tears badly
                 draw_ui(g_buffers[cur]);
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)
