@@ -1,4 +1,4 @@
-# Overlay GPU path (`gpu_overlay`) — confidence `à vérifier`, nothing tested on console
+# Overlay GPU path (`gpu_overlay`, default on) — confidence `à vérifier`, nothing tested on console
 
 Why: the CPU path (`overlay_00_plan.md`) writes into a display buffer the display is already scanning (race: flicker). Here the GPU
 copies the panel before the flip.
