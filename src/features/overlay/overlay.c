@@ -158,14 +158,20 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
 // ---- the ImGui panel (ui.cpp) copied into the displayed buffer ----
 // The panel sits at the bottom centre: the display scans from the top after the flip, so the lower part of the screen gives the longest head start.
 // The copy runs in the order of the addresses: video memory is write-combined, scattered stores (row by row in a tiled buffer) were too slow.
-#define RS_UI_X ((1920 - RS_UI_W) / 2)
+#define RS_UI_X 416 // multiples of 32: the panel covers whole tiles, so its pixels form long runs of consecutive addresses
 #define RS_UI_Y (1080 - 40 - RS_UI_H)
 typedef struct {
     uint32_t off, idx; // byte offset in the display buffer, pixel index in the panel image
 } blit_entry;
+typedef struct {
+    uint32_t off, start, count; // a run of pixels at consecutive offsets: count pixels from g_disp[start] to buffer + off
+} blit_run;
 static blit_entry *g_order;
 static uint32_t g_order_n;
 static int g_order_gen;
+static blit_run *g_runs;
+static uint32_t g_run_n;
+static uint32_t *g_disp; // the panel in display format, in the order of g_order: a run is one memcpy
 #define RS_OVERLAY_DETECT 0 // the layout is known on this console; detection costs CPU every frame it runs
 static int g_detected = !RS_OVERLAY_DETECT;
 
@@ -177,7 +183,9 @@ static int cmp_order(const void *a, const void *b) {
 static int build_order(void) {
     if (!g_order)
         g_order = (blit_entry *)malloc((size_t)RS_UI_W * RS_UI_H * sizeof(blit_entry));
-    if (!g_order)
+    if (!g_disp)
+        g_disp = (uint32_t *)malloc((size_t)RS_UI_W * RS_UI_H * 4);
+    if (!g_order || !g_disp)
         return 0;
     g_order_n = 0;
     for (uint32_t y = 0; y < RS_UI_H; y++)
@@ -187,35 +195,54 @@ static int build_order(void) {
                 g_order[g_order_n++] = (blit_entry){(uint32_t)off, y * RS_UI_W + x};
         }
     qsort(g_order, g_order_n, sizeof(blit_entry), cmp_order);
+    uint32_t runs = 0;
+    for (uint32_t i = 0; i < g_order_n; i++)
+        runs += i == 0 || g_order[i].off != g_order[i - 1].off + 4;
+    free(g_runs);
+    g_runs = (blit_run *)malloc((size_t)(runs ? runs : 1) * sizeof(blit_run));
+    if (!g_runs)
+        return 0;
+    g_run_n = 0;
+    for (uint32_t i = 0; i < g_order_n; i++) {
+        if (i == 0 || g_order[i].off != g_order[i - 1].off + 4)
+            g_runs[g_run_n++] = (blit_run){g_order[i].off, i, 0};
+        g_runs[g_run_n - 1].count++;
+    }
     g_order_gen = g_layout_gen;
-    rs_log("OrbiSkate: [+%lu ms] overlay: panel blit order built (%u pixels) for layout 0x%x gpu %d", elapsed_ms(), g_order_n, g_layout.mode,
-           g_layout.gpu);
+    rs_log("OrbiSkate: [+%lu ms] overlay: panel blit order built (%u pixels, %u runs) for layout 0x%x gpu %d", elapsed_ms(), g_order_n, g_run_n,
+           g_layout.mode, g_layout.gpu);
     return 1;
 }
 
-// Copies the panel image into the buffer in its pixel format; 0 if the format is not handled.
-static int blit(uint8_t *base, const uint32_t *img) {
+// The panel image in the pixel format of the display buffer (cached memory, off the critical path); 0 if the format is not handled.
+static int convert(const uint32_t *img) {
     if (g_attr.format == (int32_t)0x88000000) { // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
         for (uint32_t i = 0; i < g_order_n; i++) {
             uint32_t p = img[g_order[i].idx], r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
-            *(volatile uint32_t *)(base + g_order[i].off) = 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
+            g_disp[i] = 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
         }
         return 1;
     }
     if (g_attr.format == (int32_t)0x80000000) { // A8R8G8B8
         for (uint32_t i = 0; i < g_order_n; i++) {
             uint32_t p = img[g_order[i].idx];
-            *(volatile uint32_t *)(base + g_order[i].off) = 0xff000000u | (p & 0xff) << 16 | (p & 0xff00) | (p >> 16 & 0xff);
+            g_disp[i] = 0xff000000u | (p & 0xff) << 16 | (p & 0xff00) | (p >> 16 & 0xff);
         }
         return 1;
     }
     return 0;
 }
 
-// On a flip: copy the image prepared after the previous flip (fast), then prepare the next one while the game renders.
+// The critical part, right after a flip: the display is already scanning this buffer, so only memcpy of converted runs.
+static void blit(uint8_t *base) {
+    for (uint32_t i = 0; i < g_run_n; i++)
+        memcpy(base + g_runs[i].off, g_disp + g_runs[i].start, (size_t)g_runs[i].count * 4);
+}
+
+// On a flip: copy the image converted after the previous flip, then draw and convert the next one while the game renders.
 static void draw_ui(void *buf) {
-    static const uint32_t *next;
-    static int warned, was_open;
+    static uint32_t converted_serial;
+    static int warned, was_open, ready;
     int open = overlay_menu_open();
     if (!open || !buf || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H) {
         was_open = 0;
@@ -223,15 +250,23 @@ static void draw_ui(void *buf) {
     }
     if ((!g_order || g_order_gen != g_layout_gen) && !build_order())
         return;
-    if (!was_open || !next)
-        next = rs_ui_frame();
-    was_open = 1;
-    if (!blit((uint8_t *)buf, next)) {
-        if (!warned++)
-            rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
-        return;
+    if (!was_open || !ready) {
+        const uint32_t *img = rs_ui_frame();
+        ready = convert(img);
+        converted_serial = rs_ui_serial();
+        if (!ready) {
+            if (!warned++)
+                rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
+            return;
+        }
     }
-    next = rs_ui_frame();
+    was_open = 1;
+    blit((uint8_t *)buf);
+    const uint32_t *img = rs_ui_frame();
+    if (rs_ui_serial() != converted_serial) { // redrawn: convert it for the next flip
+        convert(img);
+        converted_serial = rs_ui_serial();
+    }
 }
 
 static void *overlay_thread(void *arg) {
@@ -274,6 +309,8 @@ static void *overlay_thread(void *arg) {
                 g_detected = detect_tiling(g_buffers[cur]);
             }
             uint64_t t0 = sceKernelGetProcessTime();
+            if (g_layout.valid && (!g_order || g_order_gen != g_layout_gen))
+                build_order(); // once, before the menu is first opened (it takes about a second)
             draw_ui(g_buffers[cur]);
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)

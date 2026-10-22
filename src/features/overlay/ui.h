@@ -14,6 +14,8 @@ extern "C" {
 
 // Runs one ImGui frame and returns the opaque RGBA8 image (R in the lowest byte), RS_UI_W x RS_UI_H.
 const uint32_t *rs_ui_frame(void);
+// Counts the frames really redrawn: the image is unchanged while it stays the same.
+uint32_t rs_ui_serial(void);
 
 #ifdef __cplusplus
 }
