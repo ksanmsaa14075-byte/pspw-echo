@@ -406,6 +406,51 @@ static void align_column(Value root) {
         set(anchor, &zero, 4);
 }
 
+
+// ---- Pause tab stack probe (native_menu.cpp insert): read-only, logs the top-bar tabs once (notes/re/ui_pause_tabs.md) ----
+
+#define MENU_CORE 0xde615b97u
+#define MENU_CORE_SIZE 1392
+#define MENU_CONTENT 0x716496c8u
+#define MENU_ITEMS 0x61742cb4u
+#define MENU_TAB_DATA 0x0791c4f7u
+#define MENU_TAB_LABEL 0x58c9d354u
+#define MENU_TARGET_INDEX 0x18f8355bu
+#define MENU_STACK_STRIDE 1424
+#define MENU_KEY_OFFSET 0x568
+
+static int g_tabs_logged;
+
+static void log_pause_tabs(Value core) {
+    if (g_tabs_logged || size_of(core.type) != MENU_CORE_SIZE)
+        return;
+    Value list = PATH(core, MENU_CONTENT, MENU_ITEMS);
+    uint32_t count = array_count(list);
+    if (g_err || count < 2 || count > 16)
+        return;
+    uint64_t data = rd64(address(list));
+    if (!data || size_of(rd64(rd64(list.type) + 0x30)) != MENU_STACK_STRIDE)
+        return fail("pause tab stride differs");
+    char line[512];
+    size_t n = (size_t)snprintf(line, sizeof(line), "pause tabs: n=%u selected=%d |", count,
+                                (int)rd32(address(PATH(core, MENU_CONTENT, MENU_TARGET_INDEX))));
+    for (uint32_t i = 0; i < count && n + 64 < sizeof(line) && !g_err; i++) {
+        char label[40];
+        const char *saved = g_err;
+        text(PATH(element(list, i), MENU_TAB_DATA, MENU_TAB_LABEL, TEXT_FIELD), label, sizeof(label));
+        if (!saved && g_err) { // a tab whose label is not text
+            g_err = NULL;
+            snprintf(label, sizeof(label), "?");
+        }
+        n += (size_t)snprintf(line + n, sizeof(line) - n, " [%u]%s key=%08x", i, label,
+                              rd32(data + (uint64_t)i * MENU_STACK_STRIDE + MENU_KEY_OFFSET));
+    }
+    if (!g_err) {
+        g_tabs_logged = 1;
+        rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
+    }
+}
+
 void hook_hub(void) {
     if (!cfg_enabled("local_hub")) {
         rs_log("OrbiSkate: local_hub disabled (local_hub=0)");
@@ -431,6 +476,8 @@ void update_hub(void) {
     if (!g_mgr || g_mgr == ~0ull)
         return;
     g_err = NULL;
+    if (cfg_enabled("pause_tabs_probe") && !g_tabs_logged)
+        for_roots(MENU_CORE, log_pause_tabs);
     g_list_type = schema_type(TILE_LIST_SCHEMA, TILE_LIST_SIZE);
     if (!g_list_type)
         return; // the Hub has not loaded yet
