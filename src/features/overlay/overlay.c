@@ -329,14 +329,24 @@ static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[],
         uint32_t *d = g_dcbs[g_dcb_next++ % RS_GPU_DCBS];
         uint32_t n = build_dcb(d, (uint64_t)g_buffers[buf], (uint64_t)g_sets[set]);
         if (n) {
-            memcpy(dcbs, dcb, count * sizeof(void *));
-            memcpy(sizes, dcb_sz, count * sizeof(uint32_t));
-            dcbs[count] = d, sizes[count] = n * 4;
+            // The driver looks for the "prepareFlip packet" in the game's last command buffer (klog of 2026-10-22: "GnmDriver Error:
+            // Cannot find 'prepareFlip packet'" and a frozen game with ours appended last): ours goes right before the last one.
+            uint32_t at = count - 1;
+            memcpy(dcbs, dcb, at * sizeof(void *));
+            memcpy(sizes, dcb_sz, at * sizeof(uint32_t));
+            dcbs[at] = d, sizes[at] = n * 4;
+            dcbs[count] = dcb[at], sizes[count] = dcb_sz[at];
             if (ccb && ccb_sz) { // one constant command buffer entry per command buffer; none for ours
-                memcpy(ccbs, ccb, count * sizeof(void *));
-                memcpy(csizes, ccb_sz, count * sizeof(uint32_t));
-                ccbs[count] = NULL, csizes[count] = 0;
+                memcpy(ccbs, ccb, at * sizeof(void *));
+                memcpy(csizes, ccb_sz, at * sizeof(uint32_t));
+                ccbs[at] = NULL, csizes[at] = 0;
+                ccbs[count] = ccb[at], csizes[count] = ccb_sz[at];
                 ccb = ccbs, ccb_sz = csizes;
+            }
+            if (g_injected < 3) { // what the game submits: the last command buffer must hold the flip
+                rs_log("OrbiSkate: overlay gpu: submit with %u command buffers, sizes %u %u .. last %u, buffer %u, ccb %s", count,
+                       dcb_sz[0], count > 1 ? dcb_sz[1] : 0, dcb_sz[at], buf, ccb ? "yes" : "none");
+                dump_bytes("gnm last dcb", (uintptr_t)dcb[at], dcb_sz[at] < 64 ? dcb_sz[at] : 64);
             }
             dcb = dcbs, dcb_sz = sizes, count++;
             g_injected++;
