@@ -418,8 +418,23 @@ static void align_column(Value root) {
 #define MENU_TARGET_INDEX 0x18f8355bu
 #define MENU_STACK_STRIDE 1424
 #define MENU_KEY_OFFSET 0x568
+#define MENU_COMPANION_INDEX 0x55511280u
+#define MENU_KEY_MOD_OPTIONS 0x52534d50u // "RSMP", ReSkate's our_key
+#define MENU_MAX_TABS 16
 
 static int g_tabs_logged;
+
+// A tab's label; "" when it is not text (soft: does not poison g_err).
+static void tab_label(Value list, uint32_t i, char *out, size_t n) {
+    const char *saved = g_err;
+    text(PATH(element(list, i), MENU_TAB_DATA, MENU_TAB_LABEL, TEXT_FIELD), out, n);
+    if (!saved && g_err) {
+        g_err = NULL;
+        out[0] = 0;
+    }
+}
+
+static uint32_t tab_key(uint64_t data, uint32_t i) { return rd32(data + (uint64_t)i * MENU_STACK_STRIDE + MENU_KEY_OFFSET); }
 
 static void log_pause_tabs(Value core) {
     if (g_tabs_logged || size_of(core.type) != MENU_CORE_SIZE)
@@ -436,19 +451,120 @@ static void log_pause_tabs(Value core) {
                                 (int)rd32(address(PATH(core, MENU_CONTENT, MENU_TARGET_INDEX))));
     for (uint32_t i = 0; i < count && n + 64 < sizeof(line) && !g_err; i++) {
         char label[40];
-        const char *saved = g_err;
-        text(PATH(element(list, i), MENU_TAB_DATA, MENU_TAB_LABEL, TEXT_FIELD), label, sizeof(label));
-        if (!saved && g_err) { // a tab whose label is not text
-            g_err = NULL;
-            snprintf(label, sizeof(label), "?");
-        }
+        tab_label(list, i, label, sizeof(label));
         n += (size_t)snprintf(line + n, sizeof(line) - n, " [%u]%s key=%08x", i, label,
-                              rd32(data + (uint64_t)i * MENU_STACK_STRIDE + MENU_KEY_OFFSET));
+                              tab_key(data, i));
     }
     if (!g_err) {
         g_tabs_logged = 1;
         rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
     }
+}
+
+// ---- Store tab -> Mod Options (native_menu.cpp insert / trim_store), hide_shop_tab ----
+// ReSkate has no store: the Store item is taken out and its place is taken by our own tab, appended last (the pause menu
+// needs >= 5 items). ponytail: the new item is a copy of Social's, so its page is Social's until an owned page exists.
+
+static uint8_t g_store_item[MENU_STACK_STRIDE];
+static uint64_t g_store_copy_since; // a copy of the Store item was left last at this time (ms); 0: none
+
+// The engine deep-copies the elements synchronously: {u32 count, u32 capacity} then the items.
+static void set_items(Value list, const uint8_t *items, uint32_t n) {
+    static uint64_t storage[1 + (MENU_MAX_TABS * MENU_STACK_STRIDE) / 8];
+    uint32_t header[2] = {n, n};
+    memcpy(storage, header, 8);
+    memcpy(storage + 1, items, (size_t)n * MENU_STACK_STRIDE);
+    uint64_t pointer = (uint64_t)(storage + 1);
+    set(list, &pointer, 8);
+}
+
+static void replace_store(Value core) {
+    if (size_of(core.type) != MENU_CORE_SIZE)
+        return fail("menu core schema differs");
+    Value list = PATH(core, MENU_CONTENT, MENU_ITEMS);
+    uint32_t count = array_count(list);
+    if (g_err || count < 5 || count >= MENU_MAX_TABS)
+        return;
+    uint64_t data = rd64(address(list));
+    if (!data || size_of(rd64(rd64(list.type) + 0x30)) != MENU_STACK_STRIDE)
+        return fail("pause tab stride differs");
+    const uint8_t *items = (const uint8_t *)data;
+    Value target = PATH(core, MENU_CONTENT, MENU_TARGET_INDEX);
+    Value companion = PATH(core, MENU_CONTENT, MENU_COMPANION_INDEX);
+    int32_t selected = (int32_t)rd32(address(target));
+
+    // Drops the Store copy left last, a few frames after the stack saw it there.
+    if (g_store_copy_since && elapsed_ms() >= g_store_copy_since + 50) {
+        g_store_copy_since = 0;
+        if (count >= 6 && memcmp(items + (size_t)(count - 1) * MENU_STACK_STRIDE, g_store_item, MENU_STACK_STRIDE) == 0) {
+            if (selected == (int32_t)count - 1) {
+                int32_t previous = (int32_t)count - 2;
+                set(target, &previous, 4);
+                set(companion, &previous, 4);
+            }
+            set_items(list, items, count - 1);
+            rs_log("OrbiSkate: [+%lu ms] pause tabs: Store copy dropped (selected %d)", elapsed_ms(), selected);
+        }
+        return;
+    }
+
+    int store = -1, social = -1, hub = -1;
+    for (uint32_t i = 0; i < count && !g_err; i++) {
+        char label[40];
+        if (tab_key(data, i) == MENU_KEY_MOD_OPTIONS)
+            return; // already in
+        tab_label(list, i, label, sizeof(label));
+        if (strcmp(label, "ID_MENU_STORE") == 0)
+            store = (int)i;
+        else if (strcmp(label, "ID_MENU_SOCIAL") == 0)
+            social = (int)i;
+        else if (strcmp(label, "ID_MENU_HUB") == 0)
+            hub = (int)i;
+    }
+    if (g_err || store < 0 || social < 0)
+        return;
+
+    static uint8_t out[MENU_MAX_TABS * MENU_STACK_STRIDE];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; i++)
+        if ((int)i != store)
+            memcpy(out + (size_t)n++ * MENU_STACK_STRIDE, items + (size_t)i * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
+    uint32_t mod = n++;
+    memcpy(out + (size_t)mod * MENU_STACK_STRIDE, items + (size_t)social * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
+    uint32_t key = MENU_KEY_MOD_OPTIONS;
+    memcpy(out + (size_t)mod * MENU_STACK_STRIDE + MENU_KEY_OFFSET, &key, 4);
+    // The stack shows the page of the tab now at the selected index only if its length changes too: keep a Store copy last.
+    int copy = selected >= store;
+    if (copy) {
+        memcpy(g_store_item, items + (size_t)store * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
+        memcpy(out + (size_t)n++ * MENU_STACK_STRIDE, g_store_item, MENU_STACK_STRIDE);
+    }
+    set_items(list, out, n);
+    if (g_err)
+        return;
+    if (copy)
+        g_store_copy_since = elapsed_ms() ? elapsed_ms() : 1;
+
+    // Title and icons, read back from the stack the engine now holds.
+    Value item = element(list, mod);
+    uint64_t title = (uint64_t)"MOD OPTIONS"; // the publish copies it
+    set(PATH(item, MENU_TAB_DATA, MENU_TAB_LABEL, TEXT_FIELD), &title, 8);
+    if (hub >= 0) {
+        Value from = element(list, (uint32_t)(hub < store ? hub : hub - 1));
+        for (int k = 0; k < 3 && !g_err; k++) {
+            static const uint32_t icon[3] = {0xd4f0f044, 0xbc92d1fa, 0xa3c18619};
+            Value src = PATH(from, MENU_TAB_DATA, icon[k]), dst = PATH(item, MENU_TAB_DATA, icon[k]);
+            uint64_t at = address(src);
+            if (at && src.type == dst.type && size_of(src.type) <= 256) {
+                uint8_t bytes[256];
+                memcpy(bytes, (const void *)at, size_of(src.type));
+                set(dst, bytes, size_of(src.type));
+            }
+        }
+    }
+    if (!g_err)
+        rs_log("OrbiSkate: [+%lu ms] pause tabs: Store (index %d) replaced by Mod Options, %u items%s", elapsed_ms(), store,
+               n, copy ? ", Store copy last" : "");
 }
 
 void hook_hub(void) {
@@ -478,6 +594,8 @@ void update_hub(void) {
     g_err = NULL;
     if (cfg_enabled("pause_tabs_probe") && !g_tabs_logged)
         for_roots(MENU_CORE, log_pause_tabs);
+    if (cfg_enabled("hide_shop_tab"))
+        for_roots(MENU_CORE, replace_store);
     g_list_type = schema_type(TILE_LIST_SCHEMA, TILE_LIST_SIZE);
     if (!g_list_type)
         return; // the Hub has not loaded yet

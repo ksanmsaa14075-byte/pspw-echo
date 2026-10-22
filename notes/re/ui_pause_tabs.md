@@ -1,4 +1,4 @@
-# Pause menu top-bar tabs (Store removal) — probe stage
+# Pause menu top-bar tabs (Store removal)
 
 - Reference: `Extension/UI/NativeMenu/native_menu.cpp` (`insert`, `trim_store`, `find_tab`), `native_menu_internal.h`
   (`content`, `items`, `tab_data`, `label`).
@@ -24,3 +24,16 @@ selected index `0x18f8355b`, stack key `u32` at item `+0x568`.
 
 Console: open the pause menu, paste the `pause tabs:` line. Then decide the removal (index of Store, whether `n - 1 >= 5`
 holds, selection handling) from that line.
+
+## Console 2026-10-22 (probe)
+
+`pause tabs: n=5 selected=1 | [0]Map key=80001a7e [1]ID_MENU_HUB key=80001a7f [2](empty) key=80001a82 [3]ID_MENU_STORE key=80001a86 [4]ID_MENU_SOCIAL key=80001a8d`
+
+Store is at index 3, Social last. Removing Store alone leaves 4 items (< 5): one replacement is needed.
+
+## Implementation (`hide_shop_tab`, default 0) — `probable`, nothing tested
+
+`replace_store` in `hub.c`, as ReSkate `insert` offline (only Mod Options): Store item taken out, a copy of Social's item
+with key `0x52534d50` appended last (stack stays at 5), label "MOD OPTIONS", Hub's icons (`0xd4f0f044`, `0xbc92d1fa`, `0xa3c18619`).
+If `selected >= store index`, a Store copy is left last for >= 50 ms (length change, `trim_store`), then dropped.
+Known limit: the page is Social's (no owned `Page_Widget` yet).
