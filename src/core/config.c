@@ -84,9 +84,15 @@ void load_config(void) {
         else
             RS_CONFIG[i].on = value[0] == '1';
     }
+    // One line per ~400 characters: a single line is cut by the log buffer and hid the keys after the first ~25.
     char line[512];
     size_t len = 0;
-    for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(line); i++)
+    for (size_t i = 0; i < RS_CONFIG_COUNT; i++) {
         len += (size_t)snprintf(line + len, sizeof(line) - len, " %s=%d", RS_CONFIG[i].key, RS_CONFIG[i].on);
-    rs_log("OrbiSkate: config:%s lm_level=%s", line, g_lm_level);
+        if (len > 400 || i + 1 == RS_CONFIG_COUNT) {
+            rs_log("OrbiSkate: config:%s", line);
+            len = 0;
+        }
+    }
+    rs_log("OrbiSkate: config: lm_level=%s", g_lm_level);
 }
