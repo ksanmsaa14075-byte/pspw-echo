@@ -9,3 +9,5 @@ void hook_overlay(void);
 int overlay_menu_open(void);
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, sticks -1000..1000
 void hook_overlay_pad(void);
+void overlay_pad_right(int *rx, int *ry);                                  // right stick, -1000..1000
+void overlay_menu_close(void);

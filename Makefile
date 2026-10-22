@@ -32,7 +32,7 @@ OBJS     += $(patsubst %,$(OBJDIR)/opengnm/%.o,$(GNM_SRC))
 # Dear ImGui (third_party/imgui_orbis) and its software renderer, the only C++ of the plugin: no exceptions, no RTTI, no libc++ library.
 IMGUI    := third_party/imgui_orbis
 IMGUI_SRC := imgui imgui_draw imgui_tables imgui_widgets
-OBJS     += $(OBJDIR)/features/overlay/ui.o $(patsubst %,$(OBJDIR)/imgui/%.o,$(IMGUI_SRC))
+OBJS     += $(OBJDIR)/features/overlay/ui.o $(OBJDIR)/features/debug_ui/menu.o $(OBJDIR)/features/debug_ui/controller.o $(patsubst %,$(OBJDIR)/imgui/%.o,$(IMGUI_SRC))
 # SQLite, built from the ReSkate submodule. The OS layer (VFS) is in src/features/profile/save_db.c.
 SQLITE   := reference/ReSkate/External/sqlite
 OBJS     += $(OBJDIR)/sqlite3.o
@@ -71,6 +71,10 @@ CXXFLAGS := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wno-un
             -I$(IMGUI) -Isrc
 
 $(OBJDIR)/features/overlay/ui.o: src/features/overlay/ui.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(OBJDIR)/features/debug_ui/%.o: src/features/debug_ui/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 

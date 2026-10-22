@@ -1,8 +1,9 @@
-# debug_ui (not built)
+# debug_ui
 
-ImGui debug menu by Ex, kept in case it is needed. **Not part of the build**: the Makefile only compiles `src/features/*/*.c`.
+Ex's ImGui debug menu (`menu.cpp`, `controller.cpp`, `skate_theme.h`), built into the plugin and drawn by the overlay of
+`src/features/overlay/` (CPU rasterizer into the displayed buffer, no official SDK). L1+R1 opens it; the game gets an idle pad while it is open.
 
-The renderer of the original (`overlay.cpp`, Gnm backend, shaders, `sce_shim.h`) used the official Sony SDK headers and libraries, which
-this project does not use and must not ship: it was left out. What remains is the menu logic (`menu.cpp`, `controller.cpp`, `skate_theme.h`)
-and Dear ImGui (MIT) in `third_party/imgui_orbis/`. Using it needs a new renderer written with OpenOrbis only, and `cfg_set` (rewrites
-config.ini, removed from this tree: options live in `RS_CONFIG`).
+- `controller.h`: the pad as the menu sees it, filled by `overlay/ui.cpp` from the pad hooks (same bit layout as the Orbis pad).
+- Switches the menu changes (`cfg_set`) apply to this session only: options live in `RS_CONFIG` (`src/core/config.c`).
+- ONLINE page: create/leave a session and the pairing code (`features/online`).
+- Ex's Gnm renderer, shaders and `sce_shim.h` are not part of the tree (they used the official Sony SDK).

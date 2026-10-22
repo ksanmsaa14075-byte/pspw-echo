@@ -3,4 +3,5 @@
 
 extern char g_lm_level[160];
 int cfg_enabled(const char *key);
+void cfg_set(const char *key, int on); // this session only
 void load_config(void);

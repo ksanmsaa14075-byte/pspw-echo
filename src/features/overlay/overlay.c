@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/debug_ui/debug_ui.h"
 
 #if defined(ADDR_VO_REGISTER_BUFFERS_PLT)
 
@@ -155,10 +156,10 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
 }
 
 // ---- the ImGui panel (ui.cpp) copied into the displayed buffer ----
-// The panel sits bottom left: the display scans from the top after the flip, so the lower part of the screen gives the longest head start.
+// The panel sits at the bottom centre: the display scans from the top after the flip, so the lower part of the screen gives the longest head start.
 // The copy runs in the order of the addresses: video memory is write-combined, scattered stores (row by row in a tiled buffer) were too slow.
-#define RS_UI_X 48
-#define RS_UI_Y (1080 - 48 - RS_UI_H)
+#define RS_UI_X ((1920 - RS_UI_W) / 2)
+#define RS_UI_Y (1080 - 40 - RS_UI_H)
 typedef struct {
     uint32_t off, idx; // byte offset in the display buffer, pixel index in the panel image
 } blit_entry;
@@ -300,3 +301,13 @@ void hook_overlay(void) {
 #else
 void hook_overlay(void) {}
 #endif
+
+// Status for the HOME page of the menu (features/debug_ui/menu.cpp).
+void rs_debug_ui_fill_status(RsDebugUiStatus *out) {
+    memset(out, 0, sizeof(*out));
+    out->elapsed_ms = elapsed_ms();
+    out->client_tick_hooked = cfg_enabled("client_tick");
+    out->menu_hook_installed = cfg_enabled("hook_menu");
+    out->exec_hook_installed = cfg_enabled("hook_exec");
+    out->client_ptr = (uint64_t)g_client;
+}

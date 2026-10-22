@@ -32,6 +32,13 @@ int cfg_enabled(const char *key) {
     return 0;
 }
 
+// Runtime switch (the debug menu): options live in RS_CONFIG, nothing is written to disk. Unknown key: ignored.
+void cfg_set(const char *key, int on) {
+    for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
+        if (strcmp(RS_CONFIG[i].key, key) == 0)
+            RS_CONFIG[i].on = on != 0;
+}
+
 static char *trim(char *s) {
     while (*s == ' ' || *s == '\t')
         s++;

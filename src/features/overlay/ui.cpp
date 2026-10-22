@@ -5,6 +5,8 @@
 
 #include "features/overlay/ui.h"
 
+#include "features/debug_ui/controller.h"
+#include "features/debug_ui/menu.h"
 #include "features/debug_ui/skate_theme.h" // Ex's skate. colours, header-only
 #include "imgui.h"
 
@@ -112,14 +114,11 @@ static void render(ImDrawData *dd) {
     }
 }
 
-// C side (overlay/pad.c, features/online/online.c). The online states are ONLINE_OFFLINE 0, LOGGED_IN 1, JOINING 2, IN_SESSION 3, PAIRING 4.
+// C side (overlay/pad.c).
 extern "C" {
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
-int online_state(void);
-int online_slot(void);
-const char *online_pairing_code(void);
-int online_request_create(const char *name, int capacity, const char *map, const char *password);
-void online_request_leave(void);
+void overlay_pad_right(int *rx, int *ry);
+void overlay_menu_close(void);
 uint64_t sceKernelGetProcessTime(void);
 }
 
@@ -144,47 +143,18 @@ static void feed_pad(ImGuiIO &io) {
     io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, ly > 0, axis(ly));
 }
 
-static void online_panel(void) {
-    int state = online_state();
-    const char *code = online_pairing_code();
-    if (code) {
-        ImGui::Text("Link code: %s", code);
-        ImGui::TextWrapped("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
-        return;
-    }
-    switch (state) {
-    case 2:
-        ImGui::Text("Joining...");
-        break;
-    case 3:
-        ImGui::Text("In a session, slot %d", online_slot());
-        if (ImGui::Button("Leave session"))
-            online_request_leave();
-        break;
-    default:
-        ImGui::Text(state == 1 ? "Online: linked" : "Online: not started");
-        orbiskate::skate_theme::push_primary_button();
-        if (ImGui::Button("Create session"))
-            online_request_create("OrbiSkate", 8, "", "");
-        orbiskate::skate_theme::pop_primary_button();
-        break;
-    }
-    ImGui::SetItemDefaultFocus();
-}
-
 extern "C" const uint32_t *rs_ui_frame(void) {
     static uint64_t last_us;
     static uint32_t last_buttons;
-    static int last_lx, last_ly, live, idle;
+    static int last_lx, last_ly, last_rx, last_ry, live, idle;
     if (!g_ready) {
         ImGui::CreateContext();
         ImGuiIO &io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         orbiskate::skate_theme::apply_style();
         ImGui::GetStyle().WindowPadding = ImVec2(18.f, 14.f);
-        ImGui::GetStyle().FontSizeBase = 22.f;
+        ImGui::GetStyle().FontSizeBase = 16.f;
         g_ready = true;
     }
     ImGuiIO &io = ImGui::GetIO();
@@ -195,9 +165,11 @@ extern "C" const uint32_t *rs_ui_frame(void) {
     uint32_t buttons;
     int lx, ly;
     overlay_pad_state(&buttons, &lx, &ly);
-    if (buttons != last_buttons || lx != last_lx || ly != last_ly)
+    int rx, ry;
+    overlay_pad_right(&rx, &ry);
+    if (buttons != last_buttons || lx != last_lx || ly != last_ly || rx != last_rx || ry != last_ry)
         live = 30;
-    last_buttons = buttons, last_lx = lx, last_ly = ly;
+    last_buttons = buttons, last_lx = lx, last_ly = ly, last_rx = rx, last_ry = ry;
     if (!reopened && g_ready && live <= 0 && ++idle < 10)
         return g_stage;
     idle = 0;
@@ -209,16 +181,17 @@ extern "C" const uint32_t *rs_ui_frame(void) {
     io.DisplaySize = ImVec2((float)RS_UI_W, (float)RS_UI_H);
     io.DeltaTime = dt < 0.001f ? 0.001f : dt > 0.1f ? 0.1f : dt;
     feed_pad(io);
+    // The menu reads Ex's controller context: same bit layout as the Orbis pad, sticks 0..255.
+    {
+        auto byte = [](int v) { return (uint8_t)clampi(128 + v * 128 / 1000, 0, 255); };
+        Controller::Input::g_pad.buttons = buttons;
+        Controller::Input::g_pad.lx = byte(lx), Controller::Input::g_pad.ly = byte(ly);
+        Controller::Input::g_pad.rx = byte(rx), Controller::Input::g_pad.ry = byte(ry);
+    }
     ImGui::NewFrame();
-    ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(ImVec2((float)RS_UI_W, (float)RS_UI_H));
-    if (reopened)
-        ImGui::SetNextWindowFocus();
-    ImGui::Begin("OrbiSkate", nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse);
-    online_panel();
-    ImGui::Separator();
-    ImGui::TextWrapped("L1+R1 close, D-pad move, X select");
-    ImGui::End();
+    debug_ui_menu_draw(reopened ? 1 : 0);
+    if (debug_ui_menu_consume_close())
+        overlay_menu_close();
     ImGui::Render();
     for (int i = 0; i < RS_UI_W * RS_UI_H; i++)
         g_stage[i] = 0xff131312u; // skate_theme window_bg (18, 18, 19), opaque; R in the lowest byte

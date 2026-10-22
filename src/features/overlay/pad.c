@@ -18,9 +18,20 @@ static pad_state_fn g_orig_state;
 static volatile int g_open;
 static volatile uint64_t g_eat_until;
 static volatile uint32_t g_buttons;
-static volatile int g_lx, g_ly;
+static volatile int g_lx, g_ly, g_rx, g_ry;
 
 int overlay_menu_open(void) { return g_open; }
+
+void overlay_pad_right(int *rx, int *ry) { *rx = g_rx, *ry = g_ry; }
+
+// The menu asked to close (Circle on its rail, the X button).
+void overlay_menu_close(void) {
+    if (!g_open)
+        return;
+    g_open = 0;
+    g_eat_until = sceKernelGetProcessTime() + RS_PAD_DEBOUNCE_US;
+    rs_log("OrbiSkate: [+%lu ms] overlay: menu CLOSED (menu)", elapsed_ms());
+}
 
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) {
     *buttons = g_buttons, *lx = g_lx, *ly = g_ly;
@@ -42,6 +53,7 @@ static void process(OrbisPadData *d) {
     if (g_open) {
         g_buttons = d->buttons;
         g_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
+        g_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }
     if (g_open || now < g_eat_until) {
         d->buttons = 0;
@@ -73,6 +85,8 @@ void hook_overlay_pad(void) {
 
 #else
 int overlay_menu_open(void) { return 0; }
+void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
+void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void hook_overlay_pad(void) {}
 #endif

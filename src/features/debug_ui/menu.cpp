@@ -10,6 +10,12 @@ extern "C" {
 #include "features/progression/travel.h"
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
+// features/online/online.c
+int online_state(void);
+int online_slot(void);
+const char *online_pairing_code(void);
+int online_request_create(const char *name, int capacity, const char *map, const char *password);
+void online_request_leave(void);
 }
 
 #include "imgui.h"
@@ -200,10 +206,8 @@ static void draw_home_page(void) {
     ImGui::BulletText("Circle — back to rail / close");
     ImGui::BulletText("Square + left stick — move window");
     ImGui::BulletText("Cross on a tab — then D-pad / Cross for that page");
-    if (cfg_enabled("debug_ui_mouse"))
-        ImGui::BulletText("R-stick cursor, R2 click (optional)");
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("MAP, PROGRESS, BUILD, SETTINGS, and SKATER noclip are live. Other pages stay stubs.");
+    ImGui::TextWrapped("MAP, PROGRESS, BUILD, SKATER, ONLINE and SETTINGS are live. Other pages stay stubs.");
     ImGui::PopStyleColor();
     end_card();
 }
@@ -222,6 +226,31 @@ static void draw_stub_page(const char *feature, const char *pc_note) {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
     ImGui::TextUnformatted("Circle — back to page list");
     ImGui::PopStyleColor();
+    end_card();
+}
+
+static void draw_online_page(void) {
+    int state = online_state();
+    const char *code = online_pairing_code();
+    begin_card("SESSION", "Custom sessions on ReSkateServer");
+    if (code) {
+        ImGui::Text("Link code: %s", code);
+        ImGui::TextWrapped("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
+    } else if (state == 2) {
+        ImGui::TextUnformatted("Joining...");
+    } else if (state == 3) {
+        ImGui::Text("In a session, slot %d", online_slot());
+        if (ImGui::Button("Leave session"))
+            online_request_leave();
+        claim_page_item_focus();
+    } else {
+        ImGui::TextUnformatted(state == 1 ? "Online: linked" : "Online: not started");
+        push_primary_button();
+        if (ImGui::Button("Create session"))
+            online_request_create("OrbiSkate", 8, "", "");
+        pop_primary_button();
+        claim_page_item_focus();
+    }
     end_card();
 }
 
@@ -487,16 +516,13 @@ static void draw_skater_page(void) {
 
 static void draw_settings_page(void) {
     begin_card("MENU", "Controls for this overlay");
-    cfg_toggle("On-screen mouse (right stick)",
-               "Optional cursor. R-stick moves it, R2 clicks. D-pad / Cross still work on page options.",
-               "debug_ui_mouse");
     static float s_scale = 1.0f;
     ImGui::SliderFloat("Menu scale (session)", &s_scale, 0.75f, 1.35f, "%.2fx");
     ImGui::GetStyle().FontScaleMain = s_scale;
     claim_page_item_focus(); /* if toggle somehow skipped */
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("Mouse toggle saves to config.ini. Scale is session-only. Circle — back to the rail.");
+    ImGui::TextWrapped("Scale is session-only. Circle — back to the rail.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
     end_card();
@@ -523,7 +549,7 @@ static void draw_page_body(void) {
         draw_stub_page("ADDONS", "Drone, Board Break, Road Rash, Hall of Meat, grind exits, music.");
         break;
     case PAGE_ONLINE:
-        draw_stub_page("ONLINE", "Custom sessions / browser — after offline is solid.");
+        draw_online_page();
         break;
     case PAGE_PROGRESS:
         draw_progress_page();

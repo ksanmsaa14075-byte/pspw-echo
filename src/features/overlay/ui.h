@@ -5,8 +5,8 @@
 
 // Dear ImGui drawn by a software rasterizer into a small CPU image (no GPU, no official SDK). The overlay thread copies that image into
 // the displayed buffer (overlay.c).
-#define RS_UI_W 560
-#define RS_UI_H 300
+#define RS_UI_W 1080
+#define RS_UI_H 720
 
 #ifdef __cplusplus
 extern "C" {
