@@ -251,6 +251,7 @@ static void *overlay_thread(void *arg) {
     if (rc2 != 0)
         return NULL;
     uint32_t flips = 0, shown = 0, tries = 0;
+    uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
     for (;;) {
         OrbisKernelEvent ev;
         int32_t n = 0;
@@ -271,10 +272,17 @@ static void *overlay_thread(void *arg) {
                 tries++;
                 g_detected = detect_tiling(g_buffers[cur]);
             }
+            uint64_t t0 = sceKernelGetProcessTime();
             draw_ui(g_buffers[cur]);
-            if (shown++ < 3 || flips % 600 == 0)
-                rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u)", flips, cur, st.numGpuFlipPending,
-                       st.numFlipPending, shown);
+            uint64_t dt = sceKernelGetProcessTime() - t0;
+            if (dt > worst_us)
+                worst_us = dt;
+            total_us += dt;
+            if (shown++ < 3 || flips % 600 == 0) {
+                rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us", flips, cur,
+                       st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us);
+                total_us = worst_us = 0;
+            }
         }
     }
     return NULL;

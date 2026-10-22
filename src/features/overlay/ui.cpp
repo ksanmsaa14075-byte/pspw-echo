@@ -5,6 +5,7 @@
 
 #include "features/overlay/ui.h"
 
+#include "features/debug_ui/skate_theme.h" // Ex's skate. colours, header-only
 #include "imgui.h"
 
 #include <string.h>
@@ -162,8 +163,10 @@ static void online_panel(void) {
         break;
     default:
         ImGui::Text(state == 1 ? "Online: linked" : "Online: not started");
+        orbiskate::skate_theme::push_primary_button();
         if (ImGui::Button("Create session"))
             online_request_create("OrbiSkate", 8, "", "");
+        orbiskate::skate_theme::pop_primary_button();
         break;
     }
     ImGui::SetItemDefaultFocus();
@@ -171,19 +174,36 @@ static void online_panel(void) {
 
 extern "C" const uint32_t *rs_ui_frame(void) {
     static uint64_t last_us;
+    static uint32_t last_buttons;
+    static int last_lx, last_ly, live, idle;
     if (!g_ready) {
         ImGui::CreateContext();
         ImGuiIO &io = ImGui::GetIO();
         io.IniFilename = nullptr;
         io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-        ImGui::StyleColorsDark();
+        orbiskate::skate_theme::apply_style();
+        ImGui::GetStyle().WindowPadding = ImVec2(18.f, 14.f);
         ImGui::GetStyle().FontSizeBase = 22.f;
         g_ready = true;
     }
     ImGuiIO &io = ImGui::GetIO();
     uint64_t now = sceKernelGetProcessTime();
     bool reopened = now - last_us > 500000u; // the menu was closed in between
+    // The image is copied on every flip but only redrawn when the pad moved (plus a few frames for ImGui's fades, and a floor of
+    // 6 Hz for the online state): the rasterizer would otherwise run 60 times a second on the overlay thread for a still panel.
+    uint32_t buttons;
+    int lx, ly;
+    overlay_pad_state(&buttons, &lx, &ly);
+    if (buttons != last_buttons || lx != last_lx || ly != last_ly)
+        live = 30;
+    last_buttons = buttons, last_lx = lx, last_ly = ly;
+    if (!reopened && g_ready && live <= 0 && ++idle < 10)
+        return g_stage;
+    idle = 0;
+    live--;
+    if (reopened)
+        live = 30;
     float dt = reopened ? 1.f / 60.f : (float)(now - last_us) / 1e6f;
     last_us = now;
     io.DisplaySize = ImVec2((float)RS_UI_W, (float)RS_UI_H);
@@ -201,7 +221,7 @@ extern "C" const uint32_t *rs_ui_frame(void) {
     ImGui::End();
     ImGui::Render();
     for (int i = 0; i < RS_UI_W * RS_UI_H; i++)
-        g_stage[i] = 0xff1c1818u;
+        g_stage[i] = 0xff131312u; // skate_theme window_bg (18, 18, 19), opaque; R in the lowest byte
     render(ImGui::GetDrawData());
     return g_stage;
 }
