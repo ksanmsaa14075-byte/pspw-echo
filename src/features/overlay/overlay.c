@@ -392,13 +392,19 @@ static void *find_gnm_symbol(const char *symbol) {
     return NULL;
 }
 
+static int g_gpu_mem_ok;
+
 static void gpu_init(void) {
     if (!cfg_enabled("gpu_overlay")) {
         rs_log("OrbiSkate: overlay gpu: disabled (gpu_overlay=0), CPU path");
         return;
     }
-    if (!gpu_alloc())
-        return;
+    g_gpu_mem_ok = gpu_alloc();
+}
+
+// libSceGnmDriver is not in the module list yet when the plugin loads (run of 2026-10-22: 1 module): hooked from the overlay thread,
+// retried a few times; until it is hooked the CPU path draws.
+static void gpu_hook(void) {
     void *fn = find_gnm_symbol("sceGnmSubmitAndFlipCommandBuffersForWorkload");
     if (!fn || !readable((uintptr_t)fn, 32, NULL, NULL))
         return;
@@ -410,9 +416,9 @@ static void gpu_init(void) {
         return;
     }
     dump_bytes("gnm submit (trampoline)", (uintptr_t)stub, g_submit_detour.StubSize);
-    g_gpu_active = 1;
     rs_log("OrbiSkate: overlay gpu: submit hooked at %p (hook %p, stub %p, displaced %zu bytes)", fn, (void *)submit_hook, stub,
            g_submit_detour.StubSize - 14);
+    g_gpu_active = 1;
 }
 
 // On a flip event (overlay thread): keep the staging set of the panel up to date. The hook does the drawing.
@@ -468,7 +474,7 @@ static void *overlay_thread(void *arg) {
     rs_log("OrbiSkate: overlay: equeue 0x%x, AddFlipEvent(handle %d) 0x%x", (unsigned)rc, g_vo_handle, (unsigned)rc2);
     if (rc2 != 0)
         return NULL;
-    uint32_t flips = 0, shown = 0, tries = 0;
+    uint32_t flips = 0, shown = 0, tries = 0, gpu_tries = 0;
     uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
     for (;;) {
         OrbisKernelEvent ev;
@@ -481,6 +487,10 @@ static void *overlay_thread(void *arg) {
         if (sceVideoOutGetFlipStatus(g_vo_handle, &st) != 0)
             continue;
         flips++;
+        if (g_gpu_mem_ok && !g_gpu_active && flips % 120 == 1 && gpu_tries < 5) {
+            gpu_tries++;
+            gpu_hook();
+        }
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
             if (!g_layout.valid) { // first guess, validated on the console of 2026-10-21: display 2D thin, GPU base (a linear attribute: linear)
