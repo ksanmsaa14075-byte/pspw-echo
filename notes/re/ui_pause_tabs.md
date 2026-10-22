@@ -31,7 +31,7 @@ holds, selection handling) from that line.
 
 Store is at index 3, Social last. Removing Store alone leaves 4 items (< 5): one replacement is needed.
 
-## Implementation (`hide_shop_tab`, default 0) — `probable`, nothing tested
+## Implementation (`hide_shop_tab`, default 1) — `probable`, nothing tested
 
 `replace_store` in `hub.c`, as ReSkate `insert` offline (only Mod Options): Store item taken out, a copy of Social's item
 with key `0x52534d50` appended last (stack stays at 5), label "MOD OPTIONS", Hub's icons (`0xd4f0f044`, `0xbc92d1fa`, `0xa3c18619`).
