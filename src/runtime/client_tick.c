@@ -3,6 +3,7 @@
 #include "core/common.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
+volatile int g_world_ready;
 
 // --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
 // Game functions are called only from here (CLAUDE.md).
@@ -87,6 +88,7 @@ static void on_client_tick(uint64_t client) {
         read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
         on_splash = ieq(level, RS_SPLASH_LEVEL);
         g_on_splash = on_splash && !requested;
+        g_world_ready = state == 13 && !on_splash; // in a level (not the splash, not loading): the overlay menu may open
         rs_log("OrbiSkate: [+%lu ms] client state %u, game type %u, level '%s', lm '%s'", elapsed_ms(), state, type, level, lm);
         if (on_splash && state == 13 && !requested) { // the game's own splash description, to compare with our request
             rs_log("OrbiSkate: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);

@@ -42,7 +42,16 @@ static void process(OrbisPadData *d) {
     static volatile uint64_t last_toggle;
     uint64_t now = sceKernelGetProcessTime();
     int combo = (d->buttons & RS_PAD_COMBO) == RS_PAD_COMBO;
-    if (combo && !held && now - last_toggle > RS_PAD_DEBOUNCE_US) {
+    // Only in a level: the menu pages call into the game (travel, noclip, save), which crashed it on the splash and while loading.
+    if (g_open && !g_world_ready) {
+        g_open = 0;
+        g_eat_until = now + RS_PAD_DEBOUNCE_US;
+        rs_log("OrbiSkate: [+%lu ms] overlay: menu CLOSED (the game left the level)", elapsed_ms());
+    }
+    if (combo && !held && !g_open && !g_world_ready && now - last_toggle > RS_PAD_DEBOUNCE_US) {
+        last_toggle = now;
+        rs_log("OrbiSkate: [+%lu ms] overlay: menu refused, the game is not in a level yet", elapsed_ms());
+    } else if (combo && !held && now - last_toggle > RS_PAD_DEBOUNCE_US) {
         g_open = !g_open;
         last_toggle = now;
         if (!g_open)
