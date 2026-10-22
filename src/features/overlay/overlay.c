@@ -6,6 +6,7 @@
 #if defined(ADDR_VO_REGISTER_BUFFERS_PLT)
 
 #include <gpuaddr.h> // opengnm (MIT), see notes/re/overlay_00_plan.md
+#include <pm4/sid.h>  // opengnm (MIT): PM4 packet encodings (DMA_DATA, ACQUIRE_MEM), see notes/re/overlay_01_gpu.md
 #include <orbis/VideoOut.h>
 
 #include "features/overlay/ui.h"
@@ -269,6 +270,187 @@ static void draw_ui(void *buf) {
     }
 }
 
+
+// ---- GPU path (config gpu_overlay) ----
+// The CPU path above draws into a buffer the display is already scanning. Here the panel is instead copied by the GPU: the game's
+// sceGnmSubmitAndFlipCommandBuffersForWorkload is hooked and one more command buffer is appended to the submit, after the game's own
+// ones and before the flip: wait for the rendering to finish, then DMA_DATA packets (the command processor's copy engine, no shader)
+// copy the panel, already in the tile order of the display buffer (the runs of g_runs), from a staging buffer into the buffer being
+// flipped. Only OpenOrbis, the GoldHEN SDK (Detour) and opengnm's PM4 definitions are used.
+#define RS_GPU_SETS 2
+#define RS_GPU_DCBS 4
+#define RS_GPU_DCB_BYTES 0x4000
+#define RS_GPU_SWAP_FLIPS 4 // flips before a staging set the GPU may still read can be written again
+
+typedef int32_t (*submit_fn)(uint32_t, uint32_t, void *const[], uint32_t *, void *const[], uint32_t *, uint32_t, uint32_t, uint32_t, int64_t);
+static Detour g_submit_detour;
+static int g_gpu_active;
+static uint32_t *g_sets[RS_GPU_SETS];
+static uint32_t *g_dcbs[RS_GPU_DCBS];
+static volatile int g_live_set = -1; // staging set the hook copies from; -1: nothing to draw
+static volatile uint32_t g_submits, g_injected, g_dcb_next;
+
+// Command buffer: wait for the graphics writes of the game, then one DMA_DATA per run. Returns the size in dwords, 0 if it does not fit.
+static uint32_t build_dcb(uint32_t *d, uint64_t dst, uint64_t src) {
+    uint32_t n = 0;
+    if (7 + (size_t)g_run_n * 7 > RS_GPU_DCB_BYTES / 4)
+        return 0;
+    // as opengnm's sceGnmDrawCmdWaitGraphicsWrite with all render targets and the depth buffer
+    d[n++] = PKT3(PKT3_ACQUIRE_MEM, 5, 0);
+    d[n++] = 0x7fc0u | S_0301F0_CB_ACTION_ENA(1) | S_0301F0_DB_ACTION_ENA(1) | S_0301F0_TCL1_VOL_ACTION_ENA(1) | S_0301F0_TC_VOL_ACTION_ENA(1) |
+             S_0301F0_TC_WB_ACTION_ENA(1);
+    d[n++] = 0xffffffffu;
+    d[n++] = 0xffu;
+    d[n++] = 0;
+    d[n++] = 0;
+    d[n++] = 0xa; // poll interval
+    for (uint32_t i = 0; i < g_run_n; i++) { // as opengnm's sceGnmDrawCmdCopyMemory
+        uint64_t from = src + (uint64_t)g_runs[i].start * 4, to = dst + g_runs[i].off;
+        d[n++] = PKT3(PKT3_DMA_DATA, 5, 0);
+        d[n++] = S_500_SRC_SEL(V_500_SRC_ADDR) | S_500_DST_SEL(V_500_DST_ADDR) | S_500_CP_SYNC(1);
+        d[n++] = (uint32_t)from;
+        d[n++] = (uint32_t)(from >> 32);
+        d[n++] = (uint32_t)to;
+        d[n++] = (uint32_t)(to >> 32);
+        d[n++] = S_415_BYTE_COUNT_GFX6(g_runs[i].count * 4);
+    }
+    return n;
+}
+
+#define RS_GPU_MAX_DCBS 16
+static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[], uint32_t *dcb_sz, void *const ccb[], uint32_t *ccb_sz, uint32_t vo,
+                           uint32_t buf, uint32_t mode, int64_t arg) {
+    void *dcbs[RS_GPU_MAX_DCBS + 1], *ccbs[RS_GPU_MAX_DCBS + 1];
+    uint32_t sizes[RS_GPU_MAX_DCBS + 1], csizes[RS_GPU_MAX_DCBS + 1];
+    int set = g_live_set;
+    g_submits++;
+    if (set >= 0 && dcb && dcb_sz && count >= 1 && count < RS_GPU_MAX_DCBS && buf < (uint32_t)g_buffer_count && g_buffers[buf] && g_run_n &&
+        g_order_gen == g_layout_gen) {
+        uint32_t *d = g_dcbs[g_dcb_next++ % RS_GPU_DCBS];
+        uint32_t n = build_dcb(d, (uint64_t)g_buffers[buf], (uint64_t)g_sets[set]);
+        if (n) {
+            memcpy(dcbs, dcb, count * sizeof(void *));
+            memcpy(sizes, dcb_sz, count * sizeof(uint32_t));
+            dcbs[count] = d, sizes[count] = n * 4;
+            if (ccb && ccb_sz) { // one constant command buffer entry per command buffer; none for ours
+                memcpy(ccbs, ccb, count * sizeof(void *));
+                memcpy(csizes, ccb_sz, count * sizeof(uint32_t));
+                ccbs[count] = NULL, csizes[count] = 0;
+                ccb = ccbs, ccb_sz = csizes;
+            }
+            dcb = dcbs, dcb_sz = sizes, count++;
+            g_injected++;
+        }
+    }
+    return Detour_Stub(&g_submit_detour, submit_fn, workload, count, dcb, dcb_sz, ccb, ccb_sz, vo, buf, mode, arg);
+}
+
+// Memory both the CPU and the GPU see (direct memory, write-back, coherent): two staging sets for the panel and the command buffers.
+static int gpu_alloc(void) {
+    size_t set_bytes = (size_t)RS_UI_W * RS_UI_H * 4, total = RS_GPU_SETS * set_bytes + (size_t)RS_GPU_DCBS * RS_GPU_DCB_BYTES;
+    total = (total + 0xffff) & ~(size_t)0xffff;
+    off_t phys = 0;
+    void *addr = NULL;
+    int32_t rc = sceKernelAllocateDirectMemory(0, (off_t)sceKernelGetDirectMemorySize(), total, 0x10000, 3 /* WB_ONION */, &phys);
+    if (rc != 0) {
+        rs_log("OrbiSkate: overlay gpu: direct memory allocation of %zu bytes failed (0x%x)", total, (unsigned)rc);
+        return 0;
+    }
+    rc = sceKernelMapDirectMemory(&addr, total, 0x33 /* CPU and GPU read/write */, 0, phys, 0x10000);
+    if (rc != 0 || !addr) {
+        rs_log("OrbiSkate: overlay gpu: mapping %zu bytes failed (0x%x)", total, (unsigned)rc);
+        return 0;
+    }
+    uint8_t *p = (uint8_t *)addr;
+    for (int i = 0; i < RS_GPU_SETS; i++, p += set_bytes)
+        g_sets[i] = (uint32_t *)p;
+    for (int i = 0; i < RS_GPU_DCBS; i++, p += RS_GPU_DCB_BYTES)
+        g_dcbs[i] = (uint32_t *)p;
+    g_disp = g_sets[0];
+    rs_log("OrbiSkate: overlay gpu: %zu bytes of direct memory at %p (sets %p %p, command buffers %p)", total, addr, (void *)g_sets[0], (void *)g_sets[1],
+           (void *)g_dcbs[0]);
+    return 1;
+}
+
+static void *find_gnm_symbol(const char *symbol) {
+    OrbisKernelModule handles[256];
+    size_t count = 0;
+    if (sceKernelGetModuleList(handles, sizeof(handles) / sizeof(handles[0]), &count) != 0)
+        return NULL;
+    for (size_t i = 0; i < count; i++) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo(handles[i], &info) != 0 || !strstr(info.name, "GnmDriver"))
+            continue;
+        void *at = NULL;
+        int32_t rc = sceKernelDlsym(handles[i], symbol, &at);
+        rs_log("OrbiSkate: overlay gpu: module '%s' %s -> %p (0x%x)", info.name, symbol, at, (unsigned)rc);
+        return rc == 0 ? at : NULL;
+    }
+    rs_log("OrbiSkate: overlay gpu: no GnmDriver module in the module list (%zu modules)", count);
+    return NULL;
+}
+
+static void gpu_init(void) {
+    if (!cfg_enabled("gpu_overlay")) {
+        rs_log("OrbiSkate: overlay gpu: disabled (gpu_overlay=0), CPU path");
+        return;
+    }
+    if (!gpu_alloc())
+        return;
+    void *fn = find_gnm_symbol("sceGnmSubmitAndFlipCommandBuffersForWorkload");
+    if (!fn || !readable((uintptr_t)fn, 32, NULL, NULL))
+        return;
+    dump_bytes("gnm submit (before)", (uintptr_t)fn, 32);
+    Detour_Construct(&g_submit_detour, DetourMode_x64);
+    void *stub = Detour_DetourFunction(&g_submit_detour, (uint64_t)fn, (void *)submit_hook);
+    if (!stub) {
+        rs_log("OrbiSkate: overlay gpu: Detour_DetourFunction failed, CPU path");
+        return;
+    }
+    dump_bytes("gnm submit (trampoline)", (uintptr_t)stub, g_submit_detour.StubSize);
+    g_gpu_active = 1;
+    rs_log("OrbiSkate: overlay gpu: submit hooked at %p (hook %p, stub %p, displaced %zu bytes)", fn, (void *)submit_hook, stub,
+           g_submit_detour.StubSize - 14);
+}
+
+// On a flip event (overlay thread): keep the staging set of the panel up to date. The hook does the drawing.
+static void gpu_update(uint32_t flips) {
+    static uint32_t converted_serial, swap_flip;
+    static int was_open;
+    int open = overlay_menu_open() && g_world_ready;
+    if (!open || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H) {
+        g_live_set = -1;
+        was_open = 0;
+        return;
+    }
+    if ((!g_order || g_order_gen != g_layout_gen) && !build_order())
+        return;
+    if (!was_open) {
+        const uint32_t *img = rs_ui_frame();
+        g_disp = g_sets[0];
+        if (!convert(img)) {
+            rs_log("OrbiSkate: overlay gpu: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
+            return;
+        }
+        converted_serial = rs_ui_serial();
+        swap_flip = flips;
+        g_live_set = 0;
+        was_open = 1;
+        return;
+    }
+    const uint32_t *img = rs_ui_frame();
+    if (rs_ui_serial() != converted_serial && flips - swap_flip >= RS_GPU_SWAP_FLIPS) {
+        int idle = 1 - g_live_set;
+        g_disp = g_sets[idle];
+        convert(img);
+        converted_serial = rs_ui_serial();
+        swap_flip = flips;
+        g_live_set = idle;
+    }
+}
+
 static void *overlay_thread(void *arg) {
     (void)arg;
     for (int i = 0; i < 300 && !g_client; i++)
@@ -311,14 +493,18 @@ static void *overlay_thread(void *arg) {
             uint64_t t0 = sceKernelGetProcessTime();
             if (g_layout.valid && (!g_order || g_order_gen != g_layout_gen))
                 build_order(); // once, before the menu is first opened (it takes about a second)
-            draw_ui(g_buffers[cur]);
+            if (g_gpu_active)
+                gpu_update(flips);
+            else
+                draw_ui(g_buffers[cur]);
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)
                 worst_us = dt;
             total_us += dt;
             if (shown++ < 3 || flips % 600 == 0) {
-                rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us", flips, cur,
-                       st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us);
+                rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u", flips,
+                       cur, st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us, g_submits,
+                       g_injected);
                 total_us = worst_us = 0;
             }
         }
@@ -331,6 +517,7 @@ void hook_overlay(void) {
         return;
     rs_log("OrbiSkate: overlay: RegisterBuffers hooked (original %p)", (void *)g_orig_voreg);
     hook_overlay_pad();
+    gpu_init();
     if (!rs_thread_start(overlay_thread, NULL, 256 * 1024, "orbiskate_overlay"))
         rs_log("OrbiSkate: overlay: cannot start the thread");
 }
