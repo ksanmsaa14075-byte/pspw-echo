@@ -84,4 +84,19 @@ existing dispatch site. No new eboot address: the event type (hash `0x24eed77c`,
 (not found in the eboot, as expected for a script event), checked at run time. Log line: `local challenge end '…':
 completion delivered` or `BLOCKED at <stage>`. Deduced, not proven: the missing event is why the markers vanish.
 Also: `hydrate_challenges` now re-checks its first entry, in case the game empties the map in place (same buckets).
-The early-end crash is not explained yet: no log of it.
+The early-end crash: see the next section.
+
+## Crash at the end / quit of a challenge: messaging request (2026-10-23) — confidence `probable`
+
+Log (console, 2026-10-23, a challenge stopped): `signal 11 addr 0x0 rip e+0x3386ae`, calls `e+0x2046bb4 e+0x25b7340
+e+0x1341576 p+… e+0x5927377` (IDA = e + `0x400000`). Chain: UI expression publish (`rs_menu_expression_publish`
+`0x5d270a0`) → `sub_1741070` → `sub_29B7310` → `rs_challenge_messages_request` (`0x24464f0`) → `rs_messaging_get_messages`
+(`0x737c50`, builds `"amp.services.messaging.game.v1.GetMessagesRequest"`) → `mov rax, [r12]` with r12 = 0 at `0x7386ae`
+(the request's transport, absent offline).
+
+`rs_challenge_messages_request(out, a2, a3)`: when `qword_CAA09C8` is 0 or `rs_service_messaging_v1` (`0x23ddd80`, looks
+up `"messaging_v1"`) returns 0 it writes `*out = 0` and returns `out`. Its five callers (`sub_2446D30`, `sub_29B72A0`,
+`sub_29B7310`, `sub_29B7380`, `sub_29B7420`) store that reference and release the previous one: 0 is handled.
+Patch (site `challenge_messages_request`, `addr.h` `0x20464f0`, 32 bytes checked, key `local_challenges`): the function
+start becomes `mov qword [rdi], 0; mov rax, rdi; ret`, i.e. always the "no service" answer. No ReSkate counterpart (the PC
+build has a working transport and EA's server refuses the request).

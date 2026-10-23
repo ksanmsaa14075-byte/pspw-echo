@@ -245,6 +245,17 @@ void hook_challenge_requests(void) {
                          sizeof(begin), &g_challenge_hook_installed[0]);
     install_logging_hook(key, "challenge_end", &g_challenge_detour[1], (void *)challenge_end_hook, end, sizeof(end),
                          &g_challenge_hook_installed[1]);
+    // After a challenge ends or is quit the game asks EA's messaging_v1 service for its messages (GetMessages); offline
+    // its transport is missing and the request crashes (null deref at IDA 0x7386ae). The builder already returns a null
+    // reference when the service is not there, and all five callers take it: give that answer every time.
+    static const uint8_t no_messages[] = {0x48, 0xc7, 0x07, 0x00, 0x00, 0x00, 0x00, // mov qword [rdi], 0
+                                          0x48, 0x89, 0xf8, 0xc3};                   // mov rax, rdi; ret
+    const AddrSite *messages = find_site("challenge_messages_request");
+    if (messages) {
+        uintptr_t at = g_base + messages->offset;
+        apply_patch("challenge_messages_request", "local_challenges", at, messages->bytes, messages->length, at, no_messages,
+                    sizeof(no_messages));
+    }
 #if defined(ADDR_CHALLENGES_BUCKETS)
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x98  (20 bytes, no RIP use)
     static const uint8_t select[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
