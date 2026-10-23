@@ -1,0 +1,44 @@
+# World population: traffic and pedestrians (1.29) — confidence `probable`, not tested on console
+
+User report (2026-10-23): no NPCs and no cars in San Van since the move to 1.29; both were there in 1.25 / 1.00.
+
+- Reference: `Extension/World/local_population_controls.{h,cpp}` (`population_enable<Kind>`, `update_population_controls`),
+  `Engine/Game/Build/20260929/population.h` (`managers` PC `0x76103f0`, `manager_vtable` PC `0x64391a0`),
+  `Engine/Game/Build/20260929/world_controls.h` `world_control_sites[13]` / `[14]` (PC `0x32b69d0`, `0x32b6270`).
+- Plugin: `src/features/world/population.c` (`population=1`), called from the client tick maintenance pass.
+- Tool: IDA 9.4, `tools/ida/eboot_129.i64` (offset `addr.h` = IDA ea − `0x400000`).
+
+## Addresses
+
+| Item | IDA ea | `addr.h` | Evidence |
+|---|---|---|---|
+| `rs_population_enable_traffic` | `0x674b030` | site `population_enable_traffic` `0x634b030` | the only function of under 0x30 bytes that stores a byte at `+0x150`: `486306 488d0d366a5006 488b04c1 4885c0 7409 0fb60f 888850010000 c3` = `managers[*realm]->+0x150 = *enabled`. PC `0x32b69d0` does the same (`88 8a 50 01 00 00`) |
+| `rs_population_enable_pedestrians` | `0x674b080` | site `population_enable_pedestrians` `0x634b080` | same shape with `+0x151` (PC `0x32b6270`, `+0x151`) |
+| `rs_population_managers` | `0xcc51a70` | `ADDR_POPULATION_MANAGERS` `0xc851a70` | `lea rcx` target of both functions; written `managers[realm] = obj` in `rs_population_system_create`, cleared in the destructor |
+| `rs_population_manager_vtable` | `0xc03d840` | `ADDR_POPULATION_MANAGER_VTABLE` `0xbc3d840` | stored at `[obj]` by `rs_population_system_create` (`0x670b2bc lea rax, …; mov [r15], rax`) and by the destructor `0x66a5280` |
+| realm field | — | `ADDR_POPULATION_REALM` `0x08` | `mov [r15+8], r14d` (realm 0 or 1), as ReSkate's `population_identity` (`manager + 8 == realm`) |
+
+First 16 bytes, `rs_population_enable_traffic`: `48 63 06 48 8d 0d 36 6a 50 06 48 8b 04 c1 48 85`.
+
+The PS4 functions take pointers (`movsxd rax, dword [rsi]`, `movzx ecx, byte [rdi]`): `(const bool *enabled, const int32 *realm)`;
+PC passes the values. The natives' rows are at `0xc6e94e0..0xc6e9568` (wrappers `0x674b000` / `0x674b050`, args `Enabled`, `Realm`,
+type `TrafficSystemConfig` `0xc045c70`); the native names are hashed. **No code xref** to either function: only script graphs set them.
+
+## Why the switches stay off
+
+`rs_population_system_create` (`0x670afa0`, 352-byte object) zeroes `+0x14f..+0x152` (`0x670b38d mov dword ptr [r15+14Fh], 0`):
+traffic, pedestrians and running all start at 0. Deduced: if the graph that calls the natives does not run offline, the
+population never starts. Not proven which graph it is, nor why it ran in 1.25 (version difference, not looked at in the 1.25 base).
+
+## Plugin behaviour
+
+In a level (`g_world_ready`): for realm 0 and 1, the manager is accepted only if `[m] == vtable` and `m+8 == realm`. The
+switches are logged once (`population: realm R manager … traffic T pedestrians P running N`), left alone for 5 s, then set to 1
+(as ReSkate at its default choice: `desired = realm == 1 || choice != 0`). Each write is logged (8 lines at most): repeated
+lines mean the game turns them off again.
+
+## What the first run must tell
+
+- No `population: realm` line: no manager in that realm (or vtable/realm mismatch).
+- `traffic 0 pedestrians 0` before the write, then cars/pedestrians appear: cause confirmed.
+- Written but still empty: the switches are not enough (config `+0x108` TrafficSystemConfig missing, or `running +0x152` = 0).
