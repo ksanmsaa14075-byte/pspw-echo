@@ -69,3 +69,12 @@ array at `0xbe2d920` (`{u32 hash, u64 offset, TypeInfo *}`, stride `0x18`, 13 fi
 - Offline this array is empty, which is the only remaining difference with an online record: the plugin now puts ten
   entries (levels 1..10, empty strings and rewards) at `+0x90` before publishing. Deduced: the rank number is read
   from it. Not validated on console.
+
+## Rank still 0 with the level definitions (build 8f0b50c)
+
+Log: records created at +3.9 s, never republished (rank 10, ten levels kept). Rank still 0 on the map. The district
+record only links its progression by id (`+0x30`) and hash (`+0x38` = djb2(id)). `rs_models_response_unknown`
+(`0x2708ce0`) creates one generic progression record (`ADDR_RIP_SCORE_TYPE`, the RIP score type) per id sent by the server,
+key djb2(id). Offline, `neighbourhood_rank_*` records never exist. Deduced: the map reads the level there. The plugin now
+publishes the four ids through `rs_rip_score_context` (find or create by id) with level 10 (`+0x64`, `+0x5c`), total = cap = 1.
+Not validated on console.
