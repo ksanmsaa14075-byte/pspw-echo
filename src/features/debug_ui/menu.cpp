@@ -635,6 +635,8 @@ static void draw_settings_page(void) {
     snprintf(scale, sizeof(scale), "%.2f", (double)fps60_render_scale());
     info_row("render scale", scale);
     info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
+    cfg_toggle("Engine perf overlay", "The game's own fps / sim / GPU counter, if the PS4 build still draws it. Probe.",
+               "perf_overlay");
     char rate[32];
     snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());
     info_row("frame rate", rate);

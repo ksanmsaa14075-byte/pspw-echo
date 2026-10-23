@@ -97,6 +97,15 @@ bytes): the loop runs at that rate (30 in the PS4 data) and the plugin's later w
 
 `fps60_sim` calls the setter from the client tick with 60, and with the rate it found when turned off.
 
+## Engine perf overlay probe (`perf_overlay`, off)
+
+PerfOverlaySettings: TypeInfo `0xcd707d0` (`rs_PerfOverlaySettings_type`, `ADDR_PERF_OVERLAY_SETTINGS_TYPE` `0xc9707d0`),
+TypeInfoData `0xc73d1c0` (size `0x118`, 84 fields, records `0xc0c1a80`), static init `sub_7BC0E30` (class name `0x7bc6173`).
+The PerfOverlay component (`sub_7B32C00`, built by `sub_7900420`) allocates its settings (vtable `0xc0c1a58`, `[+8]` =
+the TypeInfo) and registers them as `"PerfOverlay"`. Fields written 1: DrawFps (17, record `0xc0c1c18`, hash
+`0x2000_5b850475`, offset `0x104`), DrawSim (18, `0xc0c1c30`, `0xf8`), DrawGpu (19, `0xc0c1c48`, `0xfe`), all bool.
+Whether the registry lookup by type finds this instance, and whether retail still draws it: to see on console.
+
 ## Open points
 
 - Whether this platform takes the dynamic resolution path at all (the flag at `+0x57` above): to see on console (sharper

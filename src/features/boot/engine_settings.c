@@ -102,6 +102,11 @@ static const struct {
     {"fps60", "setting_drs_target_time", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 16.0f},
     {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.5f},
     {"fps60_sim", "setting_sim_max_fps", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60.0f},
+    // perf_overlay: the engine's own frame counter (PerfOverlaySettings; fps, simulation and GPU times), off by default.
+    // Probe: whether the PS4 build still draws it (it would also show whether the CPU or the GPU holds the frame rate).
+    {"perf_overlay", "setting_perf_draw_fps", ADDR_PERF_OVERLAY_SETTINGS_TYPE, 0x118, 1},
+    {"perf_overlay", "setting_perf_draw_sim", ADDR_PERF_OVERLAY_SETTINGS_TYPE, 0x118, 1},
+    {"perf_overlay", "setting_perf_draw_gpu", ADDR_PERF_OVERLAY_SETTINGS_TYPE, 0x118, 1},
 #endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
