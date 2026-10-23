@@ -77,6 +77,7 @@ static void on_client_tick(uint64_t client) {
         update_travel(client);
         update_placements(client);
         update_population();
+        crash_watch();
         update_replay_drafts(*(const volatile uint32_t *)(client + ADDR_CLIENT_STATE));
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);

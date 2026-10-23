@@ -40,6 +40,7 @@
 #define RS_O_TRUNC 0x0400
 
 #include "core/config.h"
+#include "core/crash.h"
 #include "core/download.h"
 #include "core/memory.h"
 #include "core/patch.h"
