@@ -53,6 +53,13 @@ static void crash_handler(int sig, siginfo_t *info, void *context) {
                 break;
             rbp = next;
         }
+        // Raw context words first: the run of 2026-10-23 read rsp 0 and rip 0x8002000c at the FreeBSD offsets, so the
+        // PS4 layout is checked here (the frame walk below uses the same guess).
+        static char raw[480];
+        int r = snprintf(raw, sizeof(raw), "crash: context");
+        for (int i = 0; i < 36 && r < (int)sizeof(raw) - 18; i++)
+            r += snprintf(raw + r, sizeof(raw) - r, " %lx", (unsigned long)((const uint64_t *)context)[i]);
+        rs_log("OrbiSkate: %s", raw);
         rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
     }
     // A second fault (a handler of the game that calls back into ours, or a fault in here): default action.

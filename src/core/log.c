@@ -47,6 +47,7 @@ int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const c
     scePthreadAttrSetschedparam(&attr, (void *)&param); // libkernel.h declares struct sched_param in prototype scope
     if (scePthreadCreate(&th, &attr, fn, arg, name) != 0)
         return 0;
+    rs_log("OrbiSkate: thread '%s' = 0x%lx", name, (unsigned long)th); // to match the thread of a crash line
     scePthreadDetach(th);
     return 1;
 }
