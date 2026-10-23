@@ -164,7 +164,7 @@ uint64_t sceKernelGetProcessTime(void);
 }
 
 // Orbis pad buttons (orbis/_types/pad.h) to ImGui gamepad keys.
-static void feed_pad(ImGuiIO &io) {
+static void feed_pad(ImGuiIO &io, uint32_t buttons, int lx, int ly) {
     static const struct {
         uint32_t bit;
         ImGuiKey key;
@@ -172,9 +172,6 @@ static void feed_pad(ImGuiIO &io) {
                  {0x80, ImGuiKey_GamepadDpadLeft}, {0x4000, ImGuiKey_GamepadFaceDown}, {0x2000, ImGuiKey_GamepadFaceRight},
                  {0x8000, ImGuiKey_GamepadFaceLeft}, {0x1000, ImGuiKey_GamepadFaceUp}, {0x400, ImGuiKey_GamepadL1},
                  {0x800, ImGuiKey_GamepadR1}};
-    uint32_t buttons;
-    int lx, ly;
-    overlay_pad_state(&buttons, &lx, &ly);
     for (const auto &m : k_map)
         io.AddKeyEvent(m.key, (buttons & m.bit) != 0);
     auto axis = [](int v) { return v > 250 ? (float)(v - 250) / 750.f : 0.f; };
@@ -223,7 +220,7 @@ extern "C" const uint32_t *rs_ui_frame(void) {
     last_us = now;
     io.DisplaySize = ImVec2((float)RS_UI_W, (float)RS_UI_H);
     io.DeltaTime = dt < 0.001f ? 0.001f : dt > 0.1f ? 0.1f : dt;
-    feed_pad(io);
+    feed_pad(io, buttons, lx, ly); // one pad read per frame: it also drains the presses latched since the last one
     // The menu reads Ex's controller context: same bit layout as the Orbis pad, sticks 0..255.
     {
         auto byte = [](int v) { return (uint8_t)clampi(128 + v * 128 / 1000, 0, 255); };

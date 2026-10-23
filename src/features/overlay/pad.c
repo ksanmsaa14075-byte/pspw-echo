@@ -17,7 +17,7 @@ static pad_read_fn g_orig_read;
 static pad_state_fn g_orig_state;
 static volatile int g_open;
 static volatile uint64_t g_eat_until;
-static volatile uint32_t g_buttons;
+static volatile uint32_t g_buttons, g_pressed; // g_pressed: every button seen down since the menu last read the pad
 static volatile int g_lx, g_ly, g_rx, g_ry;
 
 int overlay_menu_open(void) { return g_open; }
@@ -33,8 +33,10 @@ void overlay_menu_close(void) {
     rs_log("OrbiSkate: [+%lu ms] overlay: menu CLOSED (menu)", elapsed_ms());
 }
 
+// A panel draw takes ~90 ms (run of 2026-10-23): a tap shorter than that was never seen by the menu. A press since the last read
+// counts as held for that read; the next read sees its release.
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) {
-    *buttons = g_buttons, *lx = g_lx, *ly = g_ly;
+    *buttons = g_buttons | __sync_fetch_and_and(&g_pressed, 0), *lx = g_lx, *ly = g_ly;
 }
 
 static void process(OrbisPadData *d) {
@@ -61,6 +63,7 @@ static void process(OrbisPadData *d) {
     held = combo;
     if (g_open) {
         g_buttons = d->buttons;
+        __sync_fetch_and_or(&g_pressed, d->buttons);
         g_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }

@@ -4,15 +4,54 @@
 
 // population=1: ReSkate Extension/World/local_population_controls (population_enable). The population manager's traffic
 // (+0x150) and pedestrian (+0x151) switches start at 0 (rs_population_system_create zeroes +0x14f..+0x152) and only two
-// script natives (Enabled, Realm) set them. Offline the graph that calls them does not run in 1.29: San Van has no cars
-// and no pedestrians. Once in a level the switches are read for RS_POPULATION_WAIT_MS (what the game set by itself), then
-// turned on in both realms, as ReSkate does at its default choice. Game thread (client tick). notes/re/world_population.md
+// script natives (Enabled, Realm) set them. Once in a level the switches are read for RS_POPULATION_WAIT_MS (what the
+// game set by itself), then turned on in both realms, as ReSkate does at its default choice. Game thread (client tick).
+// Run of 2026-10-23: both realms read 0/0 running 1, never written, still no cars nor pedestrians: every change of the
+// manager, switches, config (+0x108, TrafficSystemConfig) densities and actor counts is now logged. notes/re/world_population.md
 
 #if defined(ADDR_POPULATION_MANAGERS)
 #define RS_POPULATION_WAIT_MS 5000ul
+#define RS_POPULATION_LOGS 24
+
+typedef struct {
+    uint64_t manager, config;
+    uint32_t flags, cars, peds; // flags: traffic | pedestrians << 8 | running << 16
+    uint32_t density[5];        // ReSkate population_offsets 0x70 (float), 0x58, 0x54, 0x5c (float), 0x64
+} PopulationSeen;
+
+static uint32_t vector_count(uint64_t at) {
+    uint64_t begin = stall_u64(at), end = stall_u64(at + 8);
+    return end >= begin && end - begin <= 8000 ? (uint32_t)((end - begin) / 8) : ~0u;
+}
+
+static void observe(uint32_t realm, uint64_t m, const char *why) {
+    static PopulationSeen seen[2];
+    static unsigned logs;
+    PopulationSeen now = {m, 0, 0, 0, 0, {0}};
+    if (m) {
+        now.flags = (uint32_t)(stall_u8(m + ADDR_POPULATION_TRAFFIC) | stall_u8(m + ADDR_POPULATION_TRAFFIC + 1) << 8 |
+                               stall_u8(m + ADDR_POPULATION_TRAFFIC + 2) << 16);
+        now.config = stall_u64(m + 0x108) & ~4ull;
+        now.cars = vector_count(m + 0xa8), now.peds = vector_count(m + 0xe8);
+        static const uint8_t offsets[5] = {0x70, 0x58, 0x54, 0x5c, 0x64};
+        if (now.config && readable(now.config, 0x78, NULL, NULL))
+            for (int i = 0; i < 5; i++)
+                now.density[i] = (uint32_t)stall_u32(now.config + offsets[i]);
+    }
+    if (!why && !memcmp(&now, &seen[realm], sizeof(now)))
+        return;
+    seen[realm] = now;
+    if (logs++ >= RS_POPULATION_LOGS)
+        return;
+    rs_log("OrbiSkate: [+%lu ms] population: realm %u%s manager 0x%lx traffic %u pedestrians %u running %u, cars %u pedestrians %u, "
+           "config 0x%lx densities 0x%x 0x%x 0x%x 0x%x 0x%x",
+           elapsed_ms(), realm, why ? why : "", (unsigned long)m, now.flags & 0xff, now.flags >> 8 & 0xff, now.flags >> 16,
+           now.cars, now.peds, (unsigned long)now.config, now.density[0], now.density[1], now.density[2], now.density[3],
+           now.density[4]);
+}
 
 void update_population(void) {
-    static int checked, ok, logged[2];
+    static int checked, ok;
     static unsigned long ready_ms;
     if (!cfg_enabled("population"))
         return;
@@ -31,21 +70,14 @@ void update_population(void) {
     int wait = elapsed_ms() - ready_ms < RS_POPULATION_WAIT_MS;
     for (uint32_t realm = 0; realm < 2; realm++) {
         uint64_t m = stall_u64(g_base + ADDR_POPULATION_MANAGERS + 8 * realm);
-        if (!m || stall_u64(m) != g_base + ADDR_POPULATION_MANAGER_VTABLE || stall_u32(m + ADDR_POPULATION_REALM) != realm)
-            continue;
-        uint8_t traffic = stall_u8(m + ADDR_POPULATION_TRAFFIC), peds = stall_u8(m + ADDR_POPULATION_TRAFFIC + 1);
-        if (!logged[realm]) {
-            logged[realm] = 1;
-            rs_log("OrbiSkate: [+%lu ms] population: realm %u manager 0x%lx traffic %u pedestrians %u running %u", elapsed_ms(), realm,
-                   (unsigned long)m, traffic, peds, (unsigned)stall_u8(m + ADDR_POPULATION_TRAFFIC + 2));
-        }
-        if (wait || (traffic == 1 && peds == 1))
+        if (m && (stall_u64(m) != g_base + ADDR_POPULATION_MANAGER_VTABLE || stall_u32(m + ADDR_POPULATION_REALM) != realm))
+            m = 0;
+        observe(realm, m, NULL);
+        if (!m || wait || (stall_u8(m + ADDR_POPULATION_TRAFFIC) == 1 && stall_u8(m + ADDR_POPULATION_TRAFFIC + 1) == 1))
             continue;
         *(volatile uint8_t *)(m + ADDR_POPULATION_TRAFFIC) = 1;
         *(volatile uint8_t *)(m + ADDR_POPULATION_TRAFFIC + 1) = 1;
-        static unsigned writes;
-        if (writes++ < 8) // the game turning them off again shows here
-            rs_log("OrbiSkate: [+%lu ms] population: realm %u traffic %u -> 1, pedestrians %u -> 1", elapsed_ms(), realm, traffic, peds);
+        observe(realm, m, " written 1/1:");
     }
 }
 #else

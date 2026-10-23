@@ -278,9 +278,9 @@ static void draw_ui(void *buf) {
 // copy the panel, already in the tile order of the display buffer (the runs of g_runs), from a staging buffer into the buffer being
 // flipped. Only OpenOrbis, the GoldHEN SDK (Detour) and opengnm's PM4 definitions are used.
 #define RS_GPU_SETS 2
-#define RS_GPU_DCBS 4
+#define RS_GPU_DCBS 16 // run of 2026-10-23: crash with 4 while riding (a command buffer still queued may have been rewritten)
 #define RS_GPU_DCB_BYTES 0x4000
-#define RS_GPU_SWAP_FLIPS 4 // flips before a staging set the GPU may still read can be written again
+#define RS_GPU_SWAP_SUBMITS 8 // game submits before a staging set the GPU may still read can be written again
 
 typedef int32_t (*submit_fn)(uint32_t, uint32_t, void *const[], uint32_t *, void *const[], uint32_t *, uint32_t, uint32_t, uint32_t, int64_t);
 static Detour g_submit_detour;
@@ -443,7 +443,7 @@ static void gpu_hook(void) {
 
 // On a flip event (overlay thread): keep the staging set of the panel up to date. The hook does the drawing.
 static void gpu_update(uint32_t flips) {
-    static uint32_t converted_serial, swap_flip;
+    static uint32_t converted_serial, swap_submit;
     static int was_open;
     int open = overlay_menu_open() && g_world_ready;
     if (!open || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H) {
@@ -461,18 +461,19 @@ static void gpu_update(uint32_t flips) {
             return;
         }
         converted_serial = rs_ui_serial();
-        swap_flip = flips;
+        swap_submit = g_submits;
         g_live_set = 0;
         was_open = 1;
         return;
     }
     const uint32_t *img = rs_ui_frame();
-    if (rs_ui_serial() != converted_serial && flips - swap_flip >= RS_GPU_SWAP_FLIPS) {
+    // Counted in game submits: the overlay thread wakes far less often than the game flips while it redraws (~90 ms a draw).
+    if (rs_ui_serial() != converted_serial && g_submits - swap_submit >= RS_GPU_SWAP_SUBMITS) {
         int idle = 1 - g_live_set;
         g_disp = g_sets[idle];
         convert(img);
         converted_serial = rs_ui_serial();
-        swap_flip = flips;
+        swap_submit = g_submits;
         g_live_set = idle;
     }
 }
