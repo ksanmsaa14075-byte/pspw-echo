@@ -143,3 +143,21 @@ Challenges (4) and news/RIP card (5) not retested here (Ex's work, not in the re
   that scripts write; `local_user_values` already saves them. ReSkate has nothing for it either.
 - Park rotation (`World/local_park_rotation`): the parks on the three lots. ReSkate sends nothing unless the player picks a
   layout in its overlay, so it is not needed offline. Not ported.
+## Gameplay pass, 2026-10-23 (Settings/, Throwdowns/, Trainer/, Music/, News/, ReplayKeyframes/)
+
+- Settings: user values and native options already saved (`local_user_values`, `local_native_settings`; user report
+  2026-10-21: settings survive a restart). Added `throwdown_modes` and `local_timeouts` (ReSkate client tick,
+  `settings_throwdowns_timeouts.md`) and a GAMEPLAY card in the debug menu for the engine setting groups.
+  Not ported: `engine_tweaks`, `job_spin` (PC CPU/GPU pacing), `input_bindings`, `console_commands` (PC keyboard and
+  console), `replay_guard` (PC crash guard, only if the crash shows on console), generic `named_settings` (no console
+  on PS4; the field name hash is not FNV-1/DJB of the name, so names cannot be resolved at run time: one record per
+  setting from IDA), CString native options (restoring one needs a game CString built on the game heap).
+- Throwdowns: only the mode switches. `native_throwdowns` (offline catalogue and host lookup, ~1000 lines of hooks)
+  waits for a console test of `throwdown_modes` (does the picker show the modes, does a throwdown start?).
+  Relay, wire, lab, virtual players: multiplayer (phase 2).
+- Trainer: tuning needs the EBX field names (`skater_physics_tuning.md`); practice markers need a teleport (Skater
+  API work). Game speed, No Bail and noclip are already on the SKATER page.
+- Music: local files, Spotify, YouTube, Plex: PC audio and web APIs, not ported. News: `local_news` already.
+- ReplayKeyframes: still not found (`00_triage_world_rendering_throwdowns.md`). The `1/65536` double (`tiny_gap`) is read
+  by a cluster of functions at IDA `0x20f4230..0x20fd570`, next to the ReplayKeyframes data class `0x2102960`: a lead
+  for `segment_eval`, `à vérifier`.

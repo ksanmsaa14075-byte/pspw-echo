@@ -22,6 +22,7 @@ static struct {
     {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"online", 1}, {"online_selftest", 1}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 0}, {"noclip", 0}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"replay_drafts", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fps60", 0}, {"crash_log", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch.
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0},
+    {"throwdown_modes", 1}, {"local_timeouts", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.

@@ -35,15 +35,20 @@ uint64_t settings_object(uint64_t type, uint64_t *cache) {
 //   EnableNeighborhoodRank (neighborhoods), BoardWearEnabled (board wear, notes/re/progression_board_wear.md);
 // - the groups of Extension/Settings/gameplay_settings_override.cpp, off by default as there: gameplay_progression,
 //   gameplay_dev_menus and party_collision (ReSkate's player_collision). gameplay_activities is on: without it the
-//   challenges have no marker in the world nor on the map (user report of 2026-10-23).
+//   challenges have no marker in the world nor on the map (user report of 2026-10-23);
+// - client_tick.cpp apply_throwdown_modes (throwdown_modes): S.K.A.T.E., Spot Battle and the host's parameter panel
+//   on the throwdown picker, which retail gets from live config, and a 1 s join countdown (nobody to wait for offline);
+// - client_tick.cpp apply_local_connection_timeouts (local_timeouts): the game's connection is a loopback to the world
+//   it hosts itself, so its in-game timeouts and the inactivity kick can only drop an idle player to the splash screen.
 // Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked); the value is written
-// again whenever the game puts it back (notes/re/boot_engine_settings.md).
+// again whenever the game puts it back (notes/re/boot_engine_settings.md, notes/re/settings_throwdowns_timeouts.md).
+// Bool and float fields, the type read from the record. Turning a key off (debug menu) puts the game's value back.
 static const struct {
     const char *key;
     const char *site;
     uint64_t type;
     uint32_t size;
-    uint8_t value;
+    float value; // bool fields: 0 or 1
 } RS_ENGINE_SETTINGS[] = {
     {"offline_settings", "setting_telemetry_enable", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
     {"offline_settings", "setting_telemetry_cpu_benchmark", ADDR_TELEMETRY_SETTINGS_TYPE, 0x40, 0},
@@ -79,31 +84,48 @@ static const struct {
     {"gameplay_dev_menus", "setting_enable_new_map", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
     {"gameplay_dev_menus", "setting_enable_old_buildkit_object_browser", ADDR_UI_SETTINGS_TYPE, 0xb8, 1},
     {"party_collision", "setting_player_vs_player_collision", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
+#if defined(ADDR_THROWDOWN_SETTINGS_TYPE)
+    {"throwdown_modes", "setting_throwdown_enable_spot_battle", ADDR_THROWDOWN_SETTINGS_TYPE, 0x40, 1},
+    {"throwdown_modes", "setting_throwdown_enable_skate", ADDR_THROWDOWN_SETTINGS_TYPE, 0x40, 1},
+    {"throwdown_modes", "setting_throwdown_enable_advanced_parameters", ADDR_THROWDOWN_SETTINGS_TYPE, 0x40, 1},
+    {"throwdown_modes", "setting_throwdown_queue_start_timer", ADDR_THROWDOWN_SETTINGS_TYPE, 0x40, 1.0f},
+    {"local_timeouts", "setting_online_inactivity_timeout_enabled", ADDR_ONLINE_SETTINGS_TYPE, 0x300, 0},
+    {"local_timeouts", "setting_client_ingame_timeout", ADDR_CLIENT_SETTINGS_TYPE, 0x188, -1.0f},
+    {"local_timeouts", "setting_server_ingame_timeout", ADDR_SERVER_SETTINGS_TYPE, 0x170, -1.0f},
+#endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
 _Static_assert(RS_ENGINE_SETTING_COUNT <= 64, "logged is a 64-bit mask");
 
+// The field TypeInfo pointer in a record may or may not be relocated: accept both.
+static int field_is(uint64_t type, uint64_t want) { return type == want || type == g_base + want; }
+
 void apply_engine_settings(void) {
-    static int state; // 0 unchecked, 1 ready, -1 off
-    static uint32_t offsets[RS_ENGINE_SETTING_COUNT];
+    static int state; // 0 unchecked, 1 ready
+    static uint32_t offsets[RS_ENGINE_SETTING_COUNT]; // 0: entry refused
+    static uint8_t is_float[RS_ENGINE_SETTING_COUNT];
+    static uint32_t found[RS_ENGINE_SETTING_COUNT]; // the game's own value (raw bits) while ours is held
     static uint64_t caches[RS_ENGINE_SETTING_COUNT];
-    static uint64_t logged; // bit i: setting i written once
-    if (state < 0)
-        return;
+    static uint64_t logged, held; // bit i: setting i written once / ours in place
     if (!state) {
         for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
             uint64_t record = checked_function(RS_ENGINE_SETTINGS[i].site);
-            offsets[i] = record ? stall_u32(record + 8) : 0;
-            if (!offsets[i] || offsets[i] >= RS_ENGINE_SETTINGS[i].size) {
-                rs_log("OrbiSkate: engine settings: field record %s MISMATCH, all off", RS_ENGINE_SETTINGS[i].site);
-                state = -1;
-                return;
+            uint32_t offset = record ? stall_u32(record + 8) : 0;
+            uint64_t type = record ? stall_u64(record + 0x10) : 0;
+            int fl = field_is(type, ADDR_FLOAT_TYPE);
+            if (!offset || offset + (fl ? 4u : 1u) > RS_ENGINE_SETTINGS[i].size || !(fl || field_is(type, ADDR_BOOL_TYPE))) {
+                rs_log("OrbiSkate: engine settings: field record %s MISMATCH (type 0x%lx), setting off", RS_ENGINE_SETTINGS[i].site,
+                       (unsigned long)type);
+                continue;
             }
+            offsets[i] = offset;
+            is_float[i] = (uint8_t)fl;
         }
         state = 1;
     }
     for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
-        if (!cfg_enabled(RS_ENGINE_SETTINGS[i].key))
+        int on = cfg_enabled(RS_ENGINE_SETTINGS[i].key);
+        if (!offsets[i] || (!on && !(held & (1ull << i))))
             continue;
         // Settings of one class share the cache of its first entry.
         size_t c = i;
@@ -112,16 +134,46 @@ void apply_engine_settings(void) {
         uint64_t object = settings_object(g_base + RS_ENGINE_SETTINGS[i].type, &caches[c]);
         if (!object || !readable(object, RS_ENGINE_SETTINGS[i].size, NULL, NULL))
             continue;
-        volatile uint8_t *field = (volatile uint8_t *)(object + offsets[i]);
-        if (*field == RS_ENGINE_SETTINGS[i].value)
+        volatile uint8_t *byte = (volatile uint8_t *)(object + offsets[i]);
+        volatile uint32_t *word = (volatile uint32_t *)byte;
+        union {
+            float f;
+            uint32_t u;
+        } ours, now;
+        ours.f = RS_ENGINE_SETTINGS[i].value;
+        if (!is_float[i])
+            ours.u = RS_ENGINE_SETTINGS[i].value != 0;
+        now.u = is_float[i] ? *word : *byte;
+        if (!on) { // turned off from the menu: the game's own value back, unless the game changed it since
+            if (now.u == ours.u) {
+                if (is_float[i])
+                    *word = found[i];
+                else
+                    *byte = (uint8_t)found[i];
+            }
+            held &= ~(1ull << i);
+            rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s back to the game's own", elapsed_ms(), RS_ENGINE_SETTINGS[i].key,
+                   RS_ENGINE_SETTINGS[i].site);
             continue;
-        uint8_t was = *field;
-        *field = RS_ENGINE_SETTINGS[i].value;
+        }
+        if (now.u == ours.u)
+            continue;
+        found[i] = now.u; // the game's: first write, or the game put its own back
+        held |= 1ull << i;
+        if (is_float[i])
+            *word = ours.u;
+        else
+            *byte = (uint8_t)ours.u;
         if (!(logged & (1ull << i))) {
             logged |= 1ull << i;
-            rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
-                   RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (unsigned)was, (unsigned)RS_ENGINE_SETTINGS[i].value,
-                   (unsigned long)object, (unsigned)offsets[i]);
+            if (is_float[i])
+                rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %.3f -> %.3f (object 0x%lx +0x%x)", elapsed_ms(),
+                       RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (double)now.f, (double)ours.f,
+                       (unsigned long)object, (unsigned)offsets[i]);
+            else
+                rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
+                       RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (unsigned)now.u, (unsigned)ours.u,
+                       (unsigned long)object, (unsigned)offsets[i]);
         }
     }
 }
