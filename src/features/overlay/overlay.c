@@ -167,6 +167,11 @@ typedef struct {
 typedef struct {
     uint32_t off, start, count; // a run of pixels at consecutive offsets: count pixels from g_disp[start] to buffer + off
 } blit_run;
+// The two big tables live in the plugin's own memory, never in the game's malloc heap: 9 MB taken from it (gpu_overlay=0,
+// run of 2026-10-23) left the game's audio unable to create a mutex 5 s into San Van (scePthreadMutexInit ENOMEM, the
+// game's fatal error at 0x50e25d1).
+static blit_entry g_order_buf[RS_UI_W * RS_UI_H];
+static uint32_t g_disp_buf[RS_UI_W * RS_UI_H];
 static blit_entry *g_order;
 static uint32_t g_order_n;
 static int g_order_gen;
@@ -182,12 +187,9 @@ static int cmp_order(const void *a, const void *b) {
 }
 
 static int build_order(void) {
-    if (!g_order)
-        g_order = (blit_entry *)malloc((size_t)RS_UI_W * RS_UI_H * sizeof(blit_entry));
+    g_order = g_order_buf;
     if (!g_disp)
-        g_disp = (uint32_t *)malloc((size_t)RS_UI_W * RS_UI_H * 4);
-    if (!g_order || !g_disp)
-        return 0;
+        g_disp = g_disp_buf;
     g_order_n = 0;
     for (uint32_t y = 0; y < RS_UI_H; y++)
         for (uint32_t x = 0; x < RS_UI_W; x++) {

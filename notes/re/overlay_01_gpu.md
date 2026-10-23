@@ -31,3 +31,11 @@ crashed. Klog after the crash: `Hp3d time out 0x8002003c`, GPU units busy (DB, C
 timed out"); the screen showed a purple, then blue checkerboard (user photos). No `crash:` line in our log: a GPU hang,
 not a CPU fault. Deduced: our injected command buffer (ACQUIRE_MEM + DMA_DATA into the display buffer) left the GPU in a
 bad state; which packet is not known. `gpu_overlay=0` by default (CPU path) until the command buffer is checked.
+
+## Crash 5 s into San Van with gpu_overlay=0 (runs of 2026-10-23, 4 in a row, reboot did not help)
+
+Crash line: rip `e+0x4ce25d1` = IDA `0x50e25d1`, `mov dword ptr ds:0, 0` right after the game's fatal-error print
+"scePthreadMutexInit returned %d; out of OS resources?" (`sub_50E2510`), error `0x8002000c` (ENOMEM); callers: audio
+bank load (`sub_1508670` → `sub_1369630` "bank load request" → `sub_13643B0`). The only difference with the runs that
+loaded (gpu_overlay=1): the CPU path malloc'd the 3.1 MB panel image, on top of the 6.2 MB blit table malloc'd in both
+modes, all from the game's own malloc heap. Deduced: the game's heap ran out. Both tables are now static in the plugin.
