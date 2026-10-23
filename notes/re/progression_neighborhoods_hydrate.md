@@ -78,3 +78,11 @@ record only links its progression by id (`+0x30`) and hash (`+0x38` = djb2(id)).
 key djb2(id). Offline, `neighbourhood_rank_*` records never exist. Deduced: the map reads the level there. The plugin now
 publishes the four ids through `rs_rip_score_context` (find or create by id) with level 10 (`+0x64`, `+0x5c`), total = cap = 1.
 Not validated on console.
+
+## Still 0 with the progression records (build 95a4a35)
+
+`neighborhood ranks published at level 10: 4/4` in the log, map still 0. UI natives (rows `0xc5c44d0..`, stride 0x70,
+function at `+0x58`): `sub_25C2C90(Id)` returns the district record context (`rs_model_find` on the record type), so the
+UI binds the record's own fields. Still 0 in the record: the XP fields of the `+0x40` struct (`sub_2295A40`: `+0x70`
+current = `m[2]`, `+0x6c` next = `m[6]`, `+0x58`/`+0x60` previous copies). Deduced (not proven): the rank shown counts the
+level definitions (`+0x90`, u32 `+0x18`) the XP reaches. The plugin now sets the four XP fields to 10.

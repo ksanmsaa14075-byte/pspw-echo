@@ -69,12 +69,18 @@ static __attribute__((unused)) void unlock_neighborhood_record(uint8_t *record, 
     *(uint32_t *)(record + 0x74) = NEIGHBORHOOD_MAX_RANK;     // level
     *(uint32_t *)(record + 0x68) = NEIGHBORHOOD_MAX_RANK;     // previous level
     record[0x78] = 1;                                         // at_max
+    // XP (sub_2295A40: +0x70 current, +0x6c next, +0x58/+0x60 their previous copies), 0 offline. Deduced: the map rank
+    // counts the level definitions whose +0x18 the XP reaches, so XP 0 showed rank 0 with level 10 (run of 2026-10-23).
+    static const uint8_t xp[] = {0x58, 0x60, 0x6c, 0x70};
+    for (size_t i = 0; i < sizeof(xp); i++)
+        *(uint32_t *)(record + xp[i]) = NEIGHBORHOOD_MAX_RANK;
     *(uint64_t *)(record + 0x90) = (uint64_t)&s_levels.v[0]; // level definitions
 }
 
 static __attribute__((unused)) int neighborhood_record_done(const uint8_t *record) {
     uint64_t levels = *(const uint64_t *)(record + 0x90);
-    return record[0xbd] && *(const uint32_t *)(record + 0x74) == NEIGHBORHOOD_MAX_RANK && levels &&
+    return record[0xbd] && *(const uint32_t *)(record + 0x74) == NEIGHBORHOOD_MAX_RANK &&
+           *(const uint32_t *)(record + 0x70) == NEIGHBORHOOD_MAX_RANK && levels &&
            readable(levels - 4, 4, NULL, NULL) && (stall_u32(levels - 4) & 0x7fffffff) == NEIGHBORHOOD_MAX_RANK;
 }
 

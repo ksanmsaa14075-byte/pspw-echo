@@ -130,3 +130,9 @@ the client. `sub_5A60A20` (same mask, filters a connection list) is a different 
 Patch `population_all_ghosts=1` (default on, user request): both `jnb` → `90 90`, every ghost is sent to the connection.
 Risk: the whole city's population (75 cars, 300 pedestrians) reaches the client at once. The writer of the mask is not found.
 Not validated on console.
+
+## Closed (2026-10-23)
+
+Run of 714cded: still no cars nor pedestrians. User found EA's patch notes: "Moving vehicles and pedestrians have been
+disabled on PlayStation 4 and Xbox One to aid performance on these platforms." Disabled on purpose by EA, not an offline
+bug. `population=0`, `population_all_ghosts=0`; work dropped.
