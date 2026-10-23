@@ -11,6 +11,7 @@ extern "C" {
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
 #include "features/skater/skater_api.h"
+#include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
 // features/online/online.c
 int online_state(void);
@@ -529,6 +530,56 @@ static void draw_skater_page(void) {
         info_row("max sim fps", buf);
     } else {
         info_row("settings", "not found yet");
+    }
+    end_card();
+
+    begin_card("HALL OF MEAT", "Bails and the game's slam score");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("Bails as the physics state selector picks them (none while No Bail is on); slam score read from the "
+                       "game's score HUD. Read-only. Untested on console.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    RsBailStats bails = {};
+    rs_bail_stats(&bails);
+    snprintf(buf, sizeof(buf), "%u%s", bails.bails, bails.in_bail ? " (bailing)" : "");
+    info_row("bails", buf);
+    snprintf(buf, sizeof(buf), "%.1f s / %.1f s", (double)bails.last_seconds, (double)bails.longest_seconds);
+    info_row("last / longest", buf);
+    snprintf(buf, sizeof(buf), "%.0f / %.0f", (double)bails.last_slam, (double)bails.best_slam);
+    info_row("slam last / best", buf);
+    if (ImGui::Button("Reset bails"))
+        rs_bail_reset();
+    claim_page_item_focus();
+    ImGui::Spacing();
+    RsScoreHud hud = {};
+    rs_score_hud(&hud);
+    if (hud.ready) {
+        snprintf(buf, sizeof(buf), "%.0f x%.1f%s%s", (double)hud.line_score, (double)hud.multiplier, hud.action ? " live" : "",
+                 hud.slam ? " SLAM" : "");
+        info_row("line", buf);
+        snprintf(buf, sizeof(buf), "%s %s", hud.header[0] ? hud.header : "-", hud.descriptor);
+        info_row("sequence", buf);
+        snprintf(buf, sizeof(buf), "%u / %u", hud.landed, hud.broken);
+        info_row("tricks ok / broken", buf);
+        snprintf(buf, sizeof(buf), "%.0f (x%.1f)", (double)hud.last_points, (double)hud.last_multiplier);
+        info_row("last trick", buf);
+    } else {
+        info_row("score HUD", cfg_enabled("score_hud") ? "not found yet" : "off");
+    }
+    end_card();
+
+    begin_card("TRICK FEED", "The score HUD's trick list");
+    cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.",
+               "trick_feed");
+    info_row("hook", rs_trick_feed_hooked() ? "ready" : "missing");
+    RsTrickNote notes[8];
+    int note_count = rs_trick_feed(notes, 8);
+    for (int i = 0; i < note_count; i++) {
+        const char *what = notes[i].kind == 'n' ? "trick" : notes[i].kind == 's' ? "side" : notes[i].kind == 'l' ? "landing"
+                         : notes[i].kind == 'b' ? "body spin" : notes[i].kind == 'r' ? "board spin" : notes[i].kind == 'k' ? "stance"
+                         : "modifier";
+        info_row(what, notes[i].text);
     }
     end_card();
 
