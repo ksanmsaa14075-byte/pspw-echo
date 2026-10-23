@@ -382,8 +382,16 @@ static void drain_queue(const char *level, const char *lm) {
 // update_placement_restore + update_placement_creates, PlacementCreateRecipe). One at a time.
 static void restore_next(void) {
     static int refused_logged;
+    static uint64_t ready_since; // run of 2026-10-23: back from the stadium, the create went out while the level still
+                                 // loaded and was never acknowledged; the delay now counts from the level being ready
     uint64_t now = sceKernelGetProcessTime(), owner = 0;
-    if (!g_layout_loaded || !g_layout_manager || now - g_manager_since < RS_RESTORE_DELAY_US)
+    if (!g_world_ready) {
+        ready_since = 0;
+        return;
+    }
+    if (!ready_since)
+        ready_since = now;
+    if (!g_layout_loaded || !g_layout_manager || now - g_manager_since < RS_RESTORE_DELAY_US || now - ready_since < RS_RESTORE_DELAY_US)
         return;
     if (g_inflight >= 0) {
         if (now - g_inflight_since < RS_RESTORE_TIMEOUT_US)

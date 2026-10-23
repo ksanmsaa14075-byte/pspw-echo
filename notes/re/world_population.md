@@ -84,3 +84,14 @@ Still no cars nor pedestrians (user). Census at +63.9 s: server cars 75 pedestri
 Deduced: the multiplayer/online features are not the cause. The histogram by `+0x94` is useless: every ghost has its own
 value (an id, not a type), the 32 slots filled with count 1. 247 < 375: the server's actors are probably not ghosted to the
 client at all. Open: how the server's population reaches the client (ghosts or another path), not found yet.
+
+## Run of 2026-10-23, fourth (build 45d6d01): replication works, the population is never near anyone
+
+- Census every 30 s: server cars 75 pedestrians 300 throughout; server ghost manager: 0 connection waiting for baseline,
+  **1 with baseline**; client ghosts 247 → 249 → 255 (new ghosts do arrive after the baseline).
+- Vector entries are handles, not pointers: cars `0x2403000001…`, pedestrians `0x40000000000000xx` (bit 62 set on all
+  300: deduced "virtual", never materialized).
+- Every skater entity the game created (mp probe, 5 of them) has descriptor context `0x102e3fe450` = the client context;
+  **none in the server context**. Deduced, not proven: the server has no skater for the local player, so the population
+  has no one to materialize around and nothing in relevance to ghost. Next: where the server spawns the player's skater
+  (server-side player join on level load), and whether the BAM load path skips it.
