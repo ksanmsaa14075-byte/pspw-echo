@@ -598,8 +598,8 @@ static void draw_settings_page(void) {
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
     ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, with dynamic resolution "
-                       "(16 ms GPU target, down to 50 %). The game itself runs at 30 steps a second: 60 Hz simulation "
-                       "asks its loop for 60 (twice the CPU work), needed to go past 30. Off by default.");
+                       "(16 ms GPU target, down to 50 %). The PS4 CPU holds the game near 30 (one simulation step a "
+                       "frame); late frames at once lets it run a little above. Off by default.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
     int fps_state = fps60_state();
@@ -607,12 +607,6 @@ static void draw_settings_page(void) {
     ImGui::BeginDisabled(fps_state < 0);
     if (ImGui::Checkbox("60 fps", &fps60))
         cfg_set("fps60", fps60 ? 1 : 0);
-    claim_page_item_focus();
-    ImGui::EndDisabled();
-    bool sim60 = cfg_enabled("fps60_sim") != 0;
-    ImGui::BeginDisabled(!fps60);
-    if (ImGui::Checkbox("60 Hz simulation", &sim60))
-        cfg_set("fps60_sim", sim60 ? 1 : 0);
     claim_page_item_focus();
     ImGui::EndDisabled();
     bool tear = cfg_enabled("fps60_tear") != 0;
@@ -635,8 +629,6 @@ static void draw_settings_page(void) {
     snprintf(scale, sizeof(scale), "%.2f", (double)fps60_render_scale());
     info_row("render scale", scale);
     info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
-    cfg_toggle("Engine perf overlay", "The game's own fps / sim / GPU counter, if the PS4 build still draws it. Probe.",
-               "perf_overlay");
     char rate[32];
     snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());
     info_row("frame rate", rate);

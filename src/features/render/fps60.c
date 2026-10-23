@@ -75,53 +75,8 @@ static void extras_tick(void) {
 #endif
 }
 
-#if defined(ADDR_GAME_LOOP)
-typedef void (*set_sim_rate_fn)(uint64_t loop, uint32_t rate);
-
-// fps60_sim: the game loop takes SimulationTime.ForceSimRate once, when it is built (rs_game_loop_init, IDA 0x84e6324),
-// and runs the game, and with it the frames, at that rate: 30 on PS4, so writing the setting later changes nothing
-// (console log 2026-10-23: 30.0 flips a second with the setting at 60). Its own setter (vtable slot 36) also updates
-// the setting, its timer (rate, 1e9 / rate ns) and the physics step; called here, game thread, 60 on and back off.
-static void sim_rate_tick(void) {
-    static uint32_t found; // the loop's own rate while ours holds
-    static int refused;
-    int want = g_applied && cfg_enabled("fps60_sim");
-    uint64_t loop = 0, vt = 0, ctx = 0;
-    if (refused || (!want && !found) || !read_u64(g_base + ADDR_GAME_LOOP, &loop) || !loop || !read_u64(loop, &vt) ||
-        vt != g_base + ADDR_GAME_LOOP_VTABLE || !read_u64(loop + ADDR_GAME_LOOP_CONTEXT, &ctx) || !ctx)
-        return;
-    uint32_t index = *(const volatile uint32_t *)(g_base + ADDR_GAME_LOOP_TIME_INDEX), rate = *(volatile uint32_t *)(loop + ADDR_GAME_LOOP_SIM_RATE);
-    uint64_t time = 0;
-    // set_sim_rate reads [ctx + index + 0x60] when the byte at +0x140 is set and [0x60] otherwise (IDA 0x54d210..0x54d220)
-    if (!readable(ctx + index + 0x60, 8, NULL, NULL) || !readable(ctx + index + 0x140, 1, NULL, NULL) ||
-        !*(const volatile uint8_t *)(ctx + index + 0x140) || !read_u64(ctx + index + 0x60, &time) || !readable(time, 0x10, NULL, NULL))
-        return;
-    uint32_t target = want ? 60 : found;
-    if (rate == target) {
-        if (!want)
-            found = 0;
-        return;
-    }
-    set_sim_rate_fn set = (set_sim_rate_fn)checked_function("game_loop_set_sim_rate");
-    if (!set) {
-        refused = 1;
-        return;
-    }
-    if (want && !found)
-        found = rate;
-    set(loop, target);
-    rs_log("OrbiSkate: [+%lu ms] fps60 sim rate: game loop 0x%lx %u -> %u (now %u)", elapsed_ms(), (unsigned long)loop, rate, target,
-           *(volatile uint32_t *)(loop + ADDR_GAME_LOOP_SIM_RATE));
-    if (!want)
-        found = 0;
-}
-#else
-static void sim_rate_tick(void) {}
-#endif
-
 void fps60_tick(void) {
     extras_tick();
-    sim_rate_tick();
     static const uint8_t cmov[3] = {0x0f, 0x42, 0xf1}, nop[3] = {0x90, 0x90, 0x90};
     int want = cfg_enabled("fps60") != 0;
     if (want == g_applied || g_refused)

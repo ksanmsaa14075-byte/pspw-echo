@@ -96,17 +96,11 @@ static const struct {
 #if defined(ADDR_GAME_RENDER_SETTINGS_TYPE)
     // fps60 (features/render/fps60.c flips at 60 Hz): what the game's own 60 fps tiers (target_60_present, target_60_sim)
     // change: dynamic resolution with a 16 ms GPU target (the PS4 data has 33, the regulator's own default is 16.6 ms)
-    // down to 50 % of the render scale (resolution_scale_0_5_to_1), and, under fps60_sim, MaxSimFps 60 (the rate itself:
-    // features/render/fps60.c, through the game loop's setter). notes/re/render_fps60.md
+    // down to 50 % of the render scale (resolution_scale_0_5_to_1). The simulation stays at 30: the game takes one step a
+    // frame, so 60 steps of 1/60 s at ~30 frames a second ran it at half speed (console test 2026-10-23). notes/re/render_fps60.md
     {"fps60", "setting_drs_enable", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 1},
     {"fps60", "setting_drs_target_time", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 16.0f},
     {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.5f},
-    {"fps60_sim", "setting_sim_max_fps", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60.0f},
-    // perf_overlay: the engine's own frame counter (PerfOverlaySettings; fps, simulation and GPU times), off by default.
-    // Probe: whether the PS4 build still draws it (it would also show whether the CPU or the GPU holds the frame rate).
-    {"perf_overlay", "setting_perf_draw_fps", ADDR_PERF_OVERLAY_SETTINGS_TYPE, 0x118, 1},
-    {"perf_overlay", "setting_perf_draw_sim", ADDR_PERF_OVERLAY_SETTINGS_TYPE, 0x118, 1},
-    {"perf_overlay", "setting_perf_draw_gpu", ADDR_PERF_OVERLAY_SETTINGS_TYPE, 0x118, 1},
 #endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
@@ -139,8 +133,7 @@ void apply_engine_settings(void) {
         state = 1;
     }
     for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
-        const char *key = RS_ENGINE_SETTINGS[i].key;
-        int on = cfg_enabled(key) && (strcmp(key, "fps60_sim") != 0 || cfg_enabled("fps60")); // fps60_sim only with fps60
+        int on = cfg_enabled(RS_ENGINE_SETTINGS[i].key);
         if (!offsets[i] || (!on && !(held & (1ull << i))))
             continue;
         // Settings of one class share the cache of its first entry.

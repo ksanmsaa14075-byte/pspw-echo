@@ -95,7 +95,11 @@ bytes): the loop runs at that rate (30 in the PS4 data) and the plugin's later w
 | `rs_game_loop_set_sim_rate(loop, rate)` | `0x54d170` | site `game_loop_set_sim_rate` `0x14d170` | slot 36 of both vtables; `cmp [rdi+4Ch], esi; jz ret; mov [rdi+4Ch], esi`, writes ForceSimRate (`[settings+34h]`), the timer `[rdi+7E0h]` (+0x18 rate, +0x20 `1e9 / rate`), the step of the time component, then the physics (`sub_59C5F40`) |
 | time component | | `ADDR_GAME_LOOP_CONTEXT` `0x28`, `ADDR_GAME_LOOP_TIME_INDEX` `0xca45c68` | `0x54d1f6..0x54d220`: `rcx = [rdi+28h]`, `edx = dword_CE45C68`, `r8 = byte [rcx+rdx+140h] ? rcx+rdx : 0`, `rcx = [r8+60h]`: the plugin calls only when the byte is set and `[+0x60]` is readable |
 
-`fps60_sim` calls the setter from the client tick with 60, and with the rate it found when turned off.
+Console test 2026-10-23 (`41db7ce`, removed since): calling the setter with 60 works (`30 -> 60 (now 60)`), the game puts
+30 back on its own at each state change, and the flip rate stays at 30-32 a second while the game runs at **half speed**:
+it takes one simulation step a frame, of 1/60 s at 60. So the frames are not paced by the simulation rate; with immediate
+flips the rate moves (30.0-32.0), so no fixed cap either. Deduced: the CPU frame takes ~31-33 ms on the PS4 (Jaguar);
+dynamic resolution and flip mode cannot move it. `fps60_sim`, the setter site and the game-loop addresses were removed.
 
 ## Engine perf overlay probe (`perf_overlay`, off)
 
@@ -104,7 +108,8 @@ TypeInfoData `0xc73d1c0` (size `0x118`, 84 fields, records `0xc0c1a80`), static 
 The PerfOverlay component (`sub_7B32C00`, built by `sub_7900420`) allocates its settings (vtable `0xc0c1a58`, `[+8]` =
 the TypeInfo) and registers them as `"PerfOverlay"`. Fields written 1: DrawFps (17, record `0xc0c1c18`, hash
 `0x2000_5b850475`, offset `0x104`), DrawSim (18, `0xc0c1c30`, `0xf8`), DrawGpu (19, `0xc0c1c48`, `0xfe`), all bool.
-Whether the registry lookup by type finds this instance, and whether retail still draws it: to see on console.
+Console test 2026-10-23: the lookup finds the instance (`DrawFps 0 -> 1` logged) and nothing is drawn: retail does
+not draw the perf overlay. Probe removed (sites, type, key).
 
 ## Open points
 
