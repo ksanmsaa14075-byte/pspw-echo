@@ -122,6 +122,7 @@ static int32_t do_plugin_init(void) {
     hook_load_screen_exit();    // observe-only, probe_load_screen_exit
     hook_noclip();              // noclip_hooks
     hook_no_bail();             // no_bail_hooks
+    hook_trick_feed();          // trick_feed_hooks
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
 
     uint64_t backend_services = 0;
