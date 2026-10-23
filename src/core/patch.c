@@ -25,10 +25,10 @@ void verify_sites(void) {
 #define RS_PAGE_SIZE 0x4000u // PS4 page size; every patch below lies inside one page
 
 // Opt-in code patch: needs config key `key`, verifies `expected` in memory, writes `patch` at `target` (RWX during the write,
-// original protection restored), reads it back. Any mismatch: nothing is written.
+// original protection restored), reads it back. Any mismatch: nothing is written. key NULL: the caller already decided.
 void apply_patch(const char *name, const char *key, uintptr_t target, const uint8_t *expected,
                         size_t expected_len, uintptr_t expected_at, const uint8_t *patch, size_t patch_len) {
-    if (!cfg_enabled(key)) {
+    if (key && !cfg_enabled(key)) {
         rs_log("OrbiSkate: %s disabled (%s=0)", name, key);
         return;
     }
