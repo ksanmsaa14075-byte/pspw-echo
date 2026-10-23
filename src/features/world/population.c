@@ -50,6 +50,25 @@ static void observe(uint32_t realm, uint64_t m, const char *why) {
            now.density[4]);
 }
 
+// LivingWorldSettings, once per level: realms and authorities (u32 enum, 1 = server realm, the only one that spawns:
+// sub_66C86C0 runs in the server context and spawns when VehiclesAuthority == the manager's realm), entity container
+// counts and maximums. Offsets from the class's own field records (notes/re/world_population.md).
+static void log_living_world(void) {
+    static uint64_t cache;
+    uint64_t o = settings_object(g_base + ADDR_LIVING_WORLD_SETTINGS_TYPE, &cache);
+    if (!o) {
+        rs_log("OrbiSkate: population: LivingWorldSettings not found");
+        return;
+    }
+    rs_log("OrbiSkate: [+%lu ms] population: LivingWorldSettings 0x%lx NavSystemBridgeRealm %u AIBuildKitSystemRealm %u "
+           "SkatersAuthority %u VehiclesAuthority %u PedestriansAuthority %u, containers client vehicles %u server vehicles %u "
+           "server pedestrians %u, MaxVehicles %u MaxPedestrians %u MaxVehiclesSpawnedPerFrame %u",
+           elapsed_ms(), (unsigned long)o, (unsigned)stall_u32(o + 0x40), (unsigned)stall_u32(o + 0x4c),
+           (unsigned)stall_u32(o + 0x60), (unsigned)stall_u32(o + 0x38), (unsigned)stall_u32(o + 0x68),
+           (unsigned)stall_u32(o + 0x50), (unsigned)stall_u32(o + 0x58), (unsigned)stall_u32(o + 0x54),
+           (unsigned)stall_u32(o + 0x5c), (unsigned)stall_u32(o + 0x6c), (unsigned)stall_u32(o + 0x48));
+}
+
 void update_population(void) {
     static int checked, ok;
     static unsigned long ready_ms;
@@ -65,8 +84,10 @@ void update_population(void) {
         ready_ms = 0;
         return;
     }
-    if (!ready_ms)
+    if (!ready_ms) {
         ready_ms = elapsed_ms() | 1;
+        log_living_world();
+    }
     int wait = elapsed_ms() - ready_ms < RS_POPULATION_WAIT_MS;
     for (uint32_t realm = 0; realm < 2; realm++) {
         uint64_t m = stall_u64(g_base + ADDR_POPULATION_MANAGERS + 8 * realm);

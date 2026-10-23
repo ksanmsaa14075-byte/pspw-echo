@@ -314,6 +314,9 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_POPULATION_MANAGER_VTABLE 0xbc3d840ull
 #define ADDR_POPULATION_REALM 0x08
 #define ADDR_POPULATION_TRAFFIC 0x150 // +0x151 pedestrians, +0x152 running
+// LivingWorldSettings TypeInfo (IDA 0xcc5e3b0, data 0xc6f3460 hash 0x7c0a059e size 0x78), looked up by
+// rs_population_system_create. notes/re/world_population.md
+#define ADDR_LIVING_WORLD_SETTINGS_TYPE 0xc85e3b0ull
 
 #define ADDR_SET_FIELDS_SLOT 0xbd25ca0ull
 #define ADDR_SET_FIELDS_FN 0x814bf00ull

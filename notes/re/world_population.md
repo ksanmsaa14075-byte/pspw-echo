@@ -52,3 +52,21 @@ lines mean the game turns them off again.
 - Deduced: the switches are not the cause. The server vectors hold exactly the config maximums (75, 300), so they may be
   pools rather than live actors. The client realm never gets any: either nothing is spawned, or the server's actors do not
   reach the client. Next: what fills `+0xa8`/`+0xe8` in each realm, and what 1.25 did differently.
+
+## LivingWorldSettings (static, IDA) — confidence `probable`
+
+- `rs_LivingWorldSettings_type` IDA `0xcc5e3b0` (`addr.h` `ADDR_LIVING_WORLD_SETTINGS_TYPE` `0xc85e3b0`): set by the static
+  initializer `sub_680AE30` (`0x680aec4 mov cs:qword_CC5E3B0, rax` with `lea rax, 0xc6f3460`), just before the string
+  `"LivingWorldSettings"`. Data `0xc6f3460`: hash `0x7c0a059e`, size `0x78`, 20 fields, record array `0xc04f0e0`.
+  Looked up by `rs_population_system_create` (`lea rsi, qword_CC5E3B0` `0x670b11c`), cache `0xca31db8`.
+- Fields (name from the registration order, offset from the record): NavSystemBridgeRealm `+0x40`, AIBuildKitSystemRealm
+  `+0x4c`, SkatersAuthority `+0x60`, VehiclesAuthority `+0x38`, PedestriansAuthority `+0x68` (all enum `0xc602e28`),
+  MaxBuildKitSpawnedActors `+0x64`, MaxVehiclesSpawnedPerFrame `+0x48`, NumClientVehicleEntityContainers `+0x50`,
+  NumServerVehicleEntityContainers `+0x58`, NumServerPedestrianEntityContainers `+0x54`, MaxVehicles `+0x5c`,
+  MaxPedestrians `+0x6c`, SpawnSpread `+0x30`, PedestrianRecipeAllowList `+0x20`, DenyList `+0x28`.
+- `rs_population_system_create` creates two sub-systems only in the realm given by NavSystemBridgeRealm / AIBuildKitSystemRealm
+  (or 2 = both).
+- `rs_population_server_spawn` IDA `0x66c86c0`: runs only in the server context (hash `0x98bdf455`), walks the
+  manager's `+0xa8` vehicles and spawns while running (`+0x152`) and `VehiclesAuthority == manager realm`. With the run
+  above (server `cars 75`): **the server spawns the vehicles**; what is missing is on the client side (replication or
+  client entity containers). Probe added: `population: LivingWorldSettings …` once per level.
