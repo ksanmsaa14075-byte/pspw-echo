@@ -59,7 +59,9 @@ typedef uint8_t (*model_publish_fn)(uint64_t model, uint64_t handle, uint64_t ty
 
 // Client tick: ReSkate hydrate_neighborhoods. Offline the district list (location owner +0x28) stays empty, so the four
 // records are created unlocked and the list is published; records that exist are unlocked and published again.
-// Once per owner. ponytail: no model write lock (ReSkate holds it); we run on the game thread between value and publish.
+// Polled like ReSkate's update_neighborhoods_hook (it re-checks every second): done once, at +5.8 s before the level
+// loaded, the districts showed rank 0 in the run of 2026-10-23 (records published again by the game, deduced).
+// ponytail: no model write lock (ReSkate holds it); we run on the game thread between value and publish.
 void unlock_active_neighborhoods(void) {
 #if defined(ADDR_LOCATION_OWNER)
     static const char *const ids[4] = {"neighbourhood_rank_entertainment", "neighbourhood_rank_financial",
@@ -69,7 +71,7 @@ void unlock_active_neighborhoods(void) {
     if (!cfg_enabled("unlock_neighborhoods"))
         return;
     uint64_t owner = stall_u64(g_base + ADDR_LOCATION_OWNER);
-    if (!owner || owner == ~0ull || owner == s_done_owner)
+    if (!owner || owner == ~0ull || owner == s_done_owner) // s_done_owner: a failure, not retried for this owner
         return;
     uint64_t list = stall_u64(owner + ADDR_LOCATION_LIST);
     uint64_t ctx = ((get_context_fn)(g_base + ADDR_MODEL_GET))(HASH_MODEL_DATABASE);
@@ -137,7 +139,6 @@ void unlock_active_neighborhoods(void) {
         }
         refs.v[i][1] = context;
     }
-    s_done_owner = owner;
     uint8_t listed = 0;
     if (count == 0) {
         uint64_t descriptor = stall_u64(g_base + ADDR_REFERENCE_TYPE);
@@ -145,6 +146,8 @@ void unlock_active_neighborhoods(void) {
         const void *values = refs.v;
         listed = array_type && publish(model, list, array_type, &values);
     }
+    if (!created && !updated && count)
+        return; // checked, nothing to change
     rs_log("OrbiSkate: [+%lu ms] neighborhoods: owner 0x%lx list 0x%lx had %u record(s): %u created, %u unlocked%s",
            elapsed_ms(), (unsigned long)owner, (unsigned long)list, count, created, updated,
            count ? "" : listed ? ", list published" : ", list publish FAILED");
