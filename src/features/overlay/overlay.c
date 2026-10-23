@@ -174,6 +174,7 @@ typedef struct {
 // game's fatal error at 0x50e25d1).
 static blit_entry g_order_buf[RS_UI_W * RS_UI_H];
 static uint32_t g_disp_buf[RS_UI_W * RS_UI_H];
+static uint32_t g_disp_buf2[RS_UI_W * RS_UI_H]; // CPU path: the panel is converted into one while the other is copied
 static blit_entry *g_order;
 static uint32_t g_order_n;
 static int g_order_gen;
@@ -239,39 +240,55 @@ static int convert(const uint32_t *img) {
 }
 
 // The critical part, right after a flip: the display is already scanning this buffer, so only memcpy of converted runs.
-static void blit(uint8_t *base) {
+static void blit(uint8_t *base, const uint32_t *src) {
     for (uint32_t i = 0; i < g_run_n; i++)
-        memcpy(base + g_runs[i].off, g_disp + g_runs[i].start, (size_t)g_runs[i].count * 4);
+        memcpy(base + g_runs[i].off, src + g_runs[i].start, (size_t)g_runs[i].count * 4);
 }
 
-// On a flip: copy the image converted after the previous flip, then draw and convert the next one while the game renders.
-static void draw_ui(void *buf) {
-    static uint32_t converted_serial;
-    static int warned, was_open, ready;
-    int open = overlay_menu_open();
-    if (!open || !buf || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H) {
-        was_open = 0;
-        return;
-    }
-    if ((!g_order || g_order_gen != g_layout_gen) && !build_order())
-        return;
-    if (!was_open || !ready) {
-        const uint32_t *img = rs_ui_frame();
-        ready = convert(img);
-        converted_serial = rs_ui_serial();
-        if (!ready) {
-            if (!warned++)
-                rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
-            return;
+static int panel_fits(void) {
+    return g_layout.valid && g_attr.width >= RS_UI_X + RS_UI_W && g_attr.height >= RS_UI_Y + RS_UI_H && g_order && g_order_gen == g_layout_gen;
+}
+
+// The panel last converted, ready to copy (NULL: none yet). The ImGui frame and its software rasterizer take 13-26 ms,
+// up to 57 ms (log of 2026-10-23): run on the flip thread they made it miss the next flips, and those frames were shown
+// without the panel (the menu flashed). They now run on their own thread (ui_thread) into the buffer not being copied;
+// the flip thread only copies, on every flip.
+static uint32_t *volatile g_cpu_front;
+static int g_gpu_mem_ok; // the GPU path below has its memory (defined again there)
+
+static void *ui_thread(void *arg) {
+    (void)arg;
+    uint32_t converted_serial = 0;
+    int warned = 0;
+    for (;;) {
+        if (!overlay_menu_open() || g_gpu_mem_ok || !panel_fits()) {
+            g_cpu_front = NULL;
+            sceKernelUsleep(20 * 1000);
+            continue;
         }
+        const uint32_t *img = rs_ui_frame();
+        if (!g_cpu_front || rs_ui_serial() != converted_serial) {
+            uint32_t *back = g_cpu_front == g_disp_buf ? g_disp_buf2 : g_disp_buf;
+            g_disp = back; // convert() writes g_disp
+            if (!convert(img)) {
+                if (!warned++)
+                    rs_log("OrbiSkate: overlay: pixel format 0x%x not handled, nothing drawn", (unsigned)g_attr.format);
+                sceKernelUsleep(500 * 1000);
+                continue;
+            }
+            converted_serial = rs_ui_serial();
+            __atomic_store_n(&g_cpu_front, back, __ATOMIC_RELEASE);
+        }
+        sceKernelUsleep(8 * 1000); // ~120 pad polls a second; rs_ui_frame only redraws when something changed
     }
-    was_open = 1;
-    blit((uint8_t *)buf);
-    const uint32_t *img = rs_ui_frame();
-    if (rs_ui_serial() != converted_serial) { // redrawn: convert it for the next flip
-        convert(img);
-        converted_serial = rs_ui_serial();
-    }
+    return NULL;
+}
+
+// On a flip: copy the last converted panel into the buffer now on screen.
+static void draw_ui(void *buf) {
+    const uint32_t *src = __atomic_load_n(&g_cpu_front, __ATOMIC_ACQUIRE);
+    if (buf && src && overlay_menu_open() && panel_fits())
+        blit((uint8_t *)buf, src);
 }
 
 
@@ -562,6 +579,8 @@ void hook_overlay(void) {
     gpu_init();
     if (!rs_thread_start(overlay_thread, NULL, 256 * 1024, "orbiskate_overlay"))
         rs_log("OrbiSkate: overlay: cannot start the thread");
+    else if (!rs_thread_start(ui_thread, NULL, 512 * 1024, "orbiskate_ui"))
+        rs_log("OrbiSkate: overlay: cannot start the UI thread");
 }
 
 #else
