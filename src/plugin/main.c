@@ -28,17 +28,23 @@ attr_public uint32_t g_pluginVersion = 0x00000001;
 // Same as skate3recomp-ps4 (platform/ps4/runtime/src/core/launch_notify.cpp).
 #define RS_LOGO_URI RS_ASSETS_URL "/orbiskate.png"
 
-// One toast, two lines. sceKernelSendNotificationRequest only queues it, so no thread is needed.
-static void notify_loaded(void) {
+// Toasts with the logo. sceKernelSendNotificationRequest only queues them (the system shows each one about 5 s, in order),
+// so no thread is needed.
+static void notify(const char *message) {
     static OrbisNotificationRequest req; // 3 KiB: not on the stack
     memset(&req, 0, sizeof(req));
     req.type = NotificationRequest;
     req.targetId = -1;
     req.useIconImageUri = 1;
-    strncpy(req.message, "OrbiSkate\nMade by interverti and Ex", sizeof(req.message) - 1);
+    strncpy(req.message, message, sizeof(req.message) - 1);
     strncpy(req.iconUri, RS_LOGO_URI, sizeof(req.iconUri) - 1);
     int rc = sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
     rs_log("OrbiSkate: notification rc=%d icon %s", rc, RS_LOGO_URI);
+}
+
+static void notify_loaded(void) {
+    notify("OrbiSkate\nMade by interverti and Ex");
+    notify("L1+R1 to open the OrbiSkate menu");
 }
 
 static volatile int g_plugin_inited = 0;
