@@ -560,6 +560,10 @@ static void draw_skater_page(void) {
         info_row("line", buf);
         snprintf(buf, sizeof(buf), "%s %s", hud.header[0] ? hud.header : "-", hud.descriptor);
         info_row("sequence", buf);
+        snprintf(buf, sizeof(buf), "%u / %u", hud.landed, hud.broken);
+        info_row("tricks landed / broken", buf);
+        snprintf(buf, sizeof(buf), "%.0f (x%.1f)", (double)hud.last_points, (double)hud.last_multiplier);
+        info_row("last trick", buf);
     } else {
         info_row("score HUD", cfg_enabled("score_hud") ? "not found yet" : "off");
     }

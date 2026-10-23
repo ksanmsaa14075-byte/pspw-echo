@@ -15,6 +15,10 @@ typedef struct {
     float line_score, multiplier;
     char header[48], descriptor[48];
     uint32_t sequence_state;
+    /* Trick watch (ReSkate trick_watch.cpp): tricks landed / broken by a slam or a wipeout since boot, the last one's
+     * points at the multiplier it raised the line to. */
+    uint32_t landed, broken;
+    float last_points, last_multiplier;
 } RsScoreHud;
 void rs_score_hud(RsScoreHud *out);
 

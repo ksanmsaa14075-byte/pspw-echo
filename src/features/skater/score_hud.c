@@ -156,6 +156,42 @@ static void text_at(uint64_t at, int f, char *out, size_t n) {
         }
 }
 
+// ReSkate TrickWatch::update: a trick starts while ActionActive is on; its points show in LineScore within 20 ticks
+// after it goes off (LineScore = unscaled points x Multiplier); a slam or a wipeout breaks it.
+#define UNSCALED(s, m) ((m) > 0.01f ? (s) / (m) : (s))
+static void watch_trick(RsScoreHud *h, int wipeout) {
+    static int seen, action, waiting;
+    static float score, mult;
+    if (!seen)
+        seen = 1, score = h->line_score, mult = h->multiplier;
+    if (h->slam || wipeout) {
+        if (action || waiting)
+            h->broken++;
+        action = waiting = 0;
+        score = h->line_score, mult = h->multiplier;
+        return;
+    }
+    if (h->action) {
+        action = 1, waiting = 0;
+        return;
+    }
+    if (action)
+        action = 0, waiting = 20;
+    if (waiting > 0) {
+        if (h->line_score > score + 0.5f) {
+            float scale = h->multiplier > 0.01f ? h->multiplier : 1.0f;
+            float points = (UNSCALED(h->line_score, h->multiplier) - UNSCALED(score, mult)) * scale;
+            h->last_points = points > 0.0f ? points : 0.0f, h->last_multiplier = scale;
+            h->landed++;
+            score = h->line_score, mult = h->multiplier, waiting = 0;
+            return;
+        }
+        if (--waiting > 0)
+            return;
+    }
+    score = h->line_score, mult = h->multiplier;
+}
+
 void rs_score_hud_tick(void) {
     static int state; // 0 unchecked, 1 ready, -1 off
     static unsigned long next_look;
@@ -192,7 +228,7 @@ void rs_score_hud_tick(void) {
         g_handle = 0, g_hud.ready = 0;
         return;
     }
-    RsScoreHud h;
+    RsScoreHud h = g_hud; // keeps the trick watch's counts
     h.ready = 1;
     h.line_score = score_at(at, F_LINE);
     h.multiplier = score_at(at, F_MULT);
@@ -206,6 +242,7 @@ void rs_score_hud_tick(void) {
         if (h.line_score > g_best_slam)
             g_best_slam = h.line_score;
     }
+    watch_trick(&h, g_in_bail);
     if (h.slam != g_hud.slam || strcmp(h.header, g_hud.header) != 0) {
         static int said;
         if (said++ < 100)
