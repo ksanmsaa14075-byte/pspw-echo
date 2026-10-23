@@ -615,6 +615,25 @@ static void draw_settings_page(void) {
         cfg_set("fps60_sim", sim60 ? 1 : 0);
     claim_page_item_focus();
     ImGui::EndDisabled();
+    bool tear = cfg_enabled("fps60_tear") != 0;
+    ImGui::BeginDisabled(!fps60);
+    if (ImGui::Checkbox("Show late frames at once (tearing)", &tear))
+        cfg_set("fps60_tear", tear ? 1 : 0);
+    claim_page_item_focus();
+    ImGui::EndDisabled();
+    static float s_render_scale = 1.0f;
+    static bool s_scale_on;
+    if (ImGui::Checkbox("Lower render scale (session)", &s_scale_on))
+        fps60_set_render_scale(s_scale_on ? s_render_scale : 0);
+    claim_page_item_focus();
+    ImGui::BeginDisabled(!s_scale_on);
+    if (ImGui::SliderFloat("Render scale", &s_render_scale, 0.5f, 1.0f, "%.2f") && s_scale_on)
+        fps60_set_render_scale(s_render_scale);
+    claim_page_item_focus();
+    ImGui::EndDisabled();
+    char scale[32];
+    snprintf(scale, sizeof(scale), "%.2f", (double)fps60_render_scale());
+    info_row("render scale", scale);
     info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
     char rate[32];
     snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());

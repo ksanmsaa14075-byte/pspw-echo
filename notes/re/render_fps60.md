@@ -67,6 +67,21 @@ eboot (scan 2026-10-23: inlined by Clang or changed); `mesh_tree`, `job_wake`, `
 `EnlightenRuntimeSettings` (TypeInfo `0xcf1de48`, TypeInfoData `0xc7e6bf0`, `MaxPerFrameSolveTime` index 13 offset `0x44`)
 would be the setting-side GI cap, but the only `+0x44` reader found (`sub_9278C70`) reads another object: not used.
 
+## Exactly 30: vblank quantisation, and the two levers (2026-10-23)
+
+Console log with fps60 (overlay flip counter): 30.0 flips a second, flat, with and without `fps60_sim`. The flip-queue
+wait before each flip (`sub_4B3090`, called by the flip `sub_47FC50` at `0x47fd1b`) only loops while
+`numFlipPending > [swapchain+0x14]`, and `+0x14` is the buffer count (`sub_47FC50`: buffer = frame `% [+0x14]`): it is not
+a 30 cap. No other caller of `sceVideoOutSetFlipRate` (`0x4b2702` constructor, `0x4b3062` set_vsync), and `PresentInterval`
+(`+0xbc` of the display settings) is read only by the two set_vsync callers. Deduced, not proven: each frame takes
+between 16.7 and 33 ms, so with a vblank flip it is shown every second vblank, exactly 30.
+
+- `fps60_tear` (off): the swap chain's immediate byte `+0xa9` (`ADDR_SWAPCHAIN_IMMEDIATE`) held at 1. The flip reads it at
+  `0x47fd20`: `cmp byte [rbx+0xa9], 0; mov eax, 2; jnz` → flip mode 2 instead of 1 (`sceGnmSubmitAndFlipCommandBuffersForWorkload`
+  argument 9). Off writes 0 back (the game's set_vsync callers pass 0).
+- Render scale (menu slider, session only): GameRenderSettings.ResolutionScale, index 33, record IDA `0xc0b87e8`
+  (`setting_resolution_scale` `0xbcb87e8`), hash `0x2000177ddfae`, offset `0x164`, float, read in `sub_79049E0` (`[rax+164h]`).
+
 ## Open points
 
 - Whether this platform takes the dynamic resolution path at all (the flag at `+0x57` above): to see on console (sharper
