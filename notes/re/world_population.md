@@ -77,3 +77,10 @@ lines mean the game turns them off again.
 PedestriansAuthority 1, containers 1/1/1, MaxVehicles 1000, MaxPedestrians 1000. Server realm cars 41 at +55.1 s, 75 at
 +56.2 s, pedestrians 300; client realm 0. Deduced: the server spawns live vehicles; they never reach the client. Next probe
 (`63c7eec`): client ghost census 10 s after the server has cars (`probe_pending_ghosts`).
+
+## Run of 2026-10-23, third (build acca3a8, multiplayer probes, pose sync and online off)
+
+Still no cars nor pedestrians (user). Census at +63.9 s: server cars 75 pedestrians 300, client ghosts 247, none pending.
+Deduced: the multiplayer/online features are not the cause. The histogram by `+0x94` is useless: every ghost has its own
+value (an id, not a type), the 32 slots filled with count 1. 247 < 375: the server's actors are probably not ghosted to the
+client at all. Open: how the server's population reaches the client (ghosts or another path), not found yet.
