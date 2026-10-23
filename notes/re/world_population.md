@@ -70,3 +70,10 @@ lines mean the game turns them off again.
   manager's `+0xa8` vehicles and spawns while running (`+0x152`) and `VehiclesAuthority == manager realm`. With the run
   above (server `cars 75`): **the server spawns the vehicles**; what is missing is on the client side (replication or
   client entity containers). Probe added: `population: LivingWorldSettings …` once per level.
+
+## Run of 2026-10-23, second (CI build of 3fbfb1a) — read in the log
+
+`LivingWorldSettings`: NavSystemBridgeRealm 0, AIBuildKitSystemRealm 0, SkatersAuthority 0, VehiclesAuthority 1,
+PedestriansAuthority 1, containers 1/1/1, MaxVehicles 1000, MaxPedestrians 1000. Server realm cars 41 at +55.1 s, 75 at
++56.2 s, pedestrians 300; client realm 0. Deduced: the server spawns live vehicles; they never reach the client. Next probe
+(`63c7eec`): client ghost census 10 s after the server has cars (`probe_pending_ghosts`).
