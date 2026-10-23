@@ -100,3 +100,14 @@ Correction (IDA, same day): bit 62 marks an **entity-registry handle**, not a vi
 `sub_6693D00` resolve it through `qword_C8FC200` (slot = `[reg+0x20] + 320 * (handle & [reg+0x10])`, `{handle, entity}`):
 the 300 pedestrians are real server entities. Probe `5th run`: positions through the registry, and the player manager of
 both realm contexts (`[IDA 0xc9ffbc0 + 8 * realm]`, the table rs_population_system_create reads).
+
+## Run of 2026-10-23, fifth (build 94afd55) — read in the log
+
+- Server player list (`+0xc8`): realm 1 `players 1`, first `0x10f23de830`, bot 0, spectator 0, **ready 1**. Realm 0 (client)
+  `players 1`, ready 0. The "no server player" hypothesis is wrong: the server has a ready player for the connection.
+- Server pedestrians are real entities spread over the whole city (`544.8 194.4 998.1`, `-23.1 207.8 1596.1`,
+  `-101.7 196.7 1231.6`, `548.2 212.5 1670.6`; the player spawns near `627 199 1062`). Server cars: handles without a
+  transform collection.
+- Census #0..#3: `server phase 0`, 1 connection with baseline, `send now` constant (`69540765344`), client ghost `+0x7c80` 0.
+- Deduced, not proven: the population is spread as if the server had no viewer position for the player, and nothing of
+  it is sent to the client. Open: what gives the server player its position (server-side skater, view message).
