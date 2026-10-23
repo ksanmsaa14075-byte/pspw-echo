@@ -37,7 +37,7 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 - Dépôt public des fichiers hors `.prx` : `https://git.lbxmb.fr/interverti/orbiskate-assets` (icône de notification,
   `challenges.json`). Le plugin les télécharge (`RS_ASSETS_URL`, `src/core/download.h`) ; le dépôt `orbiskate` reste privé.
 - Autorisation permanente : après chaque commit de correctif ou de fonctionnalité, `git push origin main`, puis attendre la CI
-  et déployer l'artefact sur la console (`PRX=$(scripts/ci_prx.sh)` puis `make deploy PS4_IP=192.168.1.178 PRX=$PRX`), sans demander.
+  et déployer l'artefact sur la console (`scripts/wait_ci_deploy.sh <sha court>`), sans demander.
   Jamais de push forcé, jamais vers une autre branche ou un autre remote sans demande.
 - Ne jamais commiter de fichiers du jeu : eboot, `.prx`/`.sprx` du jeu, dumps, `.pkg`, bases IDA (`*.i64`, `*.idb`). Ils doivent rester dans `.gitignore`.
 
