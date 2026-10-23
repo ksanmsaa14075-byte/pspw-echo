@@ -8,7 +8,6 @@
 static struct {
     const char *key;
     int on;
-    int saved; // changed in the menu: kept in RS_MENU_FILE
 } RS_CONFIG[] = {
     // local_challenges: 1.29 only; the 1.30 catalog layout is not reversed and loading challenges.json is the 1.30 crash suspect.
     {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
@@ -21,12 +20,13 @@ static struct {
     {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
     {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1}, {"local_travel", 1}, {"local_bus_stops", 1}, {"unlock_bus_stops", 1},
     {"offline_settings", 1}, {"board_wear", 1}, {"ea_block", 1}, {"local_native_settings", 1}, {"local_cosmetics", 1}, {"local_objects", 1}, {"complete_challenges", 1},
-    {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"online", 1}, {"online_selftest", 1}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 0}, {"noclip", 0}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"replay_drafts", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fps60", 0}, {"crash_log", 1},
+    {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"online", 1}, {"online_selftest", 1}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 0}, {"noclip", 0}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"replay_drafts", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fps60", 0}, {"fps60_sim", 0}, {"crash_log", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch.
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0},
     {"throwdown_modes", 1}, {"local_timeouts", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
+static uint8_t g_saved[RS_CONFIG_COUNT]; // changed in the menu: kept in RS_MENU_FILE
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
 char g_lm_level[160] = "bam";
 
@@ -42,7 +42,7 @@ static void save_menu_file(void) {
     char buf[2048];
     size_t len = 0;
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(buf) - 64; i++)
-        if (RS_CONFIG[i].saved)
+        if (g_saved[i])
             len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%s=%d\n", RS_CONFIG[i].key, RS_CONFIG[i].on);
     int32_t fd = sceKernelOpen(RS_MENU_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
     if (fd < 0) {
@@ -56,9 +56,9 @@ static void save_menu_file(void) {
 // Runtime switch (the debug menu), saved to RS_MENU_FILE so it holds after a restart. Unknown key: ignored.
 void cfg_set(const char *key, int on) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
-        if (strcmp(RS_CONFIG[i].key, key) == 0 && (RS_CONFIG[i].on != (on != 0) || !RS_CONFIG[i].saved)) {
+        if (strcmp(RS_CONFIG[i].key, key) == 0 && (RS_CONFIG[i].on != (on != 0) || !g_saved[i])) {
             RS_CONFIG[i].on = on != 0;
-            RS_CONFIG[i].saved = 1;
+            g_saved[i] = 1;
             save_menu_file();
         }
 }
@@ -114,7 +114,7 @@ static void load_file(const char *path, int menu) {
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
             rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
         else
-            RS_CONFIG[i].on = value[0] == '1', RS_CONFIG[i].saved |= menu;
+            RS_CONFIG[i].on = value[0] == '1', g_saved[i] |= menu;
     }
 }
 

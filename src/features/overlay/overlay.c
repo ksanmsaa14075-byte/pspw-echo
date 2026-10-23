@@ -20,6 +20,8 @@
 typedef int32_t (*voreg_fn)(int32_t, int32_t, void *const *, int32_t, const OrbisVideoOutBufferAttribute *);
 static voreg_fn g_orig_voreg;
 static volatile int32_t g_vo_handle = -1;
+static volatile float g_flip_rate; // flips a second, measured by the flip watcher
+float overlay_flip_rate(void) { return g_flip_rate; }
 static void *g_buffers[RS_OVERLAY_MAX_BUFFERS];
 static volatile int g_buffer_count;
 static OrbisVideoOutBufferAttribute g_attr;
@@ -499,6 +501,8 @@ static void *overlay_thread(void *arg) {
         return NULL;
     uint32_t flips = 0, shown = 0, tries = 0, gpu_tries = 0;
     uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
+    uint64_t rate_t0 = sceKernelGetProcessTime();
+    uint32_t rate_flips = 0;
     for (;;) {
         OrbisKernelEvent ev;
         int32_t n = 0;
@@ -510,6 +514,11 @@ static void *overlay_thread(void *arg) {
         if (sceVideoOutGetFlipStatus(g_vo_handle, &st) != 0)
             continue;
         flips++;
+        uint64_t now = sceKernelGetProcessTime();
+        if (now - rate_t0 >= 1000000) { // the game's frame rate: its flips over the last second
+            g_flip_rate = (float)(flips - rate_flips) * 1e6f / (float)(now - rate_t0);
+            rate_t0 = now, rate_flips = flips;
+        }
         if (g_gpu_mem_ok && !g_gpu_active && flips % 120 == 1 && gpu_tries < 5) {
             gpu_tries++;
             gpu_hook();
@@ -535,8 +544,8 @@ static void *overlay_thread(void *arg) {
                 worst_us = dt;
             total_us += dt;
             if (shown++ < 3 || flips % 600 == 0) {
-                rs_log("OrbiSkate: overlay: flip #%u current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u", flips,
-                       cur, st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us, g_submits,
+                rs_log("OrbiSkate: overlay: flip #%u (%.1f fps) current buffer %d pending gpu %d flip %d (drew %u), draw avg %lu us worst %lu us, gpu submits %u injected %u", flips,
+                       (double)g_flip_rate, cur, st.numGpuFlipPending, st.numFlipPending, shown, (unsigned long)(total_us / 600), (unsigned long)worst_us, g_submits,
                        g_injected);
                 total_us = worst_us = 0;
             }

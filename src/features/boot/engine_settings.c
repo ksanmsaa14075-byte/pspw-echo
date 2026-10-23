@@ -95,13 +95,14 @@ static const struct {
 #endif
 #if defined(ADDR_GAME_RENDER_SETTINGS_TYPE)
     // fps60 (features/render/fps60.c flips at 60 Hz): what the game's own 60 fps tiers (target_60_present, target_60_sim)
-    // change, so 60 holds: dynamic resolution on with a 16 ms GPU target (the regulator's own default is 16.6 ms) and
-    // down to 60 % of the render scale, and 60 simulation steps a second. notes/re/render_fps60.md
+    // change: dynamic resolution with a 16 ms GPU target (the PS4 data has 33, the regulator's own default is 16.6 ms)
+    // down to 50 % of the render scale (resolution_scale_0_5_to_1), and, under fps60_sim, 60 simulation steps a second
+    // (the PS4 data has 30; twice the CPU work). notes/re/render_fps60.md
     {"fps60", "setting_drs_enable", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 1},
     {"fps60", "setting_drs_target_time", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 16.0f},
-    {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.6f},
-    {"fps60", "setting_sim_max_fps", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60.0f},
-    {"fps60", "setting_sim_force_rate", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60},
+    {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.5f},
+    {"fps60_sim", "setting_sim_max_fps", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60.0f},
+    {"fps60_sim", "setting_sim_force_rate", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60},
 #endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
@@ -134,7 +135,8 @@ void apply_engine_settings(void) {
         state = 1;
     }
     for (size_t i = 0; i < RS_ENGINE_SETTING_COUNT; i++) {
-        int on = cfg_enabled(RS_ENGINE_SETTINGS[i].key);
+        const char *key = RS_ENGINE_SETTINGS[i].key;
+        int on = cfg_enabled(key) && (strcmp(key, "fps60_sim") != 0 || cfg_enabled("fps60")); // fps60_sim only with fps60
         if (!offsets[i] || (!on && !(held & (1ull << i))))
             continue;
         // Settings of one class share the cache of its first entry.

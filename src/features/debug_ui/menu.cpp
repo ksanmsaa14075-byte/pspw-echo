@@ -13,6 +13,7 @@ extern "C" {
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
+float overlay_flip_rate(void); // features/overlay/overlay.c
 // features/online/online.c
 int online_state(void);
 int online_slot(void);
@@ -596,9 +597,9 @@ static void draw_settings_page(void) {
     begin_card("DISPLAY", "Frame rate");
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, as the game's own 60 fps "
-                       "modes: 60 simulation steps a second, and dynamic resolution (16 ms target, down to 60 %) so the "
-                       "GPU keeps up. Off by default.");
+    ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, with dynamic resolution "
+                       "(16 ms GPU target, down to 50 %). 60 Hz simulation doubles the game's CPU work: compare the "
+                       "frame rate with and without it. Off by default.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
     int fps_state = fps60_state();
@@ -608,7 +609,16 @@ static void draw_settings_page(void) {
         cfg_set("fps60", fps60 ? 1 : 0);
     claim_page_item_focus();
     ImGui::EndDisabled();
+    bool sim60 = cfg_enabled("fps60_sim") != 0;
+    ImGui::BeginDisabled(!fps60);
+    if (ImGui::Checkbox("60 Hz simulation", &sim60))
+        cfg_set("fps60_sim", sim60 ? 1 : 0);
+    claim_page_item_focus();
+    ImGui::EndDisabled();
     info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
+    char rate[32];
+    snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());
+    info_row("frame rate", rate);
     end_card();
 
     begin_card("MENU", "Controls for this overlay");

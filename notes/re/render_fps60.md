@@ -40,10 +40,10 @@ settings table, key `fps60`, the game's value put back when off):
 | Field | value | record IDA | `addr.h` site | proof |
 |---|---|---|---|---|
 | GameRenderSettings.DynamicResolutionScaleEnable (index 35) | 1 | `0xc0b8818` | `setting_drs_enable` `0xbcb8818` | hash `0x2000f9e0de88`, offset `0x1b1`, bool type |
-| GameRenderSettings.DynamicResolutionScaleMin (index 36) | 0.6 | `0xc0b8830` | `setting_drs_min` `0xbcb8830` | hash `0x42a2d827`, offset `0x188`, float type |
+| GameRenderSettings.DynamicResolutionScaleMin (index 36) | 0.5 | `0xc0b8830` | `setting_drs_min` `0xbcb8830` | hash `0x42a2d827`, offset `0x188`, float type |
 | GameRenderSettings.DynamicResolutionScaleTargetTime (index 37) | 16.0 | `0xc0b8848` | `setting_drs_target_time` `0xbcb8848` | hash `0x9b1177ab`, offset `0x114`, float type |
-| SimulationTime.MaxSimFps | 60.0 | see `skater_api.md` | `setting_sim_max_fps` | |
-| SimulationTime.ForceSimRate | 60 | see `skater_api.md` | `setting_sim_force_rate` | uint32 type `0xc8b68d8` (`ADDR_UINT32_TYPE`) |
+| SimulationTime.MaxSimFps (key `fps60_sim`, with fps60 only) | 60.0 | see `skater_api.md` | `setting_sim_max_fps` | |
+| SimulationTime.ForceSimRate (key `fps60_sim`) | 60 | see `skater_api.md` | `setting_sim_force_rate` | uint32 type `0xc8b68d8` (`ADDR_UINT32_TYPE`) |
 
 - GameRenderSettings: TypeInfo `0xcd650e0` (`rs_GameRenderSettings_type`, `ADDR_GAME_RENDER_SETTINGS_TYPE` `0xc9650e0`),
   TypeInfoData `0xc7339a0` (size `0x200`, 172 fields, records at `0xc0b84d0`), static init `sub_7B81B20` (class name at
@@ -55,8 +55,11 @@ settings table, key `fps60`, the game's value put back when off):
   (then a platform flag: `[vtbl+0x98 of qword_CD39780]()+0x57`), and on every pass rewrites the resolution regulator
   (`[r13+0x1480]`, created once with vtable `0xc0adb20`, defaults 16.6 / 33.3) with `+0x114` at `+0xc`: the settings are
   read live, not latched at boot.
-- 16 ms leaves ~0.6 ms under one 60 Hz vblank (the regulator's own default is 16.6). 0.6 is the lowest scale the PC
-  menu offers (`resolution_scale_0_6_to_1`).
+- 16 ms leaves ~0.6 ms under one 60 Hz vblank (the regulator's own default is 16.6). 0.5 as the game's
+  `resolution_scale_0_5_to_1`.
+- Console test 2026-10-23 (log): PS4 values found DRS enable already 1 (not logged: unchanged), target 33.0, min 0.0,
+  MaxSimFps 30.0, ForceSimRate 30. With all of it: tester reports a 31-32 fps ceiling. The 60 Hz simulation is now its own
+  switch (`fps60_sim`, off) to see whether the CPU is the limit; the overlay logs the measured flip rate.
 
 ReSkate's PC `engine_tweaks` (`Extension/Settings/engine_tweaks.cpp`): not ported. `main_sleep` is the Win32 waitable timer;
 `dirty_skip`: no function with the section layout (`+0x128/+0x130` list, `0x3ffff` mask) under `0x200` bytes in the

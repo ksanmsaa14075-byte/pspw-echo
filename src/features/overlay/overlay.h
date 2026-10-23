@@ -4,6 +4,7 @@
 // On-screen overlay without the official SDK (OpenOrbis only). Stage 1: find out how the game's display buffers look and whether
 // the CPU can draw into them (notes/re/overlay_00_plan.md).
 void hook_overlay(void);
+float overlay_flip_rate(void); // the game's flips a second (0 until measured)
 
 // Controller (pad.c): L1+R1 opens and closes the overlay menu. While it is open the game gets an idle pad.
 int overlay_menu_open(void);
