@@ -145,14 +145,18 @@ void update_population(void) {
                 for (uint32_t r = 0; r < 2; r++) {
                     uint64_t ctx = stall_u64(g_base + ADDR_REALM_CONTEXTS + 8 * r);
                     uint64_t pm = ctx && ctx != ~0ull ? stall_u64(ctx + stall_u32(g_base + ADDR_MP_PLAYER_MANAGER_OFFSET)) : 0;
-                    uint64_t pb = pm && pm != ~0ull ? stall_u64(pm + 0x4c8) : 0, pe = pm && pm != ~0ull ? stall_u64(pm + 0x4d0) : 0;
+                    // Players vector: client manager +0x4c8 (mp probe), server manager +0xc8 (its vtable slot 4,
+                    // IDA 0x6090ea0, returns +0xc8; ReSkate reads the PC server manager there too).
+                    uint32_t at = r ? 0xc8 : 0x4c8;
+                    uint64_t pb = pm && pm != ~0ull ? stall_u64(pm + at) : 0, pe = pm && pm != ~0ull ? stall_u64(pm + at + 8) : 0;
                     uint64_t p0 = pe > pb && pe - pb < 0x1000 ? stall_u64(pb) : 0;
                     rs_log("OrbiSkate: population:   realm %u context 0x%lx (index %lu), player manager 0x%lx vtable IDA 0x%lx, "
-                           "players %ld, first 0x%lx vtable IDA 0x%lx [+0x40] 0x%lx",
+                           "players %ld, first 0x%lx vtable IDA 0x%lx [+0x40] 0x%lx, bot +0x44 %lu spectator +0x70 %lu ready +0x2e3 %lu",
                            r, (unsigned long)ctx, (unsigned long)stall_u32(ctx + stall_u32(g_base + ADDR_CONTEXT_SYS_INDEX_OFFSET)),
                            (unsigned long)pm, (unsigned long)(stall_u64(pm) - g_base + 0x400000),
                            pe >= pb && pe - pb < 0x1000 ? (long)((pe - pb) / 8) : -1L, (unsigned long)p0,
-                           (unsigned long)(stall_u64(p0) - g_base + 0x400000), (unsigned long)stall_u32(p0 + 0x40));
+                           (unsigned long)(stall_u64(p0) - g_base + 0x400000), (unsigned long)stall_u32(p0 + 0x40),
+                           (unsigned long)stall_u8(p0 + 0x44), (unsigned long)stall_u8(p0 + 0x70), (unsigned long)stall_u8(p0 + 0x2e3));
                 }
                 log_actor_positions("server car", m + 0xa8);
                 log_actor_positions("server pedestrian", m + 0xe8);

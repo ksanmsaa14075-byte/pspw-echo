@@ -29,7 +29,7 @@ typedef uint64_t (*apply_fn)(const uint32_t *recipe, EntityRef entity);
 // (manager, recipe array: count at -4 then 0x50-byte recipes, message byte +0x54, server player, copy flag)
 typedef void (*server_create_fn)(uint64_t manager, const uint32_t *recipes, uint32_t flag, uint64_t player, uint32_t copy);
 #define RS_RESTORE_DELAY_US 5000000u    // ReSkate waits 3 s after the map; the level settles first
-#define RS_RESTORE_TIMEOUT_US 10000000u // as ReSkate: an unacknowledged restore is skipped
+#define RS_RESTORE_TIMEOUT_US 30000000u // as ReSkate: an unacknowledged restore is skipped
 
 typedef struct {
     uint64_t entity;
@@ -179,7 +179,10 @@ static void message_hook(uint64_t manager, const void *message) {
         g_batch_thread = (uint64_t)scePthreadSelf();
     ((message_fn)g_message_detour.StubPtr)(manager, message);
     g_batch_thread = previous;
-    if (capture && g_send_ready && g_server_create && manager == g_send_manager) {
+    // Sent after message 0x09b7ea47 only: the one the level's placements arrive with when it is ready (objects 0 -> 1 in
+    // the first load of 2026-10-23). Back from the stadium the create went out after 0x52d00be9, early in the load, and
+    // was never acknowledged; waiting for the level to be ready instead missed every message (none come after it).
+    if (capture && g_send_ready && g_server_create && manager == g_send_manager && type == 0x09b7ea47u) {
         g_send_ready = 0;
         __sync_synchronize();
         g_batch_thread = (uint64_t)scePthreadSelf(); // the apply hook records the create
@@ -382,16 +385,8 @@ static void drain_queue(const char *level, const char *lm) {
 // update_placement_restore + update_placement_creates, PlacementCreateRecipe). One at a time.
 static void restore_next(void) {
     static int refused_logged;
-    static uint64_t ready_since; // run of 2026-10-23: back from the stadium, the create went out while the level still
-                                 // loaded and was never acknowledged; the delay now counts from the level being ready
     uint64_t now = sceKernelGetProcessTime(), owner = 0;
-    if (!g_world_ready) {
-        ready_since = 0;
-        return;
-    }
-    if (!ready_since)
-        ready_since = now;
-    if (!g_layout_loaded || !g_layout_manager || now - g_manager_since < RS_RESTORE_DELAY_US || now - ready_since < RS_RESTORE_DELAY_US)
+    if (!g_layout_loaded || !g_layout_manager || now - g_manager_since < RS_RESTORE_DELAY_US)
         return;
     if (g_inflight >= 0) {
         if (now - g_inflight_since < RS_RESTORE_TIMEOUT_US)
