@@ -129,3 +129,17 @@ replay keyframes, world/graphics controls (see `00_triage_world_rendering_throwd
 OK: full restart keeps profile/progression (1), settings (2), quests and neighborhoods (6), cosmetics and loadouts (7), board wear (8).
 Placed objects (3): saved, but **not restored after a restart** (restore thread condition suspected, `placements.c` `restore_next`; log needed).
 Challenges (4) and news/RIP card (5) not retested here (Ex's work, not in the repo). Throwdowns (9): not shown (Ex works on it). Replay drafts (10): unknown.
+
+## Map, bus stops, shops (2026-10-23, IDA 1.29, static)
+
+- Bus stops: the stops were saved owned (112 entitlements) and `FastTravelPointsEnabled` was already 1, but the
+  EntitlementTrigger graphs' save-service gate never reached the plugin: they call a fixed-hash native with its own record.
+  Patched in `triggers.c` (see `progression_entitlement_triggers.md`). `check_users_entitlements` was never called in the run.
+- Shops: map POI type `DingoMapPOIType_SkateShop` exists; no shop entitlement id is in the eboot (ids are game data).
+  `entitlements.c` now logs the first lookup of each id, saved or not, so the next log shows what the map asks for.
+  ReSkate has no shop feature beyond the two `Neighborhood_Unlock_Quest_*` quests (already in `quests.c`).
+- Map reveal: no fog / discovery system found. No eboot string for discovered or visited map areas (`PinVisitedZones` is a
+  ZoneStreamer debug setting). `DiscoverBlocksAchievement` and `Stat_UniqueAreasVisited` are user values (type 1 string)
+  that scripts write; `local_user_values` already saves them. ReSkate has nothing for it either.
+- Park rotation (`World/local_park_rotation`): the parks on the three lots. ReSkate sends nothing unless the player picks a
+  layout in its overlay, so it is not needed offline. Not ported.
