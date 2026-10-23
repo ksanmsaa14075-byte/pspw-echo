@@ -24,6 +24,25 @@ static uint32_t vector_count(uint64_t at) {
     return end >= begin && end - begin <= 8000 ? (uint32_t)((end - begin) / 8) : ~0u;
 }
 
+// Where the server's first actors are (entity layout of notes/re/multiplayer_skater_component.md, as the mp probe reads
+// the skater: transform collection +0x70 with back pointer, matrix at +0x10 + (first + 2 * extra) * 0x20, position row 3).
+static void log_actor_positions(const char *what, uint64_t vector) {
+    uint64_t begin = stall_u64(vector);
+    for (uint32_t i = 0; i < 4 && i < vector_count(vector); i++) {
+        uint64_t e = stall_u64(begin + 8 * i), coll = stall_u64(e + 0x70);
+        if (e == ~0ull || coll == ~0ull || stall_u64(coll) != e) {
+            rs_log("OrbiSkate: population:   %s %u: 0x%lx, no transform collection", what, i, (unsigned long)e);
+            continue;
+        }
+        uint64_t mtx = coll + 0x10 + (stall_u8(coll + 9) + 2 * stall_u8(coll + 0xa)) * 0x20;
+        uint32_t xyz[3] = {(uint32_t)stall_u32(mtx + 0x30), (uint32_t)stall_u32(mtx + 0x34), (uint32_t)stall_u32(mtx + 0x38)};
+        float f[3];
+        memcpy(f, xyz, sizeof(f));
+        rs_log("OrbiSkate: population:   %s %u: entity 0x%lx vtable IDA 0x%lx at %.1f %.1f %.1f", what, i, (unsigned long)e,
+               (unsigned long)(stall_u64(e) - g_base + 0x400000), f[0], f[1], f[2]);
+    }
+}
+
 static void observe(uint32_t realm, uint64_t m, const char *why) {
     static PopulationSeen seen[2];
     static unsigned logs;
@@ -105,6 +124,8 @@ void update_population(void) {
                 census_ms = ~0ul;
                 rs_log("OrbiSkate: [+%lu ms] population: client ghost census, server cars %u pedestrians %u", elapsed_ms(),
                        vector_count(m + 0xa8), vector_count(m + 0xe8));
+                log_actor_positions("server car", m + 0xa8);
+                log_actor_positions("server pedestrian", m + 0xe8);
                 g_ghost_census = 1;
                 probe_pending_ghosts(g_base + ADDR_CLIENT_GHOST_MANAGER);
                 g_ghost_census = 0;
