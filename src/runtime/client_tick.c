@@ -60,6 +60,8 @@ static void on_client_tick(uint64_t client) {
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();
+        rs_skater_tick();
+        fps60_tick();
         maintain_skater_slots();
         update_cosmetics();
         deliver_object_categories();

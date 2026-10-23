@@ -10,6 +10,8 @@ extern "C" {
 #include "features/progression/travel.h"
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
+#include "features/skater/skater_api.h"
+#include "features/render/fps60.h"
 // features/online/online.c
 int online_state(void);
 int online_slot(void);
@@ -438,16 +440,14 @@ static void draw_skater_page(void) {
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
 
-    bool fly = cfg_enabled("noclip") != 0;
-    if (ImGui::Checkbox("Noclip", &fly)) {
-        cfg_set("noclip", fly ? 1 : 0);
-        rs_noclip_set_armed(fly ? 1 : 0);
-    }
+    bool fly = rs_skater_noclip() != 0;
+    if (ImGui::Checkbox("Noclip", &fly))
+        rs_skater_set_noclip(fly ? 1 : 0);
     claim_page_item_focus();
 
-    float speed = nc.fly_speed;
+    float speed = rs_skater_fly_speed();
     if (ImGui::SliderFloat("Fly speed (m/s)", &speed, 0.6f, 150.0f, "%.0f"))
-        rs_noclip_set_fly_speed(speed);
+        rs_skater_set_fly_speed(speed);
     claim_page_item_focus();
 
     ImGui::Spacing();
@@ -474,10 +474,10 @@ static void draw_skater_page(void) {
         "The bail animation and sound may still play. Untested on console.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
-    bool nobail = cfg_enabled("no_bail") != 0;
-    ImGui::BeginDisabled(!rs_no_bail_hooked());
+    bool nobail = rs_skater_no_bail() != 0;
+    ImGui::BeginDisabled(!rs_skater_no_bail_ready());
     if (ImGui::Checkbox("No Bail", &nobail))
-        cfg_set("no_bail", nobail ? 1 : 0);
+        rs_skater_set_no_bail(nobail ? 1 : 0);
     claim_page_item_focus();
     ImGui::EndDisabled();
     snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
@@ -505,6 +505,33 @@ static void draw_skater_page(void) {
     claim_page_item_focus();
     end_card();
 
+    begin_card("GAME SPEED", "Slow motion (SimulationTime.TimeScale)");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("1.00 = the game's own speed. Applied within half a second, never in an online session. Untested on console.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    float game_speed = rs_skater_game_speed();
+    if (ImGui::SliderFloat("Speed", &game_speed, 0.1f, 1.0f, "%.2fx"))
+        rs_skater_set_game_speed(game_speed);
+    claim_page_item_focus();
+    if (ImGui::Button("Normal speed"))
+        rs_skater_set_game_speed(1.0f);
+    claim_page_item_focus();
+    RsSimTime sim = {};
+    rs_skater_sim_time(&sim);
+    if (sim.ready) {
+        snprintf(buf, sizeof(buf), "%.3f", (double)sim.time_scale);
+        info_row("TimeScale", buf);
+        snprintf(buf, sizeof(buf), "%u / s", sim.sim_rate);
+        info_row("sim rate", buf);
+        snprintf(buf, sizeof(buf), "%.0f", (double)sim.max_sim_fps);
+        info_row("max sim fps", buf);
+    } else {
+        info_row("settings", "not found yet");
+    }
+    end_card();
+
     begin_card("MORE", "Coming later");
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
@@ -515,6 +542,23 @@ static void draw_skater_page(void) {
 }
 
 static void draw_settings_page(void) {
+    begin_card("DISPLAY", "Frame rate");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one. Off by default, "
+                       "session only. The game may not hold 60. Untested on console.");
+    ImGui::PopStyleColor();
+    ImGui::PopItemFlag();
+    int fps_state = fps60_state();
+    bool fps60 = cfg_enabled("fps60") != 0;
+    ImGui::BeginDisabled(fps_state < 0);
+    if (ImGui::Checkbox("60 fps", &fps60))
+        cfg_set("fps60", fps60 ? 1 : 0);
+    claim_page_item_focus();
+    ImGui::EndDisabled();
+    info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
+    end_card();
+
     begin_card("MENU", "Controls for this overlay");
     static float s_scale = 1.0f;
     ImGui::SliderFloat("Menu scale (session)", &s_scale, 0.75f, 1.35f, "%.2fx");
