@@ -477,6 +477,9 @@ static const __attribute__((unused)) uint8_t ADDR_MENU_SESSION_FAILURE_HEADER[40
 #define ADDR_SPAWN_BASELINE_FLAGS 0xc7f4254ull
 #define ADDR_CLIENT_GHOST_MANAGER 0xc7ec5d0ull
 #define ADDR_SERVER_GHOST_MANAGER 0xc7fa650ull
+// Server ghost send: `bt mask, player_index; jnb skip` per ghost (notes/re/world_population.md, "Relevance mask")
+#define ADDR_GHOST_RELEVANCE_SEND 0x5c5da42ull  // IDA 0x605da42, sub_605D850: 48 0f a3 c1 73 28
+#define ADDR_GHOST_RELEVANCE_BATCH 0x5c60bf3ull // IDA 0x6060bf3, sub_6060940: 48 0f a3 c1 73 a3
 #define ADDR_CONTEXT_LEVEL_ID_OFFSET 0xc73aaf0ull
 #define ADDR_REQUEST_BASELINE_CODE 0x5b8f608ull
 static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[139] = {

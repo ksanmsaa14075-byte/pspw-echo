@@ -104,6 +104,17 @@ void update_population(void) {
         ok = checked_function("population_enable_traffic") && checked_function("population_enable_pedestrians");
         if (!ok)
             rs_log("OrbiSkate: population: natives MISMATCH, nothing written");
+#if defined(ADDR_GHOST_RELEVANCE_SEND)
+        // The server sends a ghost to a connection only if the ghost's 320-bit relevance mask has the connection's player
+        // bit ([conn+0x660]+0xd9c). The 75 cars and 300 pedestrians never get it offline (none reach the client). Drop the
+        // test: every ghost goes to the connection. ponytail: sends the whole city's population, a real fix sets the bit.
+        static const uint8_t send_bytes[] = {0x48, 0x0f, 0xa3, 0xc1, 0x73, 0x28}, batch_bytes[] = {0x48, 0x0f, 0xa3, 0xc1, 0x73, 0xa3};
+        static const uint8_t nops[] = {0x90, 0x90};
+        apply_patch("population_all_ghosts send", "population_all_ghosts", g_base + ADDR_GHOST_RELEVANCE_SEND + 4, send_bytes,
+                    sizeof(send_bytes), g_base + ADDR_GHOST_RELEVANCE_SEND, nops, sizeof(nops));
+        apply_patch("population_all_ghosts batch", "population_all_ghosts", g_base + ADDR_GHOST_RELEVANCE_BATCH + 4, batch_bytes,
+                    sizeof(batch_bytes), g_base + ADDR_GHOST_RELEVANCE_BATCH, nops, sizeof(nops));
+#endif
     }
     if (!ok || !g_world_ready) {
         ready_ms = 0;

@@ -111,3 +111,22 @@ both realm contexts (`[IDA 0xc9ffbc0 + 8 * realm]`, the table rs_population_syst
 - Census #0..#3: `server phase 0`, 1 connection with baseline, `send now` constant (`69540765344`), client ghost `+0x7c80` 0.
 - Deduced, not proven: the population is spread as if the server had no viewer position for the player, and nothing of
   it is sent to the client. Open: what gives the server player its position (server-side skater, view message).
+
+## Relevance mask (IDA, 2026-10-23) — confidence `probable`
+
+`sub_605D850` (server ghost send, builds message `0x29a75d1a`) and `sub_6060940` (batched send) walk the ghosts; for each
+one they copy its relevance component from the entity world (`qword_CC7FE48`, component array `[world+0x4a0]`, index
+`[world+0x500] + 8*h + 4`, 0x40-byte entries) and send it only if bit `player_index` is set, `player_index` =
+`u16 [[conn+0x660]+0xd9c]` (≤ `0x13f`, 320 players):
+
+| Site | IDA ea | Offset | Bytes |
+|---|---|---|---|
+| `ADDR_GHOST_RELEVANCE_SEND` | `0x605da42` | `0x5c5da42` | `48 0f a3 c1` bt rcx, rax / `73 28` jnb |
+| `ADDR_GHOST_RELEVANCE_BATCH` | `0x6060bf3` | `0x5c60bf3` | `48 0f a3 c1` bt rcx, rax / `73 a3` jnb |
+
+Deduced (not proven): the cars and pedestrians never get the local player's bit offline, so only ~250 level ghosts reach
+the client. `sub_5A60A20` (same mask, filters a connection list) is a different path (events), left alone.
+
+Patch `population_all_ghosts=1` (default on, user request): both `jnb` → `90 90`, every ghost is sent to the connection.
+Risk: the whole city's population (75 cars, 300 pedestrians) reaches the client at once. The writer of the mask is not found.
+Not validated on console.
