@@ -42,7 +42,7 @@ uint64_t settings_object(uint64_t type, uint64_t *cache) {
 //   it hosts itself, so its in-game timeouts and the inactivity kick can only drop an idle player to the splash screen.
 // Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked); the value is written
 // again whenever the game puts it back (notes/re/boot_engine_settings.md, notes/re/settings_throwdowns_timeouts.md).
-// Bool and float fields, the type read from the record. Turning a key off (debug menu) puts the game's value back.
+// Bool, float and int32 fields, the type read from the record. Turning a key off (debug menu) puts the game's value back.
 static const struct {
     const char *key;
     const char *site;
@@ -93,6 +93,16 @@ static const struct {
     {"local_timeouts", "setting_client_ingame_timeout", ADDR_CLIENT_SETTINGS_TYPE, 0x188, -1.0f},
     {"local_timeouts", "setting_server_ingame_timeout", ADDR_SERVER_SETTINGS_TYPE, 0x170, -1.0f},
 #endif
+#if defined(ADDR_GAME_RENDER_SETTINGS_TYPE)
+    // fps60 (features/render/fps60.c flips at 60 Hz): what the game's own 60 fps tiers (target_60_present, target_60_sim)
+    // change, so 60 holds: dynamic resolution on with a 16 ms GPU target (the regulator's own default is 16.6 ms) and
+    // down to 60 % of the render scale, and 60 simulation steps a second. notes/re/render_fps60.md
+    {"fps60", "setting_drs_enable", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 1},
+    {"fps60", "setting_drs_target_time", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 16.0f},
+    {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.6f},
+    {"fps60", "setting_sim_max_fps", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60.0f},
+    {"fps60", "setting_sim_force_rate", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60},
+#endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
 _Static_assert(RS_ENGINE_SETTING_COUNT <= 64, "logged is a 64-bit mask");
@@ -103,7 +113,7 @@ static int field_is(uint64_t type, uint64_t want) { return type == want || type 
 void apply_engine_settings(void) {
     static int state; // 0 unchecked, 1 ready
     static uint32_t offsets[RS_ENGINE_SETTING_COUNT]; // 0: entry refused
-    static uint8_t is_float[RS_ENGINE_SETTING_COUNT];
+    static uint8_t is_float[RS_ENGINE_SETTING_COUNT]; // 0 bool (1 byte), 1 float, 2 int32
     static uint32_t found[RS_ENGINE_SETTING_COUNT]; // the game's own value (raw bits) while ours is held
     static uint64_t caches[RS_ENGINE_SETTING_COUNT];
     static uint64_t logged, held; // bit i: setting i written once / ours in place
@@ -112,7 +122,7 @@ void apply_engine_settings(void) {
             uint64_t record = checked_function(RS_ENGINE_SETTINGS[i].site);
             uint32_t offset = record ? stall_u32(record + 8) : 0;
             uint64_t type = record ? stall_u64(record + 0x10) : 0;
-            int fl = field_is(type, ADDR_FLOAT_TYPE);
+            int fl = field_is(type, ADDR_FLOAT_TYPE) ? 1 : field_is(type, ADDR_INT32_TYPE) || field_is(type, ADDR_UINT32_TYPE) ? 2 : 0;
             if (!offset || offset + (fl ? 4u : 1u) > RS_ENGINE_SETTINGS[i].size || !(fl || field_is(type, ADDR_BOOL_TYPE))) {
                 rs_log("OrbiSkate: engine settings: field record %s MISMATCH (type 0x%lx), setting off", RS_ENGINE_SETTINGS[i].site,
                        (unsigned long)type);
@@ -143,6 +153,8 @@ void apply_engine_settings(void) {
         ours.f = RS_ENGINE_SETTINGS[i].value;
         if (!is_float[i])
             ours.u = RS_ENGINE_SETTINGS[i].value != 0;
+        else if (is_float[i] == 2)
+            ours.u = (uint32_t)(int32_t)RS_ENGINE_SETTINGS[i].value;
         now.u = is_float[i] ? *word : *byte;
         if (!on) { // turned off from the menu: the game's own value back, unless the game changed it since
             if (now.u == ours.u) {
@@ -166,13 +178,13 @@ void apply_engine_settings(void) {
             *byte = (uint8_t)ours.u;
         if (!(logged & (1ull << i))) {
             logged |= 1ull << i;
-            if (is_float[i])
+            if (is_float[i] == 1)
                 rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %.3f -> %.3f (object 0x%lx +0x%x)", elapsed_ms(),
                        RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (double)now.f, (double)ours.f,
                        (unsigned long)object, (unsigned)offsets[i]);
             else
-                rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %u -> %u (object 0x%lx +0x%x)", elapsed_ms(),
-                       RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (unsigned)now.u, (unsigned)ours.u,
+                rs_log("OrbiSkate: [+%lu ms] engine settings (%s): %s %d -> %d (object 0x%lx +0x%x)", elapsed_ms(),
+                       RS_ENGINE_SETTINGS[i].key, RS_ENGINE_SETTINGS[i].site, (int)now.u, (int)ours.u,
                        (unsigned long)object, (unsigned)offsets[i]);
         }
     }

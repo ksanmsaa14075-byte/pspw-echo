@@ -596,8 +596,9 @@ static void draw_settings_page(void) {
     begin_card("DISPLAY", "Frame rate");
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one. Off by default, "
-                       "session only. The game may not hold 60. Untested on console.");
+    ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, as the game's own 60 fps "
+                       "modes: 60 simulation steps a second, and dynamic resolution (16 ms target, down to 60 %) so the "
+                       "GPU keeps up. Off by default.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
     int fps_state = fps60_state();
@@ -622,7 +623,7 @@ static void draw_settings_page(void) {
     ImGui::PopItemFlag();
     end_card();
 
-    /* Engine settings groups (features/boot/engine_settings.c). Off puts the game's own value back. Session only. */
+    /* Engine settings groups (features/boot/engine_settings.c). Off puts the game's own value back. */
     begin_card("GAMEPLAY", "Engine switches, as ReSkate's gameplay settings");
     cfg_toggle("Activities", "Challenges, quests and their markers in the world and on the map.", "gameplay_activities");
     cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel on the throwdown picker; 1 s join countdown.",

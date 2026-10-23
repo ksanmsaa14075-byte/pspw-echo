@@ -3,10 +3,12 @@
 #include "core/common.h"
 
 // Feature switches, on by default as below. RS_CONFIG_FILE is optional and only overrides: one `key=1` (on) or
-// `key=0` (off) per line, `#` starts a comment.
+// `key=0` (off) per line, `#` starts a comment. RS_MENU_FILE, same format, holds the switches changed in the debug menu
+// (written by cfg_set) and is read last.
 static struct {
     const char *key;
     int on;
+    int saved; // changed in the menu: kept in RS_MENU_FILE
 } RS_CONFIG[] = {
     // local_challenges: 1.29 only; the 1.30 catalog layout is not reversed and loading challenges.json is the 1.30 crash suspect.
     {"patch_np", 0},           {"patch_login", 0},          {"patch_flow", 1},
@@ -35,11 +37,30 @@ int cfg_enabled(const char *key) {
     return 0;
 }
 
-// Runtime switch (the debug menu): options live in RS_CONFIG, nothing is written to disk. Unknown key: ignored.
+// Rewrites RS_MENU_FILE with every switch changed in the menu so far (this boot or a previous one).
+static void save_menu_file(void) {
+    char buf[2048];
+    size_t len = 0;
+    for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(buf) - 64; i++)
+        if (RS_CONFIG[i].saved)
+            len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%s=%d\n", RS_CONFIG[i].key, RS_CONFIG[i].on);
+    int32_t fd = sceKernelOpen(RS_MENU_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd < 0) {
+        rs_log("OrbiSkate: config: cannot write %s (0x%x)", RS_MENU_FILE, fd);
+        return;
+    }
+    sceKernelWrite(fd, buf, len);
+    sceKernelClose(fd);
+}
+
+// Runtime switch (the debug menu), saved to RS_MENU_FILE so it holds after a restart. Unknown key: ignored.
 void cfg_set(const char *key, int on) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
-        if (strcmp(RS_CONFIG[i].key, key) == 0)
+        if (strcmp(RS_CONFIG[i].key, key) == 0 && (RS_CONFIG[i].on != (on != 0) || !RS_CONFIG[i].saved)) {
             RS_CONFIG[i].on = on != 0;
+            RS_CONFIG[i].saved = 1;
+            save_menu_file();
+        }
 }
 
 static char *trim(char *s) {
@@ -51,12 +72,13 @@ static char *trim(char *s) {
     return s;
 }
 
-void load_config(void) {
+static void load_file(const char *path, int menu) {
     static char buf[4096];
-    int32_t fd = sceKernelOpen(RS_CONFIG_FILE, 0, 0);
+    int32_t fd = sceKernelOpen(path, 0, 0);
     int64_t n = 0;
     if (fd < 0) {
-        rs_log("OrbiSkate: no %s, built-in defaults", RS_CONFIG_FILE);
+        if (!menu)
+            rs_log("OrbiSkate: no %s, built-in defaults", path);
     } else {
         n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
         sceKernelClose(fd);
@@ -77,7 +99,7 @@ void load_config(void) {
         }
         *eq = 0;
         char *key = trim(line), *value = trim(eq + 1);
-        if (strcmp(key, "lm_level") == 0) {
+        if (!menu && strcmp(key, "lm_level") == 0) {
             if (*value && strlen(value) < sizeof(g_lm_level))
                 strcpy(g_lm_level, value);
             else
@@ -92,8 +114,13 @@ void load_config(void) {
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
             rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
         else
-            RS_CONFIG[i].on = value[0] == '1';
+            RS_CONFIG[i].on = value[0] == '1', RS_CONFIG[i].saved |= menu;
     }
+}
+
+void load_config(void) {
+    load_file(RS_CONFIG_FILE, 0);
+    load_file(RS_MENU_FILE, 1);
     // One line per ~400 characters: a single line is cut by the log buffer and hid the keys after the first ~25.
     char line[512];
     size_t len = 0;

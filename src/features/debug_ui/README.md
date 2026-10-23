@@ -4,6 +4,6 @@ Ex's ImGui debug menu (`menu.cpp`, `controller.cpp`, `skate_theme.h`), built int
 `src/features/overlay/` (CPU rasterizer into the displayed buffer, no official SDK). L1+R1 opens it; the game gets an idle pad while it is open.
 
 - `controller.h`: the pad as the menu sees it, filled by `overlay/ui.cpp` from the pad hooks (same bit layout as the Orbis pad).
-- Switches the menu changes (`cfg_set`) apply to this session only: options live in `RS_CONFIG` (`src/core/config.c`).
+- Switches the menu changes (`cfg_set`) are saved to `/data/OrbiSkate/menu.ini` and read back at boot, after the defaults of `RS_CONFIG` (`src/core/config.c`). Sliders are not saved.
 - ONLINE page: create/leave a session and the pairing code (`features/online`).
 - Ex's Gnm renderer, shaders and `sce_shim.h` are not part of the tree (they used the official Sony SDK).

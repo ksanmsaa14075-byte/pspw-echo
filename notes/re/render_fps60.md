@@ -28,7 +28,46 @@ Because the swap chain is set up long before the plugin's first client tick, `fp
 maintenance tick, only when the switch changed) also calls `sceVideoOutSetFlipRate(handle, 0)` on the live swap chain
 (found through the global, its vtable checked). Off: original bytes back and the rate the game asked (`[+0xaa]` through the same mapping).
 
+## Making 60 hold: the game's own 60 fps settings (fps60 key, `engine_settings.c`)
+
+The tier data baked in the eboot (strings `target_30_present` / `target_60_present` / `target_60_sim`,
+`resolution_scaling_off`, `resolution_scale_0_5_to_0_66_30_fps`, the PS4 preset `Default Settings PS4` uses
+`target_30_present` and `resolution_scaling_off`) drives named settings such as `RenderDevice.PresentInterval`,
+`Render.DynamicResolutionScaleEnable`, `Render.DynamicResolutionScaleTargetTime`, `SimulationTime.ForceSimRate`,
+`SimulationTime.MaxSimFps` (string pool `0xa53e3c0..`). With fps60 on, the plugin writes those fields itself (engine
+settings table, key `fps60`, the game's value put back when off):
+
+| Field | value | record IDA | `addr.h` site | proof |
+|---|---|---|---|---|
+| GameRenderSettings.DynamicResolutionScaleEnable (index 35) | 1 | `0xc0b8818` | `setting_drs_enable` `0xbcb8818` | hash `0x2000f9e0de88`, offset `0x1b1`, bool type |
+| GameRenderSettings.DynamicResolutionScaleMin (index 36) | 0.6 | `0xc0b8830` | `setting_drs_min` `0xbcb8830` | hash `0x42a2d827`, offset `0x188`, float type |
+| GameRenderSettings.DynamicResolutionScaleTargetTime (index 37) | 16.0 | `0xc0b8848` | `setting_drs_target_time` `0xbcb8848` | hash `0x9b1177ab`, offset `0x114`, float type |
+| SimulationTime.MaxSimFps | 60.0 | see `skater_api.md` | `setting_sim_max_fps` | |
+| SimulationTime.ForceSimRate | 60 | see `skater_api.md` | `setting_sim_force_rate` | uint32 type `0xc8b68d8` (`ADDR_UINT32_TYPE`) |
+
+- GameRenderSettings: TypeInfo `0xcd650e0` (`rs_GameRenderSettings_type`, `ADDR_GAME_RENDER_SETTINGS_TYPE` `0xc9650e0`),
+  TypeInfoData `0xc7339a0` (size `0x200`, 172 fields, records at `0xc0b84d0`), static init `sub_7B81B20` (class name at
+  `0x7b83fbc`, field names `"DynamicResolutionScaleEnable"` index `0x23` at `0x7b84a21`, `"DynamicResolutionScaleMin"`
+  `0x24`, `"DynamicResolutionScaleTargetTime"` `0x25` at `0x7b84ab9`). Record 0 is `Enable` (hash `0xc8b48fa3`, as in every class).
+  Looked up through `rs_settings_lookup` (`0x549f4c`, cache `qword_C80E308`).
+- Readers: `sub_79049E0` (only caller `sub_7921850`, the world renderer's per-view setup) reads `+0x164` (ResolutionScale),
+  `+0x188` (lower bound), `+0x190` (ResolutionScaleMin, `<= 0` → scale × const) into the view, tests `+0x1b1` at `0x7906641`
+  (then a platform flag: `[vtbl+0x98 of qword_CD39780]()+0x57`), and on every pass rewrites the resolution regulator
+  (`[r13+0x1480]`, created once with vtable `0xc0adb20`, defaults 16.6 / 33.3) with `+0x114` at `+0xc`: the settings are
+  read live, not latched at boot.
+- 16 ms leaves ~0.6 ms under one 60 Hz vblank (the regulator's own default is 16.6). 0.6 is the lowest scale the PC
+  menu offers (`resolution_scale_0_6_to_1`).
+
+ReSkate's PC `engine_tweaks` (`Extension/Settings/engine_tweaks.cpp`): not ported. `main_sleep` is the Win32 waitable timer;
+`dirty_skip`: no function with the section layout (`+0x128/+0x130` list, `0x3ffff` mask) under `0x200` bytes in the
+eboot (scan 2026-10-23: inlined by Clang or changed); `mesh_tree`, `job_wake`, `gi` are off by default in ReSkate.
+`EnlightenRuntimeSettings` (TypeInfo `0xcf1de48`, TypeInfoData `0xc7e6bf0`, `MaxPerFrameSolveTime` index 13 offset `0x44`)
+would be the setting-side GI cap, but the only `+0x44` reader found (`sub_9278C70`) reads another object: not used.
+
 ## Open points
+
+- Whether this platform takes the dynamic resolution path at all (the flag at `+0x57` above): to see on console (sharper
+  or softer image under load, no log of the regulator yet).
 
 - Not tested on console. Whether the GPU holds 60 (skate. was shipped capped at 30 on PS4) is unknown: frames that miss a vblank wait for the next.
 - The simulation: SimulationTimeSettings ForceSimRate / MaxSimFps (`skater_api.md`) are shown in the SKATER page. If the PS4 data sets

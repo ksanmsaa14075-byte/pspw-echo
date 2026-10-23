@@ -26,6 +26,7 @@
 #define RS_LOG_DIR "/data/OrbiSkate"
 #define RS_LOG_FILE RS_LOG_DIR "/orbiskate.log"
 #define RS_CONFIG_FILE RS_LOG_DIR "/config.ini"
+#define RS_MENU_FILE RS_LOG_DIR "/menu.ini"
 #if defined(PS4_VERSION_130)
 #define RS_LOCAL_CHALLENGES 0
 #else
