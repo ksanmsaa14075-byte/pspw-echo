@@ -64,20 +64,48 @@ static uint8_t save_ready_b(const int32_t *hash, uint8_t *out) {
     return ((save_ready_b_fn)(g_base + ADDR_NATIVE_SAVE_READY_B_FN))(hash, out);
 }
 
+#if defined(ADDR_NATIVE_PROFILE_SAVE_READY_A)
+// The fixed-hash native (PC trigger_session_contract): on 1.29 EntitlementTrigger calls this record, not the hashed one
+// above (the run of 2026-10-23 logged the connection gate only, never the save service one).
+typedef uint8_t (*profile_ready_a_fn)(uint64_t, uint8_t **);
+typedef uint8_t (*profile_ready_b_fn)(uint8_t *);
+
+static uint8_t profile_ready_a(uint64_t ctx, uint8_t **out) {
+    if (in_trigger_graph(1))
+        return **out = 1;
+    return ((profile_ready_a_fn)(g_base + ADDR_NATIVE_PROFILE_SAVE_READY_A_FN))(ctx, out);
+}
+
+static uint8_t profile_ready_b(uint8_t *out) {
+    if (in_trigger_graph(1))
+        return *out = 1;
+    return ((profile_ready_b_fn)(g_base + ADDR_NATIVE_PROFILE_SAVE_READY_B_FN))(out);
+}
+#define RS_TRIGGER_SLOTS 6
+#else
+#define RS_TRIGGER_SLOTS 4
+#endif
+
 // Needs the expression hooks (starter_loadout=1), which record the running VM.
 void patch_trigger_natives(void) {
     static const struct {
         uint64_t slot, expected;
         void *hook;
-    } slots[4] = {{ADDR_NATIVE_CONNECTED_A, ADDR_NATIVE_CONNECTED_A_FN, (void *)connected_a},
-                  {ADDR_NATIVE_CONNECTED_B, ADDR_NATIVE_CONNECTED_B_FN, (void *)connected_b},
-                  {ADDR_NATIVE_SAVE_READY_A, ADDR_NATIVE_SAVE_READY_A_FN, (void *)save_ready_a},
-                  {ADDR_NATIVE_SAVE_READY_B, ADDR_NATIVE_SAVE_READY_B_FN, (void *)save_ready_b}};
+    } slots[RS_TRIGGER_SLOTS] = {
+        {ADDR_NATIVE_CONNECTED_A, ADDR_NATIVE_CONNECTED_A_FN, (void *)connected_a},
+        {ADDR_NATIVE_CONNECTED_B, ADDR_NATIVE_CONNECTED_B_FN, (void *)connected_b},
+        {ADDR_NATIVE_SAVE_READY_A, ADDR_NATIVE_SAVE_READY_A_FN, (void *)save_ready_a},
+        {ADDR_NATIVE_SAVE_READY_B, ADDR_NATIVE_SAVE_READY_B_FN, (void *)save_ready_b},
+#if defined(ADDR_NATIVE_PROFILE_SAVE_READY_A)
+        {ADDR_NATIVE_PROFILE_SAVE_READY_A, ADDR_NATIVE_PROFILE_SAVE_READY_A_FN, (void *)profile_ready_a},
+        {ADDR_NATIVE_PROFILE_SAVE_READY_B, ADDR_NATIVE_PROFILE_SAVE_READY_B_FN, (void *)profile_ready_b},
+#endif
+    };
     if (!cfg_enabled("local_triggers") || !g_expr_hook_installed || !g_expr_profiled_hook_installed) {
         rs_log("OrbiSkate: local_triggers disabled (local_triggers=0 or expression hooks not installed)");
         return;
     }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < RS_TRIGGER_SLOTS; i++) {
         uint64_t at = g_base + slots[i].slot;
         if (!readable(at, 8, NULL, NULL) || stall_u64(at) != g_base + slots[i].expected) {
             rs_log("OrbiSkate: local_triggers: native slot 0x%lx holds 0x%lx, expected 0x%lx: nothing patched",
@@ -87,9 +115,9 @@ void patch_trigger_natives(void) {
     }
     g_track_expressions = 1;
     __sync_synchronize();
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < RS_TRIGGER_SLOTS; i++)
         *(volatile uint64_t *)(g_base + slots[i].slot) = (uint64_t)slots[i].hook;
-    rs_log("OrbiSkate: local_triggers: 4 native adapters replaced");
+    rs_log("OrbiSkate: local_triggers: %d native adapters replaced", RS_TRIGGER_SLOTS);
 }
 #else
 void patch_trigger_natives(void) { rs_log("OrbiSkate: local_triggers: no address for this game version"); }

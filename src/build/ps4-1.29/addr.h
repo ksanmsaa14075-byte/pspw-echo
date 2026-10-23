@@ -531,3 +531,10 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_MP_SKATER_ENTITY_VTABLE 0xb97be50ull
 // u32 global: player manager offset in the game context (IDA dword_CC11A40), notes/re/multiplayer_local_player.md.
 #define ADDR_MP_PLAYER_MANAGER_OFFSET 0xc811a40ull
+
+// Fixed-hash "profile save service ready" native (PC trigger_session_contract, hash 0x65e228bd folded): its own record
+// (IDA 0xc5c4ff8), the one EntitlementTrigger calls. notes/re/progression_entitlement_triggers.md
+#define ADDR_NATIVE_PROFILE_SAVE_READY_A 0xc1c5008ull // -> 0x2b8bf50 (ctx, bool **out)
+#define ADDR_NATIVE_PROFILE_SAVE_READY_A_FN 0x2b8bf50ull
+#define ADDR_NATIVE_PROFILE_SAVE_READY_B 0xc1c5020ull // -> 0x2b8c000 (bool *out)
+#define ADDR_NATIVE_PROFILE_SAVE_READY_B_FN 0x2b8c000ull
