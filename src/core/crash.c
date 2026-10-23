@@ -15,9 +15,10 @@ static const int RS_FAULT_SIGNALS[] = {4, 8, 10, 11}; // SIGILL, SIGFPE, SIGBUS,
 _Static_assert(sizeof(sigset_t) == 16 && sizeof(struct sigaction) == 32, "FreeBSD struct sigaction");
 static struct sigaction g_previous[RS_FAULT_COUNT];
 
-// ucontext_t (FreeBSD amd64): uc_sigmask (16 bytes), then mcontext_t as u64 words: rdi [1], rsi [2], rdx [3], rax [7],
-// rbx [8], rbp [9], rip [20], rsp [23]. The trap number (+128) read 14 on a page fault (run of 2026-10-23).
-#define RS_UC_MC 16
+// ucontext_t on PS4: the FreeBSD amd64 mcontext_t starts at +0x40 (raw context of the run of 2026-10-23: trapno 12 with
+// fs 0x13 / gs 0x1b at word 24, fault address 0 at 25, err 6 at 27, then rip, cs 0x43, rflags, rsp, ss 0x3b). As u64
+// words from there: rdi [1], rsi [2], rdx [3], rax [7], rbx [8], rbp [9], rip [20], rsp [23].
+#define RS_UC_MC 0x40
 
 // "e+0x…" = eboot offset (IDA = offset + 0x400000), "p+0x…" = offset from rs_log in the plugin, else the raw address.
 static int where(char *out, size_t n, uint64_t p) {
