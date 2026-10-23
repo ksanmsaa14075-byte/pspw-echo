@@ -52,3 +52,20 @@ Client tick, every maintenance pass until done once for the current owner: `owne
 records are created (ids `neighbourhood_rank_entertainment|financial|historic|stadium`, names at `+0x80`), unlocked,
 rank 10, then the list is published. Records found → copied, unlocked and published again. ReSkate's model write lock
 (`model + 0xf20`) is not taken: the lock function is inlined on PS4 and was not mapped.
+
+## Rank shown as 0 (run of 2026-10-23)
+
+The map showed "Tu as atteint le niveau MAX" (at_max = 1) but rank **0**. Record fields, from the reflected field
+array at `0xbe2d920` (`{u32 hash, u64 offset, TypeInfo *}`, stride `0x18`, 13 fields): `+0x88 +0x98 +0x80` CString,
+`+0xbd +0xbc` bool, `+0xb0 +0xb4 +0xb8` u32, `+0x00` struct (0x40), `+0x40` progression struct (0x40, fields at
+`0xbe2d7e0`), `+0x90` array (field index 10), `+0xa8 +0xa0`.
+
+- `sub_2295A40` fills the `+0x40` struct from the server message `m`: `+0x34` (record `+0x74`) = `m[0]` (level),
+  `+0x28` (`+0x68`) = level or the pending previous level, `+0x38` (`+0x78`) = `m[0] == m[4]` (level == max level).
+  So `+0x74 = 10`, `at_max = 1` are right. `+0x74` has the same field hash `0x2891685a` as the RIP score total.
+- `sub_225AC60` publishes the level definitions: `rs_model_field(model, record, 10, -1, 0)` then
+  `rs_model_publish_value(model, field, [0xca92960] + 0x20, &array)`. `sub_2295D60` builds the array: 0x20-byte entries
+  `{CString +0x00, CString +0x08 (left empty), rewards array +0x10 (0x20-byte entries), u32 level +0x18}`.
+- Offline this array is empty, which is the only remaining difference with an online record: the plugin now puts ten
+  entries (levels 1..10, empty strings and rewards) at `+0x90` before publishing. Deduced: the rank number is read
+  from it. Not validated on console.

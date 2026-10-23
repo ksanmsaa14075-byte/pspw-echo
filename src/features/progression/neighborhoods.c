@@ -43,12 +43,39 @@ void unlock_neighborhood_boundary(uint64_t vm, uint32_t pc) {
 // District record (0xc0, notes/re/progression_neighborhoods_hydrate.md): CString +0x00..+0x10/+0x20/+0x30/+0x80/+0x88
 // (id)/+0x98, arrays +0x18/+0x28/+0x48/+0x90 (levels), progression hash u32 +0x38, flags +0x3c/+0xbc/+0xbd (unlocked),
 // xp rank +0x68, rank +0x74, at_max +0x78. Same layout as ReSkate's NeighborhoodRecord.
+// Rank +0x74 = level, +0x68 = previous level, at_max = level == max (sub_2295A40). The rank number shown on the map comes
+// from the level definitions +0x90, empty offline (it showed 0): ten entries {CString, CString, rewards, u32 level}
+// (sub_2295D60), copied by the publish like the district list.
+#define NEIGHBORHOOD_MAX_RANK 10
+static struct {
+    uint32_t capacity, count;
+    struct {
+        uint64_t name, text, rewards;
+        uint32_t level, pad;
+    } v[NEIGHBORHOOD_MAX_RANK];
+} s_levels;
+
 static __attribute__((unused)) void unlock_neighborhood_record(uint8_t *record, const char *id) {
+    if (!s_levels.count) {
+        for (int i = 0; i < NEIGHBORHOOD_MAX_RANK; i++) {
+            s_levels.v[i].name = s_levels.v[i].text = g_base + ADDR_EMPTY_STRING;
+            s_levels.v[i].rewards = g_base + ADDR_EMPTY_ARRAY;
+            s_levels.v[i].level = i + 1;
+        }
+        s_levels.capacity = s_levels.count = NEIGHBORHOOD_MAX_RANK;
+    }
     *(uint32_t *)(record + 0x38) = name_hash(id);
-    record[0x3c] = record[0xbc] = record[0xbd] = 1; // unlocked
-    *(uint32_t *)(record + 0x74) = 10;            // max rank
-    *(uint32_t *)(record + 0x68) = 10;            // max xp rank
-    record[0x78] = 1;                             // at_max
+    record[0x3c] = record[0xbc] = record[0xbd] = 1;           // unlocked
+    *(uint32_t *)(record + 0x74) = NEIGHBORHOOD_MAX_RANK;     // level
+    *(uint32_t *)(record + 0x68) = NEIGHBORHOOD_MAX_RANK;     // previous level
+    record[0x78] = 1;                                         // at_max
+    *(uint64_t *)(record + 0x90) = (uint64_t)&s_levels.v[0]; // level definitions
+}
+
+static __attribute__((unused)) int neighborhood_record_done(const uint8_t *record) {
+    uint64_t levels = *(const uint64_t *)(record + 0x90);
+    return record[0xbd] && *(const uint32_t *)(record + 0x74) == NEIGHBORHOOD_MAX_RANK && levels &&
+           readable(levels - 4, 4, NULL, NULL) && (stall_u32(levels - 4) & 0x7fffffff) == NEIGHBORHOOD_MAX_RANK;
 }
 
 typedef uint64_t (*get_context_fn)(uint32_t);
@@ -129,7 +156,7 @@ void unlock_active_neighborhoods(void) {
                 return;
             memcpy(record, (const void *)value, sizeof(record));
             refs.v[i][0] = g_base + ADDR_EMPTY_STRING;
-            if (!record[0xbd] || *(uint32_t *)(record + 0x74) != 10) {
+            if (!neighborhood_record_done(record)) {
                 unlock_neighborhood_record(record, ids[i]);
                 publish(model, context, type, record);
                 updated++;
