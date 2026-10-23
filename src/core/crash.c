@@ -15,47 +15,45 @@ static const int RS_FAULT_SIGNALS[] = {4, 8, 10, 11}; // SIGILL, SIGFPE, SIGBUS,
 _Static_assert(sizeof(sigset_t) == 16 && sizeof(struct sigaction) == 32, "FreeBSD struct sigaction");
 static struct sigaction g_previous[RS_FAULT_COUNT];
 
-// ucontext_t (FreeBSD amd64): uc_sigmask (16 bytes), then mcontext_t; mc_rbp +72, mc_trapno +128, mc_addr +136,
-// mc_err +152, mc_rip +160, mc_rsp +184.
+// ucontext_t (FreeBSD amd64): uc_sigmask (16 bytes), then mcontext_t as u64 words: rdi [1], rsi [2], rdx [3], rax [7],
+// rbx [8], rbp [9], rip [20], rsp [23]. The trap number (+128) read 14 on a page fault (run of 2026-10-23).
 #define RS_UC_MC 16
 
-static void where(const char *what, uint64_t p) {
+// "e+0x…" = eboot offset (IDA = offset + 0x400000), "p+0x…" = offset from rs_log in the plugin, else the raw address.
+static int where(char *out, size_t n, uint64_t p) {
     if (p >= g_base && p < g_seg_end)
-        rs_log("OrbiSkate: crash:   %s 0x%lx = eboot +0x%lx (IDA 0x%lx)", what, (unsigned long)p, (unsigned long)(p - g_base),
-               (unsigned long)(p - g_base + 0x400000));
-    else
-        rs_log("OrbiSkate: crash:   %s 0x%lx (plugin rs_log at 0x%lx)", what, (unsigned long)p, (unsigned long)(uintptr_t)rs_log);
+        return snprintf(out, n, " e+0x%lx", (unsigned long)(p - g_base));
+    uint64_t plugin = (uint64_t)(uintptr_t)rs_log;
+    if (p - plugin + 0x100000 < 0x200000)
+        return snprintf(out, n, " p%+ld", (long)(p - plugin));
+    return snprintf(out, n, " 0x%lx", (unsigned long)p);
 }
 
+// Everything goes out in one rs_log line: run of 2026-10-23, only the first of several lines reached the file.
 static void crash_handler(int sig, siginfo_t *info, void *context) {
     static volatile int entered;
     int slot = 0;
     while (slot < RS_FAULT_COUNT - 1 && RS_FAULT_SIGNALS[slot] != sig)
         slot++;
     if (!__sync_fetch_and_add(&entered, 1)) {
-        const uint8_t *mc = (const uint8_t *)context + RS_UC_MC;
-        uint64_t rip = *(const uint64_t *)(mc + 160), rsp = *(const uint64_t *)(mc + 184), rbp = *(const uint64_t *)(mc + 72);
-        rs_log("OrbiSkate: [+%lu ms] crash: signal %d code %d, fault address 0x%lx, trap %u err 0x%lx, thread 0x%lx", elapsed_ms(),
-               sig, info ? info->si_code : -1, (unsigned long)(info ? (uint64_t)info->si_addr : 0), *(const uint32_t *)(mc + 128),
-               (unsigned long)*(const uint64_t *)(mc + 152), (unsigned long)scePthreadSelf());
-        where("rip", rip);
-        static const char *const names[] = {"rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "rbx", "rbp",
-                                            "r10", "r11", "r12", "r13", "r14", "r15"};
-        for (int i = 0; i < 15; i += 5)
-            rs_log("OrbiSkate: crash:   %s 0x%lx %s 0x%lx %s 0x%lx %s 0x%lx %s 0x%lx rsp 0x%lx", names[i],
-                   (unsigned long)*(const uint64_t *)(mc + 8 + 8 * i), names[i + 1], (unsigned long)*(const uint64_t *)(mc + 16 + 8 * i),
-                   names[i + 2], (unsigned long)*(const uint64_t *)(mc + 24 + 8 * i), names[i + 3],
-                   (unsigned long)*(const uint64_t *)(mc + 32 + 8 * i), names[i + 4],
-                   (unsigned long)*(const uint64_t *)(mc + 40 + 8 * i), (unsigned long)rsp);
-        if (readable(rsp, 8, NULL, NULL))
-            where("[rsp]", *(const uint64_t *)rsp);
-        for (int depth = 0; depth < 16 && rbp && readable(rbp, 16, NULL, NULL); depth++) {
-            where("return", ((const uint64_t *)rbp)[1]);
+        const uint64_t *mc = (const uint64_t *)((const uint8_t *)context + RS_UC_MC);
+        uint64_t rip = mc[20], rsp = mc[23], rbp = mc[9];
+        static char line[480];
+        int n = snprintf(line, sizeof(line), "crash: signal %d code %d addr 0x%lx thread 0x%lx rip",
+                         sig, info ? info->si_code : -1, (unsigned long)(info ? (uint64_t)info->si_addr : 0),
+                         (unsigned long)scePthreadSelf());
+        n += where(line + n, sizeof(line) - n, rip);
+        n += snprintf(line + n, sizeof(line) - n, " rdi 0x%lx rsi 0x%lx rdx 0x%lx rax 0x%lx rbx 0x%lx rsp 0x%lx | calls",
+                      (unsigned long)mc[1], (unsigned long)mc[2], (unsigned long)mc[3], (unsigned long)mc[7],
+                      (unsigned long)mc[8], (unsigned long)rsp);
+        for (int depth = 0; depth < 10 && rbp && n < (int)sizeof(line) - 24 && readable(rbp, 16, NULL, NULL); depth++) {
+            n += where(line + n, sizeof(line) - n, ((const uint64_t *)rbp)[1]);
             uint64_t next = ((const uint64_t *)rbp)[0];
             if (next <= rbp)
                 break;
             rbp = next;
         }
+        rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
     }
     // A second fault (a handler of the game that calls back into ours, or a fault in here): default action.
     struct sigaction fallback;
