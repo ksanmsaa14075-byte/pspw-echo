@@ -94,6 +94,20 @@ void update_population(void) {
         if (m && (stall_u64(m) != g_base + ADDR_POPULATION_MANAGER_VTABLE || stall_u32(m + ADDR_POPULATION_REALM) != realm))
             m = 0;
         observe(realm, m, NULL);
+        // Run of 2026-10-23: the server spawned 75 cars and 300 pedestrians, the client none. 10 s after the server has
+        // cars, count the client's ghosts (copies of server entities) once: a handful means the server sends nothing,
+        // hundreds pending (+0x78 & 2) means they arrive but are never created. Read only, game thread.
+        static unsigned long census_ms;
+        if (realm == 1 && m && census_ms != ~0ul && vector_count(m + 0xa8) && vector_count(m + 0xa8) != ~0u) {
+            if (!census_ms)
+                census_ms = elapsed_ms() | 1;
+            else if (elapsed_ms() - census_ms >= 10000) {
+                census_ms = ~0ul;
+                rs_log("OrbiSkate: [+%lu ms] population: client ghost census, server cars %u pedestrians %u", elapsed_ms(),
+                       vector_count(m + 0xa8), vector_count(m + 0xe8));
+                probe_pending_ghosts(g_base + ADDR_CLIENT_GHOST_MANAGER);
+            }
+        }
         if (!m || wait || (stall_u8(m + ADDR_POPULATION_TRAFFIC) == 1 && stall_u8(m + ADDR_POPULATION_TRAFFIC + 1) == 1))
             continue;
         *(volatile uint8_t *)(m + ADDR_POPULATION_TRAFFIC) = 1;

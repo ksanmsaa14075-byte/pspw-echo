@@ -76,8 +76,9 @@ void crash_watch(void) {
         memset(&ours, 0, sizeof(ours));
         ours.__sa_handler.__sa_sigaction = crash_handler; // the header's sa_sigaction macro names a missing member
         ours.sa_flags = RS_SA_SIGINFO;
-        if (sigaction(RS_FAULT_SIGNALS[i], &ours, &g_previous[i]) == 0 && now.sa_handler != SIG_DFL && logged++ < 8)
-            rs_log("OrbiSkate: crash: signal %d had another handler (0x%lx), ours goes first", RS_FAULT_SIGNALS[i],
+        int rc = sigaction(RS_FAULT_SIGNALS[i], &ours, &g_previous[i]);
+        if (logged++ < 12)
+            rs_log("OrbiSkate: crash: handler for signal %d %s (previous 0x%lx)", RS_FAULT_SIGNALS[i], rc ? "NOT installed" : "installed",
                    (unsigned long)(uintptr_t)now.sa_handler);
     }
 }
