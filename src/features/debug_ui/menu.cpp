@@ -187,6 +187,33 @@ static void end_card(void) {
     ImGui::Dummy(ImVec2(0.0f, 10.0f));
 }
 
+/* A row of sub-category tabs, as ReSkate's category_tabs: L2 / R2 step them, Cross on one opens it. */
+static int s_tabs[PAGE_COUNT];
+static int category_tabs(const char *const *labels, int count) {
+    int &sel = s_tabs[s_page];
+    if (sel < 0 || sel >= count)
+        sel = 0;
+    if (page_nav_allowed()) {
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false))
+            sel = (sel + count - 1) % count;
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false))
+            sel = (sel + 1) % count;
+    }
+    for (int i = 0; i < count; i++) {
+        if (i)
+            ImGui::SameLine();
+        const bool on = i == sel;
+        if (on)
+            push_primary_button();
+        if (ImGui::Button(labels[i]))
+            sel = i;
+        if (on)
+            pop_primary_button();
+    }
+    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+    return sel;
+}
+
 static void draw_home_page(void) {
     RsDebugUiStatus st = {};
     rs_debug_ui_fill_status(&st);
@@ -331,100 +358,107 @@ static void draw_build_page(void) {
 }
 
 static void draw_progress_page(void) {
-    begin_card("DISTRICTS", "Neighborhood ranks");
-    cfg_toggle("Keep all districts maxed",
-               "unlock_neighborhoods — default ON with friend's offline build.",
-               "unlock_neighborhoods");
-    end_card();
-
-    begin_card("BUS STOPS", nullptr);
-    bool bus = cfg_enabled("unlock_bus_stops") != 0;
-    if (ImGui::Checkbox("Unlock all bus stops", &bus)) {
-        cfg_set("unlock_bus_stops", bus ? 1 : 0);
-        if (bus)
-            unlock_bus_stops();
+    static const char *const k_tabs[] = {"CHALLENGES", "BUS STOPS", "PROFILE"};
+    const int tab = category_tabs(k_tabs, 3);
+    if (tab == 2) {
+        begin_card("DISTRICTS", "Neighborhood ranks");
+        cfg_toggle("Keep all districts maxed",
+                   "unlock_neighborhoods — default ON with friend's offline build.",
+                   "unlock_neighborhoods");
+        end_card();
     }
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("unlock_bus_stops — default ON. Turning on again grants any missing stop entitlements.");
-    ImGui::PopStyleColor();
-    end_card();
-
-    begin_card("CHALLENGES", nullptr);
-    cfg_toggle("Local challenges", "local_challenges — catalog + save progress.", "local_challenges");
-    cfg_toggle("Start every goal completed",
-               "complete_challenges — marks every criterion done in-game (all districts). Takes effect next tick.",
-               "complete_challenges");
-    if (cfg_enabled("local_challenges") && save_db_ready()) {
-        const SaveDbChallenge *list = nullptr;
-        int total = save_db_challenges(&list);
-        if (total < 0)
-            ImGui::TextUnformatted("Catalog still loading…");
-        else if (total == 0)
-            ImGui::TextUnformatted("No challenges.json on console.");
-        else {
-            const int force = cfg_enabled("complete_challenges") != 0;
-            int fully = 0;
-            for (int i = 0; i < total; i++) {
-                if (force) {
-                    if (list[i].goal_count > 0)
-                        fully++;
-                    continue;
-                }
-                int done = 0;
-                for (int g = 0; g < list[i].goal_count; g++)
-                    if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
-                        done++;
-                if (list[i].goal_count > 0 && done >= list[i].goal_count)
-                    fully++;
-            }
-            char summary[96];
-            snprintf(summary, sizeof(summary),
-                     force ? "%d challenges, %d fully complete (complete_challenges)"
-                           : "%d challenges, %d fully complete (saved)",
-                     total, fully);
-            ImGui::TextUnformatted(summary);
-            const ImGuiWindowFlags list_flags = page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav;
-            ImGui::BeginChild("challenge-list", ImVec2(0.0f, 180.0f), ImGuiChildFlags_Borders, list_flags);
-            const int show = total < 40 ? total : 40;
-            for (int i = 0; i < show; i++) {
-                int done = 0;
-                if (force)
-                    done = list[i].goal_count;
-                else {
+    if (tab == 1) {
+        begin_card("BUS STOPS", nullptr);
+        bool bus = cfg_enabled("unlock_bus_stops") != 0;
+        if (ImGui::Checkbox("Unlock all bus stops", &bus)) {
+            cfg_set("unlock_bus_stops", bus ? 1 : 0);
+            if (bus)
+                unlock_bus_stops();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("unlock_bus_stops — default ON. Turning on again grants any missing stop entitlements.");
+        ImGui::PopStyleColor();
+        end_card();
+    }
+    if (tab == 0) {
+        begin_card("CHALLENGES", nullptr);
+        cfg_toggle("Local challenges", "local_challenges — catalog + save progress.", "local_challenges");
+        cfg_toggle("Start every goal completed",
+                   "complete_challenges — marks every criterion done in-game (all districts). Takes effect next tick.",
+                   "complete_challenges");
+        if (cfg_enabled("local_challenges") && save_db_ready()) {
+            const SaveDbChallenge *list = nullptr;
+            int total = save_db_challenges(&list);
+            if (total < 0)
+                ImGui::TextUnformatted("Catalog still loading…");
+            else if (total == 0)
+                ImGui::TextUnformatted("No challenges.json on console.");
+            else {
+                const int force = cfg_enabled("complete_challenges") != 0;
+                int fully = 0;
+                for (int i = 0; i < total; i++) {
+                    if (force) {
+                        if (list[i].goal_count > 0)
+                            fully++;
+                        continue;
+                    }
+                    int done = 0;
                     for (int g = 0; g < list[i].goal_count; g++)
                         if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
                             done++;
+                    if (list[i].goal_count > 0 && done >= list[i].goal_count)
+                        fully++;
                 }
-                ImGui::Text("%s  %d/%d", list[i].id, done, list[i].goal_count);
+                char summary[96];
+                snprintf(summary, sizeof(summary),
+                         force ? "%d challenges, %d fully complete (complete_challenges)"
+                               : "%d challenges, %d fully complete (saved)",
+                         total, fully);
+                ImGui::TextUnformatted(summary);
+                const ImGuiWindowFlags list_flags = page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav;
+                ImGui::BeginChild("challenge-list", ImVec2(0.0f, 180.0f), ImGuiChildFlags_Borders, list_flags);
+                const int show = total < 40 ? total : 40;
+                for (int i = 0; i < show; i++) {
+                    int done = 0;
+                    if (force)
+                        done = list[i].goal_count;
+                    else {
+                        for (int g = 0; g < list[i].goal_count; g++)
+                            if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
+                                done++;
+                    }
+                    ImGui::Text("%s  %d/%d", list[i].id, done, list[i].goal_count);
+                }
+                if (total > show)
+                    ImGui::TextDisabled("…and %d more", total - show);
+                ImGui::EndChild();
             }
-            if (total > show)
-                ImGui::TextDisabled("…and %d more", total - show);
-            ImGui::EndChild();
         }
+        end_card();
     }
-    end_card();
-
-    begin_card("RIP SCORE", "Read-only on console for now (save has no write path yet)");
-    if (!save_db_ready()) {
-        ImGui::TextUnformatted("Save DB not ready.");
-    } else {
-        SaveDbRipScore rip = {};
-        int rc = save_db_rip_score(&rip);
-        if (rc < 0)
-            ImGui::TextUnformatted("Loading…");
-        else if (rc == 0)
-            ImGui::TextUnformatted("No saved RIP score row.");
-        else {
-            char buf[96];
-            snprintf(buf, sizeof(buf), "%lld", (long long)rip.score);
-            info_row("Score", buf);
-            snprintf(buf, sizeof(buf), "%lld", (long long)rip.cap);
-            info_row("Cap", buf);
-            snprintf(buf, sizeof(buf), "%d", rip.level);
-            info_row("Level", buf);
+    if (tab == 2) {
+        begin_card("RIP SCORE", "Read-only on console for now (save has no write path yet)");
+        if (!save_db_ready()) {
+            ImGui::TextUnformatted("Save DB not ready.");
+        } else {
+            SaveDbRipScore rip = {};
+            int rc = save_db_rip_score(&rip);
+            if (rc < 0)
+                ImGui::TextUnformatted("Loading…");
+            else if (rc == 0)
+                ImGui::TextUnformatted("No saved RIP score row.");
+            else {
+                char buf[96];
+                snprintf(buf, sizeof(buf), "%lld", (long long)rip.score);
+                info_row("Score", buf);
+                snprintf(buf, sizeof(buf), "%lld", (long long)rip.cap);
+                info_row("Cap", buf);
+                snprintf(buf, sizeof(buf), "%d", rip.level);
+                info_row("Level", buf);
+            }
         }
+        end_card();
     }
-    end_card();
 }
 
 static void draw_skater_page(void) {
@@ -432,231 +466,239 @@ static void draw_skater_page(void) {
     rs_noclip_fill_status(&nc);
     char buf[96];
 
-    begin_card("NOCLIP", "ReSkate-style velocity flight");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped(
-        "Starts OFF each boot. Character only — never the board. Does nothing while riding "
-        "(status: hop off). Close menu, then LS relative to facing, L2/R2 down/up, L3 boost. "
-        "Idle holds altitude. Right stick scrolls this page.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
+    static const char *const k_tabs[] = {"CHEATS", "TIME", "STATS"};
+    const int tab = category_tabs(k_tabs, 3);
+    if (tab == 0) {
+        begin_card("NOCLIP", "ReSkate-style velocity flight");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped(
+            "Starts OFF each boot. Character only — never the board. Does nothing while riding "
+            "(status: hop off). Close menu, then LS relative to facing, L2/R2 down/up, L3 boost. "
+            "Idle holds altitude. Right stick scrolls this page.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
 
-    bool fly = rs_skater_noclip() != 0;
-    if (ImGui::Checkbox("Noclip", &fly))
-        rs_skater_set_noclip(fly ? 1 : 0);
-    claim_page_item_focus();
+        bool fly = rs_skater_noclip() != 0;
+        if (ImGui::Checkbox("Noclip", &fly))
+            rs_skater_set_noclip(fly ? 1 : 0);
+        claim_page_item_focus();
 
-    float speed = rs_skater_fly_speed();
-    if (ImGui::SliderFloat("Fly speed (m/s)", &speed, 0.6f, 150.0f, "%.0f"))
-        rs_skater_set_fly_speed(speed);
-    claim_page_item_focus();
+        float speed = rs_skater_fly_speed();
+        if (ImGui::SliderFloat("Fly speed (m/s)", &speed, 0.6f, 150.0f, "%.0f"))
+            rs_skater_set_fly_speed(speed);
+        claim_page_item_focus();
 
-    ImGui::Spacing();
-    info_row("hooks", nc.step_hooked && nc.motion_hooked ? "ready" : "missing");
-    info_row("armed", nc.noclip_armed ? "yes" : "no");
-    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.step_calls);
-    info_row("physics ticks", buf);
-    snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.motion_calls);
-    info_row("motion ticks", buf);
-    snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.apply_ok, (unsigned long long)nc.apply_fail);
-    info_row("apply ok/fail", buf);
-    snprintf(buf, sizeof(buf), "%u / %u (want 9/26)", nc.last_board_parts, nc.last_rig_parts);
-    info_row("board/rig parts", buf);
-    snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)nc.sticky_core);
-    info_row("sticky core", buf);
-    info_row("status", nc.status[0] ? nc.status : "-");
-    end_card();
-
-    begin_card("NO BAIL", "Never wipe out");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped(
-        "First step: the physics state selector never picks wipeout, the skater keeps its state. "
-        "The bail animation and sound may still play. Untested on console.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    bool nobail = rs_skater_no_bail() != 0;
-    ImGui::BeginDisabled(!rs_skater_no_bail_ready());
-    if (ImGui::Checkbox("No Bail", &nobail))
-        rs_skater_set_no_bail(nobail ? 1 : 0);
-    claim_page_item_focus();
-    ImGui::EndDisabled();
-    snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
-    info_row("wipeouts refused", buf);
-    info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
-    end_card();
-
-    begin_card("BOOSTS", "Off-board velocity kick");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("Adds speed to the skater once, only while off the board (bailed or on foot). Untested on console.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    static float boost_forward = 15.0f, boost_up = 8.0f;
-    ImGui::SliderFloat("Forward (m/s)", &boost_forward, 1.0f, 100.0f, "%.0f");
-    claim_page_item_focus();
-    ImGui::SliderFloat("Up (m/s)", &boost_up, 1.0f, 60.0f, "%.0f");
-    claim_page_item_focus();
-    if (ImGui::Button("Forward boost"))
-        rs_skater_boost(boost_forward, 0.0f);
-    claim_page_item_focus();
-    ImGui::SameLine();
-    if (ImGui::Button("Up boost"))
-        rs_skater_boost(0.0f, boost_up);
-    claim_page_item_focus();
-    end_card();
-
-    begin_card("GAME SPEED", "Slow motion (SimulationTime.TimeScale)");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("1.00 = the game's own speed. Applied within half a second, never in an online session. Untested on console.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    float game_speed = rs_skater_game_speed();
-    if (ImGui::SliderFloat("Speed", &game_speed, 0.1f, 1.0f, "%.2fx"))
-        rs_skater_set_game_speed(game_speed);
-    claim_page_item_focus();
-    if (ImGui::Button("Normal speed"))
-        rs_skater_set_game_speed(1.0f);
-    claim_page_item_focus();
-    RsSimTime sim = {};
-    rs_skater_sim_time(&sim);
-    if (sim.ready) {
-        snprintf(buf, sizeof(buf), "%.3f", (double)sim.time_scale);
-        info_row("TimeScale", buf);
-        snprintf(buf, sizeof(buf), "%u / s", sim.sim_rate);
-        info_row("sim rate", buf);
-        snprintf(buf, sizeof(buf), "%.0f", (double)sim.max_sim_fps);
-        info_row("max sim fps", buf);
-    } else {
-        info_row("settings", "not found yet");
+        ImGui::Spacing();
+        info_row("hooks", nc.step_hooked && nc.motion_hooked ? "ready" : "missing");
+        info_row("armed", nc.noclip_armed ? "yes" : "no");
+        snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.step_calls);
+        info_row("physics ticks", buf);
+        snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.motion_calls);
+        info_row("motion ticks", buf);
+        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.apply_ok, (unsigned long long)nc.apply_fail);
+        info_row("apply ok/fail", buf);
+        snprintf(buf, sizeof(buf), "%u / %u (want 9/26)", nc.last_board_parts, nc.last_rig_parts);
+        info_row("board/rig parts", buf);
+        snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)nc.sticky_core);
+        info_row("sticky core", buf);
+        info_row("status", nc.status[0] ? nc.status : "-");
+        end_card();
     }
-    end_card();
-
-    begin_card("HALL OF MEAT", "Bails and the game's slam score");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("Bails as the physics state selector picks them (none while No Bail is on); slam score read from the "
-                       "game's score HUD. Read-only. Untested on console.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    RsBailStats bails = {};
-    rs_bail_stats(&bails);
-    snprintf(buf, sizeof(buf), "%u%s", bails.bails, bails.in_bail ? " (bailing)" : "");
-    info_row("bails", buf);
-    snprintf(buf, sizeof(buf), "%.1f s / %.1f s", (double)bails.last_seconds, (double)bails.longest_seconds);
-    info_row("last / longest", buf);
-    snprintf(buf, sizeof(buf), "%.0f / %.0f", (double)bails.last_slam, (double)bails.best_slam);
-    info_row("slam last / best", buf);
-    if (ImGui::Button("Reset bails"))
-        rs_bail_reset();
-    claim_page_item_focus();
-    ImGui::Spacing();
-    RsScoreHud hud = {};
-    rs_score_hud(&hud);
-    if (hud.ready) {
-        snprintf(buf, sizeof(buf), "%.0f x%.1f%s%s", (double)hud.line_score, (double)hud.multiplier, hud.action ? " live" : "",
-                 hud.slam ? " SLAM" : "");
-        info_row("line", buf);
-        snprintf(buf, sizeof(buf), "%s %s", hud.header[0] ? hud.header : "-", hud.descriptor);
-        info_row("sequence", buf);
-        snprintf(buf, sizeof(buf), "%u / %u", hud.landed, hud.broken);
-        info_row("tricks ok / broken", buf);
-        snprintf(buf, sizeof(buf), "%.0f (x%.1f)", (double)hud.last_points, (double)hud.last_multiplier);
-        info_row("last trick", buf);
-    } else {
-        info_row("score HUD", cfg_enabled("score_hud") ? "not found yet" : "off");
+    if (tab == 0) {
+        begin_card("NO BAIL", "Never wipe out");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped(
+            "First step: the physics state selector never picks wipeout, the skater keeps its state. "
+            "The bail animation and sound may still play. Untested on console.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+        bool nobail = rs_skater_no_bail() != 0;
+        ImGui::BeginDisabled(!rs_skater_no_bail_ready());
+        if (ImGui::Checkbox("No Bail", &nobail))
+            rs_skater_set_no_bail(nobail ? 1 : 0);
+        claim_page_item_focus();
+        ImGui::EndDisabled();
+        snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
+        info_row("wipeouts refused", buf);
+        info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
+        end_card();
     }
-    end_card();
-
-    begin_card("TRICK FEED", "The score HUD's trick list");
-    cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.",
-               "trick_feed");
-    info_row("hook", rs_trick_feed_hooked() ? "ready" : "missing");
-    RsTrickNote notes[8];
-    int note_count = rs_trick_feed(notes, 8);
-    for (int i = 0; i < note_count; i++) {
-        const char *what = notes[i].kind == 'n' ? "trick" : notes[i].kind == 's' ? "side" : notes[i].kind == 'l' ? "landing"
-                         : notes[i].kind == 'b' ? "body spin" : notes[i].kind == 'r' ? "board spin" : notes[i].kind == 'k' ? "stance"
-                         : "modifier";
-        info_row(what, notes[i].text);
+    if (tab == 0) {
+        begin_card("BOOSTS", "Off-board velocity kick");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("Adds speed to the skater once, only while off the board (bailed or on foot). Untested on console.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+        static float boost_forward = 15.0f, boost_up = 8.0f;
+        ImGui::SliderFloat("Forward (m/s)", &boost_forward, 1.0f, 100.0f, "%.0f");
+        claim_page_item_focus();
+        ImGui::SliderFloat("Up (m/s)", &boost_up, 1.0f, 60.0f, "%.0f");
+        claim_page_item_focus();
+        if (ImGui::Button("Forward boost"))
+            rs_skater_boost(boost_forward, 0.0f);
+        claim_page_item_focus();
+        ImGui::SameLine();
+        if (ImGui::Button("Up boost"))
+            rs_skater_boost(0.0f, boost_up);
+        claim_page_item_focus();
+        end_card();
     }
-    end_card();
-
-    begin_card("MORE", "Coming later");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("Freecam, first person, boosts - same SKATER page on PC.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    end_card();
+    if (tab == 1) {
+        begin_card("GAME SPEED", "Slow motion (SimulationTime.TimeScale)");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("1.00 = the game's own speed. Applied within half a second, never in an online session. Untested on console.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+        float game_speed = rs_skater_game_speed();
+        if (ImGui::SliderFloat("Speed", &game_speed, 0.1f, 1.0f, "%.2fx"))
+            rs_skater_set_game_speed(game_speed);
+        claim_page_item_focus();
+        if (ImGui::Button("Normal speed"))
+            rs_skater_set_game_speed(1.0f);
+        claim_page_item_focus();
+        RsSimTime sim = {};
+        rs_skater_sim_time(&sim);
+        if (sim.ready) {
+            snprintf(buf, sizeof(buf), "%.3f", (double)sim.time_scale);
+            info_row("TimeScale", buf);
+            snprintf(buf, sizeof(buf), "%u / s", sim.sim_rate);
+            info_row("sim rate", buf);
+            snprintf(buf, sizeof(buf), "%.0f", (double)sim.max_sim_fps);
+            info_row("max sim fps", buf);
+        } else {
+            info_row("settings", "not found yet");
+        }
+        end_card();
+    }
+    if (tab == 2) {
+        begin_card("HALL OF MEAT", "Bails and the game's slam score");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("Bails as the physics state selector picks them (none while No Bail is on); slam score read from the "
+                           "game's score HUD. Read-only. Untested on console.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+        RsBailStats bails = {};
+        rs_bail_stats(&bails);
+        snprintf(buf, sizeof(buf), "%u%s", bails.bails, bails.in_bail ? " (bailing)" : "");
+        info_row("bails", buf);
+        snprintf(buf, sizeof(buf), "%.1f s / %.1f s", (double)bails.last_seconds, (double)bails.longest_seconds);
+        info_row("last / longest", buf);
+        snprintf(buf, sizeof(buf), "%.0f / %.0f", (double)bails.last_slam, (double)bails.best_slam);
+        info_row("slam last / best", buf);
+        if (ImGui::Button("Reset bails"))
+            rs_bail_reset();
+        claim_page_item_focus();
+        ImGui::Spacing();
+        RsScoreHud hud = {};
+        rs_score_hud(&hud);
+        if (hud.ready) {
+            snprintf(buf, sizeof(buf), "%.0f x%.1f%s%s", (double)hud.line_score, (double)hud.multiplier, hud.action ? " live" : "",
+                     hud.slam ? " SLAM" : "");
+            info_row("line", buf);
+            snprintf(buf, sizeof(buf), "%s %s", hud.header[0] ? hud.header : "-", hud.descriptor);
+            info_row("sequence", buf);
+            snprintf(buf, sizeof(buf), "%u / %u", hud.landed, hud.broken);
+            info_row("tricks ok / broken", buf);
+            snprintf(buf, sizeof(buf), "%.0f (x%.1f)", (double)hud.last_points, (double)hud.last_multiplier);
+            info_row("last trick", buf);
+        } else {
+            info_row("score HUD", cfg_enabled("score_hud") ? "not found yet" : "off");
+        }
+        end_card();
+    }
+    if (tab == 2) {
+        begin_card("TRICK FEED", "The score HUD's trick list");
+        cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.",
+                   "trick_feed");
+        info_row("hook", rs_trick_feed_hooked() ? "ready" : "missing");
+        RsTrickNote notes[8];
+        int note_count = rs_trick_feed(notes, 8);
+        for (int i = 0; i < note_count; i++) {
+            const char *what = notes[i].kind == 'n' ? "trick" : notes[i].kind == 's' ? "side" : notes[i].kind == 'l' ? "landing"
+                             : notes[i].kind == 'b' ? "body spin" : notes[i].kind == 'r' ? "board spin" : notes[i].kind == 'k' ? "stance"
+                             : "modifier";
+            info_row(what, notes[i].text);
+        }
+        end_card();
+    }
 }
 
 static void draw_settings_page(void) {
-    begin_card("DISPLAY", "Frame rate");
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, with dynamic resolution "
-                       "(16 ms GPU target, down to 50 %). The PS4 CPU holds the game near 30 (one simulation step a "
-                       "frame); late frames at once lets it run a little above. Off by default.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    int fps_state = fps60_state();
-    bool fps60 = cfg_enabled("fps60") != 0;
-    ImGui::BeginDisabled(fps_state < 0);
-    if (ImGui::Checkbox("60 fps", &fps60))
-        cfg_set("fps60", fps60 ? 1 : 0);
-    claim_page_item_focus();
-    ImGui::EndDisabled();
-    bool tear = cfg_enabled("fps60_tear") != 0;
-    ImGui::BeginDisabled(!fps60);
-    if (ImGui::Checkbox("Show late frames at once (tearing)", &tear))
-        cfg_set("fps60_tear", tear ? 1 : 0);
-    claim_page_item_focus();
-    ImGui::EndDisabled();
-    static float s_render_scale = 1.0f;
-    static bool s_scale_on;
-    if (ImGui::Checkbox("Lower render scale (session)", &s_scale_on))
-        fps60_set_render_scale(s_scale_on ? s_render_scale : 0);
-    claim_page_item_focus();
-    ImGui::BeginDisabled(!s_scale_on);
-    if (ImGui::SliderFloat("Render scale", &s_render_scale, 0.5f, 1.0f, "%.2f") && s_scale_on)
-        fps60_set_render_scale(s_render_scale);
-    claim_page_item_focus();
-    ImGui::EndDisabled();
-    char scale[32];
-    snprintf(scale, sizeof(scale), "%.2f", (double)fps60_render_scale());
-    info_row("render scale", scale);
-    info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
-    char rate[32];
-    snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());
-    info_row("frame rate", rate);
-    end_card();
+    static const char *const k_tabs[] = {"DISPLAY", "MENU", "GAMEPLAY"};
+    const int tab = category_tabs(k_tabs, 3);
+    if (tab == 0) {
+        begin_card("DISPLAY", "Frame rate");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, with dynamic resolution "
+                           "(16 ms GPU target, down to 50 %). The PS4 CPU holds the game near 30 (one simulation step a "
+                           "frame); late frames at once lets it run a little above. Off by default.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+        int fps_state = fps60_state();
+        bool fps60 = cfg_enabled("fps60") != 0;
+        ImGui::BeginDisabled(fps_state < 0);
+        if (ImGui::Checkbox("60 fps", &fps60))
+            cfg_set("fps60", fps60 ? 1 : 0);
+        claim_page_item_focus();
+        ImGui::EndDisabled();
+        bool tear = cfg_enabled("fps60_tear") != 0;
+        ImGui::BeginDisabled(!fps60);
+        if (ImGui::Checkbox("Show late frames at once (tearing)", &tear))
+            cfg_set("fps60_tear", tear ? 1 : 0);
+        claim_page_item_focus();
+        ImGui::EndDisabled();
+        static float s_render_scale = 1.0f;
+        static bool s_scale_on;
+        if (ImGui::Checkbox("Lower render scale (session)", &s_scale_on))
+            fps60_set_render_scale(s_scale_on ? s_render_scale : 0);
+        claim_page_item_focus();
+        ImGui::BeginDisabled(!s_scale_on);
+        if (ImGui::SliderFloat("Render scale", &s_render_scale, 0.5f, 1.0f, "%.2f") && s_scale_on)
+            fps60_set_render_scale(s_render_scale);
+        claim_page_item_focus();
+        ImGui::EndDisabled();
+        char scale[32];
+        snprintf(scale, sizeof(scale), "%.2f", (double)fps60_render_scale());
+        info_row("render scale", scale);
+        info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
+        char rate[32];
+        snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());
+        info_row("frame rate", rate);
+        end_card();
+    }
+    if (tab == 1) {
+        begin_card("MENU", "Controls for this overlay");
+        static float s_scale = 1.0f;
+        ImGui::SliderFloat("Menu scale (session)", &s_scale, 0.75f, 1.35f, "%.2fx");
+        ImGui::GetStyle().FontScaleMain = s_scale;
+        claim_page_item_focus(); /* if toggle somehow skipped */
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("Scale is session-only. Circle — back to the rail.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+        end_card();
 
-    begin_card("MENU", "Controls for this overlay");
-    static float s_scale = 1.0f;
-    ImGui::SliderFloat("Menu scale (session)", &s_scale, 0.75f, 1.35f, "%.2fx");
-    ImGui::GetStyle().FontScaleMain = s_scale;
-    claim_page_item_focus(); /* if toggle somehow skipped */
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("Scale is session-only. Circle — back to the rail.");
-    ImGui::PopStyleColor();
-    ImGui::PopItemFlag();
-    end_card();
-
-    /* Engine settings groups (features/boot/engine_settings.c). Off puts the game's own value back. */
-    begin_card("GAMEPLAY", "Engine switches, as ReSkate's gameplay settings");
-    cfg_toggle("Activities", "Challenges, quests and their markers in the world and on the map.", "gameplay_activities");
-    cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel on the throwdown picker; 1 s join countdown.",
-               "throwdown_modes");
-    cfg_toggle("No idle kick", "Turns off the in-game timeouts and the inactivity kick back to the title screen.", "local_timeouts");
-    cfg_toggle("Skater collision", "Players collide with each other.", "party_collision");
-    cfg_toggle("Player progression", "The game's progression graphs and competitive rank.", "gameplay_progression");
-    cfg_toggle("Developer menus", "Dev-only menu, content browser, legacy progression menu, new map, old Build Kit browser.",
-               "gameplay_dev_menus");
-    end_card();
+        /* Engine settings groups (features/boot/engine_settings.c). Off puts the game's own value back. */
+    }
+    if (tab == 2) {
+        begin_card("GAMEPLAY", "Engine switches, as ReSkate's gameplay settings");
+        cfg_toggle("Activities", "Challenges, quests and their markers in the world and on the map.", "gameplay_activities");
+        cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel on the throwdown picker; 1 s join countdown.",
+                   "throwdown_modes");
+        cfg_toggle("No idle kick", "Turns off the in-game timeouts and the inactivity kick back to the title screen.", "local_timeouts");
+        cfg_toggle("Skater collision", "Players collide with each other.", "party_collision");
+        cfg_toggle("Player progression", "The game's progression graphs and competitive rank.", "gameplay_progression");
+        cfg_toggle("Developer menus", "Dev-only menu, content browser, legacy progression menu, new map, old Build Kit browser.",
+                   "gameplay_dev_menus");
+        end_card();
+    }
 }
 
 static void draw_page_body(void) {

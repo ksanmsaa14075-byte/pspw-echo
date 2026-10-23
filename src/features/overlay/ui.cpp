@@ -171,7 +171,7 @@ static void feed_pad(ImGuiIO &io, uint32_t buttons, int lx, int ly) {
     } k_map[] = {{0x10, ImGuiKey_GamepadDpadUp},   {0x20, ImGuiKey_GamepadDpadRight}, {0x40, ImGuiKey_GamepadDpadDown},
                  {0x80, ImGuiKey_GamepadDpadLeft}, {0x4000, ImGuiKey_GamepadFaceDown}, {0x2000, ImGuiKey_GamepadFaceRight},
                  {0x8000, ImGuiKey_GamepadFaceLeft}, {0x1000, ImGuiKey_GamepadFaceUp}, {0x400, ImGuiKey_GamepadL1},
-                 {0x800, ImGuiKey_GamepadR1}};
+                 {0x800, ImGuiKey_GamepadR1},       {0x100, ImGuiKey_GamepadL2},       {0x200, ImGuiKey_GamepadR2}};
     for (const auto &m : k_map)
         io.AddKeyEvent(m.key, (buttons & m.bit) != 0);
     auto axis = [](int v) { return v > 250 ? (float)(v - 250) / 750.f : 0.f; };

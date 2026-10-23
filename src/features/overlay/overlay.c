@@ -159,10 +159,11 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
 }
 
 // ---- the ImGui panel (ui.cpp) copied into the displayed buffer ----
-// The panel sits at the bottom centre: the display scans from the top after the flip, so the lower part of the screen gives the longest head start.
+// The panel sits in the middle of the screen (user request 2026-10-23; the copy takes ~1 ms since the UI thread split, the
+// bottom's head start on the scan-out is no longer needed).
 // The copy runs in the order of the addresses: video memory is write-combined, scattered stores (row by row in a tiled buffer) were too slow.
 #define RS_UI_X 416 // multiples of 32: the panel covers whole tiles, so its pixels form long runs of consecutive addresses
-#define RS_UI_Y (1080 - 40 - RS_UI_H)
+#define RS_UI_Y ((1080 - RS_UI_H) / 2 & ~31) // 160: whole tiles, as RS_UI_X
 typedef struct {
     uint32_t off, idx; // byte offset in the display buffer, pixel index in the panel image
 } blit_entry;
