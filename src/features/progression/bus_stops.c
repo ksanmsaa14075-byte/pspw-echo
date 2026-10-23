@@ -101,20 +101,34 @@ static uint64_t *alloc_array(game_alloc_fn alloc, uint32_t count, uint32_t size)
     return (uint64_t *)(block + 2);
 }
 
+// Why a request went to the game, logged for the first RS_MAX_FORWARD_LOGS requests (no "answered" line in the run of
+// 2026-10-22: the stops never showed on the map).
+#define RS_MAX_FORWARD_LOGS 12
+static int forwarded(uint64_t data, uint32_t count, const char *why) {
+    static volatile uint32_t logged;
+    if (__sync_fetch_and_add(&logged, 1) >= RS_MAX_FORWARD_LOGS)
+        return 0;
+    char first[64] = "";
+    if (data && count)
+        read_cstr(stall_u64(data), first, sizeof(first));
+    rs_log("OrbiSkate: [+%lu ms] bus stops: request of %u id(s) (first '%s') forwarded: %s", elapsed_ms(), count, first, why);
+    return 0;
+}
+
 // Completes the request as the server would, then releases our copy (the callback copies what it keeps, as the
 // native error path shows). Returns 0 if the request must go to the game.
 static int complete(uint64_t *out, uint64_t *const *ids, uint64_t **callback) {
     uint64_t data = ids ? (uint64_t)*ids : 0;
     uint32_t count = data ? stall_u32(data - 4) & 0x7fffffff : 0;
     if (!count || count > RS_MAX_IDS || !callback || !*callback)
-        return 0;
+        return forwarded(data, count, "no ids, too many or no callback");
     for (uint32_t i = 0; i < count; i++)
         if (!owned_bus_stop((const char *)stall_u64(data + i * 8ull)))
-            return 0;
+            return forwarded(data, count, "an id is not an owned bus stop");
     uint64_t cgm = stall_u64(g_base + ADDR_CLIENT_GAME_MANAGER), group = cgm ? stall_u64(cgm + 0x68) : 0;
     uint64_t begin = group ? stall_u64(group + 0x88) : 0, end = group ? stall_u64(group + 0x90) : 0;
     if (!begin || end < begin || (end - begin) % 16 || (end - begin) / 16 > RS_MAX_MEMBERS)
-        return 0;
+        return forwarded(data, count, group ? "group member list empty or invalid" : "no client game manager group");
     const char *eids[RS_MAX_MEMBERS];
     uint32_t eid_count = 0;
     for (uint64_t it = begin; it < end; it += 16) {
@@ -127,7 +141,7 @@ static int complete(uint64_t *out, uint64_t *const *ids, uint64_t **callback) {
             eids[eid_count++] = eid;
     }
     if (!eid_count)
-        return 0;
+        return forwarded(data, count, "no group member has an eid");
     for (uint32_t i = 1; i < eid_count; i++) // sorted, as ReSkate gather_group_eids
         for (uint32_t k = i; k > 0 && strcmp(eids[k - 1], eids[k]) > 0; k--) {
             const char *t = eids[k];
@@ -137,7 +151,7 @@ static int complete(uint64_t *out, uint64_t *const *ids, uint64_t **callback) {
     game_free_fn release = *(game_free_fn *)(g_base + ADDR_GAME_FREE);
     Element *elements = (Element *)alloc_array(alloc, eid_count, sizeof(Element));
     if (!elements)
-        return 0;
+        return forwarded(data, count, "allocation failed");
     uint64_t empty_string = g_base + ADDR_EMPTY_STRING, empty_array = g_base + ADDR_EMPTY_ARRAY;
     for (uint32_t i = 0; i < eid_count; i++) {
         Element *e = &elements[i];
