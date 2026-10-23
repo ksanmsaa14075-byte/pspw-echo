@@ -33,8 +33,9 @@ uint64_t settings_object(uint64_t type, uint64_t *cache) {
 //   and EA's error reports only feed EA's servers, and the in-game advertising has nothing to show but costs frame time;
 // - the client_tick.cpp enable_saved_feature switches of the local features: FastTravelPointsEnabled (bus stops),
 //   EnableNeighborhoodRank (neighborhoods), BoardWearEnabled (board wear, notes/re/progression_board_wear.md);
-// - the groups of Extension/Settings/gameplay_settings_override.cpp, off by default as there: gameplay_activities,
-//   gameplay_progression, gameplay_dev_menus and party_collision (ReSkate's player_collision).
+// - the groups of Extension/Settings/gameplay_settings_override.cpp, off by default as there: gameplay_progression,
+//   gameplay_dev_menus and party_collision (ReSkate's player_collision). gameplay_activities is on: without it the
+//   challenges have no marker in the world nor on the map (user report of 2026-10-23).
 // Each field offset comes from the game's own field record (an ADDR_SITES entry, bytes checked); the value is written
 // again whenever the game puts it back (notes/re/boot_engine_settings.md).
 static const struct {
