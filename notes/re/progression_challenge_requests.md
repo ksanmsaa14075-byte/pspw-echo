@@ -72,3 +72,16 @@ the request. The client tick saves (`challenge_progress` attempt + 1 on begin; o
 `challenge_goals` and a `challenge_receipts` row), then runs the invoker with success (or a `0xc5365a61` error) and
 destroys its callback copy. End needs a begin in this session (ReSkate `r.attempts`).
 Not ported: virtual co-op leavers, the selected challenge progress refresh after an end.
+
+## Completion delivery (2026-10-23, not tested on console)
+
+Report (a tester, 2026-10-23): after a challenge ends, every challenge disappears from the map; holding square to end one
+early crashes. ReSkate `deliver_local_challenge_completion`: `EndChallengeV2Callback` (graph key `0x388b3076`, layout
+`{64, 72, 46, 123, 7, 0, 1, 327689, 1441792, 66560}`) sends `OnAmpActivityEndRecieved_Global` with the participant's EID,
+and the native sender (PC `0x1406de170`) rejects the empty EID: the game is never told the activity ended. The plugin
+dispatches the graph's event itself (`deliver_challenge_completion`, expression hooks, pc 0) to `[owner+0x18]` with the
+existing dispatch site. No new eboot address: the event type (hash `0x24eed77c`, size 16, GUID `24c25bb4…`) is game data
+(not found in the eboot, as expected for a script event), checked at run time. Log line: `local challenge end '…':
+completion delivered` or `BLOCKED at <stage>`. Deduced, not proven: the missing event is why the markers vanish.
+Also: `hydrate_challenges` now re-checks its first entry, in case the game empties the map in place (same buckets).
+The early-end crash is not explained yet: no log of it.

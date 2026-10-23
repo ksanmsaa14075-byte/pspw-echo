@@ -25,11 +25,18 @@ typedef struct {
     char players[RS_MAX_CHALLENGE_PLAYERS][64];
     char goals[SAVE_DB_MAX_CHALLENGE_GOALS][64];
     const char *reject; // set when the request is invalid: answered with an error
+    int local_delivery; // end of the local player's own result (empty player id, alone): its completion is delivered
 } PendingChallenge;
 static PendingChallenge g_pending_challenges[RS_MAX_PENDING_CHALLENGES];
 static int g_pending_challenge_count;
 static uint32_t g_challenge_attempts[64]; // attempt begun this session, by catalog slot (ReSkate r.attempts)
 static char g_challenge_attempt_ids[64][64];
+// Armed while the end callback of the local player's result runs (game thread): deliver_challenge_completion.
+static struct {
+    int armed, delivered;
+    int32_t code;
+    const char *blocked;
+} g_delivery;
 
 static int local_challenge(const char *id) {
     const SaveDbChallenge *list = NULL;
@@ -91,6 +98,7 @@ static uint64_t *local_challenge_request(int ending, uint64_t *out, const char *
             }
         }
         r->player_count = n < 0 ? 0 : (int)n;
+        r->local_delivery = !local[0] && r->player_count == 1 && !r->players[0][0];
         uint32_t *attempt = attempt_slot(id, 0);
         r->reject = n <= 0                ? "invalid participants"
                     : r->local_player < 0 ? "local player not among the participants"
@@ -162,7 +170,13 @@ void update_challenge_requests(void) {
             for (int i = 0; i < r->player_count; i++)
                 players.v[i] = r->players[i];
             r->storage[1] = (uint64_t)players.v;
+            g_delivery.armed = r->local_delivery, g_delivery.delivered = 0, g_delivery.blocked = "callback not observed";
+            memcpy(&g_delivery.code, (const uint8_t *)error + 32, 4);
             ((challenge_invoke_fn)end)(error, r->storage);
+            g_delivery.armed = 0;
+            if (r->local_delivery)
+                rs_log("OrbiSkate: [+%lu ms] local challenge end '%s': completion %s%s", elapsed_ms(), r->id,
+                       g_delivery.delivered ? "delivered" : "BLOCKED at ", g_delivery.delivered ? "" : g_delivery.blocked);
         } else if (!r->ending && begin && manager) {
             ((challenge_invoke_fn)begin)(error, r->storage);
         }
@@ -422,6 +436,49 @@ static unsigned index_challenges(uint64_t owner, const SaveDbChallenge *list, in
 }
 #endif
 
+// ReSkate deliver_local_challenge_completion. The end callback graph (EndChallengeV2Callback) sends
+// OnAmpActivityEndRecieved_Global with the participant's backend EID, and the native sender rejects the empty EID of the
+// offline player: the game never learns the activity ended. While our end callback for the local player's own result
+// runs, once that graph has returned (pc 0), its event (type and payload from the graph's own pages) is dispatched to the
+// client context, as the sender would. Graph key, layout and event type are game data, the same as on PC (the trigger
+// graphs of triggers.c match); every read is checked. Called from the expression hooks, game thread.
+static uint64_t g_challenge_owner;
+#define RS_END_CALLBACK_KEY 0x388b3076u
+static const uint32_t RS_END_CALLBACK_LAYOUT[10] = {64, 72, 46, 123, 7, 0, 1, 327689, 1441792, 66560};
+static const uint8_t RS_AMP_END_EVENT_GUID[16] = {0x24, 0xc2, 0x5b, 0xb4, 0x9f, 0x0d, 0x03, 0x73,
+                                                  0x28, 0x6a, 0xeb, 0x83, 0x76, 0xeb, 0xe2, 0xb6};
+#define RS_AMP_END_EVENT_HASH 0x24eed77cu
+void deliver_challenge_completion(uint64_t vm, uint32_t pc) {
+    if (!g_delivery.armed || g_delivery.delivered || pc)
+        return;
+    uint64_t resource = stall_u64(vm + ADDR_VM_RESOURCE);
+    if (!resource || resource == ~0ull || stall_u32(resource + ADDR_EXPRESSION_KEY) != RS_END_CALLBACK_KEY)
+        return;
+    g_delivery.blocked = "graph layout";
+    uint64_t instance = stall_u64(vm + ADDR_VM_INSTANCE);
+    if (!readable(resource + ADDR_EXPRESSION_LAYOUT, 40, NULL, NULL) ||
+        memcmp((const void *)(resource + ADDR_EXPRESSION_LAYOUT), RS_END_CALLBACK_LAYOUT, 40) || stall_u64(instance) != resource)
+        return;
+    g_delivery.blocked = "event metadata";
+    // The page table follows the graph's frame (layout[0]) aligned to 16: 0x40 for this callback.
+    uint64_t pages = instance + ((RS_END_CALLBACK_LAYOUT[0] + 15u) & ~15u);
+    uint64_t type = stall_u64(stall_u64(pages) + 16), meta = stall_u64(type), payload = stall_u64(pages + 16);
+    if (meta == ~0ull || !readable(meta, 24, NULL, NULL) || stall_u32(meta) != RS_AMP_END_EVENT_HASH ||
+        (stall_u32(meta + 4) & 0x3e0) != 0x40 || stall_u32(meta + 4) >> 16 != 16 ||
+        memcmp((const void *)(meta + 8), RS_AMP_END_EVENT_GUID, 16))
+        return;
+    g_delivery.blocked = "event payload";
+    if (payload == ~0ull || !readable(payload, 16, NULL, NULL) || (int32_t)stall_u32(payload) != g_delivery.code)
+        return;
+    g_delivery.blocked = "client context";
+    uint64_t ctx = g_challenge_owner ? stall_u64(g_challenge_owner + ADDR_CHALLENGES_CONTEXT) : 0;
+    if (!ctx || ctx == ~0ull)
+        return;
+    const uint32_t options[3] = {0, 1, 0};
+    g_delivery.delivered = 1;
+    ((challenge_dispatch_fn)(g_base + ADDR_CHALLENGE_SITES[3].offset))(ctx, type, (const void *)payload, options, 0);
+}
+
 void hydrate_challenges(uint64_t client) {
     static int state; // 0 unchecked, 1 natives verified, -1 refused
     static uint64_t done_buckets, done_owner;
@@ -440,8 +497,11 @@ void hydrate_challenges(uint64_t client) {
         mgr == ~0ull || !buckets || buckets == ~0ull || !kinds || kinds == ~0ull || !count || count > 0x100000 ||
         !kind_count || kind_count > 0x100000)
         return;
-    if (owner == done_owner && buckets == done_buckets && count == done_count)
-        return; // map unchanged since our last pass
+    g_challenge_owner = owner;
+    // Map unchanged since our last pass. The game may also empty it in place (same buckets): check our first entry.
+    if (owner == done_owner && buckets == done_buckets && count == done_count &&
+        challenge_map_lookup(owner + ADDR_CHALLENGES_BUCKETS, list[0].id))
+        return;
     if (!state && (state = challenge_natives_ok() ? 1 : -1) < 0)
         return;
     model_create_fn create = (model_create_fn)(g_base + ADDR_CHALLENGE_SITES[0].offset);
@@ -531,6 +591,7 @@ void hydrate_challenges(uint64_t client) {
         state = -1; // a model creation returned 0: stop, the log above says where
 }
 #else
+void deliver_challenge_completion(uint64_t vm, uint32_t pc) {}
 void probe_challenge_owner(uint64_t client) {}
 void hydrate_challenges(uint64_t client) {}
 #endif

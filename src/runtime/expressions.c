@@ -46,6 +46,7 @@ static void execute_expression_hook(uint64_t vm, uint32_t pc) {
         *slot = vm;
     travel_from_expression(vm, 0);
     ((execute_expression_fn)g_expr_detour.StubPtr)(vm, pc);
+    deliver_challenge_completion(vm, pc);
     travel_from_expression(vm, 1);
     if (slot)
         *slot = previous;
@@ -61,6 +62,7 @@ static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t 
         *slot = vm;
     travel_from_expression(vm, 0);
     ((execute_profiled_expression_fn)g_expr_profiled_detour.StubPtr)(vm, pc, profiler);
+    deliver_challenge_completion(vm, pc);
     travel_from_expression(vm, 1);
     if (slot)
         *slot = previous;
