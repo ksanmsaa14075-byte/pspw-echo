@@ -22,3 +22,12 @@ copies the panel before the flip.
 - `gpu submits N injected M` in the 600-flip log line: N = 0 means the game does not go through this export.
 - Ex's earlier attempt (an extra DCB spliced into ForWorkload) crashed: if this one does too, the likely suspects are the packet
   encodings, the command buffer address range (must be GPU-visible), or the ccb array handling.
+
+## Run of 2026-10-23 (build acca3a8): GPU hang — `gpu_overlay` off by default
+
+Menu opened and closed once without trouble; opened again, the left stick moved down in the menu: the game froze and
+crashed. Klog after the crash: `Hp3d time out 0x8002003c`, GPU units busy (DB, CB, SPI, SC, PS on SE1), then
+`GnmCompositor Reset Sequence Start` and the system UI killed and restarted in a loop ("Killing Shell UI since HP3D has
+timed out"); the screen showed a purple, then blue checkerboard (user photos). No `crash:` line in our log: a GPU hang,
+not a CPU fault. Deduced: our injected command buffer (ACQUIRE_MEM + DMA_DATA into the display buffer) left the GPU in a
+bad state; which packet is not known. `gpu_overlay=0` by default (CPU path) until the command buffer is checked.
