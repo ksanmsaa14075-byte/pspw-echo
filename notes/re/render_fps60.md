@@ -43,7 +43,6 @@ settings table, key `fps60`, the game's value put back when off):
 | GameRenderSettings.DynamicResolutionScaleMin (index 36) | 0.5 | `0xc0b8830` | `setting_drs_min` `0xbcb8830` | hash `0x42a2d827`, offset `0x188`, float type |
 | GameRenderSettings.DynamicResolutionScaleTargetTime (index 37) | 16.0 | `0xc0b8848` | `setting_drs_target_time` `0xbcb8848` | hash `0x9b1177ab`, offset `0x114`, float type |
 | SimulationTime.MaxSimFps (key `fps60_sim`, with fps60 only) | 60.0 | see `skater_api.md` | `setting_sim_max_fps` | |
-| SimulationTime.ForceSimRate (key `fps60_sim`) | 60 | see `skater_api.md` | `setting_sim_force_rate` | uint32 type `0xc8b68d8` (`ADDR_UINT32_TYPE`) |
 
 - GameRenderSettings: TypeInfo `0xcd650e0` (`rs_GameRenderSettings_type`, `ADDR_GAME_RENDER_SETTINGS_TYPE` `0xc9650e0`),
   TypeInfoData `0xc7339a0` (size `0x200`, 172 fields, records at `0xc0b84d0`), static init `sub_7B81B20` (class name at
@@ -81,6 +80,22 @@ between 16.7 and 33 ms, so with a vblank flip it is shown every second vblank, e
   argument 9). Off writes 0 back (the game's set_vsync callers pass 0).
 - Render scale (menu slider, session only): GameRenderSettings.ResolutionScale, index 33, record IDA `0xc0b87e8`
   (`setting_resolution_scale` `0xbcb87e8`), hash `0x2000177ddfae`, offset `0x164`, float, read in `sub_79049E0` (`[rax+164h]`).
+
+## The real 30 cap: the game loop's simulation rate (2026-10-23) — confidence `probable`
+
+Console log: still 30.0 flips a second with `fps60_tear` on (`fps60 tearing on` logged): the frames are paced by the game.
+`rs_game_loop_init` (`sub_84E6170`, string `"Initializing GameLoop..."`) reads `SimulationTime.ForceSimRate` once
+(`0x84e6324 mov r15d, [rax+34h]`) and passes it to the game loop factory (vtable +0x148 = `sub_549170`, object 0x898
+bytes): the loop runs at that rate (30 in the PS4 data) and the plugin's later write of the setting is never read again.
+
+| item | IDA | `addr.h` | proof |
+|---|---|---|---|
+| `rs_game_loop` global | `qword_C80E1B8` | `ADDR_GAME_LOOP` `0xc40e1b8` | `rs_game_loop_ctor` (`sub_5492F0`, `rbx = rdi`) ends with `mov cs:qword_C80E1B8, rbx` (`0x549934`) |
+| game loop vtable | `0xbc056d0` | `ADDR_GAME_LOOP_VTABLE` `0xb8056d0` | written by the factory `sub_549170` after the base constructor (base vtable `0xbc05258`) |
+| `rs_game_loop_set_sim_rate(loop, rate)` | `0x54d170` | site `game_loop_set_sim_rate` `0x14d170` | slot 36 of both vtables; `cmp [rdi+4Ch], esi; jz ret; mov [rdi+4Ch], esi`, writes ForceSimRate (`[settings+34h]`), the timer `[rdi+7E0h]` (+0x18 rate, +0x20 `1e9 / rate`), the step of the time component, then the physics (`sub_59C5F40`) |
+| time component | | `ADDR_GAME_LOOP_CONTEXT` `0x28`, `ADDR_GAME_LOOP_TIME_INDEX` `0xca45c68` | `0x54d1f6..0x54d220`: `rcx = [rdi+28h]`, `edx = dword_CE45C68`, `r8 = byte [rcx+rdx+140h] ? rcx+rdx : 0`, `rcx = [r8+60h]`: the plugin calls only when the byte is set and `[+0x60]` is readable |
+
+`fps60_sim` calls the setter from the client tick with 60, and with the rate it found when turned off.
 
 ## Open points
 

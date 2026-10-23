@@ -96,13 +96,12 @@ static const struct {
 #if defined(ADDR_GAME_RENDER_SETTINGS_TYPE)
     // fps60 (features/render/fps60.c flips at 60 Hz): what the game's own 60 fps tiers (target_60_present, target_60_sim)
     // change: dynamic resolution with a 16 ms GPU target (the PS4 data has 33, the regulator's own default is 16.6 ms)
-    // down to 50 % of the render scale (resolution_scale_0_5_to_1), and, under fps60_sim, 60 simulation steps a second
-    // (the PS4 data has 30; twice the CPU work). notes/re/render_fps60.md
+    // down to 50 % of the render scale (resolution_scale_0_5_to_1), and, under fps60_sim, MaxSimFps 60 (the rate itself:
+    // features/render/fps60.c, through the game loop's setter). notes/re/render_fps60.md
     {"fps60", "setting_drs_enable", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 1},
     {"fps60", "setting_drs_target_time", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 16.0f},
     {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.5f},
     {"fps60_sim", "setting_sim_max_fps", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60.0f},
-    {"fps60_sim", "setting_sim_force_rate", ADDR_SIMULATION_TIME_SETTINGS_TYPE, 0x40, 60},
 #endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))

@@ -598,8 +598,8 @@ static void draw_settings_page(void) {
     ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
     ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, with dynamic resolution "
-                       "(16 ms GPU target, down to 50 %). 60 Hz simulation doubles the game's CPU work: compare the "
-                       "frame rate with and without it. Off by default.");
+                       "(16 ms GPU target, down to 50 %). The game itself runs at 30 steps a second: 60 Hz simulation "
+                       "asks its loop for 60 (twice the CPU work), needed to go past 30. Off by default.");
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
     int fps_state = fps60_state();
