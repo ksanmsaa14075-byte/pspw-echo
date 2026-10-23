@@ -95,3 +95,8 @@ client at all. Open: how the server's population reaches the client (ghosts or a
   **none in the server context**. Deduced, not proven: the server has no skater for the local player, so the population
   has no one to materialize around and nothing in relevance to ghost. Next: where the server spawns the player's skater
   (server-side player join on level load), and whether the BAM load path skips it.
+
+Correction (IDA, same day): bit 62 marks an **entity-registry handle**, not a virtual actor. `sub_66A5D00`, `sub_66939C0`,
+`sub_6693D00` resolve it through `qword_C8FC200` (slot = `[reg+0x20] + 320 * (handle & [reg+0x10])`, `{handle, entity}`):
+the 300 pedestrians are real server entities. Probe `5th run`: positions through the registry, and the player manager of
+both realm contexts (`[IDA 0xc9ffbc0 + 8 * realm]`, the table rs_population_system_create reads).

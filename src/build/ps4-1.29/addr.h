@@ -317,6 +317,12 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // LivingWorldSettings TypeInfo (IDA 0xcc5e3b0, data 0xc6f3460 hash 0x7c0a059e size 0x78), looked up by
 // rs_population_system_create. notes/re/world_population.md
 #define ADDR_LIVING_WORLD_SETTINGS_TYPE 0xc85e3b0ull
+// Game context per realm (0 client, 1 server): rs_population_system_create reads [IDA 0xc9ffbc0 + 8 * realm] then
+// + [ADDR_CONTEXT_BUS_OFFSET]; rs_population_server_spawn indexes the managers by [ctx + ADDR_CONTEXT_SYS_INDEX_OFFSET].
+#define ADDR_REALM_CONTEXTS 0xc5ffbc0ull
+// Entity registry for bit-62 handles (IDA qword_C8FC200): slot = [reg+0x20] + 320 * (handle & [reg+0x10]),
+// {u64 handle, entity *}; read so by sub_66A5D00 / sub_66939C0 / sub_6693D00 (population code).
+#define ADDR_ENTITY_REGISTRY 0xc4fc200ull
 
 #define ADDR_SET_FIELDS_SLOT 0xbd25ca0ull
 #define ADDR_SET_FIELDS_FN 0x814bf00ull

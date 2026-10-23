@@ -29,7 +29,13 @@ static uint32_t vector_count(uint64_t at) {
 static void log_actor_positions(const char *what, uint64_t vector) {
     uint64_t begin = stall_u64(vector);
     for (uint32_t i = 0; i < 4 && i < vector_count(vector); i++) {
-        uint64_t e = stall_u64(begin + 8 * i), coll = stall_u64(e + 0x70);
+        uint64_t e = stall_u64(begin + 8 * i);
+        if (e != ~0ull && (e & 0x4000000000000000ull)) { // entity handle: resolve it through the registry
+            uint64_t reg = stall_u64(g_base + ADDR_ENTITY_REGISTRY);
+            uint64_t slot = stall_u64(reg + 0x20) + 320 * (e & stall_u32(reg + 0x10));
+            e = stall_u64(slot) == e ? stall_u64(slot + 8) : ~0ull;
+        }
+        uint64_t coll = stall_u64(e + 0x70);
         if (e == ~0ull || coll == ~0ull || stall_u64(coll) != e) {
             rs_log("OrbiSkate: population:   %s %u: 0x%lx, no transform collection", what, i, (unsigned long)e);
             continue;
@@ -134,6 +140,20 @@ void update_population(void) {
                        (unsigned long)stall_u32(cg + 0x7c80));
                 if (censuses++)
                     goto walk; // positions once
+                // Does the server have a player for the connection? Player manager of each realm's context, read as the
+                // mp probe reads the client's (players vector +0x4c8/+0x4d0, entry [+0x40] == 0 for the local one).
+                for (uint32_t r = 0; r < 2; r++) {
+                    uint64_t ctx = stall_u64(g_base + ADDR_REALM_CONTEXTS + 8 * r);
+                    uint64_t pm = ctx && ctx != ~0ull ? stall_u64(ctx + stall_u32(g_base + ADDR_MP_PLAYER_MANAGER_OFFSET)) : 0;
+                    uint64_t pb = pm && pm != ~0ull ? stall_u64(pm + 0x4c8) : 0, pe = pm && pm != ~0ull ? stall_u64(pm + 0x4d0) : 0;
+                    uint64_t p0 = pe > pb && pe - pb < 0x1000 ? stall_u64(pb) : 0;
+                    rs_log("OrbiSkate: population:   realm %u context 0x%lx (index %lu), player manager 0x%lx vtable IDA 0x%lx, "
+                           "players %ld, first 0x%lx vtable IDA 0x%lx [+0x40] 0x%lx",
+                           r, (unsigned long)ctx, (unsigned long)stall_u32(ctx + stall_u32(g_base + ADDR_CONTEXT_SYS_INDEX_OFFSET)),
+                           (unsigned long)pm, (unsigned long)(stall_u64(pm) - g_base + 0x400000),
+                           pe >= pb && pe - pb < 0x1000 ? (long)((pe - pb) / 8) : -1L, (unsigned long)p0,
+                           (unsigned long)(stall_u64(p0) - g_base + 0x400000), (unsigned long)stall_u32(p0 + 0x40));
+                }
                 log_actor_positions("server car", m + 0xa8);
                 log_actor_positions("server pedestrian", m + 0xe8);
             walk:
