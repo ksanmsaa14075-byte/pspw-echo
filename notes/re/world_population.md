@@ -42,3 +42,13 @@ lines mean the game turns them off again.
 - No `population: realm` line: no manager in that realm (or vtable/realm mismatch).
 - `traffic 0 pedestrians 0` before the write, then cars/pedestrians appear: cause confirmed.
 - Written but still empty: the switches are not enough (config `+0x108` TrafficSystemConfig missing, or `running +0x152` = 0).
+
+## Run of 2026-10-23 (CI build of d595752) — read in the log
+
+- +43553 ms: both realms `traffic 0 pedestrians 0 running 1`, config `0x0`, no actors.
+- +53357 ms (after `loadouts: load 'default'`): both realms `traffic 1 pedestrians 1` **set by the game itself** (no
+  `written` line), config `0x10113c0d30` (same object for both realms), densities `25.0, 75, 15, 35.0, 300`.
+  Server realm (1): `cars 75 pedestrians 300`; client realm (0): `cars 0 pedestrians 0`. User: still no cars nor NPCs.
+- Deduced: the switches are not the cause. The server vectors hold exactly the config maximums (75, 300), so they may be
+  pools rather than live actors. The client realm never gets any: either nothing is spawned, or the server's actors do not
+  reach the client. Next: what fills `+0xa8`/`+0xe8` in each realm, and what 1.25 did differently.
