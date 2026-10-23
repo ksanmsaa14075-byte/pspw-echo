@@ -4,6 +4,7 @@
 uint64_t ghost_level_id(uint64_t mgr);
 extern volatile int g_watcher_started;
 void probe_pending_ghosts(uint64_t mgr);
+extern int g_ghost_census; // probe_pending_ghosts also logs created ghosts by type and resource
 void read_sso(uint64_t s, char *out, size_t n);
 void probe_playgo(void);
 extern volatile int g_trace_on;

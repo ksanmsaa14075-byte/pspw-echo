@@ -105,7 +105,9 @@ void update_population(void) {
                 census_ms = ~0ul;
                 rs_log("OrbiSkate: [+%lu ms] population: client ghost census, server cars %u pedestrians %u", elapsed_ms(),
                        vector_count(m + 0xa8), vector_count(m + 0xe8));
+                g_ghost_census = 1;
                 probe_pending_ghosts(g_base + ADDR_CLIENT_GHOST_MANAGER);
+                g_ghost_census = 0;
             }
         }
         if (!m || wait || (stall_u8(m + ADDR_POPULATION_TRAFFIC) == 1 && stall_u8(m + ADDR_POPULATION_TRAFFIC + 1) == 1))

@@ -246,7 +246,30 @@ static void log_ghost_readiness(uint64_t mgr, uint64_t g) {
            (unsigned long)ghidra(stall_u64(svt + 0x88)));
 }
 
+// Ghost census by (type +0x94, resource +0x24), filled by probe_pending_ghosts while g_ghost_census is set.
+#define RS_GHOST_KINDS 32
+static struct {
+    uint32_t type, resource, count;
+} g_ghost_kinds[RS_GHOST_KINDS];
+static unsigned g_ghost_kind_n;
+int g_ghost_census;
+
+static void count_ghost(uint64_t g) {
+    if (!readable(g, 0x98, NULL, NULL))
+        return;
+    uint32_t type = stall_u32(g + 0x94) & 0xffff, resource = (uint32_t)stall_u32(g + 0x24);
+    unsigned i = 0;
+    while (i < g_ghost_kind_n && (g_ghost_kinds[i].type != type || g_ghost_kinds[i].resource != resource))
+        i++;
+    if (i == g_ghost_kind_n && g_ghost_kind_n < RS_GHOST_KINDS)
+        g_ghost_kinds[g_ghost_kind_n++] = (typeof(g_ghost_kinds[0])){type, resource, 0};
+    if (i < g_ghost_kind_n)
+        g_ghost_kinds[i].count++;
+}
+
 static void log_pending_ghost(uint64_t g, unsigned k, unsigned *shown) {
+    if (g_ghost_census && k == 5)
+        count_ghost(g);
     if (*shown >= 8 || (stall_u8(g + 0x78) & 2) == 0)
         return;
     (*shown)++;
@@ -316,6 +339,10 @@ void probe_pending_ghosts(uint64_t mgr) {
                    n_seen, bad, (unsigned long)(sp < 64 ? stack[sp] : 0));
     }
     rs_log("OrbiSkate: [+%lu ms] client ghosts walked: %u, pending (+0x78 & 2): %u shown", elapsed_ms(), total, shown);
+    for (unsigned i = 0; g_ghost_census && i < g_ghost_kind_n; i++)
+        rs_log("OrbiSkate:   created ghosts (tree 5): type 0x%x resource 0x%08x: %u", g_ghost_kinds[i].type, g_ghost_kinds[i].resource,
+               g_ghost_kinds[i].count);
+    g_ghost_kind_n = 0;
     // Deferred set +0x7d00 (count +0x7d20) filled by FUN_06759aa0 while [0x0d2fce30] has +0x80 != 0 and state 13, drained one
     // ghost at a time by FUN_06758c70 only while u16 +0x8988 == 0xffff.
     uint64_t owner = stall_u64(g_base + ADDR_GHOST_CLIENT_POINTER);
