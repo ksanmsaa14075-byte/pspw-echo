@@ -570,6 +570,18 @@ static void draw_settings_page(void) {
     ImGui::PopStyleColor();
     ImGui::PopItemFlag();
     end_card();
+
+    /* Engine settings groups (features/boot/engine_settings.c). Off puts the game's own value back. Session only. */
+    begin_card("GAMEPLAY", "Engine switches, as ReSkate's gameplay settings");
+    cfg_toggle("Activities", "Challenges, quests and their markers in the world and on the map.", "gameplay_activities");
+    cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel on the throwdown picker; 1 s join countdown.",
+               "throwdown_modes");
+    cfg_toggle("No idle kick", "Turns off the in-game timeouts and the inactivity kick back to the title screen.", "local_timeouts");
+    cfg_toggle("Skater collision", "Players collide with each other.", "party_collision");
+    cfg_toggle("Player progression", "The game's progression graphs and competitive rank.", "gameplay_progression");
+    cfg_toggle("Developer menus", "Dev-only menu, content browser, legacy progression menu, new map, old Build Kit browser.",
+               "gameplay_dev_menus");
+    end_card();
 }
 
 static void draw_page_body(void) {
