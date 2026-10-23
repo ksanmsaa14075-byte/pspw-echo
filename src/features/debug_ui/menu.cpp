@@ -466,9 +466,17 @@ static void draw_skater_page(void) {
     rs_noclip_fill_status(&nc);
     char buf[96];
 
-    static const char *const k_tabs[] = {"CHEATS", "TIME", "STATS"};
-    const int tab = category_tabs(k_tabs, 3);
+    static const char *const k_tabs[] = {"FREECAM", "FIRST PERSON", "CHEATS", "TIME", "STATS"};
+    const int tab = category_tabs(k_tabs, 5);
     if (tab == 0) {
+        begin_card("FREECAM", "Not ported yet");
+        end_card();
+    }
+    if (tab == 1) {
+        begin_card("FIRST PERSON", "Not ported yet");
+        end_card();
+    }
+    if (tab == 2) {
         begin_card("NOCLIP", "ReSkate-style velocity flight");
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
@@ -505,7 +513,7 @@ static void draw_skater_page(void) {
         info_row("status", nc.status[0] ? nc.status : "-");
         end_card();
     }
-    if (tab == 0) {
+    if (tab == 2) {
         begin_card("NO BAIL", "Never wipe out");
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
@@ -525,7 +533,7 @@ static void draw_skater_page(void) {
         info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
         end_card();
     }
-    if (tab == 0) {
+    if (tab == 2) {
         begin_card("BOOSTS", "Off-board velocity kick");
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
@@ -546,7 +554,7 @@ static void draw_skater_page(void) {
         claim_page_item_focus();
         end_card();
     }
-    if (tab == 1) {
+    if (tab == 3) {
         begin_card("GAME SPEED", "Slow motion (SimulationTime.TimeScale)");
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
@@ -574,7 +582,7 @@ static void draw_skater_page(void) {
         }
         end_card();
     }
-    if (tab == 2) {
+    if (tab == 4) {
         begin_card("HALL OF MEAT", "Bails and the game's slam score");
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
@@ -611,7 +619,7 @@ static void draw_skater_page(void) {
         }
         end_card();
     }
-    if (tab == 2) {
+    if (tab == 4) {
         begin_card("TRICK FEED", "The score HUD's trick list");
         cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.",
                    "trick_feed");
