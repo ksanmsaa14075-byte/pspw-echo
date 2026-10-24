@@ -12,3 +12,10 @@ void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, st
 void hook_overlay_pad(void);
 void overlay_pad_right(int *rx, int *ry);                                  // right stick, -1000..1000
 void overlay_menu_close(void);
+// Raw pad for the freecam, read whether or not the menu is open: sticks -1000..1000, triggers 0..255.
+typedef struct {
+    uint32_t buttons;
+    int lx, ly, rx, ry, l2, r2;
+} OverlayPadFlight;
+void overlay_pad_flight(OverlayPadFlight *out);
+void overlay_pad_capture(int on); // 1: the game gets an idle pad (freecam flying with the menu closed)
