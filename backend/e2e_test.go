@@ -238,6 +238,10 @@ func TestMembersKickClose(t *testing.T) {
 	if got.status != 200 || len(members) != 2 || !members[0].(map[string]any)["host"].(bool) {
 		t.Fatalf("members: %d %s", got.status, got.raw)
 	}
+	// The console's nametags show these names: the account names.
+	if members[0].(map[string]any)["name"] != "host2" || members[1].(map[string]any)["name"] != "guest3" {
+		t.Fatalf("member names: %s", got.raw)
+	}
 	if s := r.call("POST", path+"/kick", map[string]int{"slot": 0}, b).status; s != 403 {
 		t.Fatalf("guest kicked the host: %d", s)
 	}
