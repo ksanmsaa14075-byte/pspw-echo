@@ -27,6 +27,7 @@ float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stddef.h>
 #include <stdint.h>
 #include "features/online/online.h"
+#include "features/online/ime.h"
 // features/debug_ui/fonts.c
 extern const unsigned char rs_font_heading[], rs_font_heading_end[];
 extern const unsigned char rs_font_body[], rs_font_body_end[];
@@ -623,6 +624,264 @@ static void draw_home_page(void) {
         open_page(PAGE_SETTINGS);
 }
 
+// ReSkate's multiplayer pages (Extension/UI/Overlay/multiplayer_lobbies.cpp, multiplayer_menu.cpp host_page,
+// multiplayer_session.cpp session_page) on one page: the session we are in and its players, or the host form and the browser.
+// Text (name, passwords) comes from the system keyboard (features/online/ime.c).
+enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN };
+static int s_ime_for;
+static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
+static int s_host_capacity = 8, s_host_map;
+static bool s_host_locked;
+static uint32_t s_join_id; // the locked session the password is for
+static bool s_hide_full, s_hide_locked;
+static int s_map_filter, s_sort; // 0 every map; sort: most players, name, map
+static int s_kick_armed = -1;    // slot whose kick waits for a second press
+
+static void wipe(char *text, size_t size) {
+    volatile char *p = text;
+    while (size--)
+        *p++ = 0;
+}
+
+static void open_keyboard(int target, const char *title, const char *text, int max_len) {
+    if (ime_open(title, text, max_len))
+        s_ime_for = target;
+    else
+        s_ime_for = -1; // shown once as a warning, see draw_online_page
+}
+
+// The keyboard's result goes where it was opened for. Returns true while the keyboard is up.
+static bool keyboard_running(void) {
+    if (s_ime_for <= IME_FOR_NONE)
+        return false;
+    char text[65];
+    const int r = ime_poll(text, sizeof(text));
+    if (r == IME_RUNNING)
+        return true;
+    if (r == IME_DONE) {
+        if (s_ime_for == IME_FOR_NAME && text[0])
+            snprintf(s_host_name, sizeof(s_host_name), "%s", text);
+        else if (s_ime_for == IME_FOR_PASSWORD)
+            snprintf(s_host_pass, sizeof(s_host_pass), "%s", text);
+        else if (s_ime_for == IME_FOR_JOIN && text[0])
+            online_request_join(s_join_id, text);
+    }
+    wipe(text, sizeof(text));
+    s_ime_for = IME_FOR_NONE;
+    return false;
+}
+
+static const char *error_text(const char *code) {
+    if (!code)
+        return nullptr;
+    if (!strcmp(code, "wrong_password"))
+        return "Wrong password.";
+    if (!strcmp(code, "session_full"))
+        return "That session is full.";
+    if (!strcmp(code, "kicked"))
+        return "The host removed you from that session.";
+    if (!strcmp(code, "no_session"))
+        return "That session is no longer open.";
+    if (!strcmp(code, "bad_session"))
+        return "The server refused the session settings.";
+    if (!strcmp(code, "server_full"))
+        return "The server has no room for another session.";
+    if (!strcmp(code, "not_host"))
+        return "Only the host can do that.";
+    return code;
+}
+
+static void draw_session_card(int state) {
+    OnlineSession cur;
+    const bool in = online_current(&cur) != 0;
+    OnlineMember members[ONLINE_MEMBERS_MAX];
+    const int count = in ? online_members(members, ONLINE_MEMBERS_MAX) : 0;
+    const int me = online_slot();
+    bool hosting = false;
+    for (int i = 0; i < count; i++)
+        if (members[i].slot == me && members[i].host)
+            hosting = true;
+    begin_card("SESSION", in && cur.name[0] ? cur.name : "OrbiSkateBackend");
+    if (state == ONLINE_JOINING) {
+        note("Joining...");
+        end_card();
+        return;
+    }
+    char text[64];
+    info_row("You are", hosting ? "Host" : "Guest");
+    info_row("Map", cur.map[0] ? cur.map : "Any map");
+    snprintf(text, sizeof(text), "%d / %d", count, cur.capacity);
+    info_row("Players", text);
+    info_row("Password", cur.locked ? "Required" : "None");
+    if (const char *e = error_text(online_last_error()))
+        warn(e);
+    const RowButton buttons[2] = {{"LEAVE SESSION", true, false, hosting ? "Leave; the next player becomes the host." : "Leave the session."},
+                                  {"CLOSE SESSION", hosting, false, "End the session for everyone."}};
+    const int pressed = button_row("session-actions", buttons, hosting ? 2 : 1);
+    if (pressed == 0)
+        online_request_leave();
+    if (pressed == 1)
+        online_request_close();
+    end_card();
+
+    // ReSkate's PLAYERS list (session_page): the host first, then by slot; the host kicks with Cross, twice.
+    static double s_members_at = -100.0;
+    if (ImGui::GetTime() - s_members_at > 5.0) {
+        online_request_members();
+        s_members_at = ImGui::GetTime();
+    }
+    begin_card("SESSION PLAYERS", text);
+    if (count == 0)
+        note("Loading the players...");
+    for (int i = 0; i < count; i++) {
+        const OnlineMember &m = members[i];
+        const bool self = m.slot == me, can_kick = hosting && !self && !m.host;
+        char id[24], side[48];
+        snprintf(id, sizeof(id), "member%d", m.slot);
+        snprintf(side, sizeof(side), "%s%s%s", m.host ? "HOST" : "", self ? (m.host ? "  YOU" : "YOU") : "",
+                 !m.connected ? "  connecting" : can_kick ? (s_kick_armed == m.slot ? "  Cross again: kick" : "  Cross: kick") : "");
+        if (list_row(id, m.name[0] ? m.name : "Player", side, self, can_kick)) {
+            if (s_kick_armed == m.slot) {
+                online_request_kick(m.slot);
+                s_kick_armed = -1;
+            } else {
+                s_kick_armed = m.slot;
+            }
+        }
+    }
+    if (hosting)
+        note("A removed player cannot join this session again.");
+    end_card();
+}
+
+static void draw_host_card(int state) {
+    begin_card("HOST A SESSION", nullptr);
+    const bool editable = state != ONLINE_JOINING && state != ONLINE_CONNECTING;
+    field("Name", "Cross opens the keyboard.");
+    if (list_row("host-name", s_host_name, "Cross: edit", false, editable))
+        open_keyboard(IME_FOR_NAME, "Session name", s_host_name, 48);
+    field("Player limit", "Includes you.");
+    slider_int("##host-capacity", &s_host_capacity, 2, ONLINE_MEMBERS_MAX, "%d players");
+    // The map the session says it is on, from the travel destinations (shown in the browser, used by its map filter).
+    const int maps = travel_destination_count() > 0 ? travel_destination_count() : 0;
+    s_host_map = s_host_map < 0 ? 0 : s_host_map > maps ? maps : s_host_map;
+    const char *map = s_host_map ? travel_destination_name(s_host_map - 1) : "";
+    char shown[96];
+    size_t n = 0;
+    for (const char *p = s_host_map ? map : "Any map"; *p && n + 2 < sizeof(shown); p++) { // the stepper's format: % doubled
+        if (*p == '%')
+            shown[n++] = '%';
+        shown[n++] = *p;
+    }
+    shown[n] = 0;
+    field("Map", "Shown in the session browser.");
+    slider_int("##host-map", &s_host_map, 0, maps, shown);
+    toggle_row("Require password", "Players must enter a password to join.", s_host_locked, editable);
+    if (s_host_locked) {
+        char stars[65];
+        const size_t len = strlen(s_host_pass);
+        memset(stars, '*', len);
+        stars[len] = 0;
+        field("Password", "Cross opens the keyboard.");
+        if (list_row("host-pass", len ? stars : "(none)", "Cross: edit", false, editable))
+            open_keyboard(IME_FOR_PASSWORD, "Session password", "", 64);
+    }
+    end_card();
+    const bool ready = editable && s_host_name[0] && (!s_host_locked || s_host_pass[0]);
+    if (primary_button("CREATE SESSION", ready, "Host this session on OrbiSkateBackend.")) {
+        online_request_create(s_host_name, s_host_capacity, map, s_host_locked ? s_host_pass : "");
+        s_kick_armed = -1;
+    }
+    if (s_host_locked && !s_host_pass[0])
+        note("Enter a password or turn off Require password.");
+}
+
+static void draw_browser_card(int state) {
+    // The catalog, as ReSkate's lobby list: refreshed on opening and every 5 s; filters and sort as its toolbar.
+    static double s_listed_at = -100.0;
+    if (ImGui::GetTime() - s_listed_at > 5.0) {
+        online_request_list();
+        s_listed_at = ImGui::GetTime();
+    }
+    OnlineSession list[ONLINE_LIST_MAX];
+    int refreshing = 0;
+    const int count = online_sessions(list, ONLINE_LIST_MAX, &refreshing);
+    // The maps the listed sessions are on, for the map filter (first seen first).
+    const char *maps[ONLINE_LIST_MAX];
+    int map_count = 0;
+    for (int i = 0; i < count; i++) {
+        if (!list[i].map[0])
+            continue;
+        int seen = 0;
+        for (int j = 0; j < map_count && !seen; j++)
+            seen = !strcmp(maps[j], list[i].map);
+        if (!seen)
+            maps[map_count++] = list[i].map;
+    }
+    s_map_filter = s_map_filter > map_count ? 0 : s_map_filter;
+    int rows[ONLINE_LIST_MAX], shown = 0;
+    for (int i = 0; i < count; i++) {
+        const OnlineSession &s = list[i];
+        if ((s_hide_full && s.players >= s.capacity) || (s_hide_locked && s.locked) ||
+            (s_map_filter && strcmp(s.map, maps[s_map_filter - 1])))
+            continue;
+        rows[shown++] = i;
+    }
+    for (int i = 1; i < shown; i++) // insertion sort, 16 rows at most
+        for (int j = i; j > 0; j--) {
+            const OnlineSession &a = list[rows[j - 1]], &b = list[rows[j]];
+            const int by_name = strcmp(a.name, b.name), by_map = strcmp(a.map, b.map);
+            const int order = s_sort == 0 ? (b.players - a.players ? b.players - a.players : by_name) : s_sort == 1 ? by_name : (by_map ? by_map : by_name);
+            if (order <= 0)
+                break;
+            const int t = rows[j];
+            rows[j] = rows[j - 1], rows[j - 1] = t;
+        }
+
+    char subtitle[48];
+    snprintf(subtitle, sizeof(subtitle), "%d of %d%s", shown, count, refreshing ? ", refreshing" : "");
+    begin_card("SESSIONS", subtitle);
+    static const char *const k_sorts[3] = {"Most players", "Name", "Map"};
+    field("Sort");
+    slider_int("##session-sort", &s_sort, 0, 2, k_sorts[s_sort < 0 || s_sort > 2 ? 0 : s_sort]);
+    char map_label[80];
+    snprintf(map_label, sizeof(map_label), "%s", s_map_filter ? maps[s_map_filter - 1] : "Every map");
+    for (char *p = map_label; *p; p++) // the stepper's format
+        if (*p == '%')
+            *p = ' ';
+    field("Map", "Only sessions on this map.");
+    slider_int("##session-map", &s_map_filter, 0, map_count, map_label);
+    toggle_row("Hide full", "Leave out the sessions with no free place.", s_hide_full);
+    toggle_row("Hide locked", "Leave out the sessions that need a password.", s_hide_locked);
+    if (primary_button("REFRESH##sessions", !refreshing, "Ask OrbiSkateBackend for the open sessions again.")) {
+        online_request_list();
+        s_listed_at = ImGui::GetTime();
+    }
+    if (const char *e = error_text(online_last_error()))
+        warn(e);
+    if (shown == 0)
+        note(refreshing ? "Looking for sessions..."
+             : count  ? "Nothing matches the filters."
+                      : "No session yet: host one, the others will see it here.");
+    for (int r = 0; r < shown; r++) {
+        const OnlineSession &s = list[rows[r]];
+        char id[24], side[120];
+        snprintf(id, sizeof(id), "session%u", s.id);
+        const bool full = s.players >= s.capacity;
+        snprintf(side, sizeof(side), "%s%s%s  %d / %d%s", s.host, s.map[0] ? "  " : "", s.map, s.players, s.capacity,
+                 full ? "  FULL" : s.locked ? "  PASSWORD" : "");
+        if (list_row(id, s.name[0] ? s.name : "Session", side, false, !full && state != ONLINE_JOINING)) {
+            if (s.locked) {
+                s_join_id = s.id;
+                open_keyboard(IME_FOR_JOIN, "Session password", "", 64);
+            } else {
+                online_request_join(s.id, "");
+            }
+        }
+    }
+    end_card();
+}
+
 static void draw_online_page(void) {
     begin_card("CONNECTION", "OrbiSkateBackend");
     // The net thread does the disconnect / reconnect; online_start() only starts it (no socket on the game thread).
@@ -640,57 +899,27 @@ static void draw_online_page(void) {
     end_card();
     if (!on)
         return;
+    if (keyboard_running()) {
+        note("Type on the system keyboard, then confirm.");
+        return;
+    }
+    if (s_ime_for < 0)
+        warn("The system keyboard did not open (see the log).");
 
     const char *code = online_pairing_code();
-    begin_card("SESSION", "OrbiSkateBackend");
     if (code) {
+        begin_card("SESSION", "OrbiSkateBackend");
         info_row("Link code", code);
         note("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
-    } else if (state == ONLINE_JOINING) {
-        note("Joining...");
-    } else if (state == ONLINE_IN_SESSION) {
-        char slot[32];
-        snprintf(slot, sizeof(slot), "%d", online_slot());
-        info_row("In a session, slot", slot);
-        if (primary_button("LEAVE SESSION", true, "Leave the session."))
-            online_request_leave();
+        end_card();
+    } else if (state == ONLINE_IN_SESSION || state == ONLINE_JOINING) {
+        draw_session_card(state);
     } else {
-        if (primary_button("CREATE SESSION", state != ONLINE_CONNECTING, "Host a session of 8 on OrbiSkateBackend."))
-            online_request_create("OrbiSkate", 8, "", "");
+        if (const char *ended = online_ended())
+            warn(ended);
+        draw_host_card(state);
+        draw_browser_card(state);
     }
-    end_card();
-    if (code || state == ONLINE_IN_SESSION)
-        return;
-
-    // The catalog, as ReSkate's lobby list: one row a session, Cross joins it. Refreshed on opening and every 5 s.
-    static double s_listed_at = -100.0;
-    if (ImGui::GetTime() - s_listed_at > 5.0) {
-        online_request_list();
-        s_listed_at = ImGui::GetTime();
-    }
-    OnlineSession list[ONLINE_LIST_MAX];
-    int refreshing = 0;
-    const int count = online_sessions(list, ONLINE_LIST_MAX, &refreshing);
-    char subtitle[48];
-    snprintf(subtitle, sizeof(subtitle), "%d open%s", count, refreshing ? ", refreshing" : "");
-    begin_card("SESSIONS", subtitle);
-    if (primary_button("REFRESH##sessions", !refreshing, "Ask OrbiSkateBackend for the open sessions again.")) {
-        online_request_list();
-        s_listed_at = ImGui::GetTime();
-    }
-    if (count == 0)
-        note(refreshing ? "Looking for sessions..." : "No session yet: create one, the others will see it here.");
-    for (int i = 0; i < count; i++) {
-        char id[24], side[96];
-        snprintf(id, sizeof(id), "session%u", list[i].id);
-        snprintf(side, sizeof(side), "%d / %d%s%s%s", list[i].players, list[i].capacity, list[i].map[0] ? "  " : "", list[i].map,
-                 list[i].locked ? "  LOCKED" : "");
-        const bool full = list[i].players >= list[i].capacity;
-        // ponytail: no keyboard on the console menu yet, so a session with a password cannot be joined from here
-        if (list_row(id, list[i].name[0] ? list[i].name : "Session", side, false, !full && !list[i].locked && state != ONLINE_JOINING))
-            online_request_join(list[i].id, "");
-    }
-    end_card();
 }
 
 static void draw_map_page(void) {
