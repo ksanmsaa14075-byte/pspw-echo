@@ -8,7 +8,7 @@
 
 #include <math.h>
 
-#define FP_DEFAULTS {.stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, .hide_head = 1}
+#define FP_DEFAULTS {.stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, .hide_head = 1, .rotation = {-15, 0, 0}} // 15 degrees down: the board in view
 static RsFirstPersonSettings g_set = FP_DEFAULTS;
 static volatile int g_on;
 static char g_status[96] = "off";

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Noclip: off-board flight, the skater only (never the board).
+// Noclip: flight off the board (the skater's bodies) and riding (the board's and the skater's, as ReSkate).
 // ReSkate: Extension/Skater/client_noclip.cpp (noclip_apply_velocity), offboard_flight.cpp (sync_offboard_flight_velocity),
 // client_debug.cpp (debug_flight_tick) and free_flight.h (controller_flight_input, flight_velocity). notes/re/skater_noclip.md
 //
@@ -40,7 +40,7 @@ static int g_alt_valid;
 static float g_alt;
 
 typedef struct {
-    uint64_t core, ctx, parent, rig, parts;
+    uint64_t core, ctx, parent, rig, parts, board_parts; // board_parts: 0 when the board's layout did not check out
     float dt;
 } Flight;
 
@@ -84,6 +84,21 @@ static int resolve(uint64_t core, Flight *f) {
     if (!(f->dt >= 0.0f && f->dt <= 0.1f))
         return g_reason = "invalid timestep", 0;
     f->core = core, f->ctx = ctx, f->parent = parent, f->rig = rig, f->parts = parts;
+    // The board's bodies (riding): board physics owns all 9, as the skeleton's own its 26.
+    f->board_parts = 0;
+    uint64_t bphys = readable(board + ADDR_HOLDER_BOARD_PHYSICS, 8, NULL, NULL) ? u64_at(board + ADDR_HOLDER_BOARD_PHYSICS) : 0;
+    uint64_t bparts = bphys && readable(bphys + ADDR_PHYSICS_BODIES, 8, NULL, NULL) ? u64_at(bphys + ADDR_PHYSICS_BODIES) : 0;
+    if (bparts && readable(bparts, ADDR_BOARD_BODY_COUNT * ADDR_BODY_SIZE, NULL, NULL) &&
+        *(const volatile uint32_t *)bparts == ADDR_BOARD_BODY_COUNT) {
+        f->board_parts = bparts;
+        for (uint32_t i = 0; i < ADDR_BOARD_BODY_COUNT; i++)
+            if (u64_at(bparts + i * ADDR_BODY_SIZE + ADDR_BODY_OWNER) != bphys)
+                f->board_parts = 0;
+        static int logged;
+        if (!logged && (logged = 1))
+            rs_log("OrbiSkate: noclip: board physics 0x%lx (vtable +0x%lx) bodies 0x%lx: %s", (unsigned long)bphys,
+                   (unsigned long)(u64_at(bphys) - g_base), (unsigned long)bparts, f->board_parts ? "9 owned bodies" : "owner MISMATCH");
+    }
     return 1;
 }
 
@@ -160,17 +175,47 @@ static int owns(uint64_t core) {
     return 1;
 }
 
+// ReSkate noclip_apply_velocity while riding: altitude hold on the board's root body, then the flight velocity in the 9 board
+// bodies and skeleton bodies 1..23, after the update.
+static int g_alt_riding;
+static void ride(const Flight *f, const float in[3]) {
+    float height = *(const volatile float *)(f->board_parts + ADDR_BODY_HEIGHT), v[3] = {in[0], in[1], in[2]};
+    if (!(height == height) || height > 1000000.0f || height < -1000000.0f) {
+        g_reason = "invalid board altitude";
+        return;
+    }
+    if (!g_alt_valid || !g_alt_riding)
+        g_alt = height, g_alt_valid = 1, g_alt_riding = 1;
+    g_alt = clampf(g_alt, height - 3.0f, height + 3.0f);
+    v[1] += clampf((g_alt - height) * 12.0f, -8.0f, 8.0f);
+    g_alt += in[1] * f->dt;
+    if (!finite3(v, 6000.0f))
+        return;
+    for (uint32_t i = 0; i < ADDR_BOARD_BODY_COUNT; i++) {
+        uint64_t body = f->board_parts + i * ADDR_BODY_SIZE;
+        volatile float *vel = (volatile float *)(body + ADDR_BODY_VELOCITY);
+        vel[0] = v[0], vel[1] = v[1], vel[2] = v[2];
+        *(volatile uint32_t *)(body + ADDR_BODY_FLAGS) |= 8u;
+    }
+    write_bodies(f, v, 0);
+    if (__sync_add_and_fetch(&g_steps, 1) == 1)
+        rs_log("OrbiSkate: [+%lu ms] noclip: first flight step (riding), core 0x%lx v=(%.1f, %.1f, %.1f)", elapsed_ms(), (unsigned long)f->core,
+               (double)v[0], (double)v[1], (double)v[2]);
+    g_reason = "flying (on the board)";
+}
+
 static void physics_update_hook(uint64_t core) {
     Flight f;
     float in[3] = {0, 0, 0}, v[3], *sv;
-    int flying = 0, active = 0;
+    int flying = 0, active = 0, riding = 0;
     __sync_add_and_fetch(&g_calls, 1);
     if (g_armed || g_boost_pending) {
         flying = flight_input(in);
         if ((flying || g_boost_pending) && resolve(core, &f) && owns(core)) {
             active = offboard(&f);
-            if (!active && flying)
-                g_reason = "riding: hop off the board", g_alt_valid = 0;
+            if (!active && flying && !f.board_parts)
+                g_reason = "riding: board layout unknown, hop off the board", g_alt_valid = 0;
+            riding = !active && flying && f.board_parts && f.dt > 0.0f;
             if (!active && g_boost_pending) // ReSkate: velocity boosts off the board need walking, falling or gliding
                 g_boost_pending = 0, g_reason = "boost refused: on the board";
             if (active && flying && f.dt > 0.0f && (sv = substate_velocity(&f)) != 0) {
@@ -186,6 +231,10 @@ static void physics_update_hook(uint64_t core) {
 
     ((core_fn)g_detour.StubPtr)(core);
 
+    if (riding) {
+        ride(&f, in);
+        return;
+    }
     if (!active)
         return;
     if (!offboard(&f)) { // the update itself left the off-board state
@@ -209,8 +258,8 @@ static void physics_update_hook(uint64_t core) {
             return;
         }
         v[0] = in[0], v[1] = in[1], v[2] = in[2];
-        if (!g_alt_valid)
-            g_alt = height, g_alt_valid = 1;
+        if (!g_alt_valid || g_alt_riding)
+            g_alt = height, g_alt_valid = 1, g_alt_riding = 0;
         g_alt = clampf(g_alt, height - 3.0f, height + 3.0f);
         v[1] += clampf((g_alt - height) * 12.0f, -8.0f, 8.0f);
         g_alt += in[1] * f.dt;
@@ -309,6 +358,14 @@ void noclip_tick(uint64_t client) {
     }
     g_vel[0] = v[0], g_vel[1] = v[1], g_vel[2] = v[2];
     g_vel_until = sceKernelGetProcessTime() + FLIGHT_VALID_US;
+    static uint64_t s_diag_us;
+    uint64_t now = sceKernelGetProcessTime();
+    if (now - s_diag_us > 2000000u) { // ponytail: diagnostic while noclip is not confirmed on console, drop once it is
+        s_diag_us = now;
+        rs_log("OrbiSkate: noclip: %s, v (%.1f, %.1f, %.1f), substate %u, physics calls %lu, flight steps %lu",
+               g_reason ? (const char *)g_reason : "flying", (double)v[0], (double)v[1], (double)v[2], (unsigned)g_substate,
+               (unsigned long)g_calls, (unsigned long)g_steps);
+    }
 }
 
 void rs_noclip_fill_status(RsNoclipStatus *out) {
@@ -330,7 +387,7 @@ void rs_noclip_set_armed(int on) {
     g_core = 0;
     g_vel_until = 0;
     g_armed = on && g_hooked;
-    g_reason = g_armed ? "armed: hop off the board" : (g_hooked ? "ready (noclip off)" : "hooks not installed");
+    g_reason = g_armed ? "armed" : (g_hooked ? "ready (noclip off)" : "hooks not installed");
     rs_log("OrbiSkate: [+%lu ms] noclip: %s", elapsed_ms(), (const char *)g_reason);
 }
 

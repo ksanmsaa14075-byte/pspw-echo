@@ -141,6 +141,8 @@ static void take(uint64_t ctrl, uint64_t cam) {
     memcpy(g_matrix, pose, sizeof(g_matrix));
     ((set_transform_fn)(g_base + ADDR_FREE_CAMERA_SET_TRANSFORM))(cam, g_matrix);
     g_last_us = sceKernelGetProcessTime();
+    rs_log("OrbiSkate: freecam: took camera 0x%lx at (%.2f, %.2f, %.2f), forward (%.2f, %.2f, %.2f), FOV %.1f", (unsigned long)cam,
+           (double)pose[12], (double)pose[13], (double)pose[14], (double)-pose[8], (double)-pose[9], (double)-pose[10], (double)fov);
     set_status("on");
 }
 
@@ -238,6 +240,14 @@ void freecam_tick(uint64_t client) {
     overlay_pad_capture(!menu && g_block);
     if (!menu)
         fly(seconds);
+    static uint64_t s_diag_us;
+    if (now - s_diag_us > 2000000u) { // ponytail: diagnostic while Freecam is not confirmed on console, drop once it is
+        OverlayPadFlight pad;
+        overlay_pad_flight(&pad);
+        s_diag_us = now;
+        rs_log("OrbiSkate: freecam: at (%.2f, %.2f, %.2f) mode %u menu %d pad lx %d ly %d rx %d ry %d l2 %d r2 %d", (double)g_matrix[12],
+               (double)g_matrix[13], (double)g_matrix[14], mode_of(g_controller), menu, pad.lx, pad.ly, pad.rx, pad.ry, pad.l2, pad.r2);
+    }
     // Every tick, as ReSkate: the camera's own input helpers must not drift the pose, and it may refresh its FOV.
     ((set_transform_fn)(g_base + ADDR_FREE_CAMERA_SET_TRANSFORM))(g_camera, g_matrix);
     if (g_fov > 0)

@@ -88,6 +88,7 @@ static int s_tabs[PAGE_COUNT];
 static int s_shoulders_armed; // L1 + R1 opened the menu: they step pages only once both were let go
 static int s_focus_pending;   // a page or tab changed: the controller's focus goes to its first control
 static int s_tabbed;          // this frame's page drew category tabs (their body scrolls, not the page)
+static int s_tab_focus;       // the open tab takes the focus when drawn (page or tab change)
 static float s_menu_scale = 1.0f;
 static float s_ui = 1.0f;
 static const char *s_hint, *s_pending_hint; // what the focused control does, shown in the bottom bar
@@ -466,6 +467,8 @@ static int category_tabs(const char *const *labels, int count) {
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false))
             sel = (sel + 1) % count;
     }
+    if (sel != was)
+        s_tab_focus = 1;
     ImDrawList *draw = ImGui::GetWindowDrawList();
     // In the pause menu's own units (hub_page.cpp: 4K pixels), as ReSkate draws them on a 1080-line screen.
     const float u = s_ui / 2.6f;
@@ -479,6 +482,12 @@ static int category_tabs(const char *const *labels, int count) {
         ImGui::PushID(i);
         if (ImGui::InvisibleButton("##section", ImVec2(width, height), ImGuiButtonFlags_EnableNav))
             sel = i;
+        if (s_tab_focus && i == sel) { // a page or tab change puts the focus on the open tab, not on the first one
+            ImGuiContext &g = *GImGui;
+            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+            g.NavInitRequest = false, g.NavInitResult.ID = 0, g.NavCursorVisible = true;
+            s_tab_focus = 0;
+        }
         const bool lit = item_focused();
         const unsigned seed = (unsigned)ImGui::GetItemID();
         ImGui::PopID();
@@ -492,8 +501,6 @@ static int category_tabs(const char *const *labels, int count) {
     }
     keycap(draw, u * 2.2f, ImVec2(x, start.y + 20 * u), "R2", "");
     ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + (84 + 64) * u));
-    if (sel != was)
-        s_focus_pending = 1;
     s_tabbed = 1;
     ImGui::PushID(sel);
     ImGui::BeginChild("tab", ImVec2(0, ImGui::GetContentRegionAvail().y), ImGuiChildFlags_NavFlattened);
@@ -842,6 +849,10 @@ static void draw_skater_page(void) {
         field("Field of view");
         if (slider_int("##first-person-fov", &fov, 40, 120, "%d degrees"))
             set->fov = (float)fov;
+        int look_down = (int)(-set->rotation[0] + (set->rotation[0] <= 0 ? 0.5f : -0.5f));
+        field("Look down", "Tilts the view down to see more of the board (Spring arm > Pitch, as ReSkate's note says).");
+        if (slider_int("##fp-look-down", &look_down, -45, 90, "%d degrees"))
+            set->rotation[0] = (float)-look_down;
         bool stabilize = set->stabilize != 0, flips = set->follow_flips != 0, hide = set->hide_head != 0;
         if (toggle_row("True first person", "Keep the horizon level and the view steady; the head's heading is still followed.", stabilize))
             set->stabilize = stabilize;
@@ -1044,7 +1055,7 @@ static void draw_addons_page(void) {
     if (tab == 0) {
         begin_card("MUSIC", "Your own files and radio through the game's music player.");
         if (primary_button("OPEN MUSIC", true, "Open MUSIC."))
-            s_tabs[PAGE_ADDONS] = 1, s_focus_pending = 1;
+            s_tabs[PAGE_ADDONS] = 1, s_tab_focus = 1;
         end_card();
     }
     if (tab == 1) {
@@ -1283,7 +1294,7 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
         if (s_focus_pending) {
             ImGui::FocusWindow(ImGui::GetCurrentWindow());
             ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
-            s_focus_pending = 0;
+            s_focus_pending = 0, s_tab_focus = 1;
         }
         const ImVec2 size = ImGui::GetWindowSize();
         const ImVec2 origin = ImGui::GetWindowPos();

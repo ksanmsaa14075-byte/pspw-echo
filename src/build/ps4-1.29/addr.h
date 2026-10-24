@@ -611,6 +611,11 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_BODY_VELOCITY 0x70
 #define ADDR_RIG_BODY_COUNT 26
 #define ADDR_RIG_FLIGHT_BODIES 23                     // bodies 1..23 get the flight velocity (ReSkate)
+// Riding (ReSkate flies the board too): board holder (core+0x430) +0x10 = board physics (PC +0x18; rs_board_respawn_upright reads
+// [[core+0x430]+0x10]+0x20), 9 bodies, body 0 the root; a body's transform is at +0x20, so its height (row 3 y) at +0x54.
+#define ADDR_HOLDER_BOARD_PHYSICS 0x10
+#define ADDR_BOARD_BODY_COUNT 9
+#define ADDR_BODY_HEIGHT 0x54
 // Freecam (notes/re/skater_freecam.md, `probable`). Local player manager + 0x710 = camera controller; controller +8 mode (0 player camera,
 // 1 FreeCamera), +0xc8 FreeCamera, +0x118 local id. FreeCamera +0x50 = 4x4 view matrix (rows right/up/backward/position), +0xac FOV (degrees).
 #define ADDR_CAMERA_CONTROLLER_VTABLE 0xbbdbc88ull
