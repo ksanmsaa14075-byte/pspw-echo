@@ -89,7 +89,7 @@ static const char *const k_times[8] = {"Default", "Morning", "Noon", "Afternoon"
 static int s_want_close;
 static int s_page;
 static int s_tabs[PAGE_COUNT];
-static int s_shoulders_armed; // L1 + R1 opened the menu: they step pages only once both were let go
+static int s_shoulders_armed; // L1 / R1 step pages only once both were let go (held when the menu opens: no page jump)
 static int s_focus_pending;   // a page or tab changed: the controller's focus goes to its first control
 static int s_tabbed;          // this frame's page drew category tabs (their body scrolls, not the page)
 static int s_tab_focus;       // the open tab takes the focus when drawn (page or tab change)
@@ -1420,7 +1420,7 @@ static void draw_settings_page(void) {
     char buf[96];
     if (tab == 0) {
         begin_card("MENU", nullptr);
-        info_row("L1 + R1", "Open the menu");
+        info_row("L3 + R3", "Open the menu");
         info_row("L1 / R1", "Pages");
         info_row("L2 / R2", "Sections");
         info_row("Circle", "Back to HOME, then close");

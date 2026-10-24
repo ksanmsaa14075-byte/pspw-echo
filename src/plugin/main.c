@@ -25,8 +25,8 @@ attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = 0x00000001;
 
 // ShellUI downloads the icon itself: it must be an http(s) URL it can reach (a /data path shows a plain blue square).
-// Same as skate3recomp-ps4 (platform/ps4/runtime/src/core/launch_notify.cpp).
-#define RS_LOGO_URI RS_ASSETS_URL "/orbiskate.png"
+// The plugin serves its built-in icon on the loopback (plugin/logo.c).
+#include "plugin/logo.h"
 
 // Toasts with the logo. sceKernelSendNotificationRequest only queues them (the system shows each one about 5 s, in order),
 // so no thread is needed.
@@ -44,7 +44,7 @@ static void notify(const char *message) {
 
 static void notify_loaded(void) {
     notify("OrbiSkate\nMade by interverti and Ex");
-    notify("L1+R1 to open the OrbiSkate menu");
+    notify("L3+R3 to open the OrbiSkate menu");
 }
 
 static volatile int g_plugin_inited = 0;
@@ -134,6 +134,7 @@ static int32_t do_plugin_init(void) {
     rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
+    logo_start();
     notify_loaded();
 
     return 0;

@@ -1,7 +1,7 @@
 # debug_ui
 
 Ex's ImGui debug menu (`menu.cpp`, `controller.cpp`, `skate_theme.h`), built into the plugin and drawn by the overlay of
-`src/features/overlay/` (CPU rasterizer into the displayed buffer, no official SDK). L1+R1 opens it; the game gets an idle pad while it is open.
+`src/features/overlay/` (CPU rasterizer into the displayed buffer, no official SDK). L3+R3 opens it; the game gets an idle pad while it is open.
 
 - `controller.h`: the pad as the menu sees it, filled by `overlay/ui.cpp` from the pad hooks (same bit layout as the Orbis pad).
 - Switches the menu changes (`cfg_set`) are saved to `/data/OrbiSkate/menu.ini` and read back at boot, after the defaults of `RS_CONFIG` (`src/core/config.c`). Sliders are not saved.

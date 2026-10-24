@@ -6,9 +6,9 @@
 
 #include <orbis/Pad.h>
 
-// L1+R1 toggles the overlay menu (BO2 parity of Ex's notes: notes/re/overlay_00_plan.md). Both pad reads of the game are hooked through their
+// L3+R3 (both sticks pressed) toggles the overlay menu (BO2 parity of Ex's notes: notes/re/overlay_00_plan.md). Both pad reads of the game are hooked through their
 // GOT slot; while the menu is open, and 350 ms after it closes, the game receives a pad with nothing pressed.
-#define RS_PAD_COMBO (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)
+#define RS_PAD_COMBO (ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3)
 #define RS_PAD_DEBOUNCE_US 350000u
 
 typedef int32_t (*pad_read_fn)(int32_t, OrbisPadData *, int32_t);
