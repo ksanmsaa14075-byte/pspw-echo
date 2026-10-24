@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/skater/freecam.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
 volatile int g_world_ready;
@@ -58,6 +59,7 @@ static void on_client_tick(uint64_t client) {
     deliver_news();
     pose_sync_tick();
     rs_score_hud_tick();
+    freecam_tick(client);
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();

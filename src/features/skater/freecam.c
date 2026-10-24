@@ -155,7 +155,7 @@ static void give_back(int restore_mode) {
     overlay_pad_capture(0);
 }
 
-static float stick(int v) { // -1000..1000 -> -1..1, ReSkate's deadzone (7849 / 32767)
+static float axis(int v) { // -1000..1000 -> -1..1, ReSkate's deadzone (7849 / 32767)
     const float dead = 240.0f, f = (float)v;
     if (fabsf(f) <= dead)
         return 0.0f;
@@ -168,8 +168,8 @@ static float trigger(int v) { return v > 30 ? (float)(v - 30) / 225.0f : 0.0f; }
 static void fly(float seconds) {
     OverlayPadFlight pad;
     overlay_pad_flight(&pad);
-    float right = stick(pad.lx), forward = -stick(pad.ly), up = trigger(pad.r2) - trigger(pad.l2);
-    float look_x = stick(pad.rx), look_y = -stick(pad.ry);
+    float right = axis(pad.lx), forward = -axis(pad.ly), up = trigger(pad.r2) - trigger(pad.l2);
+    float look_x = axis(pad.rx), look_y = axis(pad.ry); // stick down = look down (PC: -XInput ry)
     float *m = g_matrix, saved[16];
     memcpy(saved, m, sizeof(saved));
     if (look_x != 0 || look_y != 0) { // native basis: right / up / backward

@@ -50,3 +50,10 @@ Relocated vtable slots in `SCE_RELRO` hold module offsets in the IDA database (e
 - Teleport to Freecam (`tp_to_freecam`) needs the skater teleport natives, not located on PS4.
 - REPLAY EDITOR keyframe smoothing (`Extension/ReplayKeyframes/`) is a separate feature, not ported.
 - The PS4 noclip keeps its own fly speed (PC shares the Freecam speed).
+- IDA has no function defined at `0x6152610` (only the label `rs_free_camera_set_transform`, reached through the FreeCamera vtable);
+  the bytes and the vtable slot were checked, no local re-analysis was done.
+- ReSkate's "native camera update phase" gate is not reproduced: the plugin calls the camera from the client tick hook, after the
+  game's own client update (`client_update_hook` calls the original first), which is where ReSkate's comment places its flight tick.
+- Look input: the right stick in rad/s (yaw 2.5, pitch 2.0) instead of ReSkate's per-frame `25 * 0.0025`; stick down looks down, as
+  ReSkate's `look_y = -XInput ry` (the PS4 stick y grows downwards). Deadzone per axis (240 / 1000) instead of radial.
+- Config switch `freecam` (default 1): no hook or patch, the camera is only taken after the menu toggle.
