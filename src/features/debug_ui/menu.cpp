@@ -513,16 +513,18 @@ static void draw_skater_page(void) {
         ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
         ImGui::TextWrapped(
-            "Starts OFF each boot. Character only — never the board. Does nothing while riding "
-            "(status: hop off). Close menu, then LS relative to facing, L2/R2 down/up, L3 boost. "
-            "Idle holds altitude. Right stick scrolls this page.");
+            "Starts OFF each boot. Character only, never the board: hop off first. Close the menu, then LS moves "
+            "where the camera looks, R2 / L2 up / down, L3 boost (x4). Idle holds altitude; wipeouts are refused "
+            "while flying. Untested on console.");
         ImGui::PopStyleColor();
         ImGui::PopItemFlag();
 
         bool fly = rs_skater_noclip() != 0;
+        ImGui::BeginDisabled(!rs_skater_noclip_ready());
         if (ImGui::Checkbox("Noclip", &fly))
             rs_skater_set_noclip(fly ? 1 : 0);
         claim_page_item_focus();
+        ImGui::EndDisabled();
 
         float speed = rs_skater_fly_speed();
         if (ImGui::SliderFloat("Fly speed (m/s)", &speed, 0.6f, 150.0f, "%.0f"))
@@ -530,18 +532,11 @@ static void draw_skater_page(void) {
         claim_page_item_focus();
 
         ImGui::Spacing();
-        info_row("hooks", nc.step_hooked && nc.motion_hooked ? "ready" : "missing");
-        info_row("armed", nc.noclip_armed ? "yes" : "no");
-        snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.step_calls);
-        info_row("physics ticks", buf);
-        snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.motion_calls);
-        info_row("motion ticks", buf);
-        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.apply_ok, (unsigned long long)nc.apply_fail);
-        info_row("apply ok/fail", buf);
-        snprintf(buf, sizeof(buf), "%u / %u (want 9/26)", nc.last_board_parts, nc.last_rig_parts);
-        info_row("board/rig parts", buf);
-        snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)nc.sticky_core);
-        info_row("sticky core", buf);
+        info_row("hook", nc.hooked && nc.layout_ok ? "ready" : "missing");
+        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.physics_calls, (unsigned long long)nc.flight_steps);
+        info_row("physics ticks / flight steps", buf);
+        static const char *const k_substates[] = {"-", "ground", "slide", "falling", "other"};
+        info_row("off-board state", k_substates[nc.substate < 5 ? nc.substate : 0]);
         info_row("status", nc.status[0] ? nc.status : "-");
         end_card();
     }

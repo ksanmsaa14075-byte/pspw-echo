@@ -9,11 +9,13 @@ extern "C" {
 
 /* Checks the off-board layout, then hooks physics_update (cfg noclip_hooks). Safe to call again. */
 void hook_noclip(void);
+/* Client tick (game thread): builds the flight velocity from the view and the pad while armed. */
+void noclip_tick(uint64_t client);
 
 typedef struct {
     int hooked;     /* physics_update hook installed */
     int layout_ok;  /* off-board owner, substates and skeleton layout verified at install */
-    int armed;      /* cfg noclip */
+    int armed;      /* the menu switch (off at every boot) */
     float fly_speed;
     uint64_t physics_calls;
     uint64_t flight_steps;
@@ -24,9 +26,10 @@ typedef struct {
 
 void rs_noclip_fill_status(RsNoclipStatus *out);
 void rs_noclip_set_armed(int on);
+int rs_noclip_armed(void);
+/* Armed with a fresh flight velocity: No Bail refuses wipeouts meanwhile (ReSkate's flight lease). */
+int rs_noclip_flying(void);
 void rs_noclip_set_fly_speed(float speed);
-/* Raw pad (sticks and triggers 0..255, l3 pressed) while the menu is closed. Any thread. */
-void rs_noclip_set_pad(int lx, int ly, int l2, int r2, int l3);
 /* One-shot velocity added to the skater (never the board) at the next physics step, off-board only. */
 void rs_skater_boost(float forward, float up);
 

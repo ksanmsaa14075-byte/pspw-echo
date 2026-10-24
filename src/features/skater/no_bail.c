@@ -20,7 +20,7 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
     rs_dark_pop_before(selector, current);
     uint32_t next = rs_dark_pop_after(selector, current, ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1));
     // ponytail: every selector, not only the local skater's (ReSkate checks the owner); fine offline, add the check with multiplayer
-    if (next == kWipeoutGround && cfg_enabled("no_bail")) {
+    if (next == kWipeoutGround && (cfg_enabled("no_bail") || rs_noclip_flying())) { // ReSkate: flight holds No Bail
         if (__sync_add_and_fetch(&g_filtered, 1) <= 5)
             rs_log("OrbiSkate: [+%lu ms] no_bail: wipeout refused, selector 0x%lx stays in state %u", elapsed_ms(),
                    (unsigned long)selector, (unsigned)current);

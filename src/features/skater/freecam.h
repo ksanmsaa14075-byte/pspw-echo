@@ -22,6 +22,8 @@ void rs_freecam_set_fov(float fov); // degrees 40..120; 0 = the game's own
 float rs_freecam_fov(void);         // the chosen one (0 = the game's)
 float rs_freecam_game_fov(void);    // the camera's own, read when Freecam took it (0 = unknown)
 const char *rs_freecam_status(void);
+// The view pose the game shows (rows right / up / backward / position), 0 if unavailable. Game thread only.
+int rs_view_pose(uint64_t client, float *out);
 
 #ifdef __cplusplus
 }

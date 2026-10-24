@@ -1,28 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Noclip: off-board flight, the skater only (never the board).
-// ReSkate: Extension/Skater/client_noclip.cpp (noclip_apply_velocity) and offboard_flight.cpp (sync_offboard_flight_velocity).
-// notes/re/skater_noclip.md
+// ReSkate: Extension/Skater/client_noclip.cpp (noclip_apply_velocity), offboard_flight.cpp (sync_offboard_flight_velocity),
+// client_debug.cpp (debug_flight_tick) and free_flight.h (controller_flight_input, flight_velocity). notes/re/skater_noclip.md
 //
+// Client tick (game thread): while armed, the flight velocity is built from the view the game shows (view manager pose, as the
+// freecam reads it) and the pad: left stick along the view, R2 / L2 up / down, L3 x4. It is valid 250 ms, as ReSkate's request.
 // One hook, physics_update(core) (core vtable slot +0x50), which runs the active movement controller [core+0x3b0].
 // PS4 difference: the game's skater_motion is inlined in every off-board substate update, so ReSkate's motion target
 // override has no hook point. Instead the active substate's velocity (+0x10, which its update integrates into the motion
 // target) is set before the original runs, and set again with the skeleton body velocities after it.
-// Disarmed (noclip=0, no boost pending), the hook only forwards.
+// Disarmed (no fresh flight velocity, no boost pending), the hook only counts the call and forwards.
 
 #include "core/common.h"
 #include "features/skater/noclip.h"
+#include "features/skater/freecam.h"
 #include <math.h>
 
 #if defined(ADDR_OFFBOARD_VTABLE)
 
+#include <orbis/Pad.h>
+
+#define FLIGHT_VALID_US 250000u
+
 typedef void (*core_fn)(uint64_t core);
 
 static Detour g_detour;
-static volatile int g_hooked, g_layout_ok;
+static volatile int g_hooked, g_layout_ok, g_armed;
 static volatile float g_speed = 20.0f;
-static volatile float g_in_right, g_in_forward, g_in_up;
-static volatile int g_in_boost;
+static volatile float g_vel[3];
+static volatile uint64_t g_vel_until;
 static volatile float g_boost_forward, g_boost_up;
 static volatile int g_boost_pending;
 static volatile uint64_t g_calls, g_steps, g_core;
@@ -100,24 +107,12 @@ static float *substate_velocity(const Flight *f) {
     return 0;
 }
 
-// Flight velocity. PS4 has no camera matrix wired yet: the left stick still goes to the game, which turns the skater toward it
-// (camera relative), and the flight follows the skater's flattened forward axis (Frostbite LinearTransform row 2) at the stick's
-// magnitude. Triggers add up/down, L3 multiplies by 4, as free_flight.h flight_velocity.
-static void flight_velocity(const Flight *f, float v[3]) {
-    const float *m = (const float *)(f->rig + ADDR_RIG_TARGET);
-    float right = clampf(g_in_right, -1.0f, 1.0f), forward = clampf(g_in_forward, -1.0f, 1.0f);
-    float stick = sqrtf(right * right + forward * forward);
-    float fx = m[8], fz = m[10], flat = sqrtf(fx * fx + fz * fz), length, scale;
-    if (stick > 1.0f)
-        stick = 1.0f;
-    if (!(flat > 0.1f) || !(flat < 10.0f))
-        fx = fz = flat = 0.0f, stick = 0.0f, flat = 1.0f;
-    v[0] = fx / flat * stick;
-    v[1] = clampf(g_in_up, -1.0f, 1.0f);
-    v[2] = fz / flat * stick;
-    length = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    scale = clampf(g_speed, 0.6f, 1500.0f) * (g_in_boost ? 4.0f : 1.0f) / (length > 1.0f ? length : 1.0f);
-    v[0] *= scale, v[1] *= scale, v[2] *= scale;
+// The velocity noclip_tick published, if still fresh. 0 when disarmed or stale (ticks stopped, view lost).
+static int flight_input(float v[3]) {
+    if (!g_armed || sceKernelGetProcessTime() >= g_vel_until)
+        return 0;
+    v[0] = g_vel[0], v[1] = g_vel[1], v[2] = g_vel[2];
+    return finite3(v, 6000.0f);
 }
 
 static void write_bodies(const Flight *f, const float v[3], int add) {
@@ -167,20 +162,25 @@ static int owns(uint64_t core) {
 
 static void physics_update_hook(uint64_t core) {
     Flight f;
-    float v[3] = {0, 0, 0}, *sv;
-    int armed = 0, active = 0;
+    float in[3] = {0, 0, 0}, v[3], *sv;
+    int flying = 0, active = 0;
     __sync_add_and_fetch(&g_calls, 1);
-    if (g_layout_ok && ((armed = cfg_enabled("noclip")) || g_boost_pending) && resolve(core, &f) && owns(core)) {
-        active = offboard(&f);
-        if (!active && armed)
-            g_reason = "riding: hop off the board", g_alt_valid = 0;
-        if (active && armed && f.dt > 0.0f && (sv = substate_velocity(&f)) != 0) {
-            // Before the update: its motion target becomes position + this velocity * dt.
-            flight_velocity(&f, v);
-            if (g_alt_valid)
-                v[1] += clampf((g_alt - ((const float *)(f.rig + ADDR_RIG_TARGET))[13]) * 12.0f, -8.0f, 8.0f);
-            if (finite3(v, 6000.0f) && finite3(sv, 100000.0f))
-                sv[0] = v[0], sv[1] = v[1], sv[2] = v[2];
+    if (g_armed || g_boost_pending) {
+        flying = flight_input(in);
+        if ((flying || g_boost_pending) && resolve(core, &f) && owns(core)) {
+            active = offboard(&f);
+            if (!active && flying)
+                g_reason = "riding: hop off the board", g_alt_valid = 0;
+            if (!active && g_boost_pending) // ReSkate: velocity boosts off the board need walking, falling or gliding
+                g_boost_pending = 0, g_reason = "boost refused: on the board";
+            if (active && flying && f.dt > 0.0f && (sv = substate_velocity(&f)) != 0) {
+                // Before the update: its motion target becomes position + this velocity * dt.
+                v[0] = in[0], v[1] = in[1], v[2] = in[2];
+                if (g_alt_valid)
+                    v[1] += clampf((g_alt - ((const float *)(f.rig + ADDR_RIG_TARGET))[13]) * 12.0f, -8.0f, 8.0f);
+                if (finite3(v, 6000.0f) && finite3(sv, 100000.0f))
+                    sv[0] = v[0], sv[1] = v[1], sv[2] = v[2];
+            }
         }
     }
 
@@ -194,7 +194,7 @@ static void physics_update_hook(uint64_t core) {
     }
     if (g_boost_pending)
         apply_boost(&f);
-    if (!armed)
+    if (!flying)
         return;
     if (!(f.dt > 0.0f)) {
         g_alt_valid = 0;
@@ -203,18 +203,17 @@ static void physics_update_hook(uint64_t core) {
     // ReSkate noclip_apply_velocity: altitude hold against gravity drift, then XYZ at +0x70 and dirty bit 8 at +0x60 of
     // each skeleton velocity body (1..23), after the movement-state update.
     {
-        float height = ((const float *)(f.rig + ADDR_RIG_TARGET))[13], wanted;
+        float height = ((const float *)(f.rig + ADDR_RIG_TARGET))[13];
         if (!(height == height) || height > 1000000.0f || height < -1000000.0f) {
             g_reason = "invalid flight altitude";
             return;
         }
-        flight_velocity(&f, v);
-        wanted = v[1];
+        v[0] = in[0], v[1] = in[1], v[2] = in[2];
         if (!g_alt_valid)
             g_alt = height, g_alt_valid = 1;
         g_alt = clampf(g_alt, height - 3.0f, height + 3.0f);
         v[1] += clampf((g_alt - height) * 12.0f, -8.0f, 8.0f);
-        g_alt += wanted * f.dt;
+        g_alt += in[1] * f.dt;
     }
     if (!finite3(v, 6000.0f))
         return;
@@ -272,12 +271,52 @@ void hook_noclip(void) {
     g_reason = g_hooked ? "ready (noclip off)" : "hook install failed";
 }
 
+// free_flight.h controller_flight_input + flight_velocity. View rows: right, up, backward (freecam note). Pad sticks -1000..1000
+// (y grows downwards), triggers 0..255.
+static float trigger(int v) { return v > 30 ? (float)(v - 30) / 225.0f : 0.0f; }
+
+static void pad_velocity(const float *view, const OverlayPadFlight *pad, float v[3]) {
+    const float dead = 7849.0f / 32767.0f * 1000.0f;
+    float x = (float)pad->lx, y = -(float)pad->ly, mag = sqrtf(x * x + y * y), right = 0.0f, forward = 0.0f, length = 0.0f;
+    float up = trigger(pad->r2) - trigger(pad->l2), scale;
+    if (mag > dead) {
+        float k = clampf((mag - dead) / (1000.0f - dead), 0.0f, 1.0f) / mag;
+        right = x * k, forward = y * k;
+    }
+    for (int i = 0; i < 3; i++) {
+        v[i] = view[i] * right - view[8 + i] * forward + (i == 1 ? up : 0.0f);
+        length += v[i] * v[i];
+    }
+    scale = clampf(g_speed, 0.6f, 1500.0f) * ((pad->buttons & ORBIS_PAD_BUTTON_L3) ? 4.0f : 1.0f) /
+            (length > 1.0f ? sqrtf(length) : 1.0f);
+    for (int i = 0; i < 3; i++)
+        v[i] *= scale;
+}
+
+// ReSkate debug_flight_tick: an idle request (hover) while the menu is open or the freecam has the camera and the stick.
+void noclip_tick(uint64_t client) {
+    float v[3] = {0.0f, 0.0f, 0.0f}, view[16];
+    if (!g_armed || !g_hooked || !g_world_ready) // out of a level: no request, the last one expires
+        return;
+    if (!overlay_menu_open() && !rs_freecam_active()) {
+        OverlayPadFlight pad;
+        if (!rs_view_pose(client, view)) {
+            g_reason = "no view pose: flight paused";
+            return; // the last request expires, the hook forwards
+        }
+        overlay_pad_flight(&pad);
+        pad_velocity(view, &pad, v);
+    }
+    g_vel[0] = v[0], g_vel[1] = v[1], g_vel[2] = v[2];
+    g_vel_until = sceKernelGetProcessTime() + FLIGHT_VALID_US;
+}
+
 void rs_noclip_fill_status(RsNoclipStatus *out) {
     const char *reason = (const char *)g_reason;
     memset(out, 0, sizeof(*out));
     out->hooked = g_hooked;
     out->layout_ok = g_layout_ok;
-    out->armed = cfg_enabled("noclip");
+    out->armed = g_armed;
     out->fly_speed = g_speed;
     out->physics_calls = g_calls;
     out->flight_steps = g_steps;
@@ -289,25 +328,17 @@ void rs_noclip_fill_status(RsNoclipStatus *out) {
 void rs_noclip_set_armed(int on) {
     g_alt_valid = 0;
     g_core = 0;
-    g_reason = on ? "armed: hop off the board" : (g_hooked ? "ready (noclip off)" : "hooks not installed");
+    g_vel_until = 0;
+    g_armed = on && g_hooked;
+    g_reason = g_armed ? "armed: hop off the board" : (g_hooked ? "ready (noclip off)" : "hooks not installed");
+    rs_log("OrbiSkate: [+%lu ms] noclip: %s", elapsed_ms(), (const char *)g_reason);
 }
+
+int rs_noclip_armed(void) { return g_armed; }
+
+int rs_noclip_flying(void) { return g_armed && sceKernelGetProcessTime() < g_vel_until; }
 
 void rs_noclip_set_fly_speed(float speed) { g_speed = clampf(speed == speed ? speed : 20.0f, 0.6f, 1500.0f); }
-
-// free_flight.h controller_flight_input, from the PS4 pad (sticks and triggers 0..255, stick up = 0).
-void rs_noclip_set_pad(int lx, int ly, int l2, int r2, int l3) {
-    const float deadzone = 7849.0f / 32767.0f;
-    float fx = (float)(lx - 128) / 127.0f, fy = (float)(128 - ly) / 127.0f, mag = sqrtf(fx * fx + fy * fy);
-    float t2 = clampf(((float)l2 - 30.0f) / 225.0f, 0.0f, 1.0f), t1 = clampf(((float)r2 - 30.0f) / 225.0f, 0.0f, 1.0f);
-    if (mag > deadzone) {
-        float scale = clampf((mag - deadzone) / (1.0f - deadzone), 0.0f, 1.0f) / mag;
-        g_in_right = fx * scale, g_in_forward = fy * scale;
-    } else {
-        g_in_right = g_in_forward = 0.0f;
-    }
-    g_in_up = t1 - t2;
-    g_in_boost = l3 ? 1 : 0;
-}
 
 void rs_skater_boost(float forward, float up) {
     g_boost_forward = clampf(forward, -200.0f, 200.0f);
@@ -322,9 +353,11 @@ void rs_noclip_fill_status(RsNoclipStatus *out) {
     memset(out, 0, sizeof(*out));
     snprintf(out->status, sizeof(out->status), "not available on this game version");
 }
+void noclip_tick(uint64_t client) { (void)client; }
 void rs_noclip_set_armed(int on) { (void)on; }
+int rs_noclip_armed(void) { return 0; }
+int rs_noclip_flying(void) { return 0; }
 void rs_noclip_set_fly_speed(float speed) { (void)speed; }
-void rs_noclip_set_pad(int lx, int ly, int l2, int r2, int l3) { (void)lx, (void)ly, (void)l2, (void)r2, (void)l3; }
 void rs_skater_boost(float forward, float up) { (void)forward, (void)up; }
 
 #endif

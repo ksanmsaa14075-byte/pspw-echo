@@ -60,6 +60,7 @@ static void on_client_tick(uint64_t client) {
     pose_sync_tick();
     rs_score_hud_tick();
     freecam_tick(client);
+    noclip_tick(client);
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();
