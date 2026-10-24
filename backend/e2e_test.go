@@ -275,4 +275,39 @@ func TestMembersKickClose(t *testing.T) {
 	}
 }
 
+// The host says which map it is on; guests are told (EVENT 5) and read it back from the session.
+func TestHostMap(t *testing.T) {
+	r := newRig(t)
+	a, b := r.register("host5"), r.register("guest6")
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Map room", "capacity": 4, "map": "San Van Downtown"}, a)
+	path := "/v1/sessions/" + itoa(int(made.body["session"].(map[string]any)["id"].(float64)))
+	joined := r.call("POST", path+"/join", nil, b)
+	if d := joined.body["session"].(map[string]any)["destination"]; d != "" {
+		t.Fatalf("destination before the host said: %v", d)
+	}
+	cb := dial(t, r.port)
+	cb.hello(joined)
+	if s := r.call("POST", path+"/map", map[string]string{"destination": "location_mpr"}, b).status; s != 403 {
+		t.Fatalf("guest set the map: %d", s)
+	}
+	if s := r.call("POST", path+"/map", map[string]string{"destination": ""}, a).status; s != 400 {
+		t.Fatalf("empty destination accepted: %d", s)
+	}
+	if s := r.call("POST", path+"/map", map[string]string{"destination": "location_mpr", "name": "SUMR Camp"}, a).status; s != 200 {
+		t.Fatalf("set map: %d", s)
+	}
+	if ev, ok := cb.next(time.Second); !ok || ev[1] != typeEvent || ev[8] != evMap {
+		t.Fatalf("guest not told of the map change: %v", ev)
+	}
+	info := r.call("GET", path, nil, b).body["session"].(map[string]any)
+	if info["destination"] != "location_mpr" || info["map"] != "SUMR Camp" {
+		t.Fatalf("session after the map change: %v", info)
+	}
+	// The same map again changes nothing and tells nobody.
+	r.call("POST", path+"/map", map[string]string{"destination": "location_mpr"}, a)
+	if ev, ok := cb.next(300 * time.Millisecond); ok && ev[1] == typeEvent {
+		t.Fatalf("event for an unchanged map: %v", ev)
+	}
+}
+
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }

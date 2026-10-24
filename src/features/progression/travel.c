@@ -174,7 +174,7 @@ static void log_travel_call(const char *what, const char *a, const char *b, int 
 }
 
 static int queue_travel(int d, const char *route) {
-    if (d < 0)
+    if (d < 0 || !session_map_allows_travel(d))
         return 0;
     g_travel_pending = d + 1;
     g_current_destination = d;
@@ -231,7 +231,7 @@ void travel_from_expression(uint64_t vm, int after) {
         rs_log("OrbiSkate: [+%lu ms] travel: graph 0x%08x ran -> %s", elapsed_ms(), key,
                d >= 0 ? RS_DESTINATIONS[d].id : "no local destination");
     // Only after the run: set before, the busy byte could change the graph's branch and leave its page empty.
-    if (d >= 0 && !g_travel_pending) {
+    if (d >= 0 && !g_travel_pending && session_map_allows_travel(d)) { // a session guest follows the host (session_map.c)
         char route[24];
         snprintf(route, sizeof(route), "graph 0x%08x", key);
         hold_busy(1);
@@ -454,10 +454,18 @@ int travel_queue_destination(int index) {
         return 0;
     if (index < 0 || index >= RS_MENU_DEST_COUNT)
         return 0;
-    if (g_travel_pending)
+    if (g_travel_pending || !session_map_allows_travel(index))
         return 0;
     g_travel_pending = index + 1;
     return 1;
+}
+
+// Index of a destination by its level asset (the client's LevelDescription lm_level), -1 if it is not one of ours.
+int travel_level_index(const char *asset) {
+    for (int i = 0; asset && *asset && i < (int)RS_MENU_DEST_COUNT; i++)
+        if (ieq(asset, i < (int)RS_DESTINATION_COUNT ? RS_DESTINATIONS[i].asset : RS_MENU_EXTRAS[i - RS_DESTINATION_COUNT].asset))
+            return i;
+    return -1;
 }
 #else
 void hook_travel(void) { rs_log("OrbiSkate: local_travel: no address for this game version"); }
@@ -467,4 +475,5 @@ int travel_destination_count(void) { return 0; }
 const char *travel_destination_name(int index) { (void)index; return ""; }
 const char *travel_destination_id(int index) { (void)index; return ""; }
 int travel_queue_destination(int index) { (void)index; return 0; }
+int travel_level_index(const char *asset) { (void)asset; return -1; }
 #endif

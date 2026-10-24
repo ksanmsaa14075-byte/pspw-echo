@@ -4,7 +4,7 @@ Go, standard library plus `modernc.org/sqlite` (pure Go, no cgo) and `x/crypto/a
 
 - **Accounts** (SQLite, argon2id, bearer tokens): `POST /v1/register`, `/v1/login`, `/v1/logout`, `GET /v1/me`.
 - **Console pairing** (device flow, in memory) and a **web page** at `GET /` (register / log in, then enter the console's code).
-- **Sessions** (in memory): `GET/POST /v1/sessions`, `GET /v1/sessions/{id}`, `POST /v1/sessions/{id}/join|leave|kick|close`.
+- **Sessions** (in memory): `GET/POST /v1/sessions`, `GET /v1/sessions/{id}`, `POST /v1/sessions/{id}/join|leave|kick|close|map`.
   Join and create return a relay ticket.
 - **UDP relay** (TURN-like, game traffic only): header format in `relay.go`. Auth is a 60 s HMAC ticket; no per-packet crypto.
 
@@ -26,6 +26,7 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `GET /v1/sessions/{id}` | Bearer, member | `{session, members: [{slot, name, host, connected}]}`; `403 not_member` |
 | `POST /v1/sessions/{id}/kick` `{slot}` | Bearer, host | relay EVENT 3 to the player, who cannot join that session again (`403 kicked`) |
 | `POST /v1/sessions/{id}/close` | Bearer, host | relay EVENT 4 to everyone, session removed |
+| `POST /v1/sessions/{id}/map` `{destination, name?}` | Bearer, host | the map the host is on (travel destination id, shown name); relay EVENT 5 to the guests, who read `session.destination` back and travel there |
 | `GET /` | none | the web page (single file `page.html`, CSP by hash, no external asset) |
 | `GET /healthz` | none | |
 

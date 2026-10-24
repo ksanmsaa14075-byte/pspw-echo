@@ -52,6 +52,7 @@
 #include "features/overlay/overlay.h"
 #include "features/multiplayer/pose_sync.h"
 #include "features/online/online.h"
+#include "features/online/session_map.h"
 #include "features/profile/cosmetics.h"
 #include "features/profile/entitlements.h"
 #include "features/profile/hub.h"

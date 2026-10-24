@@ -67,6 +67,7 @@ type Session struct {
 	id       uint32
 	name     string
 	mapName  string
+	dest     string // the host's current travel destination id (SetMap), "" until the host says
 	capacity int
 	pass     *passwordHash
 	mu       sync.RWMutex // guards members, count, host
@@ -87,6 +88,7 @@ type SessionInfo struct {
 	ID       uint32 `json:"id"`
 	Name     string `json:"name"`
 	Map      string `json:"map"`
+	Dest     string `json:"destination"`
 	Capacity int    `json:"capacity"`
 	Players  int    `json:"players"`
 	Locked   bool   `json:"locked"`
@@ -141,7 +143,7 @@ func printable(s string, min, max int) bool {
 }
 
 func (s *Session) info() SessionInfo { // s.mu held
-	return SessionInfo{s.id, s.name, s.mapName, s.capacity, s.count, s.pass != nil, s.members[s.host].name}
+	return SessionInfo{s.id, s.name, s.mapName, s.dest, s.capacity, s.count, s.pass != nil, s.members[s.host].name}
 }
 
 // joined reserves nothing: the caller has already put the member in its slot.
@@ -360,6 +362,31 @@ func (h *Hub) Close(acc Account, id uint32) error {
 	s.count = 0
 	s.mu.Unlock()
 	delete(h.byID, s.id)
+	return nil
+}
+
+// SetMap records the map the host is on now (dest: a travel destination id, name: shown in the browser) and tells the
+// guests (EVENT 5), who read it back with GET /v1/sessions/{id} and travel there.
+func (h *Hub) SetMap(acc Account, id uint32, dest, name string) error {
+	if !printable(dest, 1, 64) || !printable(name, 0, 128) {
+		return &apiError{http.StatusBadRequest, "bad_map"}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, err := h.hostOf(acc, id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dest == dest && (name == "" || s.mapName == name) {
+		return nil
+	}
+	s.dest = dest
+	if name != "" {
+		s.mapName = name
+	}
+	h.announce(s, s.host, evMap, s.members[s.host].peer)
 	return nil
 }
 

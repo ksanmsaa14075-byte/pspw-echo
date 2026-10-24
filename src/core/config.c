@@ -30,6 +30,9 @@ static struct {
     // Time of day: the SubWorldReference constructor / destructor hooks only record the time layers; nothing changes until
     // a time is picked in MAP > TIME AND WEATHER or on the HOME tile (Default each boot).
     {"time_of_day_hooks", 1},
+    // Online sessions on the host's map (features/online/session_map.c): the host publishes it, guests follow, a guest's own
+    // travel is refused.
+    {"mp_host_map", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 static uint8_t g_saved[RS_CONFIG_COUNT]; // changed in the menu: kept in RS_MENU_FILE

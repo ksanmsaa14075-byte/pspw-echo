@@ -31,6 +31,7 @@ void online_request_leave(void);
 typedef struct {
     uint32_t id;
     char name[49], map[65], host[33];
+    char destination[65]; // the host's current travel destination id (online_request_map), "" until it says
     int players, capacity, locked;
 } OnlineSession;
 #define ONLINE_LIST_MAX 16
@@ -60,5 +61,9 @@ void online_request_members(void);
 int online_members(OnlineMember *out, int max);
 void online_request_kick(int slot);
 void online_request_close(void);
+// The map the host is on (host only): POST /v1/sessions/{id}/map, then online_current().destination; guests are told
+// by the relay (EVENT 5) and read it back with the members. online_is_host(): 1 host, 0 guest, -1 not known yet.
+void online_request_map(const char *destination, const char *name);
+int online_is_host(void);
 const char *online_ended(void);      // why the last session ended (kicked, closed), NULL in a session or if left on purpose
 const char *online_last_error(void); // server error code of the last failed join / create / host action ("wrong_password"...)
