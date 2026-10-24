@@ -83,6 +83,7 @@
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
 #include "features/world/population.h"
+#include "features/world/time_of_day.h"
 #include "runtime/client_tick.h"
 #include "runtime/diagnostics.h"
 #include "runtime/expressions.h"
