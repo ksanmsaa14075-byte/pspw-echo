@@ -95,11 +95,16 @@ void cfg_value_set(const char *key, float value) {
     save_menu_file();
 }
 
+// Switches the menu sets for this boot only: never written to RS_MENU_FILE, a line there is ignored.
+static int session_only(const char *key) { return strcmp(key, "online") == 0; }
+
 // Runtime switch (the debug menu), saved to RS_MENU_FILE so it holds after a restart. Unknown key: ignored.
 void cfg_set(const char *key, int on) {
     for (size_t i = 0; i < RS_CONFIG_COUNT; i++)
         if (strcmp(RS_CONFIG[i].key, key) == 0 && (RS_CONFIG[i].on != (on != 0) || !g_saved[i])) {
             RS_CONFIG[i].on = on != 0;
+            if (session_only(key))
+                return;
             g_saved[i] = 1;
             save_menu_file();
         }
@@ -161,6 +166,8 @@ static void load_file(const char *path, int menu) {
                 rs_log("OrbiSkate: config: %s='%s' ignored", key, value);
         } else if (i == RS_CONFIG_COUNT)
             rs_log("OrbiSkate: config: unknown key '%s'", key);
+        else if (menu && session_only(key))
+            rs_log("OrbiSkate: config: %s in %s ignored (this boot only)", key, path);
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
             rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
         else
