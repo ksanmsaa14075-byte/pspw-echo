@@ -111,4 +111,4 @@ OrbiSkate is derived from [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate
 under the [GPL-3.0](LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)
 and the [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK).
 
-skate. is a trademark of Electronic Arts. No game file is distributed with this project.
+skate. is a trademark of Electronic Arts.
