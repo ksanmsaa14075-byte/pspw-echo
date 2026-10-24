@@ -30,6 +30,10 @@ void overlay_pad_flight(OverlayPadFlight *out) {
     out->l2 = g_fl_l2, out->r2 = g_fl_r2;
 }
 
+static volatile uint32_t g_raw;
+
+uint32_t overlay_pad_raw(void) { return g_raw; }
+
 int overlay_menu_open(void) { return g_open; }
 
 void overlay_pad_right(int *rx, int *ry) { *rx = g_rx, *ry = g_ry; }
@@ -54,6 +58,7 @@ static void process(OrbisPadData *d) {
     static volatile uint64_t last_toggle;
     uint64_t now = sceKernelGetProcessTime();
     int combo = (d->buttons & RS_PAD_COMBO) == RS_PAD_COMBO;
+    g_raw = d->buttons;
     // Only in a level: the menu pages call into the game (travel, noclip, save), which crashed it on the splash and while loading.
     if (g_open && !g_world_ready) {
         g_open = 0;
@@ -110,6 +115,7 @@ void hook_overlay_pad(void) {
 
 #else
 int overlay_menu_open(void) { return 0; }
+uint32_t overlay_pad_raw(void) { return 0; }
 void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }

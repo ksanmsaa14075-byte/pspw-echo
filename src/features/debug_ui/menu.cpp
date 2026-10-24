@@ -10,6 +10,7 @@ extern "C" {
 #include "features/progression/travel.h"
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
+#include "features/skater/dark_pop.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
@@ -552,6 +553,26 @@ static void draw_skater_page(void) {
         if (ImGui::Button("Up boost"))
             rs_skater_boost(0.0f, boost_up);
         claim_page_item_focus();
+        end_card();
+    }
+    if (tab == 2) {
+        begin_card("DARK POP", "Catch a flip dark, press a D-pad direction in the air, land it dark");
+        cfg_toggle("Dark Pop",
+                   "dark_pop: catch a flip trick dark (board upside down), press D-pad Left, Down or Right in the air and "
+                   "land it still dark: the game's sink-and-pop state throws the skater back up. Turn the board back over "
+                   "before landing and you land normally. Needs the No Bail hook. Untested on console.",
+                   "dark_pop");
+        RsDarkPopStatus dp = {};
+        rs_dark_pop_status(&dp);
+        info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
+        if (dp.board_ok)
+            snprintf(buf, sizeof(buf), "%.2f", (double)dp.board_up);
+        else
+            snprintf(buf, sizeof(buf), "-");
+        info_row("board up (in the air)", buf);
+        info_row("armed", dp.armed ? "yes" : "no");
+        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)dp.routes, (unsigned long long)dp.pops);
+        info_row("dark landings / pops", buf);
         end_card();
     }
     if (tab == 3) {

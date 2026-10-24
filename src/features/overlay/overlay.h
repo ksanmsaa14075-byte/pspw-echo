@@ -9,6 +9,7 @@ float overlay_flip_rate(void); // the game's flips a second (0 until measured)
 // Controller (pad.c): L1+R1 opens and closes the overlay menu. While it is open the game gets an idle pad.
 int overlay_menu_open(void);
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, sticks -1000..1000
+uint32_t overlay_pad_raw(void); // the real pad's buttons as last read by the game, menu open or not
 void hook_overlay_pad(void);
 void overlay_pad_right(int *rx, int *ry);                                  // right stick, -1000..1000
 void overlay_menu_close(void);

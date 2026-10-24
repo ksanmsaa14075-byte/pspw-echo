@@ -593,3 +593,15 @@ static const __attribute__((unused)) uint8_t ADDR_VIEW_GET_TRANSFORM_BYTES[20] =
 #define ADDR_CAMERA_CONTROLLER_LOCAL_ID 0x118
 #define ADDR_CAMERA_MATRIX 0x50
 #define ADDR_CAMERA_FOV 0xac
+
+// Dark Pop (notes/re/skater_dark_pop.md), read in the choose_physics_state hook. Selector (core+0x440, 0x50 bytes):
+// +8 physics context, +0x10 board wrapper (core+0x430). Board up axis y: [[wrapper+0x10]+0x20]+0x9b4 (rs_board_respawn_upright).
+// Context packed words, as {byte offset of the qword the selector reads, bit}: PC +0x13c4/+0x13cc/+0x13d4 minus 0x12.
+#define ADDR_SELECTOR_CONTEXT 0x8
+#define ADDR_SELECTOR_BOARD 0x10
+#define ADDR_BOARD_PHYSICS 0x10
+#define ADDR_BOARD_PARTS 0x20
+#define ADDR_BOARD_UP_Y 0x9b4
+#define ADDR_CTX_WORD_A 0x13b2 // PC +0x13c4: bit 15 impact bail, bit 27 jump fired
+#define ADDR_CTX_WORD_C 0x13ba // PC +0x13cc: bit 63 route A (PC +0x13d0 bit 31)
+#define ADDR_CTX_WORD_E 0x13c2 // PC +0x13d4: bit 1 stay, bit 2 route B, bit 8 dismount, bit 27 bail animation
