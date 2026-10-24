@@ -137,6 +137,7 @@ static void describe_component(uint64_t comp, uint64_t info) {
 static void anim_hook(uint64_t comp, uint64_t info) {
     ((void (*)(uint64_t, uint64_t))g_anim_detour.StubPtr)(comp, info);
     pose_sync_capture(comp);
+    pose_sync_apply(comp); // a remote skater's component: the received pose replaces the native one
     rs_first_person_on_animation(comp); // after the capture: the pose sent to others keeps the real head
     // Runs every frame for every skater, possibly on several threads: lock-free fast path, one logger at a time.
     static uint64_t seen[16];
@@ -226,6 +227,8 @@ static uint64_t *core_hook(uint64_t *result, uint64_t desc, uint64_t *params, ui
     uint64_t *r = ((core_fn)g_core_detour.StubPtr)(result, desc, params, bus, a5);
     static volatile int logged;
     uint64_t e = result ? q64((uint64_t)result) : 0;
+    if (e && q64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE)
+        pose_sync_note_creation(e, desc, params); // the remote skaters are made from the local one's blueprint and parent bus
     if (e && q64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE && __sync_fetch_and_add(&logged, 1) < 8) {
         rs_log("OrbiSkate: [+%lu ms] mp probe: the game created a skater entity (#%d)", elapsed_ms(), logged);
         log_skater_creation(result, desc, params, bus, a5);

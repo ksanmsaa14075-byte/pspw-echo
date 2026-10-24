@@ -124,7 +124,9 @@ static void encode_pose(const qbone *cur, qbone *ref, int key, const float *root
 }
 
 // Applies one datagram to `state`; returns the entries applied, -1 if malformed.
-static int decode_part(const uint8_t *d, size_t len, qbone *state, float *root, int *flags, unsigned *seq) {
+// `seen` (may be NULL): per-bone "received once" marks, `*known` counts them.
+static int decode_part(const uint8_t *d, size_t len, qbone *state, float *root, int *flags, unsigned *seq, uint8_t *seen,
+                       unsigned *known) {
     if (len < 6 || d[0] != RS_POSE_MAGIC)
         return -1;
     unsigned n = get16(d + 4), at = 6;
@@ -144,6 +146,8 @@ static int decode_part(const uint8_t *d, size_t len, qbone *state, float *root, 
         if (bone >= RS_POSE_BONES || len < at + 9 + (pos ? 12u : 0u))
             return -1;
         qbone *q = &state[bone];
+        if (seen && !seen[bone])
+            seen[bone] = 1, (*known)++;
         q->largest = d[at + 2] & 3;
         memcpy(q->r, d + at + 3, 6);
         at += 9;
@@ -167,7 +171,7 @@ static void check_emit(const uint8_t *d, size_t len, void *c) {
     int flags;
     unsigned seq;
     k->parts++;
-    if (decode_part(d, len, k->state, k->root, &flags, &seq) < 0)
+    if (decode_part(d, len, k->state, k->root, &flags, &seq, NULL, NULL) < 0)
         k->bad++;
 }
 static void self_check(void) {
@@ -319,14 +323,290 @@ void pose_sync_capture(uint64_t comp) {
     g_sent_poses++;
 }
 
+
 // ---- received poses ----
 typedef struct {
     qbone state[RS_POSE_BONES];
     float root[16];
+    uint8_t seen[RS_POSE_BONES]; // bones received at least once since the peer (re)appeared
+    unsigned known, has_root;
     uint32_t datagrams, bad, entries, gaps;
     int last_seq;
 } rx_peer;
 static rx_peer g_rx[RS_POSE_PEERS];
+
+// ---- remote skaters (S3/S4 of notes/re/multiplayer_00_plan.md, ReSkate native_skater_spawn.cpp; notes/re/multiplayer_remote_spawn.md) ----
+// One skater entity per present peer, made the way the game makes its own skaters (rs_skater_source_spawn): the blueprint, parent bus and
+// params of the local skater's creation (seen by the entity_create_core probe hook), a fresh descriptor at the peer's root, the init pair,
+// rs_entity_place_notify, the appearance request. No physics core (d3 stays 1, cf = 1 as the game's own puppets). Spawned and destroyed
+// from the client tick only; the animation hook (after the native evaluation, as ReSkate) places the entity at the received root and
+// writes the received rotations and positions into its pose buffer (scales are not sent: the native ones stay).
+#if defined(ADDR_MP_ENTITY_INIT_DATA_VTABLE)
+typedef struct {
+    uint64_t entity, parent, params[6];
+} creation;
+static creation g_made[8];
+static volatile unsigned g_made_n;
+static volatile int g_spawning; // our own creations are not the game's
+
+void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) {
+    if (g_spawning)
+        return;
+    creation *c = &g_made[__sync_fetch_and_add(&g_made_n, 1) & 7];
+    c->entity = 0;
+    c->parent = rd64(desc + 0x10);
+    for (int i = 0; i < 6; i++)
+        c->params[i] = rd64((uint64_t)(params + i));
+    c->entity = entity;
+}
+
+enum { REMOTE_NONE, REMOTE_SHOWN, REMOTE_FAILED };
+typedef struct {
+    volatile uint64_t comp; // read by the animation hook (any thread): 0 = nothing to drive
+    uint64_t entity, context, local;
+    void (*place)(uint64_t, const float *);
+    int state, bones_ok;
+    uint32_t applied;
+    char why[96];
+} remote;
+static remote g_remote[RS_POSE_PEERS];
+
+static int remote_on(void) {
+    static int on = -1;
+    if (on < 0)
+        on = cfg_enabled("mp_remote");
+    return on;
+}
+static uint8_t rd8(uint64_t a) {
+    uint8_t v = 0;
+    if (readable(a, 1, NULL, NULL))
+        v = *(const volatile uint8_t *)a;
+    return v;
+}
+static int code(uint64_t p) { return p >= g_base && p < g_seg_end; }
+
+// Components of an entity: collection [E+0x70], count byte +8, entries +0x10 + i*0x20 (u16 type, component at +0x10).
+static uint64_t find_component(uint64_t entity, uint64_t vtable, uint32_t type_range) {
+    uint64_t coll = rd64(entity + 0x70);
+    if (!coll || rd64(coll) != entity)
+        return 0;
+    unsigned n = rd8(coll + 8), lo = type_range & 0xffff, hi = type_range >> 16;
+    for (unsigned i = 0; i < n; i++) {
+        uint64_t entry = coll + 0x10 + 0x20ull * i, comp = rd64(entry + 0x10);
+        if (!comp)
+            continue;
+        if (vtable ? rd64(comp) == vtable : (uint16_t)(rd32(entry) - lo) <= (uint16_t)(hi - lo))
+            return comp;
+    }
+    return 0;
+}
+
+static uint64_t local_entity(void) {
+    return g_local && rd64(g_local + 0x78) ? rd64(rd64(g_local + 0x18)) : 0;
+}
+
+typedef void *(*desc_init_fn)(uint64_t, void *, uint64_t, uint64_t);
+typedef uint64_t *(*create_fn)(uint64_t *, void *, const uint64_t *);
+typedef void (*ptr_fn)(uint64_t);
+typedef void (*place_notify_fn)(uint64_t, const float *, uint64_t, int);
+typedef void (*flag_fn)(uint64_t, const uint8_t *, int);
+typedef void (*init_fn)(uint64_t, void *);
+
+// Returns NULL once shown, else why not (the entity, if one was made, is left to the level: nothing half-made is destroyed).
+static const char *spawn(remote *r, const float *root) {
+    uint64_t le = local_entity(), ctx = rd64(le + 0x20);
+    if (!le || !ctx)
+        return "no local skater";
+    const creation *src = NULL;
+    for (int i = 0; i < 8; i++)
+        if (g_made[i].entity == le)
+            src = &g_made[i];
+    if (!src)
+        return "the local skater's creation was not seen (mp_probe_create)";
+    if (!src->parent || rd64(src->parent + 0x20) != ctx || !rd64(src->params[0] + 8))
+        return "the local skater's blueprint or parent bus changed";
+    desc_init_fn desc_init = (desc_init_fn)checked_function("entity_descriptor_init");
+    create_fn create = (create_fn)checked_function("entity_create");
+    ptr_fn release = (ptr_fn)checked_function("bus_release"), desc_destroy = (ptr_fn)checked_function("entity_descriptor_base_destroy");
+    place_notify_fn place_notify = (place_notify_fn)checked_function("entity_place_notify");
+    flag_fn flag_set = (flag_fn)checked_function("customization_flag_set");
+    if (!desc_init || !create || !release || !desc_destroy || !place_notify || !flag_set)
+        return "a function's bytes differ (see the MISMATCH line)";
+
+    // rs_entity_descriptor_init(_, desc, id 0, parent): identity transform at +0x40, +0x38 = 0xff (local, unassociated: the game's
+    // own puppets and ReSkate), +0x151 = 0, +0x158 = 0 (no creation list).
+    uint8_t desc[0x190] __attribute__((aligned(32))) = {0};
+    desc_init(0, desc, 0, src->parent);
+    memcpy(desc + 0x40, root, 64);
+    *(uint32_t *)(desc + 0x38) = 0xff, desc[0x151] = 0, *(uint64_t *)(desc + 0x158) = 0;
+    uint64_t params[6], result[3] = {0};
+    memcpy(params, src->params, sizeof(params)); // {blueprint, 0, 0, bus manager, 0, 0} as the game passed them
+    g_spawning = 1;
+    create(result, desc, params);
+    g_spawning = 0;
+    if (result[1])
+        release(result[1]);
+    desc_destroy((uint64_t)(desc + 0x10));
+    uint64_t e = result[0];
+    rs_log("OrbiSkate: [+%lu ms] remote skater: created entity %p (vtable %s), parent %p, blueprint %p", elapsed_ms(), (void *)e,
+           rd64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE ? "skater" : "OTHER", (void *)src->parent, (void *)params[0]);
+    if (!e || e == le)
+        return "the game made no entity";
+    if (rd64(e) != g_base + ADDR_MP_SKATER_ENTITY_VTABLE || rd64(e + 0x20) != ctx || rd64(e + 0xf8))
+        return "the new entity is not an unowned skater";
+    uint64_t comp = find_component(e, g_base + ADDR_MP_SKATER_COMPONENT_VTABLE, 0);
+    if (!comp || rd64(comp + 0x78) || rd8(comp + 0xd3) != 1)
+        return "no skater component, or it has physics";
+    *(volatile uint8_t *)(comp + 0xcf) = 1; // before the init pair, as ReSkate's c7 (the game writes it just after)
+
+    // The init pair (rs_skater_source_spawn): EntityInitData {vtable, 0..., +0x28 = [context + u32 global], +0x2c = u16 1}.
+    uint64_t flags = rd64(e + 0x28), vt = rd64(e);
+    if (!(flags & 8)) {
+        uint8_t id[0x40] __attribute__((aligned(16))) = {0};
+        *(uint64_t *)id = g_base + ADDR_MP_ENTITY_INIT_DATA_VTABLE;
+        *(uint32_t *)(id + 0x28) = rd32(ctx + rd32(g_base + ADDR_MP_CONTEXT_INIT_OFFSET));
+        *(uint16_t *)(id + 0x2c) = 1;
+        uint64_t a = rd64(vt + 0x90), b = rd64(vt + 0xd0), c = rd64(vt + 0xa8);
+        if (!(flags & 0x40) ? !code(a) || !code(b) : !code(c))
+            return "init slots outside the game";
+        if (!(flags & 0x40))
+            ((init_fn)a)(e, id), ((init_fn)b)(e, id);
+        else
+            ((init_fn)c)(e, id);
+    }
+    place_notify(e, root, 0, 1);
+    uint64_t place = rd64(vt + 0x178);
+    rs_log("OrbiSkate: remote skater:   component %p, flags +28 %08x, [e+618] %s, core %p, cf %u d3 %u, holder %p", (void *)comp,
+           rd32(e + 0x28), rd64(e + 0x618) == comp ? "= component" : "differs", (void *)rd64(comp + 0x78), rd8(comp + 0xcf),
+           rd8(comp + 0xd3), (void *)rd64(comp + 0xa8));
+    if (!(rd32(e + 0x28) & 8) || rd64(comp + 0x78) || !code(place))
+        return "initialisation did not finish, or physics appeared";
+
+    // Appearance (ReSkate initialize_appearance, PS4 offsets of rs_skater_source_apply_appearance): enabled +0x108, mode 1 at +0x12c,
+    // dirty +0x102 / +0x105, flag through [+0x118]. Same customization class as the local skater's, or nothing is written.
+    uint32_t range = rd32(g_base + ADDR_MP_CUSTOMIZATION_TYPE_RANGE);
+    uint64_t cust = find_component(e, 0, range), mine = find_component(le, 0, range);
+    if (cust && mine && cust != mine && rd64(cust) == rd64(mine) && code(rd64(cust)) && rd64(rd64(cust + 0x18)) == e) {
+        static const uint8_t one = 1;
+        *(volatile uint8_t *)(cust + 0x108) = 1;
+        *(volatile uint32_t *)(cust + 0x12c) = 1;
+        *(volatile uint8_t *)(cust + 0x102) = 1;
+        *(volatile uint8_t *)(cust + 0x105) = 1;
+        if (rd64(cust + 0x118))
+            flag_set(rd64(cust + 0x118), &one, 1);
+    } else {
+        rs_log("OrbiSkate: remote skater:   appearance not requested (customization %p, local %p)", (void *)cust, (void *)mine);
+    }
+    r->entity = e, r->context = ctx, r->local = le, r->place = (void (*)(uint64_t, const float *))place;
+    r->bones_ok = 0, r->applied = 0;
+    __atomic_store_n(&r->comp, comp, __ATOMIC_RELEASE);
+    rs_log("OrbiSkate: [+%lu ms] remote skater: shown, entity %p component %p customization %p at %.2f %.2f %.2f", elapsed_ms(), (void *)e,
+           (void *)comp, (void *)cust, root[12], root[13], root[14]);
+    return NULL;
+}
+
+// Destroys only an entity still ours and alive in the same context (ReSkate remove_remote + destroy_reaches_code); else forgets it.
+static void despawn(int slot, const char *why) {
+    remote *r = &g_remote[slot];
+    uint64_t e = r->entity;
+    __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE);
+    r->entity = 0, r->state = REMOTE_NONE;
+    if (!e)
+        return;
+    uint64_t owner = rd64(e + 0x40), mgr = rd64(owner + 8), fn = rd64(rd64(mgr) + 0x20);
+    int alive = rd64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE && rd64(e + 0x20) == r->context && !(rd8(e + 0x29) & 4) && !rd64(e + 0xf8);
+    // rs_bus_destroy_entity forwards a bus's root entity ([mgr+0x28]) to the parent bus [mgr+0x20]: that one must be sound too
+    uint64_t up = rd64(mgr + 0x28) == e ? rd64(mgr + 0x20) : 0;
+    int sound = code(fn) && (rd64(mgr + 0x28) != e || (up && !(up & 7) && code(rd64(rd64(up) + 0x20))));
+    if (alive && sound)
+        ((void (*)(uint64_t, uint64_t, uint64_t))fn)(mgr, e, owner);
+    rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d %s (%s), entity %p", elapsed_ms(), slot,
+           alive && sound ? "destroyed" : alive ? "forgotten, its bus link is damaged" : "forgotten, already gone", why, (void *)e);
+}
+
+void pose_sync_apply(uint64_t comp) {
+    for (int s = 0; s < RS_POSE_PEERS; s++) {
+        remote *r = &g_remote[s];
+        if (!comp || __atomic_load_n(&r->comp, __ATOMIC_ACQUIRE) != comp)
+            continue;
+        // the same address may hold another component once the level is gone: still ours, no physics
+        if (rd64(rd64(comp + 0x18)) != r->entity || rd64(comp + 0x78) || comp == g_local)
+            return;
+        // ponytail: the tick may be decoding into this state on another thread (a torn bone for a frame); no interpolation
+        // between the 20 Hz poses either: add a playback buffer (ReSkate playback_buffers) if the motion looks choppy.
+        rx_peer *p = &g_rx[s];
+        r->place(r->entity, p->root);
+        uint64_t buf = pose_sync_buffer(comp);
+        if (!buf)
+            return; // resources still streaming
+        if (!r->bones_ok) {
+            unsigned n = bone_count(comp);
+            r->bones_ok = n == RS_POSE_BONES ? 1 : -1;
+            rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d, %u bones in its pose%s", elapsed_ms(), s, n,
+                   r->bones_ok > 0 ? "" : " (refused, nothing written)");
+        }
+        if (r->bones_ok < 0)
+            return;
+        for (unsigned i = 0; i < RS_POSE_BONES; i++)
+            restore(&p->state[i], (float *)(buf + 0x30ull * i)); // rotation xyzw and position xyz; scale and w lanes untouched
+        r->applied++;
+        return;
+    }
+}
+
+static void remote_tick(void) {
+    if (!remote_on())
+        return;
+    uint64_t le = local_entity();
+    for (int s = 0; s < RS_POSE_PEERS; s++) {
+        remote *r = &g_remote[s];
+        rx_peer *p = &g_rx[s];
+        if (s == online_slot() || !online_peer_present(s)) {
+            if (r->entity || r->state != REMOTE_NONE)
+                despawn(s, "left");
+            if (p->known || p->has_root)
+                memset(p->seen, 0, sizeof(p->seen)), p->known = p->has_root = 0;
+            continue;
+        }
+        if (r->entity && le && le != r->local) {
+            if (rd64(le + 0x20) == r->context)
+                despawn(s, "local skater changed");
+            else // another level: the old one took its entities with it
+                __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE), r->entity = 0, r->state = REMOTE_NONE;
+        }
+        if (r->entity || r->state == REMOTE_FAILED || !le || p->known < RS_POSE_BONES || !p->has_root)
+            continue;
+        const char *why = spawn(r, p->root);
+        r->state = why ? REMOTE_FAILED : REMOTE_SHOWN;
+        if (why) {
+            snprintf(r->why, sizeof(r->why), "%s", why);
+            rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d not shown: %s", elapsed_ms(), s, why);
+        }
+    }
+}
+
+const char *pose_sync_slot_status(int slot) {
+    if (slot < 0 || slot >= RS_POSE_PEERS)
+        return "";
+    if (slot == online_slot())
+        return "you";
+    if (!online_peer_present(slot))
+        return "";
+    const remote *r = &g_remote[slot];
+    if (!remote_on())
+        return "present (mp_remote off)";
+    if (r->state == REMOTE_FAILED)
+        return r->why;
+    if (r->entity)
+        return r->applied ? "skater shown, moving" : "skater shown, waiting for its animation";
+    return g_rx[slot].known < RS_POSE_BONES ? "present, waiting for a full pose" : "present";
+}
+#else
+static void remote_tick(void) {}
+void pose_sync_apply(uint64_t component) { (void)component; }
+void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) { (void)entity, (void)desc, (void)params; }
+const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }
+#endif
 
 void pose_sync_tick(void) {
     static uint64_t log_us;
@@ -344,15 +624,18 @@ void pose_sync_tick(void) {
         rx_peer *p = &g_rx[src];
         int flags, e;
         unsigned seq;
-        if ((e = decode_part(buf, (size_t)n, p->state, p->root, &flags, &seq)) < 0) {
+        if ((e = decode_part(buf, (size_t)n, p->state, p->root, &flags, &seq, p->seen, &p->known)) < 0) {
             p->bad++, rx_bad++;
             continue;
         }
+        if (flags & 2)
+            p->has_root = 1;
         p->datagrams++, p->entries += (uint32_t)e;
         if (p->datagrams > 1 && (int)seq != p->last_seq && (int)seq != (int)((p->last_seq + 1) & 0xffff))
             p->gaps++;
         p->last_seq = (int)seq;
     }
+    remote_tick();
     uint64_t now = sceKernelGetProcessTime();
     if (now - log_us < 5000000u)
         return;
@@ -362,8 +645,14 @@ void pose_sync_tick(void) {
                elapsed_ms(), g_sent_poses, g_sent_datagrams, g_sent_bytes, rx_datagrams, rx_bytes, rx_bad, rx_other, (void *)g_local, g_blocked);
     for (int s = 0; s < RS_POSE_PEERS; s++)
         if (g_rx[s].datagrams)
-            rs_log("OrbiSkate: pose sync:   slot %d: %u datagrams, %u entries, %u seq gaps, %u bad, root %.2f %.2f %.2f", s, g_rx[s].datagrams,
-                   g_rx[s].entries, g_rx[s].gaps, g_rx[s].bad, g_rx[s].root[12], g_rx[s].root[13], g_rx[s].root[14]);
+            rs_log("OrbiSkate: pose sync:   slot %d: %u datagrams, %u entries, %u seq gaps, %u bad, %u/%u bones known, root %.2f %.2f %.2f; %s", s,
+                   g_rx[s].datagrams, g_rx[s].entries, g_rx[s].gaps, g_rx[s].bad, g_rx[s].known, RS_POSE_BONES, g_rx[s].root[12],
+                   g_rx[s].root[13], g_rx[s].root[14], pose_sync_slot_status(s));
+#if defined(ADDR_MP_ENTITY_INIT_DATA_VTABLE)
+    for (int s = 0; s < RS_POSE_PEERS; s++)
+        if (g_remote[s].entity)
+            rs_log("OrbiSkate: remote skater:   slot %d entity %p, %u poses applied", s, (void *)g_remote[s].entity, g_remote[s].applied);
+#endif
     rs_log("OrbiSkate: pose sync: capture local %u, other %u, core lost %u, not in session %u, no peer %u, waiting %u", g_x_local, g_x_other,
            g_x_nocore, g_x_state, g_x_nopeer, g_x_wait);
     g_x_local = g_x_other = g_x_nocore = g_x_state = g_x_nopeer = g_x_wait = 0;
@@ -375,4 +664,7 @@ void pose_sync_tick(void) {
 void pose_sync_capture(uint64_t component) { (void)component; }
 void pose_sync_tick(void) {}
 uint64_t pose_sync_buffer(uint64_t component) { (void)component; return 0; }
+void pose_sync_apply(uint64_t component) { (void)component; }
+void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) { (void)entity, (void)desc, (void)params; }
+const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }
 #endif
