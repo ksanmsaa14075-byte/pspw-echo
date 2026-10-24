@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/multiplayer/remote_board.h"
 
 #if defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
 
@@ -227,6 +228,8 @@ static uint64_t *core_hook(uint64_t *result, uint64_t desc, uint64_t *params, ui
     uint64_t *r = ((core_fn)g_core_detour.StubPtr)(result, desc, params, bus, a5);
     static volatile int logged;
     uint64_t e = result ? q64((uint64_t)result) : 0;
+    if (e)
+        remote_board_note_creation(e, desc, params); // a remote skater's board is made from the local board's blueprint
     if (e && q64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE)
         pose_sync_note_creation(e, desc, params); // the remote skaters are made from the local one's blueprint and parent bus
     if (e && q64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE && __sync_fetch_and_add(&logged, 1) < 8) {
