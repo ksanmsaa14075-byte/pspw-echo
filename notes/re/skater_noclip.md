@@ -81,3 +81,16 @@ The sites `physics_core_step` (`0x822fd90`) and `skater_motion` (`0x82581d0`) of
 - Ragdoll states (FollowRagdoll and the two others, PC `offboard_ragdoll_states`) are not identified; in them only the bodies
   get the flight velocity (substate shown as "other").
 - `noclip` is no longer a config key: the switch is off at every boot.
+
+## Riding (board flight, 2026-10-24)
+
+ReSkate flies the board too: while riding, `noclip_apply_velocity` writes the flight velocity to the 9 board bodies (0..8) and the
+skeleton bodies 1..23, with the altitude hold on the board's root body height (`board_parts + 0x54`).
+
+- Board physics: PC `[core+0x430]+0x18`; PS4 `[core+0x430]+0x10`. Proof: `rs_board_respawn_upright` (IDA `0x86378d0`) does
+  `rbx=[a1+0x430]; r14=[rbx+0x10]; rax=[r14+0x20]` and reads the body transform at `rax+0x9a0` (body 8 + 0x20), as the Dark Pop note.
+- Bodies at board physics `+0x20`, count 9, each owner at `+0x10` = board physics: checked at runtime before any write (no vtable
+  check: the PS4 board physics vtable is not identified; the plugin logs it once, `noclip: board physics ... (vtable +0x...)`).
+- Body transform at `+0x20` (row 3 = position), so the height is at `+0x54`, as PC.
+
+Confidence: `probable` (structure from IDA and a runtime ownership check; not tested on console).
