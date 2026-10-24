@@ -161,3 +161,8 @@ Challenges (4) and news/RIP card (5) not retested here (Ex's work, not in the re
 - ReplayKeyframes: still not found (`00_triage_world_rendering_throwdowns.md`). The `1/65536` double (`tiny_gap`) is read
   by a cluster of functions at IDA `0x20f4230..0x20fd570`, next to the ReplayKeyframes data class `0x2102960`: a lead
   for `segment_eval`, `à vérifier`.
+
+## Console checklist, user report 2026-10-24
+OK on console: placed objects restored after a restart (after `fa8c780`, `94afd55`), challenges (after `d595752`, `986b073`),
+bus stops and neighbourhood rank (2026-10-23 patches), news and RIP card.
+Still not reported: replay drafts, throwdown modes (`throwdown_modes`).
