@@ -212,3 +212,15 @@ Implemented in `src/features/multiplayer/pose_sync.c` (config `mp_remote`, needs
 skater spawn `rs_skater_source_spawn` (`multiplayer_remote_spawn.md`): one skater entity per present peer once a full pose (395 bones + root) was
 received, spawned from the client tick; the animation hook places it at the received root (`vt[0x178]`) and writes rotations and positions;
 destroyed when the peer leaves (bus slot `+0x20` after the ReSkate soundness checks). Menu: PLAYERS card on the ONLINE page. **Not yet run on console.**
+
+## 11. Console status (2026-10-24)
+
+Read in the log (`orbiskate.log`, 20:55, two consoles): login, session create, relay, host map published, 20 Hz poses without loss,
+remote skater shown and moving, outfit applied (45/45). So S2 to S5 run on console.
+
+Reported by the user after the later builds (two consoles): remote board shown and following (`validé console`), but with the local
+player's deck design and the feet slightly through the deck; session objects, nametags (game FOV), session password and the PLAYERS
+card work. Board design: board recipe now sent and applied (`multiplayer_remote_board.md`), `à vérifier`.
+
+Still absent vs ReSkate: skater audio, voice chat, VFX, remote collision, native party/indicator HUD (PLAYERS card instead),
+follow camera, puppet cost, board bones, map download.

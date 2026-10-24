@@ -4,7 +4,8 @@
   `native_cosmetics_layout.h` (`CosmeticMemory`, `NativeCosmeticRecipe`), `native_skater_spawn.cpp` (`update_remote_cosmetics`).
   PC `addr::native_cosmetics::recipe_copy` `0x5230b0`, `cosmetic_component_vtable` `0x6084c88`.
 - Tool: IDA 9.4 MCP, `tools/ida/eboot_129.i64`. Offset `addr.h` = IDA ea - `0x400000`.
-- **Nothing here is validated on console.**
+- Skater outfit `validé console` (log 2026-10-24 20:55: `slot 1 outfit applied ... 45 of 45 slots from the peer`).
+  Board recipe (same code, datagram `'K'`, added 2026-10-24): `à vérifier`.
 
 ## Result
 

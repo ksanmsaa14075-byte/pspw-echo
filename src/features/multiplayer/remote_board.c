@@ -290,6 +290,12 @@ void remote_board_tick(int slot, uint64_t re, uint64_t le) {
         rs_log("OrbiSkate: [+%lu ms] remote board: slot %d not shown: %s", elapsed_ms(), slot, why);
 }
 
+uint64_t remote_board_local(void) {
+    uint64_t le = pose_sync_local_entity();
+    return le ? board_of(rd64(le + ADDR_MP_SKATER_ENTITY_COMPONENT), rd64(le + 0x20)) : 0;
+}
+uint64_t remote_board_entity(int slot) { return slot >= 0 && slot < RS_BOARD_PEERS ? g_board[slot].entity : 0; }
+
 void remote_board_apply(int slot) {
     if (slot < 0 || slot >= RS_BOARD_PEERS)
         return;
@@ -309,4 +315,6 @@ void remote_board_receive(int slot, const uint8_t *data, size_t len) { (void)slo
 void remote_board_tick(int slot, uint64_t remote_skater, uint64_t local_skater) { (void)slot, (void)remote_skater, (void)local_skater; }
 void remote_board_apply(int slot) { (void)slot; }
 void remote_board_remove(int slot, const char *why, int destroy) { (void)slot, (void)why, (void)destroy; }
+uint64_t remote_board_local(void) { return 0; }
+uint64_t remote_board_entity(int slot) { (void)slot; return 0; }
 #endif

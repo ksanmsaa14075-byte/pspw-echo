@@ -678,7 +678,7 @@ void pose_sync_tick(void) {
             remote_board_receive(src, buf, (size_t)n);
             continue;
         }
-        if (buf[0] == RS_COSMETICS_MAGIC) {
+        if (buf[0] == RS_COSMETICS_MAGIC || buf[0] == RS_BOARD_COSMETICS_MAGIC) {
             remote_cosmetics_receive(src, buf, (size_t)n);
             continue;
         }

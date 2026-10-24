@@ -8,7 +8,8 @@
   `free_creation_page` `0x2715360`, `enable_board_resources` `0x2e4c430` (board holder slot `+0xf8`).
 - Tool: IDA 9.4 MCP, `tools/ida/eboot_129.i64` (renames + comments, saved). Offset `addr.h` = IDA ea - `0x400000`.
   PC code read with `objdump` on the reference `Skate.exe`.
-- **Nothing here is validated on console.**
+- Spawn and placement `validé console` (two consoles, 2026-10-24, user report): the board follows its skater. Seen: it wore the
+  local player's deck design (fixed below, `à vérifier`), and the remote skater's feet go slightly through the deck.
 
 ## Result
 
@@ -67,7 +68,10 @@ First bytes (32 in `addr.h`, only called through `checked_function`, never hooke
 - The board's 16 bones (ReSkate writes them in a `board_render_pose` hook): left to the native rig.
 - The pages of the creation list are not freed (no call through `off_C5FA470`).
 - The byte `+0x5c` of the component of type `dword_C82DFA0` and `E+0x10e` / flag `[E+0x100]` written by the source from its data (meaning unknown).
-- Board cosmetics (deck, trucks, wheels): only the default appearance request (mode 1), like the skater before its recipe arrives.
+- Board cosmetics (deck, trucks, wheels): the default appearance request (mode 1) follows the local player's loadout, so the remote board
+  showed the local design (console, 2026-10-24). Now the board's recipe goes out like the outfit (`remote_cosmetics.c`, datagram `'K'`,
+  ReSkate `board_recipe_key` 1583459055) and is copied onto the remote board's customization component. `à vérifier`.
+- Feet slightly through the deck: probably the 16 board bones (deck flex, trucks) left to the native rig. Not handled.
 
 Confidence: `probable` (every step read from the game's own source and matched with PC); `à vérifier` that the local board is created
 through `rs_entity_create_core` (log line `remote board: the game created a skateboard`).

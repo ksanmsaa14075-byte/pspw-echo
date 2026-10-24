@@ -17,6 +17,10 @@ void remote_board_send(uint64_t skater_component, unsigned seq);
 void remote_board_receive(int slot, const uint8_t *data, size_t len);
 // From the client tick, once slot's remote skater exists: makes its board when a board root has arrived.
 void remote_board_tick(int slot, uint64_t remote_skater, uint64_t local_skater);
+// The local skater's skateboard entity, 0 if none (game thread).
+uint64_t remote_board_local(void);
+// slot's remote skateboard entity, 0 if none.
+uint64_t remote_board_entity(int slot);
 // From the remote skater's animation hook: places its board at the last received root.
 void remote_board_apply(int slot);
 // Client tick: the remote skater goes away. `destroy` 0 when the level already took its entities.

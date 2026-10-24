@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/multiplayer/remote_board.h"
 #include "features/multiplayer/remote_cosmetics.h"
 
 #if defined(ADDR_MP_ENTITY_INIT_DATA_VTABLE) && defined(ADDR_CUST_RECIPE) && defined(ADDR_RECIPE_TEMPLATE_KEY)
 
-// ReSkate capture_cosmetics / apply_cosmetic_recipe (Extension/Multiplayer/Remote/native_cosmetics.cpp), skater only: the remote
-// spawn makes no skateboard of its own (pose_sync.c). notes/re/multiplayer_remote_cosmetics.md
+// ReSkate capture_cosmetics / apply_cosmetic_recipe / update_remote_cosmetics (Extension/Multiplayer/Remote/native_cosmetics.cpp):
+// two actors, the skater (outfit) and its skateboard (deck, trucks, wheels; remote_board.c), each with its own recipe.
+// notes/re/multiplayer_remote_cosmetics.md
 //
 // Outfit wire format. A blob of u32 words (both ends are PS4, little-endian): template key, version, scalar count, scalars...,
 // item count, then per item: slot, hash, asset words, asset (NUL-padded), param count, params... (the layout of one recipe in
-// features/profile/loadouts.c). Sent in datagrams: u8 'C', u8 revision, u8 part, u8 parts, then up to RS_COS_CHUNK blob bytes.
+// features/profile/loadouts.c). Sent in datagrams: u8 'C' (skater) or 'K' (board), u8 revision, u8 part, u8 parts, then up to
+// RS_COS_CHUNK blob bytes.
 // The relay is unreliable: the whole outfit goes out again every RS_COS_RESEND_US, and at once when it changes or a peer arrives.
 // Values are the recipe's own words and asset names; no address crosses the connection.
 #define RS_COS_PEERS 8
@@ -24,6 +27,10 @@
 #define RS_COS_MAX_SCALARS 64
 #define RS_COS_MAX_PARAMS 128
 #define RS_COS_ARENA (192u * 1024u)
+#define RS_COS_ACTORS 2 // 0 skater, 1 board
+
+static const char *const k_actor[RS_COS_ACTORS] = {"outfit", "board"};
+static const uint8_t k_magic[RS_COS_ACTORS] = {RS_COSMETICS_MAGIC, RS_BOARD_COSMETICS_MAGIC};
 
 typedef void (*recipe_assign_fn)(uint64_t, const void *);
 
@@ -52,12 +59,12 @@ static uint32_t fnv(const void *d, size_t n) {
 
 static uint64_t resource(uint64_t cust) { return stall_u64(stall_u64(cust + ADDR_CUST_DATA) + ADDR_CUST_DATA_RESOURCE) & ~4ull; }
 
-// ---- local outfit ----
-static uint32_t g_out[RS_COS_MAX_BYTES / 4], g_out_n, g_out_sum, g_out_named;
-static uint8_t g_out_rev;
+// ---- local outfit and board ----
+static uint32_t g_out[RS_COS_ACTORS][RS_COS_MAX_BYTES / 4], g_out_n[RS_COS_ACTORS], g_out_sum[RS_COS_ACTORS], g_out_named;
+static uint8_t g_out_rev[RS_COS_ACTORS];
 
-// Local customization component -> blob in g_out. Returns the word count, 0 with *why if refused.
-static uint32_t capture(uint64_t cust, const char **why) {
+// Local customization component -> blob in b. Returns the word count, 0 with *why if refused.
+static uint32_t capture(uint64_t cust, uint32_t *b, const char **why) {
     uint64_t res = resource(cust), body = cust + ADDR_CUST_RECIPE, items = stall_u64(body + 8);
     if (stall_u8(cust + ADDR_CUST_DIRTY_A) || stall_u8(cust + ADDR_CUST_DIRTY_B)) {
         *why = "waiting for the local recipe to finish updating";
@@ -68,7 +75,7 @@ static uint32_t capture(uint64_t cust, const char **why) {
         *why = "unreadable local recipe";
         return 0;
     }
-    uint32_t *b = g_out, p = 0, cap = RS_COS_MAX_BYTES / 4, named = 0;
+    uint32_t p = 0, cap = RS_COS_MAX_BYTES / 4, named = 0;
     b[p++] = (uint32_t)stall_u32(res + ADDR_RECIPE_TEMPLATE_KEY);
     b[p++] = (uint32_t)stall_u32(res + ADDR_RECIPE_TEMPLATE_KEY + 4);
     b[p++] = (uint32_t)ns;
@@ -103,13 +110,13 @@ static uint32_t capture(uint64_t cust, const char **why) {
     return p;
 }
 
-static void send_outfit(void) {
-    size_t bytes = g_out_n * 4u;
+static void send_outfit(int a) {
+    size_t bytes = g_out_n[a] * 4u;
     uint8_t parts = (uint8_t)((bytes + RS_COS_CHUNK - 1) / RS_COS_CHUNK), d[4 + RS_COS_CHUNK];
     for (uint8_t i = 0; i < parts; i++) {
         size_t at = (size_t)i * RS_COS_CHUNK, len = bytes - at < RS_COS_CHUNK ? bytes - at : RS_COS_CHUNK;
-        d[0] = RS_COSMETICS_MAGIC, d[1] = g_out_rev, d[2] = i, d[3] = parts;
-        memcpy(d + 4, (const uint8_t *)g_out + at, len);
+        d[0] = k_magic[a], d[1] = g_out_rev[a], d[2] = i, d[3] = parts;
+        memcpy(d + 4, (const uint8_t *)g_out[a] + at, len);
         online_send(ONLINE_BROADCAST, d, 4 + len);
     }
 }
@@ -124,12 +131,13 @@ typedef struct {
     uint32_t applied_sum;
     const char *last_why;
 } rx_outfit;
-static rx_outfit g_in[RS_COS_PEERS];
+static rx_outfit g_in[RS_COS_PEERS][RS_COS_ACTORS];
 
 void remote_cosmetics_receive(int slot, const uint8_t *d, size_t len) {
     if (!cosmetics_on() || slot < 0 || slot >= RS_COS_PEERS || len < 5)
         return;
-    rx_outfit *o = &g_in[slot];
+    int a = d[0] == RS_BOARD_COSMETICS_MAGIC;
+    rx_outfit *o = &g_in[slot][a];
     unsigned rev = d[1], part = d[2], parts = d[3];
     size_t n = len - 4, at = (size_t)part * RS_COS_CHUNK;
     if (!parts || parts > RS_COS_MAX_PARTS || part >= parts || n > RS_COS_CHUNK || (part + 1u < parts && n != RS_COS_CHUNK) ||
@@ -149,8 +157,8 @@ void remote_cosmetics_receive(int slot, const uint8_t *d, size_t len) {
         return; // the periodic copy of what we already have
     memcpy(o->ready, o->buf, o->size);
     o->ready_n = o->size / 4, o->ready_sum = sum, o->retry_us = 0;
-    rs_log("OrbiSkate: [+%lu ms] cosmetics: slot %d outfit received: %u B in %u parts, rev %u, template %u", elapsed_ms(), slot,
-           o->size, parts, rev, o->ready[0]);
+    rs_log("OrbiSkate: [+%lu ms] cosmetics: slot %d %s received: %u B in %u parts, rev %u, template %u", elapsed_ms(), slot,
+           k_actor[a], o->size, parts, rev, o->ready[0]);
 }
 
 // Blob item at q: slot, hash, asset_words, asset..., param_count, params... Returns the next index, 0 if out of bounds.
@@ -175,9 +183,9 @@ static void *arena_array(Arena *a, uint32_t count, uint32_t elem) {
     return head + 2;
 }
 
-// The peer's outfit onto the remote customization component `cust`, shaped like the local one `mine` (same template: the remote
-// is made from the local skater's blueprint). Each local slot takes the peer's item of the same slot, else stays empty (ReSkate
-// fit_slots); a slot whose parameter count differs keeps the peer's item with the local parameters. NULL once applied.
+// The peer's recipe onto the remote customization component `cust`, shaped like the local one `mine` (same template: the remote
+// skater and board are made from the local ones' blueprints). Each local slot takes the peer's item of the same slot, else stays
+// empty (ReSkate fit_slots); a slot whose parameter count differs keeps the peer's item with the local parameters. NULL once applied.
 static const char *apply(uint64_t cust, uint64_t mine, const uint32_t *b, uint32_t n, uint32_t *from_peer) {
     static uint64_t assign;
     if (!assign && !(assign = checked_function("recipe_body_assign")))
@@ -268,65 +276,77 @@ static const char *apply(uint64_t cust, uint64_t mine, const uint32_t *b, uint32
     return why;
 }
 
+// Local and remote entity of actor a (0 skater, 1 board).
+static uint64_t local_actor(int a) { return a ? remote_board_local() : pose_sync_local_entity(); }
+static uint64_t remote_actor(int a, int slot) { return a ? remote_board_entity(slot) : pose_sync_remote_entity(slot); }
+
 void remote_cosmetics_tick(void) {
-    static uint64_t capture_us, send_us;
+    static uint64_t capture_us[RS_COS_ACTORS], send_us[RS_COS_ACTORS];
     static uint32_t peers_seen;
-    static const char *last_why;
+    static const char *last_why[RS_COS_ACTORS];
     if (!cosmetics_on() || online_state() != ONLINE_IN_SESSION)
         return;
-    uint64_t now = sceKernelGetProcessTime(), le = pose_sync_local_entity(), mine = le ? pose_sync_customization(le) : 0;
-    // capture about once a second; a changed outfit is a new revision, sent at once
-    if (mine && now - capture_us >= RS_COS_CAPTURE_US) {
-        capture_us = now;
-        const char *why = NULL;
-        uint32_t n = capture(mine, &why), sum = n ? fnv(g_out, n * 4u) : 0;
-        if (!n && why != last_why)
-            rs_log("OrbiSkate: [+%lu ms] cosmetics: local outfit not captured: %s", elapsed_ms(), why);
-        last_why = why;
-        if (n && (sum != g_out_sum || n != g_out_n)) {
-            g_out_n = n, g_out_sum = sum, g_out_rev++, send_us = 0;
-            rs_log("OrbiSkate: [+%lu ms] cosmetics: local outfit captured: template %u v%u, %u scalars, %u items (%u named), %u B, rev %u",
-                   elapsed_ms(), g_out[0], g_out[1], g_out[2], g_out[3 + g_out[2]], g_out_named, n * 4u, g_out_rev);
-        }
-    }
+    uint64_t now = sceKernelGetProcessTime();
     uint32_t peers = 0;
     for (int s = 0; s < 16; s++)
         if (s != online_slot() && online_peer_present(s))
             peers |= 1u << s;
-    if (peers & ~peers_seen)
-        send_us = 0; // someone arrived: they get the outfit now
+    int arrived = (peers & ~peers_seen) != 0; // someone arrived: they get both recipes now
     peers_seen = peers;
-    if (g_out_n && peers && now - send_us >= RS_COS_RESEND_US) {
-        send_us = now;
-        send_outfit();
-    }
-    for (int s = 0; s < RS_COS_PEERS; s++) {
-        rx_outfit *o = &g_in[s];
-        uint64_t e = pose_sync_remote_entity(s);
-        if (!(peers & 1u << s)) {
-            if (o->ready_n)
-                o->ready_n = o->ready_sum = o->applied_sum = 0, o->applied_entity = 0, o->rev = 0;
-            continue;
+    for (int a = 0; a < RS_COS_ACTORS; a++) {
+        uint64_t le = local_actor(a), mine = le ? pose_sync_customization(le) : 0;
+        // capture about once a second; a changed recipe is a new revision, sent at once
+        if (mine && now - capture_us[a] >= RS_COS_CAPTURE_US) {
+            capture_us[a] = now;
+            const char *why = NULL;
+            uint32_t n = capture(mine, g_out[a], &why), sum = n ? fnv(g_out[a], n * 4u) : 0;
+            if (!n && why != last_why[a])
+                rs_log("OrbiSkate: [+%lu ms] cosmetics: local %s not captured: %s", elapsed_ms(), k_actor[a], why);
+            last_why[a] = why;
+            if (n && (sum != g_out_sum[a] || n != g_out_n[a])) {
+                const uint32_t *b = g_out[a];
+                g_out_n[a] = n, g_out_sum[a] = sum, g_out_rev[a]++, send_us[a] = 0;
+                rs_log("OrbiSkate: [+%lu ms] cosmetics: local %s captured: template %u v%u, %u scalars, %u items (%u named), %u B, rev %u",
+                       elapsed_ms(), k_actor[a], b[0], b[1], b[2], b[3 + b[2]], g_out_named, n * 4u, g_out_rev[a]);
+            }
         }
-        if (e != o->seen_entity)
-            o->seen_entity = e, o->seen_us = now, o->last_why = NULL;
-        // a second after the spawn: its own appearance request (pose_sync.c spawn) is handled first, as ReSkate's next pass
-        if (!e || !mine || !o->ready_n || (e == o->applied_entity && o->ready_sum == o->applied_sum) || now < o->retry_us ||
-            now - o->seen_us < 1000000u)
-            continue;
-        uint64_t cust = pose_sync_customization(e);
-        uint32_t from_peer = 0;
-        const char *why = cust ? apply(cust, mine, o->ready, o->ready_n, &from_peer) : "no customization component";
-        o->applied_entity = e, o->applied_sum = o->ready_sum;
-        if (why) {
-            o->applied_sum = 0, o->retry_us = now + RS_COS_RETRY_US; // tried again every 5 s (ReSkate), a new reason logged
-            if (why != o->last_why)
-                    rs_log("OrbiSkate: [+%lu ms] cosmetics: slot %d outfit not applied (they look like you): %s", elapsed_ms(), s, why);
-            o->last_why = why;
-        } else {
-            o->last_why = NULL;
-            rs_log("OrbiSkate: [+%lu ms] cosmetics: slot %d outfit applied to entity %p customization %p: %u of %u slots from the peer",
-                   elapsed_ms(), s, (void *)e, (void *)cust, from_peer, (uint32_t)native_count(stall_u64(cust + ADDR_CUST_RECIPE + 8), 0x18, RS_COS_MAX_SLOTS));
+        if (arrived)
+            send_us[a] = 0;
+        if (g_out_n[a] && peers && now - send_us[a] >= RS_COS_RESEND_US) {
+            send_us[a] = now;
+            send_outfit(a);
+        }
+        for (int s = 0; s < RS_COS_PEERS; s++) {
+            rx_outfit *o = &g_in[s][a];
+            uint64_t e = remote_actor(a, s);
+            if (!(peers & 1u << s)) {
+                if (o->ready_n)
+                    o->ready_n = o->ready_sum = o->applied_sum = 0, o->applied_entity = 0, o->rev = 0;
+                continue;
+            }
+            if (e != o->seen_entity)
+                o->seen_entity = e, o->seen_us = now, o->last_why = NULL;
+            // a second after the spawn: its own appearance request (pose_sync.c, remote_board.c spawn) is handled first, as
+            // ReSkate's next pass
+            if (!e || !mine || !o->ready_n || (e == o->applied_entity && o->ready_sum == o->applied_sum) || now < o->retry_us ||
+                now - o->seen_us < 1000000u)
+                continue;
+            uint64_t cust = pose_sync_customization(e);
+            uint32_t from_peer = 0;
+            const char *why = cust ? apply(cust, mine, o->ready, o->ready_n, &from_peer) : "no customization component";
+            o->applied_entity = e, o->applied_sum = o->ready_sum;
+            if (why) {
+                o->applied_sum = 0, o->retry_us = now + RS_COS_RETRY_US; // tried again every 5 s (ReSkate), a new reason logged
+                if (why != o->last_why)
+                    rs_log("OrbiSkate: [+%lu ms] cosmetics: slot %d %s not applied (it looks like yours): %s", elapsed_ms(), s,
+                           k_actor[a], why);
+                o->last_why = why;
+            } else {
+                o->last_why = NULL;
+                rs_log("OrbiSkate: [+%lu ms] cosmetics: slot %d %s applied to entity %p customization %p: %u of %u slots from the peer",
+                       elapsed_ms(), s, k_actor[a], (void *)e, (void *)cust, from_peer,
+                       (uint32_t)native_count(stall_u64(cust + ADDR_CUST_RECIPE + 8), 0x18, RS_COS_MAX_SLOTS));
+            }
         }
     }
 }
