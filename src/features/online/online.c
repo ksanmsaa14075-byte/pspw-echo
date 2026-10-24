@@ -382,8 +382,12 @@ static void relay_close(void) {
     s_session = 0;
 }
 
+// pump()'s relay clocks; relay_open zeroes them: a new session starts its own silence clock
+static uint64_t s_last_rx, s_last_ka;
+
 // The reply of create / join holds the relay address and ticket: open the socket and say hello until acked.
 static int relay_open(const char *reply) {
+    s_last_rx = s_last_ka = 0;
     const char *relay = strstr(reply, "\"relay\":{");
     const char *session = strstr(reply, "\"session\":{");
     char host[96], ticket_b64[64];
@@ -572,14 +576,13 @@ static void handle_command(void) {
 
 // One poll of the relay socket (100 ms): store DATA, track EVENTs, keep the connection alive, notice a lost relay.
 static void pump(void) {
-    static uint64_t last_rx, last_ka;
     static uint8_t pkt[RELAY_MAX + 8];
     uint64_t now = sceKernelGetProcessTime();
-    if (!last_rx || s_state != ONLINE_IN_SESSION)
-        last_rx = last_ka = now;
+    if (!s_last_rx || s_state != ONLINE_IN_SESSION)
+        s_last_rx = s_last_ka = now;
     int32_t n = recv_wait(s_sock, pkt, sizeof(pkt), 100);
     if (n >= 8 && pkt[0] == RELAY_MAGIC) {
-        last_rx = now;
+        s_last_rx = now;
         if (pkt[1] == R_DATA && n > 8 && s_ring_head - s_ring_tail < RING_SIZE) {
             uint32_t i = s_ring_head % RING_SIZE;
             s_ring[i].len = (uint16_t)(n - 8);
@@ -604,13 +607,13 @@ static void pump(void) {
             }
         }
     }
-    if (now - last_ka >= RELAY_KEEPALIVE_US) {
+    if (now - s_last_ka >= RELAY_KEEPALIVE_US) {
         uint8_t ka[8];
         relay_header(ka, R_KEEPALIVE, 0, s_peer_id);
         sceNetSendto(s_sock, ka, sizeof(ka), 0, &s_to_raw, sizeof(rs_sockaddr_in));
-        last_ka = now;
+        s_last_ka = now;
     }
-    if (now - last_rx >= RELAY_LOST_US) {
+    if (now - s_last_rx >= RELAY_LOST_US) {
         rs_log("OrbiSkate: online: relay silent for %u s, session dropped", RELAY_LOST_US / 1000000u);
         s_ended = "Connection to the relay lost.";
         relay_close();
