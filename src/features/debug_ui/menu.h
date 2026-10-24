@@ -13,4 +13,8 @@ void debug_ui_pause_pages_draw(void);
 
 #ifdef __cplusplus
 }
+struct ImFont;
+// The menu's fonts (NULL before debug_ui_menu_load_fonts): ReSkate's s.menu.bold / s.menu.body.
+ImFont *debug_ui_menu_font_bold();
+ImFont *debug_ui_menu_font_body();
 #endif

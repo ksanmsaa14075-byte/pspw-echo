@@ -10,9 +10,8 @@
 
 #include <math.h>
 
-#define RS_TAG_HEAD 2.1f       // metres above the skater's root: over the head
-#define RS_TAG_RANGE 150.0f    // ReSkate's name_distance is 120 m
-#define RS_TAG_FALLBACK_FOV 55.0f // the FreeCamera's own (rs_free_camera_ctor), when the view camera gives none
+#define RS_TAG_HEAD 1.0f   // metres above the received root, as ReSkate's tag.head (session.cpp: root position + 1 m up)
+#define RS_TAG_RANGE 120.0f // ReSkate's name_distance
 
 static NametagFrame g_frame;
 static volatile uint32_t g_seq; // odd while the tick writes g_frame
@@ -72,10 +71,12 @@ void nametags_tick(uint64_t client) {
         return;
     }
     float fov = rs_view_fov(client);
-    if (fov <= 0.0f) {
+    if (fov <= 0.0f) { // ReSkate draws nothing without a valid FOV (nametags_pending)
         if (!fov_warned++)
-            rs_log("OrbiSkate: [+%lu ms] nametags: view camera FOV unknown, using %.0f degrees", elapsed_ms(), (double)RS_TAG_FALLBACK_FOV);
-        fov = RS_TAG_FALLBACK_FOV;
+            rs_log("OrbiSkate: [+%lu ms] nametags: view FOV unknown, nametags hidden", elapsed_ms());
+        if (g_frame.at_us)
+            publish(&f);
+        return;
     }
     float t = tanf(fov * 3.14159265f / 360.0f);
     for (int s = 0; s < NAMETAG_SLOTS; s++) {
@@ -92,7 +93,7 @@ void nametags_tick(uint64_t client) {
             continue;
         char name[33];
         member_name(s, name, sizeof(name));
-        snprintf(f.label[s], sizeof(f.label[s]), "%s  %d m", name, (int)dist);
+        snprintf(f.label[s], sizeof(f.label[s]), "%s\t%d m", name, (int)dist); // name, then the distance (ui.cpp rs_ui_labels)
     }
     f.at_us = sceKernelGetProcessTime();
     publish(&f);

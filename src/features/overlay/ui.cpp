@@ -200,8 +200,10 @@ static void ensure_ready(void) {
     g_ready = true;
 }
 
-// A frame of its own with no window, only text on the foreground list: label i in row i, white over a black shadow, on a clear
-// (alpha 0) background, so a drawn pixel is any with a non-zero alpha. Same thread as rs_ui_frame (the overlay's ui thread).
+// A frame of its own with no window, only the foreground list: label i in row i on a clear (alpha 0) background, so a drawn pixel is
+// any with a non-zero alpha. "name\tdistance": the name in the menu's bold font and the distance in grey, on an opaque rounded dark
+// pill (ReSkate's bubble colours, theme::ink): the overlay writes pixels without reading the screen, so nothing can be translucent.
+// Same thread as rs_ui_frame (the overlay's ui thread).
 extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *width) {
     ensure_ready();
     ImGuiIO &io = ImGui::GetIO();
@@ -209,16 +211,25 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
     io.DeltaTime = 1.f / 60.f;
     ImGui::NewFrame();
     ImDrawList *dl = ImGui::GetForegroundDrawList();
-    ImFont *font = ImGui::GetFont();
+    ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
+    ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
+    const float name_px = RS_LABEL_FONT, detail_px = RS_LABEL_FONT * 0.72f, pad = 12.f, gap = 9.f, top = 2.f, h = RS_LABEL_H - 4.f;
     for (int i = 0; i < n && i < RS_LABEL_ROWS; i++) {
         width[i] = 0;
         if (!text[i] || !text[i][0])
             continue;
-        float y = (float)(i * RS_LABEL_H) + 2.f;
-        ImVec2 size = font->CalcTextSizeA(RS_LABEL_FONT, FLT_MAX, 0.f, text[i]);
-        width[i] = clampi((int)size.x + 6, 0, RS_UI_W);
-        dl->AddText(font, RS_LABEL_FONT, ImVec2(4.f, y + 2.f), IM_COL32(0, 0, 0, 255), text[i]);
-        dl->AddText(font, RS_LABEL_FONT, ImVec2(2.f, y), IM_COL32(255, 255, 255, 255), text[i]);
+        const char *tab = strchr(text[i], '\t'), *name_end = tab ? tab : text[i] + strlen(text[i]);
+        const char *detail = tab ? tab + 1 : "";
+        ImVec2 name = bold->CalcTextSizeA(name_px, FLT_MAX, 0.f, text[i], name_end);
+        ImVec2 dist = detail[0] ? body->CalcTextSizeA(detail_px, FLT_MAX, 0.f, detail) : ImVec2(0.f, 0.f);
+        float w = pad * 2.f + name.x + (detail[0] ? gap + dist.x : 0.f);
+        w = w > (float)RS_UI_W ? (float)RS_UI_W : w;
+        float y = (float)(i * RS_LABEL_H) + top;
+        dl->AddRectFilled(ImVec2(0.f, y), ImVec2(w, y + h), IM_COL32(26, 26, 26, 255), h * 0.5f);
+        dl->AddText(bold, name_px, ImVec2(pad, y + (h - name.y) * 0.5f), IM_COL32(245, 245, 245, 255), text[i], name_end);
+        if (detail[0])
+            dl->AddText(body, detail_px, ImVec2(pad + name.x + gap, y + (h - dist.y) * 0.5f), IM_COL32(150, 152, 158, 255), detail);
+        width[i] = clampi((int)w + 1, 0, RS_UI_W);
     }
     ImGui::Render();
     memset(g_labels, 0, sizeof(g_labels));
