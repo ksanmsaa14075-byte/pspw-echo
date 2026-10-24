@@ -5,28 +5,13 @@
 #include "features/online/ime.h"
 
 #include <orbis/ImeDialog.h>
-#include <orbis/UserService.h>
+#include <orbis/Sysmodule.h>
 
 // The system library's wchar_t is 16 bits (UTF-16); the toolchain's is 32, so the buffers are uint16_t, cast at the call.
 #define IME_MAX 64
 
-typedef int32_t (*ime_init_fn)(const OrbisImeDialogSetting *, OrbisImeSettingsExtended *);
-typedef OrbisDialogStatus (*ime_status_fn)(void);
-typedef int32_t (*ime_result_fn)(OrbisDialogResult *);
-typedef int32_t (*ime_term_fn)(void);
-static ime_init_fn s_init;
-static ime_status_fn s_status;
-static ime_result_fn s_result;
-static ime_term_fn s_term;
-
 static uint16_t s_buf[IME_MAX + 1], s_title[64];
 static int s_open;
-
-// The eboot imports libSceImeDialog itself, so the library is in the process and linked here as any other system library.
-static int resolve_ime(void) {
-    s_init = sceImeDialogInit, s_status = sceImeDialogGetStatus, s_result = sceImeDialogGetResult, s_term = sceImeDialogTerm;
-    return 1;
-}
 
 // UTF-8 in, UTF-16 out (code points past the BMP become '?').
 static void to_utf16(const char *in, uint16_t *out, size_t cap) {
@@ -64,31 +49,32 @@ static void to_utf8(const uint16_t *in, char *out, size_t cap) {
         out[n] = 0;
 }
 
+// As PS4-Store (git.lbxmb.fr/lbxmb/PS4-Store, Store/source/utils.cpp Keyboard): the system module loaded first, user 0xFE,
+// basic latin, the dialog's default place. The run of 2026-10-24 crashed inside sceImeDialogInit with the initial user, the
+// default type and a centred position, without the module load.
 int ime_open(const char *title, const char *text, int max_len) {
-    if (s_open || !resolve_ime())
+    if (s_open)
         return 0;
-    if (s_status() != ORBIS_DIALOG_STATUS_NONE) // a dialog left over (ours or the game's): not ours to close
+    int32_t rc = sceSysmoduleLoadModule(ORBIS_SYSMODULE_IME_DIALOG);
+    OrbisDialogStatus status = sceImeDialogGetStatus();
+    rs_log("OrbiSkate: ime: sceSysmoduleLoadModule(IME_DIALOG) -> 0x%x, status %d", (unsigned)rc, (int)status);
+    if (status != ORBIS_DIALOG_STATUS_NONE) // a dialog left over (ours or the game's): not ours to close
         return 0;
-    int32_t user = -1;
-    sceUserServiceGetInitialUser(&user);
     max_len = max_len < 1 ? 1 : max_len > IME_MAX ? IME_MAX : max_len;
     memset(s_buf, 0, sizeof(s_buf));
     to_utf16(text ? text : "", s_buf, (size_t)max_len + 1);
     to_utf16(title ? title : "", s_title, sizeof(s_title) / sizeof(s_title[0]));
     OrbisImeDialogSetting param;
     memset(&param, 0, sizeof(param));
-    param.userId = (uint32_t)user;
-    param.type = ORBIS_TYPE_DEFAULT;
+    param.userId = 0xfe;
+    param.type = ORBIS_TYPE_BASIC_LATIN;
     param.enterLabel = ORBIS_BUTTON_LABEL_DEFAULT;
     param.maxTextLength = (uint32_t)max_len;
     param.inputTextBuffer = (wchar_t *)s_buf;
-    param.posx = 1920 / 2.0f; // the dialog's own 1920 x 1080 space
-    param.posy = 1080 / 2.0f;
-    param.horizontalAlignment = ORBIS_H_CENTER;
-    param.verticalAlignment = ORBIS_V_CENTER;
     param.title = (const wchar_t *)s_title;
-    int32_t rc = s_init(&param, NULL);
-    rs_log("OrbiSkate: ime: sceImeDialogInit(user 0x%x, %d chars) -> 0x%x", (unsigned)user, max_len, (unsigned)rc);
+    rs_log("OrbiSkate: ime: sceImeDialogInit(%d chars)...", max_len);
+    rc = sceImeDialogInit(&param, NULL);
+    rs_log("OrbiSkate: ime: sceImeDialogInit -> 0x%x", (unsigned)rc);
     s_open = rc == 0;
     return s_open;
 }
@@ -96,13 +82,13 @@ int ime_open(const char *title, const char *text, int max_len) {
 int ime_poll(char *out, size_t cap) {
     if (!s_open)
         return IME_IDLE;
-    OrbisDialogStatus status = s_status();
+    OrbisDialogStatus status = sceImeDialogGetStatus();
     if (status == ORBIS_DIALOG_STATUS_RUNNING)
         return IME_RUNNING;
     OrbisDialogResult result;
     memset(&result, 0, sizeof(result));
-    int32_t rc = status == ORBIS_DIALOG_STATUS_STOPPED ? s_result(&result) : -1;
-    s_term();
+    int32_t rc = status == ORBIS_DIALOG_STATUS_STOPPED ? sceImeDialogGetResult(&result) : -1;
+    sceImeDialogTerm();
     s_open = 0;
     if (rc != 0 || result.endstatus != ORBIS_DIALOG_OK) {
         rs_log("OrbiSkate: ime: closed (status %d, result 0x%x, end %d)", (int)status, (unsigned)rc, (int)result.endstatus);
