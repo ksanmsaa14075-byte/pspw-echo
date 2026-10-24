@@ -73,6 +73,7 @@ type Session struct {
 	members  []*member    // index = slot
 	count    int
 	host     int
+	kicked   map[uint32]bool // accounts the host kicked: they cannot join this session again
 }
 
 type passwordHash struct{ salt, hash []byte }
@@ -202,6 +203,9 @@ func (h *Hub) Join(acc Account, id uint32, password string) (*Joined, error) {
 	if at, ok := h.byAccount[acc.ID]; ok && at.sid == id {
 		return h.joined(s, at.slot), nil // reconnect: same slot, fresh ticket
 	}
+	if s.kicked[acc.ID] {
+		return nil, &apiError{http.StatusForbidden, "kicked"}
+	}
 	if s.pass != nil && subtle.ConstantTimeCompare(hashPass(s.pass.salt, password), s.pass.hash) != 1 {
 		return nil, &apiError{http.StatusForbidden, "wrong_password"}
 	}
@@ -258,6 +262,105 @@ func (h *Hub) removeLocked(s *Session, slot int) {
 	if empty {
 		delete(h.byID, s.id)
 	}
+}
+
+type MemberInfo struct {
+	Slot      int    `json:"slot"`
+	Name      string `json:"name"`
+	Host      bool   `json:"host"`
+	Connected bool   `json:"connected"` // said hello on the relay
+}
+
+// Members lists the players of a session the caller is in.
+func (h *Hub) Members(acc Account, id uint32) (SessionInfo, []MemberInfo, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	s := h.byID[id]
+	if s == nil {
+		return SessionInfo{}, nil, &apiError{http.StatusNotFound, "no_session"}
+	}
+	if at, ok := h.byAccount[acc.ID]; !ok || at.sid != id {
+		return SessionInfo{}, nil, &apiError{http.StatusForbidden, "not_member"}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rows := make([]MemberInfo, 0, s.count)
+	for slot, m := range s.members {
+		if m != nil {
+			rows = append(rows, MemberInfo{slot, m.name, slot == s.host, m.peer != nil})
+		}
+	}
+	return s.info(), rows, nil
+}
+
+// hostOf is the session the caller hosts. Hub.mu held.
+func (h *Hub) hostOf(acc Account, id uint32) (*Session, error) {
+	s := h.byID[id]
+	if s == nil {
+		return nil, &apiError{http.StatusNotFound, "no_session"}
+	}
+	s.mu.RLock()
+	host := s.members[s.host] != nil && s.members[s.host].account == acc.ID
+	s.mu.RUnlock()
+	if !host {
+		return nil, &apiError{http.StatusForbidden, "not_host"}
+	}
+	return s, nil
+}
+
+// tell sends an EVENT (3 kicked, 4 closed) to one member, so its client leaves at once instead of timing out. s.mu held.
+func (h *Hub) tell(s *Session, slot int, what byte) {
+	if m := s.members[slot]; m != nil && m.peer != nil {
+		h.send([]byte{magic, typeEvent, byte(slot), 0, 0, 0, 0, 0, what, byte(slot)}, m.peer.addr)
+	}
+}
+
+// Kick removes a player from the caller's session for good (this session only).
+func (h *Hub) Kick(acc Account, id uint32, slot int) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, err := h.hostOf(acc, id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if slot < 0 || slot >= len(s.members) || s.members[slot] == nil || slot == s.host {
+		s.mu.Unlock()
+		return &apiError{http.StatusBadRequest, "bad_slot"}
+	}
+	if s.kicked == nil {
+		s.kicked = map[uint32]bool{}
+	}
+	s.kicked[s.members[slot].account] = true
+	h.tell(s, slot, evKicked)
+	s.mu.Unlock()
+	h.removeLocked(s, slot)
+	return nil
+}
+
+// Close ends the caller's session for everyone.
+func (h *Hub) Close(acc Account, id uint32) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, err := h.hostOf(acc, id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for slot, m := range s.members {
+		if m != nil {
+			h.tell(s, slot, evClosed)
+			if m.peer != nil {
+				h.peers.Delete(m.peer.id)
+			}
+			delete(h.byAccount, m.account)
+			s.members[slot] = nil
+		}
+	}
+	s.count = 0
+	s.mu.Unlock()
+	delete(h.byID, s.id)
+	return nil
 }
 
 // announce sends an EVENT (1 joined, 2 left) about slot to everyone else in s. s.mu held.
