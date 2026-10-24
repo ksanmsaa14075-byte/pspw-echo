@@ -22,24 +22,10 @@ static ime_term_fn s_term;
 static uint16_t s_buf[IME_MAX + 1], s_title[64];
 static int s_open;
 
+// The eboot imports libSceImeDialog itself, so the library is in the process and linked here as any other system library.
 static int resolve_ime(void) {
-    static int tried;
-    if (tried)
-        return s_init != NULL;
-    tried = 1;
-    static const char *const names[] = {"libSceImeDialog.sprx", "/system/common/lib/libSceImeDialog.sprx"};
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
-        int32_t handle = (int32_t)sceKernelLoadStartModule(names[i], 0, NULL, 0, NULL, NULL);
-        void *init = NULL, *status = NULL, *result = NULL, *term = NULL;
-        if (handle > 0 && sceKernelDlsym(handle, "sceImeDialogInit", &init) == 0 && sceKernelDlsym(handle, "sceImeDialogGetStatus", &status) == 0 &&
-            sceKernelDlsym(handle, "sceImeDialogGetResult", &result) == 0 && sceKernelDlsym(handle, "sceImeDialogTerm", &term) == 0) {
-            s_init = (ime_init_fn)init, s_status = (ime_status_fn)status, s_result = (ime_result_fn)result, s_term = (ime_term_fn)term;
-            rs_log("OrbiSkate: ime: %s handle %d, sceImeDialogInit %p", names[i], handle, init);
-            return 1;
-        }
-        rs_log("OrbiSkate: ime: LoadStartModule('%s') -> 0x%x, symbols not found", names[i], (unsigned)handle);
-    }
-    return 0;
+    s_init = sceImeDialogInit, s_status = sceImeDialogGetStatus, s_result = sceImeDialogGetResult, s_term = sceImeDialogTerm;
+    return 1;
 }
 
 // UTF-8 in, UTF-16 out (code points past the BMP become '?').
