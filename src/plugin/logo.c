@@ -4,6 +4,8 @@
 
 #include "plugin/logo.h"
 
+#include <orbis/Net.h>
+
 // The notification icon, built into the plugin (assets/orbiskate_icon.png, 256 x 256). ShellUI fetches a toast's icon itself
 // and only from an http(s) URL (a /data path shows a plain blue square), so the plugin serves it on the loopback:
 // http://127.0.0.1:RS_LOGO_PORT/orbiskate.png, one GET per connection, for as long as the game runs.
