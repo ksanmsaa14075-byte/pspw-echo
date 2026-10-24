@@ -206,7 +206,7 @@ static uint8_t s_present[32]; // bit per slot, written by the net thread only
 
 // Commands from the game thread: latest wins, taken by the net thread.
 static struct {
-    int kind; // 0 none, 1 create, 2 join, 3 leave
+    int kind; // 0 none, 1 create, 2 join, 3 leave, 4 kick (id = slot), 5 close
     char name[49], map[129], pass[65];
     int capacity;
     uint32_t id;
@@ -225,6 +225,14 @@ static volatile uint32_t s_ring_head, s_ring_tail;
 
 static volatile int s_pair_req;
 static char s_code[8];
+
+// Session page: the session we are in, its players, why the last one ended or the last request failed (see the end of the file).
+static OnlineSession s_current;
+static volatile int s_members_req;
+static const char *volatile s_ended;
+static char s_error[32];
+static void fetch_members(void);
+static void host_command(int kind, uint32_t slot);
 
 int online_state(void) { return s_state; }
 static void *online_thread(void *arg);
@@ -405,6 +413,17 @@ static int relay_open(const char *reply) {
             s_slot = ack[2];
             s_session = (uint32_t)sid;
             s_sock = sock;
+            cmd_lock();
+            memset(&s_current, 0, sizeof(s_current));
+            s_current.id = (uint32_t)sid;
+            json_str(session, "name", s_current.name, sizeof(s_current.name));
+            json_str(session, "map", s_current.map, sizeof(s_current.map));
+            json_str(session, "host", s_current.host, sizeof(s_current.host));
+            s_current.capacity = ack[3];
+            s_current.locked = strstr(session, "\"locked\":true") != NULL;
+            cmd_unlock();
+            s_ended = NULL;
+            s_members_req = 1;
             s_state = ONLINE_IN_SESSION;
             rs_log("OrbiSkate: online: session %ld slot %ld (capacity %d), relay %s:%ld", sid, slot, ack[3], host, port);
             return 1;
@@ -511,12 +530,17 @@ static void handle_command(void) {
         leave_session();
         return;
     }
+    if (c.kind >= 4) {
+        host_command(c.kind, c.id);
+        return;
+    }
     if (s_state == ONLINE_OFFLINE && !connect_backend()) { // a failed boot check (server unreachable) is retried here
         rs_log("OrbiSkate: online: not logged in, pair the console first");
         return;
     }
     relay_close(); // one session at a time; the server also drops the old membership
     s_state = ONLINE_JOINING;
+    s_error[0] = 0;
     static char body[400], path[64];
     int st;
     if (c.kind == 1) {
@@ -529,6 +553,8 @@ static void handle_command(void) {
         st = api_call(1, path, body);
     }
     rs_log("OrbiSkate: online: %s -> HTTP %d", c.kind == 1 ? "create session" : "join session", st);
+    if (st / 100 != 2 && !json_str(s_reply, "error", s_error, sizeof(s_error)))
+        snprintf(s_error, sizeof(s_error), st ? "http_%d" : "unreachable", st);
     if (st / 100 != 2 || !relay_open(s_reply)) {
         if (s_state == ONLINE_JOINING) // a 401 already sent us back to ONLINE_OFFLINE
             s_state = ONLINE_LOGGED_IN;
@@ -559,6 +585,13 @@ static void pump(void) {
                 s_present[pkt[9] >> 3] |= (uint8_t)(1u << (pkt[9] & 7));
             else if (pkt[8] == 2)
                 s_present[pkt[9] >> 3] &= (uint8_t) ~(1u << (pkt[9] & 7));
+            if (pkt[8] == 1 || pkt[8] == 2)
+                s_members_req = 1;
+            if (pkt[8] == 3 || pkt[8] == 4) { // the server already removed us: no leave call
+                s_ended = pkt[8] == 3 ? "The host removed you from the session." : "The host closed the session.";
+                relay_close();
+                return;
+            }
         }
     }
     if (now - last_ka >= RELAY_KEEPALIVE_US) {
@@ -569,6 +602,7 @@ static void pump(void) {
     }
     if (now - last_rx >= RELAY_LOST_US) {
         rs_log("OrbiSkate: online: relay silent for %u s, session dropped", RELAY_LOST_US / 1000000u);
+        s_ended = "Connection to the relay lost.";
         relay_close();
     }
 }
@@ -684,6 +718,10 @@ static void *online_thread(void *arg) {
                 fetch_list();
             s_list_req = 0;
         }
+        if (s_state == ONLINE_IN_SESSION && s_members_req) {
+            s_members_req = 0;
+            fetch_members();
+        }
         if (s_state == ONLINE_IN_SESSION) {
             pump();
             if (cfg_enabled("online_selftest") && !cfg_enabled("mp_sync")) { // mp_sync keeps the room open for the pose test
@@ -704,4 +742,106 @@ static void *online_thread(void *arg) {
 int online_start(void) {
     ensure_thread();
     return 1;
+}
+
+// ---- session page: players, host actions -----------------------------------------------------------------------
+
+static OnlineMember s_members[ONLINE_MEMBERS_MAX];
+static int s_member_count;
+
+void online_request_members(void) { s_members_req = 1; }
+void online_request_kick(int slot) {
+    if (slot < 0 || slot > 255)
+        return;
+    cmd_lock();
+    s_cmd.kind = 4;
+    s_cmd.id = (uint32_t)slot;
+    cmd_unlock();
+}
+void online_request_close(void) {
+    cmd_lock();
+    s_cmd.kind = 5;
+    cmd_unlock();
+}
+
+int online_current(OnlineSession *out) {
+    if (s_state != ONLINE_IN_SESSION)
+        return 0;
+    cmd_lock();
+    *out = s_current;
+    cmd_unlock();
+    return 1;
+}
+
+int online_members(OnlineMember *out, int max) {
+    if (s_state != ONLINE_IN_SESSION)
+        return 0;
+    cmd_lock();
+    int n = s_member_count < max ? s_member_count : max;
+    memcpy(out, s_members, (size_t)n * sizeof(*out));
+    cmd_unlock();
+    return n;
+}
+
+const char *online_ended(void) { return s_state == ONLINE_IN_SESSION ? NULL : s_ended; }
+const char *online_last_error(void) { return s_error[0] ? s_error : NULL; }
+
+// GET /v1/sessions/{id} -> {members: [{slot, name, host, connected}], session: {...}}: flat member objects.
+static void fetch_members(void) {
+    char path[48];
+    snprintf(path, sizeof(path), "/v1/sessions/%lu", (unsigned long)s_session);
+    int st = api_call(0, path, NULL);
+    if (st == 403 || st == 404) { // the session is gone or we are no longer in it (kick or close event lost)
+        rs_log("OrbiSkate: online: session %lu ended on the server (HTTP %d)", (unsigned long)s_session, st);
+        s_ended = "The session ended.";
+        relay_close();
+        return;
+    }
+    const char *list = strstr(s_reply, "\"members\":[");
+    if (st != 200 || !list)
+        return;
+    OnlineMember rows[ONLINE_MEMBERS_MAX];
+    int n = 0;
+    long v;
+    for (const char *p = strchr(list, '{'); p && n < ONLINE_MEMBERS_MAX; p = strchr(p, '{')) {
+        const char *e = strchr(p, '}');
+        char obj[160];
+        if (!e || (size_t)(e - p) >= sizeof(obj))
+            break;
+        memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
+        if (!json_num(obj, "slot", &v))
+            break;
+        OnlineMember *m = &rows[n++];
+        memset(m, 0, sizeof(*m));
+        m->slot = (int)v;
+        json_str(obj, "name", m->name, sizeof(m->name));
+        m->host = strstr(obj, "\"host\":true") != NULL;
+        m->connected = strstr(obj, "\"connected\":true") != NULL;
+        if (e[1] == ']') // end of the members array: the session object may follow
+            break;
+        p = e;
+    }
+    cmd_lock();
+    memcpy(s_members, rows, (size_t)n * sizeof(rows[0]));
+    s_member_count = n;
+    cmd_unlock();
+}
+
+static void host_command(int kind, uint32_t slot) {
+    char path[64], body[32];
+    if (s_state != ONLINE_IN_SESSION)
+        return;
+    snprintf(path, sizeof(path), "/v1/sessions/%lu/%s", (unsigned long)s_session, kind == 4 ? "kick" : "close");
+    snprintf(body, sizeof(body), "{\"slot\":%lu}", (unsigned long)slot);
+    int st = api_call(1, path, kind == 4 ? body : "");
+    rs_log("OrbiSkate: online: %s %lu -> HTTP %d", kind == 4 ? "kick slot" : "close session", (unsigned long)slot, st);
+    s_error[0] = 0;
+    if (st / 100 != 2 && !json_str(s_reply, "error", s_error, sizeof(s_error)))
+        snprintf(s_error, sizeof(s_error), "http_%d", st);
+    if (kind == 5 && st / 100 == 2) {
+        s_ended = "You closed the session.";
+        relay_close();
+    } else {
+        s_members_req = 1;
+    }
 }

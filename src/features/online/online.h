@@ -46,3 +46,19 @@ int online_peer_present(int slot);
 int online_send(int dst_slot, const void *data, size_t len);
 // Next received datagram: its length (0: none), sender slot in *src_slot.
 int online_recv(int *src_slot, void *buf, size_t cap);
+
+// Session page. online_current(): the session we are in (0 outside one). online_members(): its players, refreshed on
+// online_request_members() and when the relay says someone joined or left. Kick and close are for the host only.
+typedef struct {
+    int slot;
+    char name[33];
+    int host, connected;
+} OnlineMember;
+#define ONLINE_MEMBERS_MAX 32
+int online_current(OnlineSession *out);
+void online_request_members(void);
+int online_members(OnlineMember *out, int max);
+void online_request_kick(int slot);
+void online_request_close(void);
+const char *online_ended(void);      // why the last session ended (kicked, closed), NULL in a session or if left on purpose
+const char *online_last_error(void); // server error code of the last failed join / create / host action ("wrong_password"...)
