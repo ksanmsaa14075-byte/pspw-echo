@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/multiplayer/nametags.h"
 #include "features/skater/freecam.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
@@ -62,6 +63,7 @@ static void on_client_tick(uint64_t client) {
     freecam_tick(client);
     rs_first_person_tick(client); // every tick: the camera pose is set after each client update
     noclip_tick(client);
+    nametags_tick(client); // after the camera code: the view it projects with is final
     time_of_day_tick();
     fog_tick(); // every tick: a fog value the game rewrites is set again at once
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {

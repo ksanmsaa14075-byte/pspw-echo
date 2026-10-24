@@ -23,3 +23,5 @@ const char *pose_sync_slot_status(int slot);
 uint64_t pose_sync_local_entity(void);
 uint64_t pose_sync_remote_entity(int slot);
 uint64_t pose_sync_customization(uint64_t entity);
+// Game thread: world position of a present peer's last received root (no smoothing); 0 if none.
+int pose_sync_peer_position(int slot, float pos[3]);

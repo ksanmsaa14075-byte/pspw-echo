@@ -262,6 +262,45 @@ int rs_view_pose(uint64_t client, float *out) {
     return check_code() && resolve(client, &ctrl, &cam) && current_view(ctrl, out);
 }
 
+#if defined(ADDR_VIEW_RECORD_SIZE)
+// FOV of the camera the local view shows: the record rs_view_manager_get_transform copies its pose from, found the same way (read
+// without the view manager's lock, on the game thread). notes/re/multiplayer_nametags.md
+float rs_view_fov(uint64_t client) {
+    static uint64_t logged_vt;
+    uint64_t ctrl = 0, cam = 0, vm = 0, views = 0, begin = 0, end = 0;
+    if (!check_code() || !resolve(client, &ctrl, &cam) || !read_u64(g_base + ADDR_VIEW_MANAGER, &vm) ||
+        !read_u64(vm + ADDR_VIEW_MANAGER_VIEWS, &views) || !read_u64(views + ADDR_VIEWS_BEGIN, &begin) ||
+        !read_u64(views + ADDR_VIEWS_END, &end) || end <= begin || (end - begin) % ADDR_VIEW_RECORD_SIZE ||
+        end - begin > 32 * ADDR_VIEW_RECORD_SIZE || !readable(begin, end - begin, NULL, NULL))
+        return 0.0f;
+    uint32_t id = *(const volatile uint32_t *)(ctrl + ADDR_CAMERA_CONTROLLER_LOCAL_ID);
+    for (uint64_t rec = begin; rec < end; rec += ADDR_VIEW_RECORD_SIZE) {
+        uint64_t source = *(const volatile uint64_t *)(rec + ADDR_VIEW_RECORD_SOURCE), c = *(const volatile uint64_t *)rec, vt = 0;
+        uint64_t id_at = source ? source + ADDR_VIEW_SOURCE_LOCAL_ID : c ? c + ADDR_CAMERA_LOCAL_ID : 0;
+        uint32_t rid = 255;
+        if (id_at) {
+            if (!readable(id_at, 4, NULL, NULL))
+                continue;
+            rid = *(const volatile uint32_t *)id_at;
+        }
+        if (rid != id || *(const volatile uint32_t *)(rec + ADDR_VIEW_RECORD_KIND) != 0)
+            continue;
+        if (!c || !read_u64(c, &vt) || !readable(c, ADDR_CAMERA_FOV + 4, NULL, NULL))
+            return 0.0f;
+        float fov = *(const volatile float *)(c + ADDR_CAMERA_FOV);
+        if (vt != logged_vt) {
+            logged_vt = vt;
+            rs_log("OrbiSkate: [+%lu ms] view camera %p vtable +0x%lx (%s), fov %.1f", elapsed_ms(), (void *)c, (unsigned long)(vt - g_base),
+                   vt == g_base + ADDR_CAMERA_VTABLE ? "Camera" : vt == g_base + ADDR_FREE_CAMERA_VTABLE ? "FreeCamera" : "other", (double)fov);
+        }
+        return isfinite(fov) && fov > 1.0f && fov < 175.0f ? fov : 0.0f;
+    }
+    return 0.0f;
+}
+#else
+float rs_view_fov(uint64_t client) { (void)client; return 0.0f; }
+#endif
+
 void rs_freecam_request(int on) { g_want = on ? 1 : 0; }
 int rs_freecam_requested(void) { return g_want; }
 int rs_freecam_active(void) { return g_owned; }
@@ -278,6 +317,7 @@ const char *rs_freecam_status(void) { return g_status; }
 
 void freecam_tick(uint64_t client) {}
 int rs_view_pose(uint64_t client, float *out) { return 0; }
+float rs_view_fov(uint64_t client) { return 0.0f; }
 void rs_freecam_request(int on) {}
 int rs_freecam_requested(void) { return 0; }
 int rs_freecam_active(void) { return 0; }

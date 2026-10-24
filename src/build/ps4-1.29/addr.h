@@ -694,6 +694,18 @@ static const __attribute__((unused)) uint8_t ADDR_VIEW_GET_TRANSFORM_BYTES[20] =
 #define ADDR_CAMERA_CONTROLLER_LOCAL_ID 0x118
 #define ADDR_CAMERA_MATRIX 0x50
 #define ADDR_CAMERA_FOV 0xac
+// Nametags (notes/re/multiplayer_nametags.md, `probable`): the views rs_view_manager_get_transform walks. [view manager +0x28] = views
+// (mutex at +0x30), records of 0x1b0 bytes from [+0x08] to [+0x10]: +0x00 camera, +0x08 other source (local id at +0x50), u32 +0x34 kind
+// (0 = the one get_transform is asked for). Camera +0xa8 u32 local id. Base Camera vtable (slot +0xa0 returns "Camera").
+#define ADDR_VIEW_MANAGER_VIEWS 0x28
+#define ADDR_VIEWS_BEGIN 0x08
+#define ADDR_VIEWS_END 0x10
+#define ADDR_VIEW_RECORD_SIZE 0x1b0
+#define ADDR_VIEW_RECORD_SOURCE 0x08
+#define ADDR_VIEW_SOURCE_LOCAL_ID 0x50
+#define ADDR_VIEW_RECORD_KIND 0x34
+#define ADDR_CAMERA_LOCAL_ID 0xa8
+#define ADDR_CAMERA_VTABLE 0xbbefae8ull
 
 // Dark Pop (notes/re/skater_dark_pop.md), read in the choose_physics_state hook. Selector (core+0x440, 0x50 bytes):
 // +8 physics context, +0x10 board wrapper (core+0x430). Board up axis y: [[wrapper+0x10]+0x20]+0x9b4 (rs_board_respawn_upright).

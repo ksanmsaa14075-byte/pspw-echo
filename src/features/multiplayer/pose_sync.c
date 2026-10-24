@@ -620,6 +620,13 @@ void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *par
 const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }
 #endif
 
+int pose_sync_peer_position(int slot, float pos[3]) {
+    if (slot < 0 || slot >= RS_POSE_PEERS || slot == online_slot() || !online_peer_present(slot) || !g_rx[slot].has_root)
+        return 0;
+    memcpy(pos, &g_rx[slot].root[12], 3 * sizeof(float));
+    return 1;
+}
+
 void pose_sync_tick(void) {
     static uint64_t log_us;
     static uint32_t rx_datagrams, rx_bytes, rx_other, rx_bad;
@@ -687,4 +694,5 @@ const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "yo
 uint64_t pose_sync_local_entity(void) { return 0; }
 uint64_t pose_sync_remote_entity(int slot) { (void)slot; return 0; }
 uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
+int pose_sync_peer_position(int slot, float pos[3]) { (void)slot, (void)pos; return 0; }
 #endif
