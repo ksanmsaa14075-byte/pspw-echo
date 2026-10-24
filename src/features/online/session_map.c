@@ -44,15 +44,20 @@ int session_map_allows_travel(int index) {
     return 0;
 }
 
+static volatile int s_here = -1;
+int session_map_here(void) { return s_here; }
+
 void session_map_tick(uint64_t client) {
     static uint64_t s_tried, s_refreshed;
-    OnlineSession s;
-    int role = online_is_host();
-    if (!cfg_enabled("mp_host_map") || !g_world_ready || role < 0 || !online_current(&s))
+    if (!g_world_ready)
         return;
     char lm[160];
     read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
-    int here = travel_level_index(lm);
+    int here = s_here = travel_level_index(lm);
+    OnlineSession s;
+    int role = online_is_host();
+    if (!cfg_enabled("mp_host_map") || role < 0 || !online_current(&s))
+        return;
     uint64_t now = sceKernelGetProcessTime();
     if (role == 1) {
         if (here >= 0 && strcmp(s.destination, travel_destination_id(here)) != 0 && now - s_tried >= RS_MAP_PUBLISH_US) {

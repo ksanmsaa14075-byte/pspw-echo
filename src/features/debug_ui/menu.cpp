@@ -632,7 +632,7 @@ static void draw_home_page(void) {
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN };
 static int s_ime_for;
 static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
-static int s_host_capacity = 8, s_host_map;
+static int s_host_capacity = 8;
 static bool s_host_locked;
 static uint32_t s_join_id; // the locked session the password is for
 static bool s_hide_full, s_hide_locked;
@@ -764,20 +764,10 @@ static void draw_host_card(int state) {
         open_keyboard(IME_FOR_NAME, "Session name", s_host_name, 48);
     field("Player limit", "Includes you.");
     slider_int("##host-capacity", &s_host_capacity, 2, ONLINE_MEMBERS_MAX, "%d players");
-    // The map the session says it is on, from the travel destinations (shown in the browser, used by its map filter).
-    const int maps = travel_destination_count() > 0 ? travel_destination_count() : 0;
-    s_host_map = s_host_map < 0 ? 0 : s_host_map > maps ? maps : s_host_map;
-    const char *map = s_host_map ? travel_destination_name(s_host_map - 1) : "";
-    char shown[96];
-    size_t n = 0;
-    for (const char *p = s_host_map ? map : "Any map"; *p && n + 2 < sizeof(shown); p++) { // the stepper's format: % doubled
-        if (*p == '%')
-            shown[n++] = '%';
-        shown[n++] = *p;
-    }
-    shown[n] = 0;
-    field("Map", "Shown in the session browser.");
-    slider_int("##host-map", &s_host_map, 0, maps, shown);
+    // The session's map is the one we are on (published again by session_map.c whenever the host changes map).
+    const int here = session_map_here();
+    const char *map = here >= 0 ? travel_destination_name(here) : "";
+    info_row("Map", here >= 0 ? map : "Unknown (not on a travel map)");
     toggle_row("Require password", "Players must enter a password to join.", s_host_locked, editable);
     if (s_host_locked) {
         char stars[65];
