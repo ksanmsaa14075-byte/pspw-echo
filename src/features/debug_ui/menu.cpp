@@ -19,6 +19,7 @@ extern "C" {
 #include "features/skater/freecam.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
+#include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
@@ -896,6 +897,7 @@ static void draw_online_page(void) {
         if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
             voice_set_enabled(voice);
         info_row("Voice", voice_status());
+        info_row("Player collision", remote_collision_status());
     } else
         note("The game keeps playing offline. Turn Online on to create or join a session.");
     end_card();

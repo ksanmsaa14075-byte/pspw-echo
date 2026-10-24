@@ -23,6 +23,8 @@ void remote_board_tick(int slot, uint64_t remote_skater, uint64_t local_skater);
 uint64_t remote_board_local(void);
 // slot's remote skateboard entity, 0 if none.
 uint64_t remote_board_entity(int slot);
+// slot's last received board world matrix (1) and whether that player has the game's party collision on; 0 if none yet.
+int remote_board_root(int slot, float m[16], int *collision);
 // From the remote skater's animation hook: places its board at the last received root.
 void remote_board_apply(int slot);
 // Client tick: the remote skater goes away. `destroy` 0 when the level already took its entities.

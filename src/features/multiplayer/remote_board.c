@@ -2,11 +2,12 @@
 
 #include "core/common.h"
 #include "features/multiplayer/remote_board.h"
+#include "features/multiplayer/remote_collision.h"
 
 #if defined(ADDR_MP_BOARD_ENTITY_VTABLE) && defined(ADDR_MP_ENTITY_INIT_DATA_VTABLE)
 
-// Board wire format: u8 'B', u8 flags (1 = a board matrix follows, 2 = the board's bones follow), u16 pose seq (the 'P' datagrams'
-// one), [64 B board world matrix], [RS_BOARD_BONES bones of 48 B as the game's buffer holds them: scale, rotation xyzw, position].
+// Board wire format: u8 'B', u8 flags (1 = a board matrix follows, 2 = the board's bones follow, 4 = the sender has the game's party
+// collision on), u16 pose seq (the 'P' datagrams' one), [64 B board world matrix], [RS_BOARD_BONES bones of 48 B as the game's buffer holds them: scale, rotation xyzw, position].
 // Sent with every pose. Peers without this file count it as "not ours" and drop it. The bones are written into the remote board's
 // buffer each time the game publishes it to the renderer (board_render_pose hook, ReSkate apply_render_pose).
 #define RS_BOARD_PEERS 8
@@ -117,7 +118,7 @@ void remote_board_send(uint64_t comp, unsigned seq) {
     size_t n = 4 + 64;
     if (!be || !world_of(be, (float *)(void *)(d + 4)))
         return;
-    d[0] = RS_BOARD_MAGIC, d[1] = 1, d[2] = (uint8_t)seq, d[3] = (uint8_t)(seq >> 8);
+    d[0] = RS_BOARD_MAGIC, d[1] = 1 | (remote_collision_local_on() ? 4 : 0), d[2] = (uint8_t)seq, d[3] = (uint8_t)(seq >> 8);
     if (holder_of(be, &holder) && local_bones(holder) == RS_BOARD_BONES &&
         (buf = pose_sync_holder_buffer(holder, RS_BOARD_BONES)) != 0) {
         memcpy(d + n, (const void *)buf, RS_BOARD_BONES * RS_BOARD_BONE_BYTES);
@@ -132,7 +133,7 @@ typedef struct {
     volatile uint64_t entity; // read by the animation hook
     uint64_t context, skater, local;
     float root[16];
-    volatile int has_root;
+    volatile int has_root, collision;
     int failed;
     uint32_t placed;
     // bones: two copies, the receive writes the one the render hook is not reading; bones_at = the copy to read + 1, 0 none
@@ -151,7 +152,7 @@ void remote_board_receive(int slot, const uint8_t *d, size_t len) {
         return;
     board *b = &g_board[slot];
     memcpy(b->root, d + 4, 64); // ponytail: no interpolation, the board moves at the 20 Hz of the poses (as the skater)
-    b->has_root = 1;
+    b->has_root = 1, b->collision = (d[1] & 4) != 0;
     if ((d[1] & 2) && len >= 4 + 64 + RS_BOARD_BONES * RS_BOARD_BONE_BYTES) {
         int w = __atomic_load_n(&b->bones_at, __ATOMIC_ACQUIRE) == 1; // ponytail: a render hook slower than two poses may read a torn copy
         memcpy(b->bones[w], d + 4 + 64, RS_BOARD_BONES * RS_BOARD_BONE_BYTES);
@@ -312,7 +313,7 @@ void remote_board_remove(int slot, const char *why, int destroy) {
     uint64_t e = b->entity;
     __atomic_store_n(&b->holder, 0, __ATOMIC_RELEASE); // before the destroy: the render hook stops writing into it
     __atomic_store_n(&b->entity, 0, __ATOMIC_RELEASE);
-    b->has_root = 0, b->failed = 0, b->bones_at = 0;
+    b->has_root = 0, b->failed = 0, b->bones_at = 0, b->collision = 0;
     if (e)
         rs_log("OrbiSkate: [+%lu ms] remote board: slot %d %s (%s), entity %p, placed %u times, bones written %u times", elapsed_ms(),
                slot, destroy ? pose_sync_destroy_entity(e, g_base + ADDR_MP_BOARD_ENTITY_VTABLE, b->context) : "forgotten with its level",
@@ -343,6 +344,13 @@ uint64_t remote_board_local(void) {
     return le ? board_of(rd64(le + ADDR_MP_SKATER_ENTITY_COMPONENT), rd64(le + 0x20)) : 0;
 }
 uint64_t remote_board_entity(int slot) { return slot >= 0 && slot < RS_BOARD_PEERS ? g_board[slot].entity : 0; }
+int remote_board_root(int slot, float m[16], int *collision) {
+    if (slot < 0 || slot >= RS_BOARD_PEERS || !g_board[slot].has_root)
+        return *collision = 0, 0;
+    memcpy(m, g_board[slot].root, 64);
+    *collision = g_board[slot].collision;
+    return 1;
+}
 
 void remote_board_apply(int slot) {
     if (slot < 0 || slot >= RS_BOARD_PEERS)
@@ -421,4 +429,5 @@ void remote_board_apply(int slot) { (void)slot; }
 void remote_board_remove(int slot, const char *why, int destroy) { (void)slot, (void)why, (void)destroy; }
 uint64_t remote_board_local(void) { return 0; }
 uint64_t remote_board_entity(int slot) { (void)slot; return 0; }
+int remote_board_root(int slot, float m[16], int *collision) { (void)slot, (void)m; return *collision = 0, 0; }
 #endif

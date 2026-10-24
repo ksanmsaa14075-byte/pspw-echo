@@ -4,6 +4,7 @@
 #include "features/multiplayer/nametags.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
+#include "features/multiplayer/remote_collision.h"
 #include "features/skater/freecam.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
@@ -62,6 +63,7 @@ static void on_client_tick(uint64_t client) {
     deliver_news();
     pose_sync_tick();
     voice_tick();
+    remote_collision_tick(); // after pose_sync_tick: the remote skaters of this tick exist
     rs_score_hud_tick();
     spectate_observe(client); // before the Freecam: the view still is the game's camera of the previous tick
     freecam_tick(client);

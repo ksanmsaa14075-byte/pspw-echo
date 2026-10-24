@@ -675,6 +675,8 @@ int pose_sync_peer_root(int slot, float m[16]) {
     return 1;
 }
 
+uint64_t pose_sync_local_core(void) { return g_local ? rd64(g_local + 0x78) : 0; }
+
 int pose_sync_local_root(float m[16]) {
     uint64_t coll = g_local && rd64(g_local + 0x78) ? rd64(g_local + 0x18) : 0, e = rd64(coll);
     if (!coll || !e || rd64(e + 0x70) != coll)
@@ -770,4 +772,5 @@ uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
 int pose_sync_peer_position(int slot, float pos[3]) { (void)slot, (void)pos; return 0; }
 int pose_sync_peer_root(int slot, float m[16]) { (void)slot, (void)m; return 0; }
 int pose_sync_local_root(float m[16]) { (void)m; return 0; }
+uint64_t pose_sync_local_core(void) { return 0; }
 #endif

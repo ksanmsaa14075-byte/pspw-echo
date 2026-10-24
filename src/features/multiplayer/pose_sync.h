@@ -34,3 +34,5 @@ int pose_sync_peer_position(int slot, float pos[3]);
 // Game thread: a present peer's last received root matrix / the local skater's world matrix (rows right, up, back, position); 0 if none.
 int pose_sync_peer_root(int slot, float m[16]);
 int pose_sync_local_root(float m[16]);
+// The local skater's physics core (skater component +0x78), 0 if none. Not checked: callers check its vtable.
+uint64_t pose_sync_local_core(void);
