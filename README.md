@@ -2,7 +2,7 @@
 
 <h1 align="center">OrbiSkate</h1>
 
-<p align="center"><b>Play skate. on a jailbroken PS4 without EA's servers.</b></p>
+<p align="center"><b>Play skate. on a jailbroken PS4 without EA's servers, alone or online with friends.</b></p>
 
 <p align="center">
   <a href="https://git.lbxmb.fr/interverti/orbiskate/actions"><img src="https://img.shields.io/badge/build-Forgejo%20CI-609926?logo=forgejo&logoColor=white" alt="Build"></a>
@@ -16,6 +16,7 @@
   <a href="#roadmap">Roadmap</a> ·
   <a href="#requirements">Requirements</a> ·
   <a href="#installation">Installation</a> ·
+  <a href="#playing">Playing</a> ·
   <a href="#building">Building</a> ·
   <a href="docs/readme/fr/readme.md">🇫🇷 Français</a>
 </p>
@@ -33,10 +34,32 @@ Each phase starts only once the previous one works on a console.
 
 | Phase | Goal | Status |
 |---|---|---|
-| 1. Offline | The game boots and plays without EA's servers. Profile, skater and progression are saved locally in `/data/OrbiSkate/`. | Done |
-| 2. Custom server | Our own backend (`backend/`) replaces ReSkateServer and Steam: accounts (a console is linked to an account with a short code entered on a web page), game sessions and a UDP relay. The plugin side (login, relay transport) is being written; carrying players' skaters through the relay is not done yet. | In progress |
+| 1. Offline | The game boots and plays without EA's servers. Profile, skater and progression are saved locally in `/data/OrbiSkate/`. | ✅ Done |
+| 2. Online | Our own backend ([`backend/`](backend/README.md)) replaces ReSkateServer and Steam: accounts, console linking, game sessions and a UDP relay that carries the players' skaters. | 🚧 In progress |
 | 3. Mods | Load modified files through file redirection. Mods are merged on PC, the console only loads the result. | Planned |
-| 4. Custom maps | | Planned |
+| 4. Custom maps | Load and share maps that are not in the game. | Planned |
+
+### Phase 2 in detail
+
+| Feature | Status |
+|---|---|
+| Account and console linking (short code typed on the web page) | ✅ Works on console |
+| Sessions: browser, hosting (name, player count, password), joining, kick and close | ✅ Works on console |
+| UDP relay | ✅ Works on console |
+| Other players' skaters, animated, at 20 poses a second | ✅ Works on console |
+| Their outfits | ✅ Works on console |
+| Their skateboards | ✅ Works on console |
+| Objects placed in a session, shared by everyone | ✅ Works on console |
+| Nametags (name and distance over each player) | ✅ Works on console |
+| PLAYERS card in the menu | ✅ Works on console |
+| Their skateboards' design and the deck's movement (16 bones) | 🧪 Written, not tested yet |
+| Everyone on the host's map | 🧪 Written, not tested yet |
+| Spectating a player | 🧪 Written, not tested yet |
+| Proximity voice chat (headset microphone) | 🧪 Written, not tested yet |
+| Players colliding with each other | 🧪 Written, not tested yet |
+| Other players' skater sounds | 🔍 Reverse engineering started |
+| Their visual effects | ⏳ Not started |
+| Lighter far-away players (performance) | ⏳ Not started |
 
 ## Requirements
 
@@ -46,7 +69,7 @@ Each phase starts only once the previous one works on a console.
   - **1.30**: broken.
   - **1.25**: no longer developed, may be unstable.
 
-  The plugin checks the game's bytes and disables itself if they do not match.
+  The plugin checks the game's bytes before every patch and turns a feature off if they do not match.
 - The console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
 
 ## Installation
@@ -63,13 +86,27 @@ Each phase starts only once the previous one works on a console.
 
 4. Start the game. No configuration is needed.
 
-## Configuration
+## Playing
 
-Every feature has a built-in default: the plugin works without any config file.
-The keys and their defaults are listed in `RS_CONFIG` in [`src/core/config.c`](src/core/config.c). They change often while phase 1 is in progress.
+### The menu
 
-To override a default, for testing, create `/data/OrbiSkate/config.ini` with one `key=1` (on) or `key=0` (off) per line.
-`#` starts a comment. Keys not in the file keep their default.
+Press **L3 + R3** in game to open the OrbiSkate menu (a notification reminds you at start-up). It holds the skater tools (freecam,
+first person, noclip and more), the map, time and weather, and the **ONLINE** page.
+
+### Online
+
+1. On the **ONLINE** page, turn **Online** on.
+2. The first time, the console shows a 6-character code (in a notification and in the menu).
+   Open the OrbiSkate web page, create an account or log in, and type the code under "Link a console". The console stays linked.
+3. Host a session (it takes the map you are on) or join one from the session browser.
+
+Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page.
+Players collide only if both have party collision on (**SETTINGS > GAMEPLAY > Skater collision** in the OrbiSkate menu).
+
+### Settings
+
+Every feature has a built-in default, listed in `RS_CONFIG` in [`src/core/config.c`](src/core/config.c): the plugin works without any
+config file. Options changed in the menu are kept in `/data/OrbiSkate/menu.ini`.
 
 The plugin writes its log to `/data/OrbiSkate/orbiskate.log` and to the GoldHEN klog.
 
@@ -84,23 +121,31 @@ bash scripts/ci/setup-toolchain.sh   # pinned OpenOrbis toolchain and GoldHEN SD
 make                                 # produces build/1.29/orbiskate.prx (GAME_VER=1.25|1.29|1.30, default 1.29)
 ```
 
+The backend is a single Go program; see [`backend/README.md`](backend/README.md) to build and host it.
+
 ## Repository layout
 
 <details>
 <summary>Show the tree</summary>
 
 ```
-src/plugin/            GoldHEN plugin entry point (plugin_load, init order)
-src/core/              log, RS_CONFIG options, guarded memory reads, address sites, patches and hooks
-src/runtime/           client tick, level requests, menu (session join), expression hooks, diagnostics
-src/features/boot/     offline boot: OnlineEnabled patches, character readiness, PlayGo chunks
-src/features/profile/  local profile: save database (one file per table), settings, outfits, onboarding, news
-src/features/progression/  challenges, missions, entitlement triggers, neighborhoods
-src/build/ps4-<ver>/   every address and signature tied to an eboot (1.25, 1.29, 1.30)
-pc/catalog/            PC tool: challenge catalog (challenges.json) from the ReSkate content cache
-notes/re/              reverse-engineering notes, one per identified function
-reference/ReSkate/     the PC project, as a read-only git submodule
-scripts/ci/            toolchain setup shared by the CI and local builds
+src/plugin/                GoldHEN plugin entry point (plugin_load, init order)
+src/core/                  log, RS_CONFIG options, guarded memory reads, address sites, patches and hooks
+src/runtime/               client tick, level requests, menu (session join), expression hooks, diagnostics
+src/features/boot/         offline boot: OnlineEnabled patches, character readiness, PlayGo chunks
+src/features/profile/      local profile: save database (one file per table), settings, outfits, onboarding, news
+src/features/progression/  challenges, missions, entitlement triggers, neighborhoods, travel
+src/features/online/       backend client: linking, sessions, relay, host's map
+src/features/multiplayer/  other players: skaters, boards, outfits, objects, nametags, spectate, voice, collision
+src/features/skater/       freecam, first person, noclip, no bail and other skater tools
+src/features/world/        time of day, fog, crowds
+src/features/debug_ui/     the in-game menu (Dear ImGui)
+src/build/ps4-<ver>/       every address and signature tied to an eboot (1.25, 1.29, 1.30)
+backend/                   online backend (Go): accounts, console linking, sessions, UDP relay
+pc/catalog/                PC tools: challenge, cosmetic and travel catalogs from the ReSkate content cache
+notes/re/                  reverse-engineering notes, one per identified function
+reference/ReSkate/         the PC project, as a read-only git submodule
+scripts/                   CI toolchain setup, deployment to the console
 ```
 
 </details>
@@ -108,7 +153,7 @@ scripts/ci/            toolchain setup shared by the CI and local builds
 ## Credits and license
 
 OrbiSkate is derived from [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) by Dingo Shenanigans and is released
-under the [GPL-3.0](LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)
-and the [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK).
+under the [GPL-3.0](LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain),
+the [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK) and [Dear ImGui](https://github.com/ocornut/imgui).
 
 skate. is a trademark of Electronic Arts.
