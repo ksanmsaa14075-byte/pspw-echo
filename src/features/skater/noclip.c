@@ -25,7 +25,8 @@
 
 typedef void (*core_fn)(uint64_t core);
 
-static Detour g_detour;
+static Detour g_pre_detour, g_post_detour;
+static volatile int g_post_hooked;
 static volatile int g_hooked, g_layout_ok, g_armed;
 static volatile float g_speed = 20.0f;
 static volatile float g_vel[3];
@@ -58,7 +59,7 @@ static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ?
 // ReSkate debug_noclip_bodies + sync_offboard_flight_velocity ownership checks, on the PS4 layout. 0 (reason set) if any link differs.
 static int resolve(uint64_t core, Flight *f) {
     uint64_t ctx, board, rig, parent, phys, parts;
-    if (!readable(core, ADDR_CORE_RIG + 8, NULL, NULL) || u64_at(core) != g_base + ADDR_SKATER_CORE_VTABLE)
+    if (!readable(core, ADDR_CORE_RIG + 8, NULL, NULL) || (u64_at(core) != g_base + ADDR_SKATER_CORE_VTABLE && u64_at(core) != g_base + ADDR_SKATER_CORE_DERIVED_VTABLE))
         return g_reason = "not the skater core", 0;
     ctx = u64_at(core + ADDR_CORE_CONTEXT), board = u64_at(core + ADDR_CORE_BOARD), rig = u64_at(core + ADDR_CORE_RIG);
     parent = u64_at(core + ADDR_CORE_OFFBOARD);
@@ -204,10 +205,23 @@ static void ride(const Flight *f, const float in[3]) {
     g_reason = "flying (on the board)";
 }
 
-static void physics_update_hook(uint64_t core) {
+static void flight_after(const Flight *fp, const float in[3], int flying, int active, int riding);
+
+// What the step before the movement update decided, for the step after it (same core, same tick; game thread only).
+static struct {
+    uint64_t core;
+    Flight f;
+    float in[3];
+    int flying, active, riding;
+} g_step;
+
+// Before the movement update: the derived core's update runs the choose-state step (this hook), then [core+0x3b0]'s update.
+static void physics_pre_hook(uint64_t core) {
     Flight f;
     float in[3] = {0, 0, 0}, v[3], *sv;
     int flying = 0, active = 0, riding = 0;
+    ((core_fn)g_pre_detour.StubPtr)(core); // the state the update will run is chosen here
+    g_step.core = 0;
     __sync_add_and_fetch(&g_calls, 1);
     if (g_armed || g_boost_pending) {
         flying = flight_input(in);
@@ -229,8 +243,25 @@ static void physics_update_hook(uint64_t core) {
         }
     }
 
-    ((core_fn)g_detour.StubPtr)(core);
+    if (!active && !riding)
+        return;
+    g_step.f = f, g_step.flying = flying, g_step.active = active, g_step.riding = riding;
+    g_step.in[0] = in[0], g_step.in[1] = in[1], g_step.in[2] = in[2];
+    g_step.core = core;
+}
 
+// After the movement update (the call that follows it in the core's update): ReSkate's post-update writes.
+static void physics_post_hook(uint64_t core) {
+    if (g_step.core == core) {
+        g_step.core = 0;
+        flight_after(&g_step.f, g_step.in, g_step.flying, g_step.active, g_step.riding);
+    }
+    ((core_fn)g_post_detour.StubPtr)(core);
+}
+
+static void flight_after(const Flight *fp, const float in[3], int flying, int active, int riding) {
+    Flight f = *fp;
+    float v[3], *sv;
     if (riding) {
         ride(&f, in);
         return;
@@ -271,7 +302,7 @@ static void physics_update_hook(uint64_t core) {
     write_bodies(&f, v, 0);
     if (__sync_add_and_fetch(&g_steps, 1) == 1)
         rs_log("OrbiSkate: [+%lu ms] noclip: first flight step, core 0x%lx substate %u v=(%.1f, %.1f, %.1f)", elapsed_ms(),
-               (unsigned long)core, (unsigned)g_substate, (double)v[0], (double)v[1], (double)v[2]);
+               (unsigned long)f.core, (unsigned)g_substate, (double)v[0], (double)v[1], (double)v[2]);
     g_reason = 0;
 }
 
@@ -299,9 +330,12 @@ static int layout_matches(void) {
 }
 
 void hook_noclip(void) {
-    // push rbp; mov rbp,rsp; push r14; push rbx; mov rbx,rdi; mov rdi,[rdi+0x3b0]  (17 bytes, no RIP use)
-    static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56, 0x53, 0x48, 0x89,
-                                          0xfb, 0x48, 0x8b, 0xbf, 0xb0, 0x03, 0x00, 0x00};
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x18  (17 bytes, no RIP use; the stack guard load follows)
+    static const uint8_t pre_displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                              0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
+    // push rbp; mov rbp,rsp; push rbx; push rax; mov rbx,rdi; mov rdi,[rdi+0x3b0]  (16 bytes, no RIP use)
+    static const uint8_t post_displaced[16] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50, 0x48, 0x89,
+                                               0xfb, 0x48, 0x8b, 0xbf, 0xb0, 0x03, 0x00, 0x00};
     if (g_hooked)
         return;
     if (!cfg_enabled("noclip_hooks")) {
@@ -309,13 +343,16 @@ void hook_noclip(void) {
         rs_log("OrbiSkate: noclip_hooks disabled (noclip_hooks=0)");
         return;
     }
-    if (!find_site("physics_update") || !layout_matches()) {
+    if (!find_site("physics_update") || !find_site("core_physics_pre") || !find_site("core_physics_post") || !layout_matches()) {
         g_reason = "game layout mismatch";
         rs_log("OrbiSkate: noclip: off-board layout not verified, nothing hooked");
         return;
     }
-    install_logging_hook("noclip_hooks", "physics_update", &g_detour, (void *)physics_update_hook, displaced, sizeof(displaced),
-                         &g_hooked);
+    install_logging_hook("noclip_hooks", "core_physics_post", &g_post_detour, (void *)physics_post_hook, post_displaced,
+                         sizeof(post_displaced), &g_post_hooked);
+    if (g_post_hooked) // the pre hook only fills g_step, which only the post hook uses
+        install_logging_hook("noclip_hooks", "core_physics_pre", &g_pre_detour, (void *)physics_pre_hook, pre_displaced,
+                             sizeof(pre_displaced), &g_hooked);
     g_layout_ok = g_hooked;
     g_reason = g_hooked ? "ready (noclip off)" : "hook install failed";
 }

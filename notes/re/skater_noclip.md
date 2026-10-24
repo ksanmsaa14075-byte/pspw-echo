@@ -94,3 +94,20 @@ skeleton bodies 1..23, with the altitude hold on the board's root body height (`
 - Body transform at `+0x20` (row 3 = position), so the height is at `+0x54`, as PC.
 
 Confidence: `probable` (structure from IDA and a runtime ownership check; not tested on console).
+
+## physics_update is inlined on PS4 (2026-10-24, console log: 0 hook calls)
+
+The console log showed `physics calls 0`: the detour on `physics_update` (IDA `0x8630660`) never ran. The game builds a derived core
+(`sub_C16D10` calls `rs_skater_physics_core_ctor`, then stores vtable `off_BC58C20`, module `0xb858c20`; its slot `+0x50` still holds
+`0x8230660`), and its update `sub_C27530` inlines physics_update: `sub_862FD90(core); sub_8630440(core); ...;
+[core+0x3b0]->vt+0x10; [core+0x3b0]->vt+0x18` (the movement update), then the body writes, the dt accumulation into `core+0x1a0`, then
+`sub_8630740(core)`.
+
+Noclip now hooks:
+| Site | IDA | Module | 16 first bytes | Displaced |
+|---|---|---|---|---|
+| `core_physics_pre` (choose-state step, runs `rs_choose_physics_state`) | `0x8630440` | `0x8230440` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` | 17 (no RIP use; the stack guard load is at +0x11) |
+| `core_physics_post` (calls `[core+0x3b0]->vt+0x20`) | `0x8630740` | `0x8230740` | `55 48 89 e5 53 50 48 89 fb 48 8b bf b0 03 00 00` | 16 |
+
+Callers: `0x8630440` from `sub_C27530` and `sub_86303E0`; `0x8630740` only from `sub_C27530` (the post hook only acts on the core the
+pre hook saw this tick). `resolve()` accepts the base and the derived core vtables. Confidence: `probable`.
