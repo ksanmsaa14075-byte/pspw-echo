@@ -595,6 +595,17 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_MP_ENTITY_INIT_DATA_VTABLE 0xbb57830ull
 #define ADDR_MP_CONTEXT_INIT_OFFSET 0xc5ffbe8ull
 #define ADDR_MP_CUSTOMIZATION_TYPE_RANGE 0xc624048ull
+// Customization component fields (notes/re/multiplayer_remote_cosmetics.md; every one is PC - 8): dirty bytes, mode (0 none,
+// 1..6 a loadout of the manager), explicit-recipe word, recipe body (scalars +0, items +8, mask +0x10, word +0x18, flag +0x1c),
+// [[c + DATA] + DATA_RESOURCE] & ~4 = recipe resource (template key ADDR_RECIPE_TEMPLATE_KEY, slots u32[]-counted array RES_SLOTS).
+#define ADDR_CUST_DIRTY_A 0x102
+#define ADDR_CUST_DIRTY_B 0x105
+#define ADDR_CUST_MODE 0x12c
+#define ADDR_CUST_EXPLICIT 0x134
+#define ADDR_CUST_RECIPE 0x148
+#define ADDR_CUST_DATA 0x08
+#define ADDR_CUST_DATA_RESOURCE 0x90
+#define ADDR_RECIPE_RES_SLOTS 0x28
 
 // Fixed-hash "profile save service ready" native (PC trigger_session_contract, hash 0x65e228bd folded): its own record
 // (IDA 0xc5c4ff8), the one EntitlementTrigger calls. notes/re/progression_entitlement_triggers.md

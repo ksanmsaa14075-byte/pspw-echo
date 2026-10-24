@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/multiplayer/remote_cosmetics.h"
 
 #if defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
 
@@ -589,6 +590,10 @@ static void remote_tick(void) {
     }
 }
 
+uint64_t pose_sync_local_entity(void) { return local_entity(); }
+uint64_t pose_sync_remote_entity(int slot) { return slot >= 0 && slot < RS_POSE_PEERS ? g_remote[slot].entity : 0; }
+uint64_t pose_sync_customization(uint64_t entity) { return find_component(entity, 0, rd32(g_base + ADDR_MP_CUSTOMIZATION_TYPE_RANGE)); }
+
 const char *pose_sync_slot_status(int slot) {
     if (slot < 0 || slot >= RS_POSE_PEERS)
         return "";
@@ -607,6 +612,9 @@ const char *pose_sync_slot_status(int slot) {
 }
 #else
 static void remote_tick(void) {}
+uint64_t pose_sync_local_entity(void) { return 0; }
+uint64_t pose_sync_remote_entity(int slot) { (void)slot; return 0; }
+uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
 void pose_sync_apply(uint64_t component) { (void)component; }
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) { (void)entity, (void)desc, (void)params; }
 const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }
@@ -621,6 +629,10 @@ void pose_sync_tick(void) {
     int src;
     for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++) {
         rx_datagrams++, rx_bytes += (uint32_t)n;
+        if (buf[0] == RS_COSMETICS_MAGIC) {
+            remote_cosmetics_receive(src, buf, (size_t)n);
+            continue;
+        }
         if (src < 0 || src >= RS_POSE_PEERS || buf[0] != RS_POSE_MAGIC) {
             rx_other++;
             continue;
@@ -640,6 +652,7 @@ void pose_sync_tick(void) {
         p->last_seq = (int)seq;
     }
     remote_tick();
+    remote_cosmetics_tick();
     uint64_t now = sceKernelGetProcessTime();
     if (now - log_us < 5000000u)
         return;
@@ -671,4 +684,7 @@ uint64_t pose_sync_buffer(uint64_t component) { (void)component; return 0; }
 void pose_sync_apply(uint64_t component) { (void)component; }
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) { (void)entity, (void)desc, (void)params; }
 const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }
+uint64_t pose_sync_local_entity(void) { return 0; }
+uint64_t pose_sync_remote_entity(int slot) { (void)slot; return 0; }
+uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
 #endif
