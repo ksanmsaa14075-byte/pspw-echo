@@ -23,6 +23,7 @@ typedef struct {
 } RsFogStatus;
 
 RsFogSettings *rs_fog_settings(void);
+void rs_fog_save(void); /* menu thread: keeps the settings in menu.ini (only the changed ones are written) */
 void rs_fog_fill_status(RsFogStatus *out);
 /* Client tick, game thread, every tick. */
 void fog_tick(void);

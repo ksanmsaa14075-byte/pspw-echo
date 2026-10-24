@@ -188,6 +188,11 @@ static int ensure(TodNode *n, int want, int requested, int loaded, int *sent, co
 }
 
 void time_of_day_tick(void) {
+    static int s_loaded;
+    if (!s_loaded) { // the time picked before the last restart
+        int saved = (int)cfg_value("time_of_day", 0.0f);
+        s_loaded = 1, g_choice = saved < 0 || saved > 7 ? 0 : saved;
+    }
     static unsigned long next_ms;
     if (!g_ready)
         return;
@@ -233,7 +238,10 @@ void time_of_day_tick(void) {
 }
 
 int rs_time_of_day(void) { return g_choice; }
-void rs_time_of_day_set(int choice) { g_choice = choice < 0 || choice > 7 ? 0 : choice; }
+void rs_time_of_day_set(int choice) {
+    g_choice = choice < 0 || choice > 7 ? 0 : choice;
+    cfg_value_set("time_of_day", (float)g_choice); // kept in menu.ini: the same time comes back after a restart
+}
 int rs_time_of_day_available(void) {
     int seen = 0, took = lock_enter();
     for (int i = 0; i < TOD_NODES; i++)

@@ -659,6 +659,38 @@ static void draw_online_page(void) {
             online_request_create("OrbiSkate", 8, "", "");
     }
     end_card();
+    if (code || state == ONLINE_IN_SESSION)
+        return;
+
+    // The catalog, as ReSkate's lobby list: one row a session, Cross joins it. Refreshed on opening and every 5 s.
+    static double s_listed_at = -100.0;
+    if (ImGui::GetTime() - s_listed_at > 5.0) {
+        online_request_list();
+        s_listed_at = ImGui::GetTime();
+    }
+    OnlineSession list[ONLINE_LIST_MAX];
+    int refreshing = 0;
+    const int count = online_sessions(list, ONLINE_LIST_MAX, &refreshing);
+    char subtitle[48];
+    snprintf(subtitle, sizeof(subtitle), "%d open%s", count, refreshing ? ", refreshing" : "");
+    begin_card("SESSIONS", subtitle);
+    if (primary_button("REFRESH##sessions", !refreshing, "Ask OrbiSkateBackend for the open sessions again.")) {
+        online_request_list();
+        s_listed_at = ImGui::GetTime();
+    }
+    if (count == 0)
+        note(refreshing ? "Looking for sessions..." : "No session yet: create one, the others will see it here.");
+    for (int i = 0; i < count; i++) {
+        char id[24], side[96];
+        snprintf(id, sizeof(id), "session%u", list[i].id);
+        snprintf(side, sizeof(side), "%d / %d%s%s%s", list[i].players, list[i].capacity, list[i].map[0] ? "  " : "", list[i].map,
+                 list[i].locked ? "  LOCKED" : "");
+        const bool full = list[i].players >= list[i].capacity;
+        // ponytail: no keyboard on the console menu yet, so a session with a password cannot be joined from here
+        if (list_row(id, list[i].name[0] ? list[i].name : "Session", side, false, !full && !list[i].locked && state != ONLINE_JOINING))
+            online_request_join(list[i].id, "");
+    }
+    end_card();
 }
 
 static void draw_map_page(void) {
@@ -702,7 +734,7 @@ static void draw_map_page(void) {
                 rs_time_of_day_set(row * 4 + pressed);
         }
         info_row("Status", rs_time_of_day_status());
-        note(available ? "Default follows the level's own time. Your choice holds until the game restarts."
+        note(available ? "Default follows the level's own time. Your choice is kept after a restart."
                        : "Time of day is not available on this map right now.");
         end_card();
         begin_card("POST PROCESSING", nullptr);
@@ -741,6 +773,7 @@ static void draw_map_page(void) {
             snprintf(fog_line, sizeof(fog_line), "%u components, %u live, %u refused", fog_status.tracked, fog_status.live,
                      fog_status.failed);
         info_row("Status", fog_line);
+        rs_fog_save(); // writes menu.ini only for a value that changed
         end_card();
     }
     if (tab == 3) {

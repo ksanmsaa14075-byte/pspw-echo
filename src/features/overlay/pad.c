@@ -86,8 +86,15 @@ static void process(int32_t handle, OrbisPadData *d) {
         rs_log("OrbiSkate: [+%lu ms] overlay: menu %s", elapsed_ms(), g_open ? "OPEN" : "CLOSED");
     }
     held = combo;
-    // The game also reads pads that are not connected (idle data): only a connected pad's reads feed the flight input.
-    if (d->connected) {
+    // The game reads two connected handles (log of 2026-10-24: one at rest overwrote the other): the flight input follows the
+    // handle last seen in use (a button down or a stick off centre), idle reads of the other handles are ignored.
+    static int32_t s_flight_handle = -1;
+    const int busy = d->buttons || d->leftStick.x < 112 || d->leftStick.x > 144 || d->leftStick.y < 112 || d->leftStick.y > 144 ||
+                     d->rightStick.x < 112 || d->rightStick.x > 144 || d->rightStick.y < 112 || d->rightStick.y > 144 ||
+                     d->analogButtons.l2 > 30 || d->analogButtons.r2 > 30;
+    if (d->connected && busy)
+        s_flight_handle = handle;
+    if (d->connected && (handle == s_flight_handle || s_flight_handle < 0)) {
         g_fl_buttons = d->buttons, g_fl_l2 = d->analogButtons.l2, g_fl_r2 = d->analogButtons.r2;
         g_fl_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_fl_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_fl_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_fl_ry = ((int)d->rightStick.y - 128) * 1000 / 128;

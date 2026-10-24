@@ -27,6 +27,16 @@ int online_request_create(const char *name, int capacity, const char *map, const
 int online_request_join(uint32_t session_id, const char *password);
 void online_request_leave(void);
 
+// Session catalog (GET /v1/sessions): online_request_list() asks the net thread for it, online_sessions() copies the last one.
+typedef struct {
+    uint32_t id;
+    char name[49], map[65], host[33];
+    int players, capacity, locked;
+} OnlineSession;
+#define ONLINE_LIST_MAX 16
+void online_request_list(void);
+int online_sessions(OnlineSession *out, int max, int *refreshing); // count copied; *refreshing: a request is under way
+
 int online_state(void);
 int online_slot(void);            // our slot, -1 outside a session
 uint32_t online_session_id(void); // 0 outside a session

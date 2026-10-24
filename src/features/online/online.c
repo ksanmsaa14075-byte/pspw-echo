@@ -434,6 +434,66 @@ static void leave_session(void) {
     rs_log("OrbiSkate: online: left session %lu", (unsigned long)sid);
 }
 
+// The session catalog: filled by the net thread, copied out under the command lock.
+static OnlineSession s_list[ONLINE_LIST_MAX];
+static int s_list_count;
+static volatile int s_list_req;
+
+void online_request_list(void) {
+    if (!cfg_enabled("online"))
+        return;
+    ensure_thread();
+    s_list_req = 1;
+}
+
+int online_sessions(OnlineSession *out, int max, int *refreshing) {
+    cmd_lock();
+    int n = s_list_count < max ? s_list_count : max;
+    memcpy(out, s_list, (size_t)n * sizeof(*out));
+    cmd_unlock();
+    if (refreshing)
+        *refreshing = s_list_req;
+    return n;
+}
+
+// GET /v1/sessions -> [{id, name, map, capacity, players, locked, host}, ...]: flat objects, no nesting.
+static void fetch_list(void) {
+    OnlineSession list[ONLINE_LIST_MAX];
+    int n = 0;
+    int st = api_call(0, "/v1/sessions", NULL);
+    if (st / 100 != 2) {
+        rs_log("OrbiSkate: online: session list -> HTTP %d", st);
+        return;
+    }
+    for (const char *p = strchr(s_reply, '{'); p && n < ONLINE_LIST_MAX; p = strchr(p, '{')) {
+        const char *e = strchr(p, '}');
+        char obj[512];
+        long v;
+        if (!e || (size_t)(e - p) >= sizeof(obj))
+            break;
+        memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
+        OnlineSession *o = &list[n];
+        memset(o, 0, sizeof(*o));
+        if (!json_num(obj, "id", &v))
+            break;
+        o->id = (uint32_t)v;
+        json_str(obj, "name", o->name, sizeof(o->name));
+        json_str(obj, "map", o->map, sizeof(o->map));
+        json_str(obj, "host", o->host, sizeof(o->host));
+        if (json_num(obj, "players", &v))
+            o->players = (int)v;
+        if (json_num(obj, "capacity", &v))
+            o->capacity = (int)v;
+        o->locked = strstr(obj, "\"locked\":true") != NULL;
+        n++;
+        p = e;
+    }
+    cmd_lock();
+    memcpy(s_list, list, (size_t)n * sizeof(list[0]));
+    s_list_count = n;
+    cmd_unlock();
+}
+
 static void handle_command(void) {
     cmd_lock();
     struct { int kind, capacity; char name[49], map[129], pass[65]; uint32_t id; } c;
@@ -617,6 +677,13 @@ static void *online_thread(void *arg) {
                 cmd_unlock();
             }
         handle_command();
+        if (s_list_req) {
+            if (s_state == ONLINE_OFFLINE && s_token[0])
+                connect_backend();
+            if (s_state != ONLINE_OFFLINE && s_state != ONLINE_PAIRING)
+                fetch_list();
+            s_list_req = 0;
+        }
         if (s_state == ONLINE_IN_SESSION) {
             pump();
             if (cfg_enabled("online_selftest") && !cfg_enabled("mp_sync")) { // mp_sync keeps the room open for the pose test

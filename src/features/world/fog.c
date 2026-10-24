@@ -202,7 +202,36 @@ static void apply(FogNode *n, const RsFogSettings *s, int on) {
     }
 }
 
+// The fog settings kept in menu.ini, read once (first tick) and written back when the menu changes them (rs_fog_save).
+static void load_saved(void) {
+    g_set.mode = (int)cfg_value("fog_mode", 0.0f);
+    g_set.mode = g_set.mode < 0 || g_set.mode > 2 ? 0 : g_set.mode;
+    g_set.distance = cfg_value("fog_distance", 1.0f);
+    g_set.distance = g_set.distance >= 0.1f && g_set.distance <= 5.0f ? g_set.distance : 1.0f;
+    g_set.color = cfg_value("fog_color", 0.0f) != 0.0f;
+    static const char *const keys[3] = {"fog_r", "fog_g", "fog_b"};
+    for (int i = 0; i < 3; i++) {
+        float c = cfg_value(keys[i], 0.5f);
+        g_set.rgb[i] = c >= 0.0f && c <= 1.0f ? c : 0.5f;
+    }
+}
+
+static volatile int g_loaded;
+
+void rs_fog_save(void) {
+    if (!g_loaded) // before the first tick read them back: the defaults must not overwrite what was kept
+        return;
+    cfg_value_set("fog_mode", (float)g_set.mode);
+    cfg_value_set("fog_distance", g_set.distance);
+    cfg_value_set("fog_color", g_set.color ? 1.0f : 0.0f);
+    cfg_value_set("fog_r", g_set.rgb[0]);
+    cfg_value_set("fog_g", g_set.rgb[1]);
+    cfg_value_set("fog_b", g_set.rgb[2]);
+}
+
 void fog_tick(void) {
+    if (!g_loaded)
+        load_saved(), g_loaded = 1;
     static int tried;
     static unsigned said_tracked = ~0u, said_full;
     int on = cfg_enabled("fog");
@@ -254,4 +283,5 @@ static RsFogSettings g_set = {0, 1.0f, 0, {0.5f, 0.5f, 0.5f}};
 RsFogSettings *rs_fog_settings(void) { return &g_set; }
 void rs_fog_fill_status(RsFogStatus *out) { memset(out, 0, sizeof(*out)); }
 void fog_tick(void) {}
+void rs_fog_save(void) {}
 #endif

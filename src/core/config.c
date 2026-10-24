@@ -20,7 +20,7 @@ static struct {
     {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
     {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1}, {"local_travel", 1}, {"local_bus_stops", 1}, {"unlock_bus_stops", 1},
     {"offline_settings", 1}, {"board_wear", 1}, {"ea_block", 1}, {"local_native_settings", 1}, {"local_cosmetics", 1}, {"local_objects", 1}, {"complete_challenges", 1},
-    {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"online", 1}, {"online_selftest", 1}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"fps60", 0}, {"fps60_tear", 0}, {"crash_log", 1},
+    {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"fps60", 0}, {"fps60_tear", 0}, {"crash_log", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch.
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0},
     // First person camera: no hook or patch of its own, nothing happens until the SKATER > FIRST PERSON toggle (off each boot)
@@ -33,6 +33,13 @@ static struct {
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 static uint8_t g_saved[RS_CONFIG_COUNT]; // changed in the menu: kept in RS_MENU_FILE
+// Numbers the menu keeps (time of day, fog settings): `key=value` lines of RS_MENU_FILE whose key is not a switch.
+#define RS_VALUE_MAX 16
+static struct {
+    char key[32];
+    float value;
+} g_values[RS_VALUE_MAX];
+static int g_value_count;
 // lm_level= in config.ini: bam (default, BAM_LevelRoot), none (Root alone) or any asset path of the level registry.
 char g_lm_level[160] = "bam";
 
@@ -50,6 +57,8 @@ static void save_menu_file(void) {
     for (size_t i = 0; i < RS_CONFIG_COUNT && len < sizeof(buf) - 64; i++)
         if (g_saved[i])
             len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%s=%d\n", RS_CONFIG[i].key, RS_CONFIG[i].on);
+    for (int i = 0; i < g_value_count && len < sizeof(buf) - 64; i++)
+        len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%s=%g\n", g_values[i].key, (double)g_values[i].value);
     int32_t fd = sceKernelOpen(RS_MENU_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
     if (fd < 0) {
         rs_log("OrbiSkate: config: cannot write %s (0x%x)", RS_MENU_FILE, fd);
@@ -57,6 +66,33 @@ static void save_menu_file(void) {
     }
     sceKernelWrite(fd, buf, len);
     sceKernelClose(fd);
+}
+
+static int value_index(const char *key, int add) {
+    for (int i = 0; i < g_value_count; i++)
+        if (strcmp(g_values[i].key, key) == 0)
+            return i;
+    if (!add || g_value_count == RS_VALUE_MAX || strlen(key) >= sizeof(g_values[0].key))
+        return -1;
+    strcpy(g_values[g_value_count].key, key);
+    return g_value_count++;
+}
+
+float cfg_value(const char *key, float fallback) {
+    int i = value_index(key, 0);
+    return i < 0 ? fallback : g_values[i].value;
+}
+
+void cfg_value_set(const char *key, float value) {
+    int i = value_index(key, 0);
+    if (i >= 0 && g_values[i].value == value)
+        return;
+    if (i < 0 && (i = value_index(key, 1)) < 0) {
+        rs_log("OrbiSkate: config: no room to keep '%s'", key);
+        return;
+    }
+    g_values[i].value = value;
+    save_menu_file();
 }
 
 // Runtime switch (the debug menu), saved to RS_MENU_FILE so it holds after a restart. Unknown key: ignored.
@@ -115,7 +151,15 @@ static void load_file(const char *path, int menu) {
         size_t i = 0;
         while (i < RS_CONFIG_COUNT && strcmp(RS_CONFIG[i].key, key) != 0)
             i++;
-        if (i == RS_CONFIG_COUNT)
+        if (i == RS_CONFIG_COUNT && menu && *value) { // a number the menu keeps
+            char *end;
+            float v = strtof(value, &end);
+            int at = *end == 0 ? value_index(key, 1) : -1;
+            if (at >= 0)
+                g_values[at].value = v;
+            else
+                rs_log("OrbiSkate: config: %s='%s' ignored", key, value);
+        } else if (i == RS_CONFIG_COUNT)
             rs_log("OrbiSkate: config: unknown key '%s'", key);
         else if (strcmp(value, "1") != 0 && strcmp(value, "0") != 0)
             rs_log("OrbiSkate: config: %s='%s' is not 0 or 1, default kept", key, value);
