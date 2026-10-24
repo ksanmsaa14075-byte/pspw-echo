@@ -232,8 +232,10 @@ static uint32_t rd32(uint64_t a) {
 }
 
 // Pose buffer of a skater component, the way rs_skater_anim_update finds it (notes/re/multiplayer_skater_anim_update.md). 0 if unreadable.
-uint64_t pose_sync_buffer(uint64_t comp) {
-    uint64_t holder = rd64(comp + 0xa8), rig = rd64(holder + 0x78), header = rd64(rig + 0x20);
+uint64_t pose_sync_buffer(uint64_t comp) { return pose_sync_holder_buffer(rd64(comp + 0xa8), RS_POSE_BONES); }
+
+uint64_t pose_sync_holder_buffer(uint64_t holder, unsigned bones) {
+    uint64_t rig = rd64(holder + 0x78), header = rd64(rig + 0x20);
     if (!holder || !rig || !header)
         return 0;
     uint64_t tagged = rd64(header + 0x10);
@@ -243,7 +245,7 @@ uint64_t pose_sync_buffer(uint64_t comp) {
     uint32_t offset = rd32(table - 32 * (int64_t)index + 40);
     uint32_t start = rd32(header + 0x1c) & 0xffff;
     uint64_t buffer = start ? header + start + offset : offset;
-    return buffer && readable(buffer, 0x30ull * RS_POSE_BONES, NULL, NULL) ? buffer : 0;
+    return buffer && readable(buffer, 0x30ull * bones, NULL, NULL) ? buffer : 0;
 }
 
 static unsigned bone_count(uint64_t comp) {
@@ -735,6 +737,7 @@ void pose_sync_tick(void) {
 void pose_sync_capture(uint64_t component) { (void)component; }
 void pose_sync_tick(void) {}
 uint64_t pose_sync_buffer(uint64_t component) { (void)component; return 0; }
+uint64_t pose_sync_holder_buffer(uint64_t holder, unsigned bones) { (void)holder, (void)bones; return 0; }
 void pose_sync_apply(uint64_t component) { (void)component; }
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) { (void)entity, (void)desc, (void)params; }
 const char *pose_sync_slot_status(int slot) { return slot == online_slot() ? "you" : online_peer_present(slot) ? "present" : ""; }

@@ -12,6 +12,8 @@ void pose_sync_capture(uint64_t component);
 void pose_sync_tick(void);
 // Pose buffer of a skater component (395 bones of 48 bytes: scale, rotation xyzw, position), checked readable; 0 if not.
 uint64_t pose_sync_buffer(uint64_t component);
+// Same decode from an animation holder (the skater component's +0xa8, a board entity's ADDR_MP_BOARD_HOLDER): rig [holder+0x78].
+uint64_t pose_sync_holder_buffer(uint64_t holder, unsigned bones);
 // From the animation hook, after pose_sync_capture: writes the received pose into a remote skater's component (others: no-op).
 void pose_sync_apply(uint64_t component);
 // From the entity_create_core probe hook: the game created a skater entity (remembered, a remote one is made the same way).

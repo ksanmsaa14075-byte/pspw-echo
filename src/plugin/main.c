@@ -17,6 +17,7 @@
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
 #include "core/common.h"
+#include "features/multiplayer/remote_board.h"
 
 // Metadata read by the GoldHEN plugin loader.
 attr_public const char *g_pluginName = "orbiskate";
@@ -118,6 +119,7 @@ static int32_t do_plugin_init(void) {
     crash_watch();
     hook_register_onboarding();
     hook_multiplayer_probe(); // observe-only, notes/re/multiplayer_00_plan.md S0
+    hook_remote_board();      // remote boards' bones, notes/re/multiplayer_board_render_pose.md
     hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
     hook_load_screen_exit();    // observe-only, probe_load_screen_exit
     hook_noclip();              // noclip_hooks

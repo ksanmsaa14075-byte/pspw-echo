@@ -9,6 +9,8 @@
 
 #define RS_BOARD_MAGIC 'B'
 
+// plugin_load: hooks the board render pose (the remote boards' bones). Under mp_remote and mp_sync.
+void hook_remote_board(void);
 // From the entity_create_core probe hook: the game created an entity (only board entities are remembered).
 void remote_board_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params);
 // From pose_sync_capture, each time a pose was sent (local skater component, game thread): sends the local board's root.
