@@ -21,6 +21,7 @@ extern "C" {
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
+#include "features/world/time_of_day.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
 // features/online/online.c
 int online_state(void);
@@ -81,6 +82,8 @@ static const ImU32 paper = white;
 static const ImU32 muted = grey_text;
 static const ImU32 warning = IM_COL32(255, 177, 11, 255);
 static const char *const k_not_yet = "NOT YET";
+// ReSkate skate_menu_world.cpp time_of_day_page, in rs_time_of_day order.
+static const char *const k_times[8] = {"Default", "Morning", "Noon", "Afternoon", "Evening", "Night", "Weather day", "Weather night"};
 
 static int s_want_close;
 static int s_page;
@@ -557,7 +560,10 @@ static void draw_home_page(void) {
 
     // ---- the switches people reach for while skating
     heading("QUICK");
-    home_tile("##time", "TIME OF DAY", k_not_yet, size, false, false, "Not on PS4 yet.");
+    const int tod = rs_time_of_day();
+    if (home_tile("##time", "TIME OF DAY", k_times[tod], size, rs_time_of_day_available() != 0, tod != 0,
+                  "Press Cross to change the time of day. Default follows the level's own."))
+        rs_time_of_day_set((tod + 1) % 8);
     place(1);
     const bool noclip = rs_skater_noclip() != 0;
     if (home_tile("##noclip", "NOCLIP", noclip ? "ON" : "OFF", size, true, noclip, "Fly with the normal player camera, through anything."))
@@ -665,8 +671,22 @@ static void draw_map_page(void) {
         end_card();
     }
     if (tab == 2) {
+        // ReSkate time_of_day_page: two rows of four, the one chosen lit.
         begin_card("TIME OF DAY", nullptr);
-        not_yet("Time of day", "Morning, noon, afternoon, evening, night.");
+        const bool available = rs_time_of_day_available() != 0;
+        const int current = rs_time_of_day();
+        const char *const hint = "Default follows the level's own time.";
+        for (int row = 0; row < 2; row++) {
+            RowButton times[4];
+            for (int i = 0; i < 4; i++)
+                times[i] = {k_times[row * 4 + i], available, current == row * 4 + i, hint};
+            const int pressed = button_row(row ? "tod-bottom" : "tod-top", times, 4);
+            if (pressed >= 0)
+                rs_time_of_day_set(row * 4 + pressed);
+        }
+        info_row("Status", rs_time_of_day_status());
+        note(available ? "Default follows the level's own time. Your choice holds until the game restarts."
+                       : "Time of day is not available on this map right now.");
         end_card();
         begin_card("POST PROCESSING", nullptr);
         not_yet("Post processing", "The game's colour grading and effects.");
