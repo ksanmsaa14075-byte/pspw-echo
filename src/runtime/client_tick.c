@@ -2,6 +2,7 @@
 
 #include "core/common.h"
 #include "features/multiplayer/nametags.h"
+#include "features/multiplayer/spectate.h"
 #include "features/skater/freecam.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
@@ -60,6 +61,7 @@ static void on_client_tick(uint64_t client) {
     deliver_news();
     pose_sync_tick();
     rs_score_hud_tick();
+    spectate_observe(client); // before the Freecam: the view still is the game's camera of the previous tick
     freecam_tick(client);
     rs_first_person_tick(client); // every tick: the camera pose is set after each client update
     noclip_tick(client);

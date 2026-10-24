@@ -17,6 +17,7 @@ extern "C" {
 #include "features/skater/no_bail.h"
 #include "features/skater/dark_pop.h"
 #include "features/skater/freecam.h"
+#include "features/multiplayer/spectate.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
@@ -928,6 +929,15 @@ static void draw_players_card(void) {
         const char *status = pose_sync_slot_status(s);
         snprintf(label, sizeof(label), "Slot %d", s);
         info_row(label, status[0] ? status : "absent");
+        if (status[0] && s != online_slot()) {
+            const bool on = spectate_slot() == s;
+            char id[24];
+            snprintf(id, sizeof(id), "spectate-%d", s);
+            const RowButton button = {on ? "STOP SPECTATING" : "SPECTATE", true, on,
+                                      "Follow this player with the camera (the Freecam's). Untested on console."};
+            if (button_row(id, &button, 1) == 0)
+                spectate_request(on ? -1 : s);
+        }
     }
     end_card();
 }

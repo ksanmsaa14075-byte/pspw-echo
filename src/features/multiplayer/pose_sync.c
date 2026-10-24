@@ -667,6 +667,24 @@ int pose_sync_peer_position(int slot, float pos[3]) {
     return 1;
 }
 
+int pose_sync_peer_root(int slot, float m[16]) {
+    if (slot < 0 || slot >= RS_POSE_PEERS || slot == online_slot() || !online_peer_present(slot) || !g_rx[slot].has_root)
+        return 0;
+    memcpy(m, g_rx[slot].root, 64);
+    return 1;
+}
+
+int pose_sync_local_root(float m[16]) {
+    uint64_t coll = g_local && rd64(g_local + 0x78) ? rd64(g_local + 0x18) : 0, e = rd64(coll);
+    if (!coll || !e || rd64(e + 0x70) != coll)
+        return 0;
+    uint64_t at = coll + 0x10 + (uint64_t)((uint8_t)rd32(coll + 9) + 2u * (uint8_t)rd32(coll + 0xa)) * 0x20;
+    if (!readable(at, 64, NULL, NULL))
+        return 0;
+    memcpy(m, (const void *)at, 64);
+    return 1;
+}
+
 void pose_sync_tick(void) {
     static uint64_t log_us;
     static uint32_t rx_datagrams, rx_bytes, rx_other, rx_bad;
@@ -745,4 +763,6 @@ uint64_t pose_sync_local_entity(void) { return 0; }
 uint64_t pose_sync_remote_entity(int slot) { (void)slot; return 0; }
 uint64_t pose_sync_customization(uint64_t entity) { (void)entity; return 0; }
 int pose_sync_peer_position(int slot, float pos[3]) { (void)slot, (void)pos; return 0; }
+int pose_sync_peer_root(int slot, float m[16]) { (void)slot, (void)m; return 0; }
+int pose_sync_local_root(float m[16]) { (void)m; return 0; }
 #endif

@@ -31,3 +31,6 @@ uint64_t pose_sync_request_appearance(uint64_t entity, uint64_t local);
 const char *pose_sync_destroy_entity(uint64_t entity, uint64_t vtable, uint64_t context);
 // Game thread: world position of a present peer's last received root (no smoothing); 0 if none.
 int pose_sync_peer_position(int slot, float pos[3]);
+// Game thread: a present peer's last received root matrix / the local skater's world matrix (rows right, up, back, position); 0 if none.
+int pose_sync_peer_root(int slot, float m[16]);
+int pose_sync_local_root(float m[16]);

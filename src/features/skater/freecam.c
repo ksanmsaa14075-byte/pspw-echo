@@ -7,6 +7,7 @@
 
 #include "core/common.h"
 #include "features/skater/freecam.h"
+#include "features/multiplayer/spectate.h"
 
 #include <math.h>
 
@@ -155,6 +156,8 @@ static void give_back(int restore_mode) {
     }
     g_owned = 0, g_controller = g_camera = 0;
     overlay_pad_capture(0);
+    if (spectate_slot() >= 0)
+        spectate_request(-1); // the camera is gone: so is the spectating
 }
 
 static float axis(int v) { // -1000..1000 -> -1..1, ReSkate's deadzone (7849 / 32767)
@@ -238,7 +241,15 @@ void freecam_tick(uint64_t client) {
     g_last_us = now;
     int menu = overlay_menu_open();
     overlay_pad_capture(!menu && g_block);
-    if (!menu)
+    float follow_fov = 0;
+    if (spectate_slot() >= 0) { // spectating a session player: the follow camera, not the pad
+        if (!spectate_frame(g_matrix, &follow_fov)) {
+            give_back(1);
+            g_want = 0;
+            set_status("off (the spectated player left)");
+            return;
+        }
+    } else if (!menu)
         fly(seconds);
     static uint64_t s_diag_us;
     if (now - s_diag_us > 2000000u) { // ponytail: diagnostic while Freecam is not confirmed on console, drop once it is
@@ -250,7 +261,9 @@ void freecam_tick(uint64_t client) {
     }
     // Every tick, as ReSkate: the camera's own input helpers must not drift the pose, and it may refresh its FOV.
     ((set_transform_fn)(g_base + ADDR_FREE_CAMERA_SET_TRANSFORM))(g_camera, g_matrix);
-    if (g_fov > 0)
+    if (follow_fov > 0)
+        write_fov(follow_fov);
+    else if (g_fov > 0)
         write_fov(g_fov);
     else if (g_game_fov > 0)
         write_fov(g_game_fov);
