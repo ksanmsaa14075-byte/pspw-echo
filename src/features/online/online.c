@@ -236,6 +236,8 @@ static void ensure_thread(void) {
 }
 
 int online_request_pairing(void) {
+    if (!cfg_enabled("online"))
+        return 0;
     ensure_thread();
     if (s_state != ONLINE_OFFLINE)
         return 0;
@@ -259,6 +261,8 @@ static int json_safe(const char *s) {
 int online_request_create(const char *name, int capacity, const char *map, const char *password) {
     if (!name || !*name || !json_safe(name) || strlen(name) > 48 || capacity < 2 || capacity > 250)
         return 0;
+    if (!cfg_enabled("online")) // switched off in the menu: offline, no sessions
+        return 0;
     map = map ? map : "";
     password = password ? password : "";
     if (!json_safe(map) || strlen(map) > 128 || !json_safe(password) || strlen(password) > 64)
@@ -276,7 +280,7 @@ int online_request_create(const char *name, int capacity, const char *map, const
 
 int online_request_join(uint32_t id, const char *password) {
     password = password ? password : "";
-    if (!json_safe(password) || strlen(password) > 64)
+    if (!cfg_enabled("online") || !json_safe(password) || strlen(password) > 64)
         return 0;
     ensure_thread();
     cmd_lock();
@@ -411,6 +415,25 @@ static int relay_open(const char *reply) {
     return 0;
 }
 
+// Token check with the state the menu shows meanwhile. 1: logged in.
+static int connect_backend(void) {
+    s_state = ONLINE_CONNECTING;
+    int ok = validate_token() == 1;
+    s_state = ok ? ONLINE_LOGGED_IN : ONLINE_OFFLINE;
+    return ok;
+}
+
+static void leave_session(void) {
+    uint32_t sid = s_session;
+    relay_close();
+    if (sid) {
+        char path[64];
+        snprintf(path, sizeof(path), "/v1/sessions/%lu/leave", (unsigned long)sid);
+        api_call(1, path, "");
+    }
+    rs_log("OrbiSkate: online: left session %lu", (unsigned long)sid);
+}
+
 static void handle_command(void) {
     cmd_lock();
     struct { int kind, capacity; char name[49], map[129], pass[65]; uint32_t id; } c;
@@ -425,22 +448,12 @@ static void handle_command(void) {
     if (!c.kind)
         return;
     if (c.kind == 3) {
-        uint32_t sid = s_session;
-        relay_close();
-        if (sid) {
-            char path[64];
-            snprintf(path, sizeof(path), "/v1/sessions/%lu/leave", (unsigned long)sid);
-            api_call(1, path, "");
-        }
-        rs_log("OrbiSkate: online: left session %lu", (unsigned long)sid);
+        leave_session();
         return;
     }
-    if (s_state == ONLINE_OFFLINE) { // a failed boot check (server unreachable) is retried here
-        if (validate_token() != 1) {
-            rs_log("OrbiSkate: online: not logged in, pair the console first");
-            return;
-        }
-        s_state = ONLINE_LOGGED_IN;
+    if (s_state == ONLINE_OFFLINE && !connect_backend()) { // a failed boot check (server unreachable) is retried here
+        rs_log("OrbiSkate: online: not logged in, pair the console first");
+        return;
     }
     relay_close(); // one session at a time; the server also drops the old membership
     s_state = ONLINE_JOINING;
@@ -531,7 +544,7 @@ static int pair(void) {
     notify_code(s_code);
     snprintf(body, sizeof(body), "{\"device_secret\":\"%s\"}", secret);
     uint64_t deadline = sceKernelGetProcessTime() + (uint64_t)expires * 1000000u;
-    while (sceKernelGetProcessTime() < deadline) {
+    while (sceKernelGetProcessTime() < deadline && cfg_enabled("online")) { // the menu switch cancels pairing
         sceKernelUsleep((unsigned)interval * 1000000u);
         st = http_json(1, "/v1/device/poll", body, NULL, reply, sizeof(reply));
         if (st == 200 && json_str(reply, "token", s_token, sizeof(s_token))) {
@@ -558,15 +571,39 @@ static void *online_thread(void *arg) {
     sceKernelUsleep(3 * 1000 * 1000);
     load_token();
     // No token: contact nothing until the player asks to pair (or online_pair_on_boot says to).
-    if (s_token[0] && validate_token() == 1) {
-        s_state = ONLINE_LOGGED_IN;
+    if (!cfg_enabled("online")) {
+        // switched off in the menu while the thread waited: the loop below stays offline
+    } else if (s_token[0] && connect_backend()) {
         rs_log("OrbiSkate: online: logged in");
     } else if (!s_token[0] && cfg_enabled("online_pair_on_boot"))
         s_pair_req = 1;
     uint64_t selftest_end = 0;
     if (cfg_enabled("online_selftest") && s_state == ONLINE_LOGGED_IN)
         online_request_create("OrbiSkate selftest", 2, "", "");
-    for (;;) {
+    for (int off = 0;;) {
+        // The menu's Online switch (cfg "online"): off leaves the session, closes the relay socket and drops queued
+        // requests; the game keeps playing locally. Back on, the saved token is checked again.
+        if (!cfg_enabled("online")) {
+            if (!off) {
+                off = 1;
+                cmd_lock();
+                s_cmd.kind = 0;
+                cmd_unlock();
+                s_pair_req = 0;
+                if (s_session)
+                    leave_session();
+                s_state = ONLINE_OFFLINE;
+                rs_log("OrbiSkate: online: switched off in the menu, offline");
+            }
+            sceKernelUsleep(200 * 1000);
+            continue;
+        }
+        if (off) {
+            off = 0;
+            rs_log("OrbiSkate: online: switched on in the menu");
+            if (s_token[0] && connect_backend())
+                rs_log("OrbiSkate: online: logged in");
+        }
         if (s_pair_req) {
             s_pair_req = 0;
             if (s_state == ONLINE_OFFLINE)
