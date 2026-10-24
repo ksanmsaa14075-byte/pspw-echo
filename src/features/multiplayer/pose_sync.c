@@ -274,10 +274,14 @@ void pose_sync_capture(uint64_t comp) {
         comp == g_local ? g_x_nocore++ : g_x_other++;
         return;
     }
+    static uint64_t s_local_seen;
+    uint64_t seen_now = sceKernelGetProcessTime();
     if (comp != g_local) {
-        if (g_local && rd64(g_local + 0x78)) {
+        // another component already is the local skater, unless it stopped being animated: after a travel its memory still
+        // reads as a skater with a core, the new level's skater would be refused for good (runs of 2026-10-24)
+        if (g_local && rd64(g_local + 0x78) && seen_now - s_local_seen < 1000000u) {
             g_x_other++;
-            return; // another component already is the local skater
+            return;
         }
         if (rd64(comp) != g_base + ADDR_MP_SKATER_COMPONENT_VTABLE)
             return;
@@ -288,6 +292,7 @@ void pose_sync_capture(uint64_t comp) {
             return;
         g_local = comp, g_key_in = 0;
     }
+    s_local_seen = seen_now;
     g_x_local++;
     uint64_t now = sceKernelGetProcessTime();
     if (online_state() != ONLINE_IN_SESSION) {
