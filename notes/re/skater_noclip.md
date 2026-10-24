@@ -1,16 +1,83 @@
-# Skater noclip and load screen exit (1.29)
+# Skater noclip: off-board flight (1.29)
 
-Confiance : **à vérifier** (adresses et octets relus dans `eboot_129.i64` le 2026-10-20, jamais testés sur console).
-Origine : travail de Ex (archive `orbiskaterepo.rar`), sans fiche d'origine ; les tables d'octets de Ex étaient tronquées ou fausses
-au-delà du 17e octet, remplacées par les 32 octets lus dans IDA.
+Confidence: **`probable`** (IDA `eboot_129.i64`, re-read 2026-10-24, never run on the console).
+ReSkate: `Extension/Skater/client_noclip.cpp` (`noclip_physics_update`, `noclip_apply_velocity`, `noclip_motion_target`),
+`offboard_flight.cpp` (`offboard_flight_compatible`, `sync_offboard_flight_velocity`), `client_debug.cpp` (`debug_flight_tick`),
+`free_flight.h` (`controller_flight_input`, `flight_velocity`); addresses in `Build/20260929/offboard_flight.h`,
+`client_source_spawn.h` (`physics_update`, `skater_motion`), `no_bail.h` (`bail_core_vtable`).
 
-| site | offset (IDA - 0x400000) | 16 premiers octets |
-|---|---|---|
-| `load_screen_exit` (RimeLoadScreen exit) | `0x7a29210` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` |
-| `physics_core_step` | `0x822fd90` | `55 48 89 e5 41 56 53 48 89 fb 48 8b bf 20 04 00` |
-| `physics_update` | `0x8230660` | `55 48 89 e5 41 56 53 48 89 fb 48 8b bf b0 03 00` |
-| `skater_motion` | `0x82581d0` | `55 48 89 e5 41 57 41 56 41 54 53 48 81 ec a0 00` |
+## Sites (bytes checked before the hook; addr.h `ADDR_SITES`, 32 bytes each)
 
-Hooks : `probe_load_screen_exit` (observation seule), `noclip_hooks` (désactivés par défaut). Le vol (`noclip`) ne s'arme que par un menu,
-qui n'existe pas encore (l'overlay ImGui de Ex dépendait du SDK officiel et n'est pas repris).
-Les offsets de champs de `noclip.c` (core +0x430/+0x438/+0x3c0, rig +0x4640...) viennent de Ex et ne sont pas revérifiés.
+| site | IDA | offset (IDA - 0x400000) | first 16 bytes |
+|---|---|---|---|
+| `physics_update` (`rs_noclip_physics_update`, PC `0x47ddca0`) | `0x8630660` | `0x8230660` | `55 48 89 e5 41 56 53 48 89 fb 48 8b bf b0 03 00` |
+| `offboard_ctor` (`rs_offboard_ctor`, PC `0x480fd40`) | `0x867d320` | `0x827d320` | `48 89 77 08 48 89 57 10 48 89 4f 18 48 8d 15 35` |
+| `offboard_ground_vel` (in `rs_offboard_follow_ground_update`) | `0x868375a` | `0x828375a` | `c5 f8 10 43 10 c4 c1 78 58 85 10 09 00 00 b8 ff` |
+| `offboard_slide_vel` (in `rs_offboard_follow_ground_slide_update`) | `0x86842f8` | `0x82842f8` | `c5 f8 10 43 10 c5 f8 58 80 10 09 00 00 c5 f8 11` |
+| `offboard_falling_vel` (in `rs_offboard_falling_update`) | `0x867ec9e` | `0x827ec9e` | `c4 c1 7a 10 54 24 10 c5 e8 c6 c9 4c c5 e0 59 c0` |
+| `load_screen_exit` (RimeLoadScreen exit, probe only, `notes/re/runtime_load_screen.md`) | `0x7e29210` | `0x7a29210` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` |
+
+Hook: `physics_update` only, 17 displaced bytes `push rbp; mov rbp,rsp; push r14; push rbx; mov rbx,rdi; mov rdi,[rdi+0x3b0]`
+(no RIP-relative operand). Before installing it, `hook_noclip` checks the four sites above and five vtable slots (below).
+The sites `physics_core_step` (`0x822fd90`) and `skater_motion` (`0x82581d0`) of the earlier attempt are no longer used.
+
+## Vtables (module offsets; relocated slots hold module offsets in the IDA database, `g_base + offset` at run time)
+
+| object | vtable IDA | offset | slot | function (offset) |
+|---|---|---|---|---|
+| skater physics core (PC `bail_core_vtable`) | `off_C12AB38` | `0xbd2ab38` | `+0x50` (PC `+0x58`) | `physics_update` `0x8230660` |
+| off-board owner (PC `offboard_flight_vtable`) | `off_C12B368` | `0xbd2b368` | `+0x18` | `0x827db00` |
+| FollowGround | `off_C12C268` | `0xbd2c268` | `+0x18` | `0x8282bd0` |
+| FollowGroundSlide | `off_C12C2B8` | `0xbd2c2b8` | `+0x18` | `0x8284030` |
+| Falling | `off_C12B3F0` | `0xbd2b3f0` | `+0x18` | `0x827e930` |
+| skeleton rig physics "Skeleton" (PC `rig_physics_vtable`) | `off_C12ACB0` | `0xbd2acb0` | - | compared only |
+
+## Proof
+
+- **physics_update** `0x8630660`: `rbx = core`, calls `[core+0x3b0]->vtable[+0x18]` (the active movement controller), then
+  `[[core+0x3c0]+0x17cc]` (dt, PC `+0x17ec`) is added to `core+0x1a0`. It is in the core vtable `off_C12AB38` at `+0x50`.
+- **Core layout**, `rs_skater_physics_core_ctor`: stores vtable `off_C12AB38` (`0x86268d5`), `[rbx+0x3c0] = context` (`0x862723e`),
+  `[rbx+0x438] = rig` (`0x8628531`), then `rsi=[rbx+0x3c0]; rdx=[rbx+0x430]; rcx=[rbx+0x438]; call rs_offboard_ctor;
+  [rbx+0x3a8] = owner` (`0x862a421..0x862a459`), and `[rbx+0x3b0]` = the active controller (`0x862a546`). Same offsets as PC
+  (`0x3c0`, `0x430`, `0x438`, `0x3b0`), with the owner kept at `+0x3a8`.
+- **Off-board owner** `rs_offboard_ctor`: `+0x08` context, `+0x10` board wrapper, `+0x18` rig, vtable `off_C12B368`,
+  `+0x48` = `+0x50` = `this+0x60` (active substate = FollowGround), embedded substates at `+0x60` (`off_C12C268`),
+  `+0x1c0` (`off_C12C2B8`), `+0x5b0` (`off_C12B3F0`) - PC offsets `0x60`, `0x1c0`, `0x5b0` - and two more at `+0x310`
+  (`off_C12C308`), `+0x460` (`off_C12C358`) not touched.
+- **Substate velocity** `+0x10`: each update is `update(substate rdi, owner rsi)` with `rbx`/`r12 = rdi`.
+  Ground `0x868375a`: `vmovups xmm0,[rbx+0x10]; vaddps xmm0,[r13+0x910]; vmovups [rbx+0x10],xmm0` (PC: += context+0x910).
+  Slide `0x86842f8`: the same with `[rax+0x910]`. Falling `0x867ec9e`: `[r12+0x10]` += acceleration * dt.
+  Ground and slide build the motion target from `dt * [rbx+0x10]` (`0x86834c3`, `0x8684418`) and write it to `rig+0x4720`.
+- **skater_motion inlined**: `rs_skater_motion` (`0x86581d0`, PC `0x4776a80`) has one caller (`sub_8677420`); the off-board
+  substates write `rig+0x4720..0x475f` themselves (`0x8683500`, `0x868446a`, `0x8680009`). ReSkate's motion target override
+  therefore has no hook point on PS4: the plugin sets the substate velocity before the original and again after it.
+- **Rig**: `sub_864A250(rig, core)` (only caller the core ctor) stores `[rbx+0x4630] = rsi` (core). `sub_864AE80` creates the
+  skeleton physics (`rs_skeleton_physics_ctor`, vtable `off_C12ACB0`, name "Skeleton") and stores it at `rig+0x2f10`.
+  Motion target 4x4 at `rig+0x4720` (`rs_skater_motion` copies 64 bytes there), translation row at `+0x4750`.
+- **Bodies**: `rs_skeleton_physics_ctor` `0x865eeb8..0x865efff`: `dword [array] = 0x1a` (26), stride `0x130`, owner
+  `[array + n*0x130 + 0x10] = physics`, `[physics+0x20] = array`. Native velocity writer in `rs_skater_motion` `0x865851b`:
+  `vmovups [body+0x70], xmm0; or byte [body+0x60], 8` - same as PC (`+0x70` XYZ, dirty bit 8 at `+0x60`). The plugin writes
+  bodies 1..23 (ReSkate's 9..31 of its board+rig list) and keeps the fourth lane.
+- **Facing** (boost only): the rig target's row 2 (`m[8]`, `m[10]`) as the skater's forward, as ReSkate's `no_bail.cpp`
+  `atan2(m[8], m[10])` heading of the skater transform.
+
+## Flight (as ReSkate)
+
+- `noclip_tick` (client tick, game thread): while armed, `rs_view_pose` (freecam.c: view manager `get_transform`, rows
+  right / up / backward, `notes/re/skater_freecam.md`) and the pad give ReSkate's `flight_velocity`: left stick along the view
+  (radial deadzone 7849/32767), R2 - L2 up, L3 x4, speed 0.6..1500 m/s. Menu open or freecam active: an idle request (hover).
+  The request is valid 250 ms (ReSkate `GetTickCount64() + 250`); stale, the hook forwards untouched.
+- Hook, flying and `[core+0x3b0] == [core+0x3a8]` (off-board): before the original, the active FollowGround / Slide / Falling
+  velocity = request + altitude correction; after it, ReSkate's altitude hold (`(alt - height) * 12`, clamped +-8 m/s, alt kept
+  within 3 m of the target height), then the substate velocity and bodies 1..23. Riding: nothing (status "hop off").
+- No Bail: `rs_noclip_flying()` makes the selector refuse WipeoutGround (300), ReSkate's flight lease of `update_no_bail`.
+- Not armed and no boost pending, the hook only counts the call and forwards: `noclip_hooks` is on by default.
+
+## Differences / not ported
+
+- On the board ReSkate also flies the board (all 32 bodies); the PS4 port is off-board only (board physics layout not checked).
+- ReSkate's skater identity checks (player binding, component `+0x628`, teleport byte `+0x7e0`) are not ported: the flight
+  follows the first core that passes the layout checks, again after it has not been seen for a second. Fine offline.
+- Ragdoll states (FollowRagdoll and the two others, PC `offboard_ragdoll_states`) are not identified; in them only the bodies
+  get the flight velocity (substate shown as "other").
+- `noclip` is no longer a config key: the switch is off at every boot.

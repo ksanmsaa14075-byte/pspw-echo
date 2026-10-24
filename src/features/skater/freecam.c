@@ -246,6 +246,12 @@ void freecam_tick(uint64_t client) {
         write_fov(g_game_fov);
 }
 
+// The view the game shows now, for the noclip's look-relative flight (game thread: it calls the view manager).
+int rs_view_pose(uint64_t client, float *out) {
+    uint64_t ctrl = 0, cam = 0;
+    return check_code() && resolve(client, &ctrl, &cam) && current_view(ctrl, out);
+}
+
 void rs_freecam_request(int on) { g_want = on ? 1 : 0; }
 int rs_freecam_requested(void) { return g_want; }
 int rs_freecam_active(void) { return g_owned; }
@@ -261,6 +267,7 @@ const char *rs_freecam_status(void) { return g_status; }
 #else // no 1.25 / 1.30 addresses
 
 void freecam_tick(uint64_t client) {}
+int rs_view_pose(uint64_t client, float *out) { return 0; }
 void rs_freecam_request(int on) {}
 int rs_freecam_requested(void) { return 0; }
 int rs_freecam_active(void) { return 0; }

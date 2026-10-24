@@ -205,9 +205,6 @@ static void arrows(ImDrawList *draw, ImVec2 at, ImVec2 end, bool lit) {
     draw->AddTriangleFilled(ImVec2(end.x - px(16), mid), ImVec2(end.x - px(16) - s, mid - s), ImVec2(end.x - px(16) - s, mid + s), colour);
 }
 
-// The first control of a page or tab takes the focus by itself (NavInitWindow on a page or tab change).
-static void claim_page_item_focus(void) {}
-
 // A tall row, its switch at the right end. Returns true when pressed (value flipped).
 static bool toggle_row(const char *label, const char *hint, bool &value, bool available = true, const char *unavailable = k_not_yet) {
     ImGui::PushID(label);
@@ -893,51 +890,30 @@ static void draw_skater_page(void) {
         end_card();
     }
     if (tab == 2) {
-        begin_card("NOCLIP", "ReSkate-style velocity flight");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped(
-            "Starts OFF each boot. Character only — never the board. Does nothing while riding "
-            "(status: hop off). Close menu, then LS relative to facing, L2/R2 down/up, L3 boost. "
-            "Idle holds altitude. Right stick scrolls this page.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
-
+        begin_card("NOCLIP AND NO BAIL", nullptr);
         bool fly = rs_skater_noclip() != 0;
-        if (ImGui::Checkbox("Noclip", &fly))
+        if (toggle_row("Noclip",
+                       "Fly off the board, through anything. Close the menu: left stick moves where the camera looks, R2 / L2 up / down, "
+                       "L3 boost. Wipeouts are refused while flying. Untested on console.",
+                       fly, rs_skater_noclip_ready() != 0, "NO HOOK"))
             rs_skater_set_noclip(fly ? 1 : 0);
-        claim_page_item_focus();
-
-        float speed = rs_skater_fly_speed();
-        if (ImGui::SliderFloat("Fly speed (m/s)", &speed, 0.6f, 150.0f, "%.0f"))
-            rs_skater_set_fly_speed(speed);
-        claim_page_item_focus();
-
-        ImGui::Spacing();
-        info_row("hooks", nc.step_hooked && nc.motion_hooked ? "ready" : "missing");
-        info_row("armed", nc.noclip_armed ? "yes" : "no");
-        snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.step_calls);
-        info_row("physics ticks", buf);
-        snprintf(buf, sizeof(buf), "%llu", (unsigned long long)nc.motion_calls);
-        info_row("motion ticks", buf);
-        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.apply_ok, (unsigned long long)nc.apply_fail);
-        info_row("apply ok/fail", buf);
-        snprintf(buf, sizeof(buf), "%u / %u (want 9/26)", nc.last_board_parts, nc.last_rig_parts);
-        info_row("board/rig parts", buf);
-        snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)nc.sticky_core);
-        info_row("sticky core", buf);
-        info_row("status", nc.status[0] ? nc.status : "-");
-        end_card();
-    }
-    if (tab == 2) {
-        begin_card("NO BAIL", nullptr);
         bool nobail = rs_skater_no_bail() != 0;
         if (toggle_row("No Bail", "Prevent new wipeouts: the physics state selector never picks wipeout. Recover from a bail first.", nobail,
                        rs_skater_no_bail_ready() != 0, "WAITING"))
             rs_skater_set_no_bail(nobail ? 1 : 0);
+        float speed = rs_skater_fly_speed();
+        field("Flight speed", "Noclip's speed in m/s.");
+        if (slider_float("##noclip-speed", &speed, 0.6f, 150.0f, "%.0f m/s"))
+            rs_skater_set_fly_speed(speed);
+        info_row("Noclip hook", nc.hooked && nc.layout_ok ? "ready" : "missing");
+        snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)nc.physics_calls, (unsigned long long)nc.flight_steps);
+        info_row("Physics ticks / flight steps", buf);
+        static const char *const k_substates[] = {"-", "ground", "slide", "falling", "other"};
+        info_row("Off-board state", k_substates[nc.substate < 5 ? nc.substate : 0]);
+        info_row("Noclip status", nc.status[0] ? nc.status : "-");
         snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
         info_row("Wipeouts refused", buf);
-        info_row("Hook", rs_no_bail_hooked() ? "ready" : "missing");
+        info_row("No Bail hook", rs_no_bail_hooked() ? "ready" : "missing");
         end_card();
     }
     if (tab == 2) {

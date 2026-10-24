@@ -13,13 +13,10 @@ void rs_skater_set_no_bail(int on) { cfg_set("no_bail", on); }
 int rs_skater_noclip_ready(void) {
     RsNoclipStatus nc;
     rs_noclip_fill_status(&nc);
-    return nc.step_hooked && nc.motion_hooked;
+    return nc.hooked && nc.layout_ok;
 }
-int rs_skater_noclip(void) { return cfg_enabled("noclip"); }
-void rs_skater_set_noclip(int on) {
-    cfg_set("noclip", on);
-    rs_noclip_set_armed(on);
-}
+int rs_skater_noclip(void) { return rs_noclip_armed(); }
+void rs_skater_set_noclip(int on) { rs_noclip_set_armed(on); } // not saved: off at every boot
 float rs_skater_fly_speed(void) {
     RsNoclipStatus nc;
     rs_noclip_fill_status(&nc);
