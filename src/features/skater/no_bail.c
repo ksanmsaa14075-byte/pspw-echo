@@ -5,6 +5,7 @@
 
 #include "core/common.h"
 #include "features/skater/no_bail.h"
+#include "features/skater/dark_pop.h"
 
 enum { kWipeoutGround = 300 };
 
@@ -16,7 +17,8 @@ static volatile int g_hooked;
 static volatile uint64_t g_filtered;
 
 static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, double x1) {
-    uint32_t next = ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1);
+    rs_dark_pop_before(selector, current);
+    uint32_t next = rs_dark_pop_after(selector, current, ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1));
     // ponytail: every selector, not only the local skater's (ReSkate checks the owner); fine offline, add the check with multiplayer
     if (next == kWipeoutGround && cfg_enabled("no_bail")) {
         if (__sync_add_and_fetch(&g_filtered, 1) <= 5)
