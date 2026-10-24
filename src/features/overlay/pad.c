@@ -53,7 +53,17 @@ void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) {
     *buttons = g_buttons | __sync_fetch_and_and(&g_pressed, 0), *lx = g_lx, *ly = g_ly;
 }
 
-static void process(OrbisPadData *d) {
+static void process(int32_t handle, OrbisPadData *d) {
+    static int32_t seen[8];
+    static int seen_count;
+    int known = 0;
+    for (int i = 0; i < seen_count; i++)
+        known |= seen[i] == handle;
+    if (!known && seen_count < 8) { // ponytail: diagnostic for the flight input, drop once noclip / freecam fly on console
+        seen[seen_count++] = handle;
+        rs_log("OrbiSkate: overlay: pad handle %d read (connected %u, sticks %u %u %u %u)", (int)handle, (unsigned)d->connected,
+               (unsigned)d->leftStick.x, (unsigned)d->leftStick.y, (unsigned)d->rightStick.x, (unsigned)d->rightStick.y);
+    }
     static volatile int held;
     static volatile uint64_t last_toggle;
     uint64_t now = sceKernelGetProcessTime();
@@ -76,9 +86,12 @@ static void process(OrbisPadData *d) {
         rs_log("OrbiSkate: [+%lu ms] overlay: menu %s", elapsed_ms(), g_open ? "OPEN" : "CLOSED");
     }
     held = combo;
-    g_fl_buttons = d->buttons, g_fl_l2 = d->analogButtons.l2, g_fl_r2 = d->analogButtons.r2;
-    g_fl_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_fl_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
-    g_fl_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_fl_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
+    // The game also reads pads that are not connected (idle data): only a connected pad's reads feed the flight input.
+    if (d->connected) {
+        g_fl_buttons = d->buttons, g_fl_l2 = d->analogButtons.l2, g_fl_r2 = d->analogButtons.r2;
+        g_fl_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_fl_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
+        g_fl_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_fl_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
+    }
     if (g_open) {
         g_buttons = d->buttons;
         __sync_fetch_and_or(&g_pressed, d->buttons);
@@ -96,14 +109,14 @@ static void process(OrbisPadData *d) {
 static int32_t pad_read_hook(int32_t handle, OrbisPadData *data, int32_t count) {
     int32_t n = g_orig_read(handle, data, count);
     for (int32_t i = 0; i < n && data; i++)
-        process(&data[i]);
+        process(handle, &data[i]);
     return n;
 }
 
 static int32_t pad_state_hook(int32_t handle, OrbisPadData *data) {
     int32_t rc = g_orig_state(handle, data);
     if (rc == 0 && data)
-        process(data);
+        process(handle, data);
     return rc;
 }
 
