@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// Freecam (ReSkate SKATER > FREECAM), notes/re/skater_freecam.md. The menu only sets requests; the camera is taken, flown and given
+// back from freecam_tick, on the game thread (client tick).
+void freecam_tick(uint64_t client);
+
+void rs_freecam_request(int on);    // takes effect on the next tick
+int rs_freecam_requested(void);
+int rs_freecam_active(void);        // the plugin owns the FreeCamera (mode 1)
+void rs_freecam_set_block_input(int on); // the game gets an idle pad while flying with the menu closed
+int rs_freecam_block_input(void);
+void rs_freecam_set_speed(float speed); // m/s, 0.6..1500
+float rs_freecam_speed(void);
+void rs_freecam_set_fov(float fov); // degrees 40..120; 0 = the game's own
+float rs_freecam_fov(void);         // the chosen one (0 = the game's)
+float rs_freecam_game_fov(void);    // the camera's own, read when Freecam took it (0 = unknown)
+const char *rs_freecam_status(void);
+
+#ifdef __cplusplus
+}
+#endif

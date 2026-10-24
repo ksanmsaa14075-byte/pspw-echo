@@ -607,6 +607,34 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_BODY_VELOCITY 0x70
 #define ADDR_RIG_BODY_COUNT 26
 #define ADDR_RIG_FLIGHT_BODIES 23                     // bodies 1..23 get the flight velocity (ReSkate)
+// Freecam (notes/re/skater_freecam.md, `probable`). Local player manager + 0x710 = camera controller; controller +8 mode (0 player camera,
+// 1 FreeCamera), +0xc8 FreeCamera, +0x118 local id. FreeCamera +0x50 = 4x4 view matrix (rows right/up/backward/position), +0xac FOV (degrees).
+#define ADDR_CAMERA_CONTROLLER_VTABLE 0xbbdbc88ull
+#define ADDR_CAMERA_MODE_SWITCH 0x5bdaab0ull      // (controller, u32 mode), controller vtable slot +0xc0
+#define ADDR_CAMERA_MODE_SWITCH_SLOT 0xc0
+#define ADDR_FREE_CAMERA_VTABLE 0xbbefe90ull
+#define ADDR_FREE_CAMERA_SET_TRANSFORM 0x5d52610ull // (camera, const float m[16]), FreeCamera vtable slot +0xd8
+#define ADDR_FREE_CAMERA_SET_TRANSFORM_SLOT 0xd8
+#define ADDR_VIEW_MANAGER 0xc80d448ull             // pointer to the view manager (IDA qword_CC0D448)
+#define ADDR_VIEW_MANAGER_VTABLE 0xbbd4d68ull
+#define ADDR_VIEW_GET_TRANSFORM 0x5b62f70ull       // (view manager, float out[16], u32 local id, 0), view manager vtable slot +0x28
+#define ADDR_VIEW_GET_TRANSFORM_SLOT 0x28
+static const __attribute__((unused)) uint8_t ADDR_CAMERA_MODE_SWITCH_BYTES[20] = {
+    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x48, 0x4c, 0x8b, 0x3d,
+};
+static const __attribute__((unused)) uint8_t ADDR_FREE_CAMERA_SET_TRANSFORM_BYTES[20] = {
+    0xc5, 0xfc, 0x10, 0x06, 0xc5, 0xfc, 0x10, 0x4e, 0x20, 0xc5, 0xfc, 0x11, 0x8f, 0x90, 0x01, 0x00, 0x00, 0xc5, 0xfc, 0x11,
+};
+static const __attribute__((unused)) uint8_t ADDR_VIEW_GET_TRANSFORM_BYTES[20] = {
+    0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68, 0x48, 0x8b, 0x05,
+};
+#define ADDR_PLAYER_MANAGER_CAMERA_CONTROLLER 0x710
+#define ADDR_CAMERA_CONTROLLER_MODE 0x08
+#define ADDR_CAMERA_CONTROLLER_FREE_CAMERA 0xc8
+#define ADDR_CAMERA_CONTROLLER_LOCAL_ID 0x118
+#define ADDR_CAMERA_MATRIX 0x50
+#define ADDR_CAMERA_FOV 0xac
+
 // Dark Pop (notes/re/skater_dark_pop.md), read in the choose_physics_state hook. Selector (core+0x440, 0x50 bytes):
 // +8 physics context, +0x10 board wrapper (core+0x430). Board up axis y: [[wrapper+0x10]+0x20]+0x9b4 (rs_board_respawn_upright).
 // Context packed words, as {byte offset of the qword the selector reads, bit}: PC +0x13c4/+0x13cc/+0x13d4 minus 0x12.

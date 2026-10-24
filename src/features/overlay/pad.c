@@ -19,6 +19,17 @@ static volatile int g_open;
 static volatile uint64_t g_eat_until;
 static volatile uint32_t g_buttons, g_pressed; // g_pressed: every button seen down since the menu last read the pad
 static volatile int g_lx, g_ly, g_rx, g_ry;
+// Freecam (features/skater/freecam.c): the raw pad, kept whether or not the menu is open; g_capture gives the game an idle pad.
+static volatile uint32_t g_fl_buttons;
+static volatile int g_fl_lx, g_fl_ly, g_fl_rx, g_fl_ry, g_fl_l2, g_fl_r2, g_capture;
+
+void overlay_pad_capture(int on) { g_capture = on; }
+
+void overlay_pad_flight(OverlayPadFlight *out) {
+    out->buttons = g_fl_buttons, out->lx = g_fl_lx, out->ly = g_fl_ly, out->rx = g_fl_rx, out->ry = g_fl_ry;
+    out->l2 = g_fl_l2, out->r2 = g_fl_r2;
+}
+
 static volatile uint32_t g_raw;
 
 uint32_t overlay_pad_raw(void) { return g_raw; }
@@ -65,13 +76,16 @@ static void process(OrbisPadData *d) {
         rs_log("OrbiSkate: [+%lu ms] overlay: menu %s", elapsed_ms(), g_open ? "OPEN" : "CLOSED");
     }
     held = combo;
+    g_fl_buttons = d->buttons, g_fl_l2 = d->analogButtons.l2, g_fl_r2 = d->analogButtons.r2;
+    g_fl_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_fl_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
+    g_fl_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_fl_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     if (g_open) {
         g_buttons = d->buttons;
         __sync_fetch_and_or(&g_pressed, d->buttons);
         g_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }
-    if (g_open || now < g_eat_until) {
+    if (g_open || now < g_eat_until || g_capture) {
         d->buttons = 0;
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
         d->analogButtons.l2 = d->analogButtons.r2 = 0;
@@ -105,5 +119,7 @@ uint32_t overlay_pad_raw(void) { return 0; }
 void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
+void overlay_pad_capture(int on) {}
+void overlay_pad_flight(OverlayPadFlight *out) { memset(out, 0, sizeof(*out)); }
 void hook_overlay_pad(void) {}
 #endif

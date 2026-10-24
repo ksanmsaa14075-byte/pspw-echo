@@ -11,6 +11,7 @@ extern "C" {
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
 #include "features/skater/dark_pop.h"
+#include "features/skater/freecam.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
@@ -470,7 +471,37 @@ static void draw_skater_page(void) {
     static const char *const k_tabs[] = {"FREECAM", "FIRST PERSON", "CHEATS", "TIME", "STATS"};
     const int tab = category_tabs(k_tabs, 5);
     if (tab == 0) {
-        begin_card("FREECAM", "Not ported yet");
+        begin_card("FREECAM", "Detach the camera and explore. Untested on console.");
+        bool flight = rs_freecam_requested() != 0;
+        if (ImGui::Checkbox("Freecam", &flight))
+            rs_freecam_request(flight ? 1 : 0);
+        claim_page_item_focus();
+        bool block = rs_freecam_block_input() != 0;
+        if (ImGui::Checkbox("Block Input (controller flies the Freecam)", &block))
+            rs_freecam_set_block_input(block ? 1 : 0);
+
+        float speed = rs_freecam_speed();
+        if (ImGui::SliderFloat("Flight speed (m/s)", &speed, 0.6f, 1500.0f, "%.1f", ImGuiSliderFlags_Logarithmic))
+            rs_freecam_set_speed(speed);
+
+        const float custom = rs_freecam_fov();
+        float fov = custom > 0 ? custom : rs_freecam_game_fov() > 0 ? rs_freecam_game_fov() : 55.0f;
+        if (ImGui::SliderFloat("Freecam FOV", &fov, 40.0f, 120.0f, "%.0f"))
+            rs_freecam_set_fov(fov);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(custom <= 0);
+        if (ImGui::Button("Game FOV"))
+            rs_freecam_set_fov(0.0f);
+        ImGui::EndDisabled();
+
+        ImGui::Spacing();
+        info_row("status", rs_freecam_status());
+        info_row("Teleport to Freecam", "not ported (no teleport native on PS4)");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("Close the menu to fly. Left stick moves, right stick looks, R2 / L2 up / down, L3 boost (x4).");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
         end_card();
     }
     if (tab == 1) {
