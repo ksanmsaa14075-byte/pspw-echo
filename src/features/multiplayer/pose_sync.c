@@ -574,11 +574,15 @@ static void remote_tick(void) {
             else // another level: the old one took its entities with it
                 __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE), r->entity = 0, r->state = REMOTE_NONE;
         }
+        // A failure holds until the local skater changes (a travel or level load makes a new one): then it is tried again.
+        if (r->state == REMOTE_FAILED && le != r->local)
+            r->state = REMOTE_NONE;
         if (r->entity || r->state == REMOTE_FAILED || !le || p->known < RS_POSE_BONES || !p->has_root)
             continue;
         const char *why = spawn(r, p->root);
         r->state = why ? REMOTE_FAILED : REMOTE_SHOWN;
         if (why) {
+            r->local = le;
             snprintf(r->why, sizeof(r->why), "%s", why);
             rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d not shown: %s", elapsed_ms(), s, why);
         }
