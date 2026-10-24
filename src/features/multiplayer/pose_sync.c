@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/multiplayer/remote_board.h"
 #include "features/multiplayer/remote_cosmetics.h"
 
 #if defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
@@ -325,7 +326,8 @@ void pose_sync_capture(uint64_t comp) {
     int key = g_key_in-- == 0;
     if (key)
         g_key_in = RS_POSE_KEY_EVERY - 1;
-    encode_pose(g_cur, g_ref, key, root, g_seq++ & 0xffff, send_emit, NULL);
+    encode_pose(g_cur, g_ref, key, root, g_seq & 0xffff, send_emit, NULL);
+    remote_board_send(comp, g_seq++ & 0xffff);
     g_sent_poses++;
 }
 
@@ -418,6 +420,26 @@ typedef void (*place_notify_fn)(uint64_t, const float *, uint64_t, int);
 typedef void (*flag_fn)(uint64_t, const uint8_t *, int);
 typedef void (*init_fn)(uint64_t, void *);
 
+// Appearance (ReSkate initialize_appearance, PS4 offsets of rs_skater_source_apply_appearance): enabled +0x108, mode 1 at +0x12c,
+// dirty +0x102 / +0x105, flag through [+0x118]. Same customization class as `local`'s, or nothing is written. Returns the component.
+uint64_t pose_sync_request_appearance(uint64_t e, uint64_t local) {
+    uint32_t range = rd32(g_base + ADDR_MP_CUSTOMIZATION_TYPE_RANGE);
+    uint64_t cust = find_component(e, 0, range), mine = find_component(local, 0, range);
+    flag_fn flag_set = (flag_fn)checked_function("customization_flag_set");
+    if (flag_set && cust && mine && cust != mine && rd64(cust) == rd64(mine) && code(rd64(cust)) && rd64(rd64(cust + 0x18)) == e) {
+        static const uint8_t one = 1;
+        *(volatile uint8_t *)(cust + 0x108) = 1;
+        *(volatile uint32_t *)(cust + 0x12c) = 1;
+        *(volatile uint8_t *)(cust + 0x102) = 1;
+        *(volatile uint8_t *)(cust + 0x105) = 1;
+        if (rd64(cust + 0x118))
+            flag_set(rd64(cust + 0x118), &one, 1);
+        return cust;
+    }
+    rs_log("OrbiSkate: remote actor:   appearance not requested (customization %p, local %p)", (void *)cust, (void *)mine);
+    return 0;
+}
+
 // Returns NULL once shown, else why not (the entity, if one was made, is left to the level: nothing half-made is destroyed).
 static const char *spawn(remote *r, const float *root) {
     uint64_t le = local_entity(), ctx = rd64(le + 0x20);
@@ -435,8 +457,7 @@ static const char *spawn(remote *r, const float *root) {
     create_fn create = (create_fn)checked_function("entity_create");
     ptr_fn release = (ptr_fn)checked_function("bus_release"), desc_destroy = (ptr_fn)checked_function("entity_descriptor_base_destroy");
     place_notify_fn place_notify = (place_notify_fn)checked_function("entity_place_notify");
-    flag_fn flag_set = (flag_fn)checked_function("customization_flag_set");
-    if (!desc_init || !create || !release || !desc_destroy || !place_notify || !flag_set)
+    if (!desc_init || !create || !release || !desc_destroy || !place_notify)
         return "a function's bytes differ (see the MISMATCH line)";
 
     // rs_entity_descriptor_init(_, desc, id 0, parent): identity transform at +0x40, +0x38 = 0xff (local, unassociated: the game's
@@ -488,21 +509,7 @@ static const char *spawn(remote *r, const float *root) {
     if (!(rd32(e + 0x28) & 8) || rd64(comp + 0x78) || !code(place))
         return "initialisation did not finish, or physics appeared";
 
-    // Appearance (ReSkate initialize_appearance, PS4 offsets of rs_skater_source_apply_appearance): enabled +0x108, mode 1 at +0x12c,
-    // dirty +0x102 / +0x105, flag through [+0x118]. Same customization class as the local skater's, or nothing is written.
-    uint32_t range = rd32(g_base + ADDR_MP_CUSTOMIZATION_TYPE_RANGE);
-    uint64_t cust = find_component(e, 0, range), mine = find_component(le, 0, range);
-    if (cust && mine && cust != mine && rd64(cust) == rd64(mine) && code(rd64(cust)) && rd64(rd64(cust + 0x18)) == e) {
-        static const uint8_t one = 1;
-        *(volatile uint8_t *)(cust + 0x108) = 1;
-        *(volatile uint32_t *)(cust + 0x12c) = 1;
-        *(volatile uint8_t *)(cust + 0x102) = 1;
-        *(volatile uint8_t *)(cust + 0x105) = 1;
-        if (rd64(cust + 0x118))
-            flag_set(rd64(cust + 0x118), &one, 1);
-    } else {
-        rs_log("OrbiSkate: remote skater:   appearance not requested (customization %p, local %p)", (void *)cust, (void *)mine);
-    }
+    uint64_t cust = pose_sync_request_appearance(e, le);
     r->entity = e, r->context = ctx, r->local = le, r->place = (void (*)(uint64_t, const float *))place;
     r->bones_ok = 0, r->applied = 0;
     __atomic_store_n(&r->comp, comp, __ATOMIC_RELEASE);
@@ -512,22 +519,28 @@ static const char *spawn(remote *r, const float *root) {
 }
 
 // Destroys only an entity still ours and alive in the same context (ReSkate remove_remote + destroy_reaches_code); else forgets it.
-static void despawn(int slot, const char *why) {
-    remote *r = &g_remote[slot];
-    uint64_t e = r->entity;
-    __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE);
-    r->entity = 0, r->state = REMOTE_NONE;
-    if (!e)
-        return;
+const char *pose_sync_destroy_entity(uint64_t e, uint64_t vtable, uint64_t context) {
     uint64_t owner = rd64(e + 0x40), mgr = rd64(owner + 8), fn = rd64(rd64(mgr) + 0x20);
-    int alive = rd64(e) == g_base + ADDR_MP_SKATER_ENTITY_VTABLE && rd64(e + 0x20) == r->context && !(rd8(e + 0x29) & 4) && !rd64(e + 0xf8);
+    int alive = rd64(e) == vtable && rd64(e + 0x20) == context && !(rd8(e + 0x29) & 4) &&
+                (vtable != g_base + ADDR_MP_SKATER_ENTITY_VTABLE || !rd64(e + 0xf8)); // +0xf8: a skater's player
     // rs_bus_destroy_entity forwards a bus's root entity ([mgr+0x28]) to the parent bus [mgr+0x20]: that one must be sound too
     uint64_t up = rd64(mgr + 0x28) == e ? rd64(mgr + 0x20) : 0;
     int sound = code(fn) && (rd64(mgr + 0x28) != e || (up && !(up & 7) && code(rd64(rd64(up) + 0x20))));
     if (alive && sound)
         ((void (*)(uint64_t, uint64_t, uint64_t))fn)(mgr, e, owner);
+    return alive && sound ? "destroyed" : alive ? "forgotten, its bus link is damaged" : "forgotten, already gone";
+}
+
+static void despawn(int slot, const char *why) {
+    remote *r = &g_remote[slot];
+    uint64_t e = r->entity;
+    __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE);
+    r->entity = 0, r->state = REMOTE_NONE;
+    remote_board_remove(slot, why, 1); // before its skater: the board's bus hangs under the skater's
+    if (!e)
+        return;
     rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d %s (%s), entity %p", elapsed_ms(), slot,
-           alive && sound ? "destroyed" : alive ? "forgotten, its bus link is damaged" : "forgotten, already gone", why, (void *)e);
+           pose_sync_destroy_entity(e, g_base + ADDR_MP_SKATER_ENTITY_VTABLE, r->context), why, (void *)e);
 }
 
 void pose_sync_apply(uint64_t comp) {
@@ -542,6 +555,7 @@ void pose_sync_apply(uint64_t comp) {
         // between the 20 Hz poses either: add a playback buffer (ReSkate playback_buffers) if the motion looks choppy.
         rx_peer *p = &g_rx[s];
         r->place(r->entity, p->root);
+        remote_board_apply(s);
         uint64_t buf = pose_sync_buffer(comp);
         if (!buf)
             return; // resources still streaming
@@ -578,11 +592,13 @@ static void remote_tick(void) {
             if (rd64(le + 0x20) == r->context)
                 despawn(s, "local skater changed");
             else // another level: the old one took its entities with it
-                __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE), r->entity = 0, r->state = REMOTE_NONE;
+                __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE), r->entity = 0, r->state = REMOTE_NONE, remote_board_remove(s, "level", 0);
         }
         // A failure holds until the local skater changes (a travel or level load makes a new one): then it is tried again.
         if (r->state == REMOTE_FAILED && le != r->local)
             r->state = REMOTE_NONE;
+        if (r->entity && le)
+            remote_board_tick(s, r->entity, le);
         if (r->entity || r->state == REMOTE_FAILED || !le || p->known < RS_POSE_BONES || !p->has_root)
             continue;
         const char *why = spawn(r, p->root);
@@ -641,6 +657,10 @@ void pose_sync_tick(void) {
     int src;
     for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++) {
         rx_datagrams++, rx_bytes += (uint32_t)n;
+        if (buf[0] == RS_BOARD_MAGIC) {
+            remote_board_receive(src, buf, (size_t)n);
+            continue;
+        }
         if (buf[0] == RS_COSMETICS_MAGIC) {
             remote_cosmetics_receive(src, buf, (size_t)n);
             continue;

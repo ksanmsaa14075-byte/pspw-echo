@@ -23,5 +23,9 @@ const char *pose_sync_slot_status(int slot);
 uint64_t pose_sync_local_entity(void);
 uint64_t pose_sync_remote_entity(int slot);
 uint64_t pose_sync_customization(uint64_t entity);
+// For remote_board.c (client tick): requests the default appearance of `entity` (customization class of `local`'s), returns its
+// customization component or 0; destroys an entity of `vtable` still alive in `context`, returns what was done (for the log).
+uint64_t pose_sync_request_appearance(uint64_t entity, uint64_t local);
+const char *pose_sync_destroy_entity(uint64_t entity, uint64_t vtable, uint64_t context);
 // Game thread: world position of a present peer's last received root (no smoothing); 0 if none.
 int pose_sync_peer_position(int slot, float pos[3]);
