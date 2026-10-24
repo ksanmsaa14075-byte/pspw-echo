@@ -28,6 +28,7 @@ float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stdint.h>
 #include "features/online/online.h"
 #include "features/online/ime.h"
+#include "features/online/session_map.h"
 #include "features/multiplayer/pose_sync.h"
 // features/debug_ui/fonts.c
 extern const unsigned char rs_font_heading[], rs_font_heading_end[];
@@ -948,11 +949,13 @@ static void draw_map_page(void) {
             note("No destinations for this game version.");
         } else {
             note("Use it in the world, after the splash screen. Maps past San Van Open are experimental.");
+            if (session_map_guest())
+                warn("In a session, only the host changes maps: you follow the host.");
             static int s_failed = -1;
             for (int i = 0; i < travel_destination_count(); i++) {
                 char id[16];
                 snprintf(id, sizeof(id), "dest%d", i);
-                if (list_row(id, travel_destination_name(i), s_failed == i ? "not queued (hook off)" : travel_destination_id(i), false, true))
+                if (list_row(id, travel_destination_name(i), s_failed == i ? (session_map_guest() ? "host only" : "not queued (hook off)") : travel_destination_id(i), false, true))
                     s_failed = travel_queue_destination(i) ? -1 : i;
             }
         }

@@ -84,6 +84,7 @@ static void on_client_tick(uint64_t client) {
         update_player_card();
         update_hub();
         update_travel(client);
+        session_map_tick(client);
         update_placements(client);
         update_population();
         crash_watch();

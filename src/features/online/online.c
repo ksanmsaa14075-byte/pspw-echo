@@ -228,11 +228,18 @@ static char s_code[8];
 
 // Session page: the session we are in, its players, why the last one ended or the last request failed (see the end of the file).
 static OnlineSession s_current;
+static int s_member_count; // defined with s_members below
 static volatile int s_members_req;
 static const char *volatile s_ended;
 static char s_error[32];
 static void fetch_members(void);
 static void host_command(int kind, uint32_t slot);
+static void post_map(void);
+// The host's map to publish: its own slot, so a create / leave / kick in s_cmd is never overwritten by it.
+static struct {
+    char destination[65], name[65];
+} s_map;
+static volatile int s_map_req;
 
 int online_state(void) { return s_state; }
 static void *online_thread(void *arg);
@@ -415,10 +422,12 @@ static int relay_open(const char *reply) {
             s_sock = sock;
             cmd_lock();
             memset(&s_current, 0, sizeof(s_current));
+            s_member_count = 0; // the last session's members (and host flag) until fetch_members
             s_current.id = (uint32_t)sid;
             json_str(session, "name", s_current.name, sizeof(s_current.name));
             json_str(session, "map", s_current.map, sizeof(s_current.map));
             json_str(session, "host", s_current.host, sizeof(s_current.host));
+            json_str(session, "destination", s_current.destination, sizeof(s_current.destination));
             s_current.capacity = ack[3];
             s_current.locked = strstr(session, "\"locked\":true") != NULL;
             cmd_unlock();
@@ -580,12 +589,13 @@ static void pump(void) {
             __sync_synchronize();
             s_ring_head++;
         } else if (pkt[1] == R_EVENT && n >= 10) {
-            rs_log("OrbiSkate: online: relay event %s slot %d", pkt[8] == 1 ? "joined" : pkt[8] == 2 ? "left" : "?", pkt[9]);
+            rs_log("OrbiSkate: online: relay event %s slot %d",
+                   pkt[8] == 1 ? "joined" : pkt[8] == 2 ? "left" : pkt[8] == 5 ? "map changed" : "?", pkt[9]);
             if (pkt[8] == 1)
                 s_present[pkt[9] >> 3] |= (uint8_t)(1u << (pkt[9] & 7));
             else if (pkt[8] == 2)
                 s_present[pkt[9] >> 3] &= (uint8_t) ~(1u << (pkt[9] & 7));
-            if (pkt[8] == 1 || pkt[8] == 2)
+            if (pkt[8] == 1 || pkt[8] == 2 || pkt[8] == 5) // 5: the host's map, read back with the members
                 s_members_req = 1;
             if (pkt[8] == 3 || pkt[8] == 4) { // the server already removed us: no leave call
                 s_ended = pkt[8] == 3 ? "The host removed you from the session." : "The host closed the session.";
@@ -718,6 +728,8 @@ static void *online_thread(void *arg) {
                 fetch_list();
             s_list_req = 0;
         }
+        if (s_state == ONLINE_IN_SESSION && s_map_req)
+            post_map();
         if (s_state == ONLINE_IN_SESSION && s_members_req) {
             s_members_req = 0;
             fetch_members();
@@ -821,9 +833,55 @@ static void fetch_members(void) {
             break;
         p = e;
     }
+    const char *session = strstr(s_reply, "\"session\":{");
     cmd_lock();
     memcpy(s_members, rows, (size_t)n * sizeof(rows[0]));
     s_member_count = n;
+    if (session) { // the host's map: guests follow it (session_map.c)
+        json_str(session, "destination", s_current.destination, sizeof(s_current.destination));
+        json_str(session, "map", s_current.map, sizeof(s_current.map));
+    }
+    cmd_unlock();
+}
+
+int online_is_host(void) {
+    int slot = online_slot(), host = -1;
+    if (slot < 0)
+        return -1;
+    cmd_lock();
+    for (int i = 0; i < s_member_count; i++)
+        if (s_members[i].slot == slot)
+            host = s_members[i].host;
+    cmd_unlock();
+    return host;
+}
+
+void online_request_map(const char *destination, const char *name) {
+    if (!destination || !*destination || !json_safe(destination) || strlen(destination) > 64 || !name || !json_safe(name))
+        return;
+    cmd_lock();
+    snprintf(s_map.destination, sizeof(s_map.destination), "%s", destination);
+    snprintf(s_map.name, sizeof(s_map.name), "%s", name);
+    cmd_unlock();
+    s_map_req = 1;
+}
+
+static void post_map(void) {
+    char path[64], body[192], dest[65], name[65];
+    s_map_req = 0;
+    cmd_lock();
+    memcpy(dest, s_map.destination, sizeof(dest));
+    memcpy(name, s_map.name, sizeof(name));
+    cmd_unlock();
+    snprintf(path, sizeof(path), "/v1/sessions/%lu/map", (unsigned long)s_session);
+    snprintf(body, sizeof(body), "{\"destination\":\"%s\",\"name\":\"%s\"}", dest, name);
+    int st = api_call(1, path, body);
+    rs_log("OrbiSkate: online: host map %s -> HTTP %d", dest, st);
+    if (st / 100 != 2)
+        return;
+    cmd_lock();
+    memcpy(s_current.destination, dest, sizeof(s_current.destination));
+    snprintf(s_current.map, sizeof(s_current.map), "%s", name);
     cmd_unlock();
 }
 

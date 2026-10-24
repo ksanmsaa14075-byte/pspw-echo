@@ -8,4 +8,5 @@ void travel_from_expression(uint64_t vm, int after);
 int travel_destination_count(void);
 const char *travel_destination_name(int index);
 const char *travel_destination_id(int index);
-int travel_queue_destination(int index);
+int travel_queue_destination(int index); // 0 if refused (one already queued, or a session guest: session_map.c)
+int travel_level_index(const char *asset);
