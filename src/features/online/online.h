@@ -12,7 +12,8 @@
 // online_request_*; with no token, a create or join first shows the pairing code and runs once the console is paired.
 int online_start(void); // starts the thread now (same as the first request)
 
-enum { ONLINE_OFFLINE, ONLINE_LOGGED_IN, ONLINE_JOINING, ONLINE_IN_SESSION, ONLINE_PAIRING };
+enum { ONLINE_OFFLINE, ONLINE_LOGGED_IN, ONLINE_JOINING, ONLINE_IN_SESSION, ONLINE_PAIRING, ONLINE_CONNECTING };
+// The menu's Online switch is cfg "online": off, requests are refused and the net thread leaves any session and stays offline.
 
 // Pairing: the console shows a 6-character code, the player types it on the website while logged in. Valid while
 // online_state() == ONLINE_PAIRING (about 10 minutes), then ONLINE_LOGGED_IN (paired) or ONLINE_OFFLINE (expired).

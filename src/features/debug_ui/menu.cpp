@@ -22,12 +22,9 @@ extern "C" {
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
-// features/online/online.c
-int online_state(void);
-int online_slot(void);
-const char *online_pairing_code(void);
-int online_request_create(const char *name, int capacity, const char *map, const char *password);
-void online_request_leave(void);
+#include <stddef.h>
+#include <stdint.h>
+#include "features/online/online.h"
 // features/debug_ui/fonts.c
 extern const unsigned char rs_font_heading[], rs_font_heading_end[];
 extern const unsigned char rs_font_body[], rs_font_body_end[];
@@ -584,8 +581,12 @@ static void draw_home_page(void) {
     // ---- the rest of the menu
     heading("GO TO");
     const int state = online_state();
-    const char *session = state == 3 ? "In a session" : "Sessions on ReSkateServer";
-    if (home_tile("##go-online", "ONLINE", session, ImVec2(width * 2 + gap, size.y), true, state == 3, "Create or leave a session.", false))
+    // Kept enabled while offline (ReSkate greys it): the Online switch that brings it back is on that page.
+    const char *session = !cfg_enabled("online")        ? "Offline: no multiplayer"
+                          : state == ONLINE_IN_SESSION ? "In a session"
+                                                       : "Sessions on OrbiSkateBackend";
+    if (home_tile("##go-online", "ONLINE", session, ImVec2(width * 2 + gap, size.y), true, state == ONLINE_IN_SESSION,
+                  "Go online or offline, create or leave a session.", false))
         open_page(PAGE_ONLINE);
     place(2);
     if (home_tile("##go-map", "MAP", "Travel, parks, time and weather", size, true, false, "Pick a map and load it.", false))
@@ -616,23 +617,38 @@ static void draw_home_page(void) {
 }
 
 static void draw_online_page(void) {
+    begin_card("CONNECTION", "OrbiSkateBackend");
+    // The net thread does the disconnect / reconnect; online_start() only starts it (no socket on the game thread).
+    if (cfg_toggle("Online", "Off: no connection to OrbiSkateBackend, no sessions, the game plays offline.", "online") &&
+        cfg_enabled("online"))
+        online_start();
+    const bool on = cfg_enabled("online") != 0;
     int state = online_state();
+    static const char *const k_states[] = {"Not connected", "Linked", "Joining a session", "In a session", "Pairing", "Connecting"};
+    info_row("Status", !on ? "Offline" : k_states[state >= 0 && state <= ONLINE_CONNECTING ? state : 0]);
+    if (on)
+        info_row("Backend", RS_ONLINE_RELAY_HOST);
+    else
+        note("The game keeps playing offline. Turn Online on to create or join a session.");
+    end_card();
+    if (!on)
+        return;
+
     const char *code = online_pairing_code();
-    begin_card("SESSION", "ReSkateServer");
+    begin_card("SESSION", "OrbiSkateBackend");
     if (code) {
         info_row("Link code", code);
         note("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
-    } else if (state == 2) {
+    } else if (state == ONLINE_JOINING) {
         note("Joining...");
-    } else if (state == 3) {
+    } else if (state == ONLINE_IN_SESSION) {
         char slot[32];
         snprintf(slot, sizeof(slot), "%d", online_slot());
         info_row("In a session, slot", slot);
         if (primary_button("LEAVE SESSION", true, "Leave the session."))
             online_request_leave();
     } else {
-        info_row("Online", state == 1 ? "linked" : "not started");
-        if (primary_button("CREATE SESSION", true, "Host a session of 8 on ReSkateServer."))
+        if (primary_button("CREATE SESSION", state != ONLINE_CONNECTING, "Host a session of 8 on OrbiSkateBackend."))
             online_request_create("OrbiSkate", 8, "", "");
     }
     end_card();
