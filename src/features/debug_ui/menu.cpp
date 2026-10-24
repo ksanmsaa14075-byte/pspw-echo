@@ -1,7 +1,12 @@
+// ReSkate's full screen menu (Extension/UI/Overlay/skate_menu.cpp, draw_fullscreen and the console controls), the layout a
+// controller gets on PC, drawn into the overlay's RS_UI_W x RS_UI_H image: the pages across the top (L1 / R1), a brushed title,
+// the page in a column, what the buttons do along the bottom. Pages, tabs and cards follow ReSkate's; a row the PS4 does not have
+// yet is shown as ReSkate shows an unavailable one (greyed, "NOT YET").
 #include "menu.h"
 #include "controller.h"
 #include "debug_ui.h"
 #include "skate_theme.h"
+#include "features/overlay/ui.h"
 
 extern "C" {
 #include "core/config.h"
@@ -23,20 +28,21 @@ int online_slot(void);
 const char *online_pairing_code(void);
 int online_request_create(const char *name, int capacity, const char *map, const char *password);
 void online_request_leave(void);
+// features/debug_ui/fonts.c
+extern const unsigned char rs_font_heading[], rs_font_heading_end[];
+extern const unsigned char rs_font_body[], rs_font_body_end[];
+extern const unsigned char rs_font_brush[], rs_font_brush_end[];
 }
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <type_traits>
 
-using Controller::Input::BUTTON_CIRCLE;
-using Controller::Input::BUTTON_CROSS;
-using Controller::Input::BUTTON_DOWN;
 using Controller::Input::BUTTON_L1;
 using Controller::Input::BUTTON_R1;
-using Controller::Input::BUTTON_SQUARE;
-using Controller::Input::BUTTON_UP;
 using Controller::Input::g_pad;
 using namespace orbiskate::skate_theme;
 
@@ -54,11 +60,7 @@ enum Page {
     PAGE_COUNT
 };
 
-enum Focus {
-    FOCUS_RAIL = 0, /* D-pad picks a page; Cross opens it */
-    FOCUS_PAGE = 1  /* Page body active; Circle returns to rail */
-};
-
+// ReSkate's page_names / page_subtitles (its PLUGINS and DEVELOPER pages are hidden without a plugin page).
 static const char *const k_page_names[PAGE_COUNT] = {
     "HOME", "MAP", "BUILD", "SKATER", "SANDBOX", "ADDONS", "ONLINE", "PROGRESS", "MODS", "SETTINGS"};
 
@@ -75,22 +77,39 @@ static const char *const k_page_subtitles[PAGE_COUNT] = {
     "Your controls, your screen.",
 };
 
+static const ImU32 paper = white;
+static const ImU32 muted = grey_text;
+static const ImU32 warning = IM_COL32(255, 177, 11, 255);
+static const char *const k_not_yet = "NOT YET";
+
 static int s_want_close;
 static int s_page;
-static int s_cursor; /* rail highlight */
-static int s_focus;
-static int s_l1_held, s_r1_held;
-static int s_up_held, s_down_held;
-static int s_cross_held, s_circle_held;
-static int s_shoulders_armed;
-static int s_page_focus_pending; /* focus first widget after Cross opens a page */
-static int s_page_nav_gate;      /* wait for Cross release so Activate doesn't fire on enter */
+static int s_tabs[PAGE_COUNT];
+static int s_shoulders_armed; // L1 + R1 opened the menu: they step pages only once both were let go
+static int s_focus_pending;   // a page or tab changed: the controller's focus goes to its first control
+static int s_tabbed;          // this frame's page drew category tabs (their body scrolls, not the page)
+static float s_menu_scale = 1.0f;
+static float s_ui = 1.0f;
+static const char *s_hint, *s_pending_hint; // what the focused control does, shown in the bottom bar
+static ImFont *s_body, *s_bold, *s_title;
 
 extern "C" int debug_ui_menu_consume_close(void) {
     int v = s_want_close;
     s_want_close = 0;
     return v;
 }
+
+extern "C" void debug_ui_menu_load_fonts(void) {
+    ImFontAtlas *atlas = ImGui::GetIO().Fonts;
+    ImFontConfig config;
+    config.FontDataOwnedByAtlas = false; // the fonts live in the plugin's rodata
+    s_body = atlas->AddFontFromMemoryTTF((void *)rs_font_body, (int)(rs_font_body_end - rs_font_body), 17.0f, &config);
+    s_bold = atlas->AddFontFromMemoryTTF((void *)rs_font_heading, (int)(rs_font_heading_end - rs_font_heading), 17.0f, &config);
+    s_title = atlas->AddFontFromMemoryTTF((void *)rs_font_brush, (int)(rs_font_brush_end - rs_font_brush), 44.0f, &config);
+}
+
+// ReSkate's full screen grows everything with the screen (x1.3 at 1080 lines); this image is RS_UI_H lines tall.
+static float px(float value) { return value * s_ui; }
 
 static const char *group_of(int page) {
     switch (page) {
@@ -109,347 +128,654 @@ static const char *group_of(int page) {
     }
 }
 
-static int edge(int down, int *held) {
-    const int e = down && !*held;
-    *held = down;
-    return e;
+static void open_page(int page) {
+    if (page != s_page)
+        s_focus_pending = 1;
+    s_page = page;
 }
 
-static void draw_wordmark(ImDrawList *dl, ImVec2 at) {
-    dl->AddText(ImGui::GetFont(), 24.0f, ImVec2(at.x + 1.5f, at.y + 2.0f), IM_COL32(0, 0, 0, 180), "ORBISKATE");
-    dl->AddText(ImGui::GetFont(), 24.0f, at, white, "ORBISKATE");
-    const ImVec2 ext = ImGui::GetFont()->CalcTextSizeA(24.0f, FLT_MAX, 0.0f, "ORBISKATE");
-    dl->AddRectFilled(ImVec2(at.x, at.y + ext.y + 3.0f), ImVec2(at.x + ext.x * 0.55f, at.y + ext.y + 6.0f), bar);
+// ---------------------------------------------------------------- the look (Extension/UI/skate_theme.h)
+
+static float noise(unsigned n) {
+    n = (n << 13) ^ n;
+    return (float)((n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu) / 2147483647.0f;
 }
 
-static void draw_page_title(ImDrawList *dl, ImVec2 at, const char *title, const char *subtitle) {
-    dl->AddText(ImGui::GetFont(), 30.0f, ImVec2(at.x + 1.5f, at.y + 2.0f), IM_COL32(0, 0, 0, 160), title);
-    dl->AddText(ImGui::GetFont(), 30.0f, at, white, title);
-    if (subtitle && subtitle[0]) {
-        const ImVec2 ext = ImGui::GetFont()->CalcTextSizeA(30.0f, FLT_MAX, 0.0f, title);
-        dl->AddText(ImGui::GetFont(), 13.0f, ImVec2(at.x + ext.x + 14.0f, at.y + 11.0f), grey_text, subtitle);
+// Tiles in skate.'s menus have slightly rough, hand-cut edges.
+static void rough_rect(ImDrawList *draw, ImVec2 a, ImVec2 b, ImU32 colour, unsigned seed) {
+    static ImVector<ImVec2> points;
+    points.resize(0);
+    const float step = px(10), wobble = px(1.4f);
+    unsigned n = seed * 977u;
+    for (float x = a.x; x < b.x; x += step)
+        points.push_back(ImVec2(x, a.y + (noise(++n) - 0.5f) * wobble));
+    for (float y = a.y; y < b.y; y += step)
+        points.push_back(ImVec2(b.x + (noise(++n) - 0.5f) * wobble, y));
+    for (float x = b.x; x > a.x; x -= step)
+        points.push_back(ImVec2(x, b.y + (noise(++n) - 0.5f) * wobble));
+    for (float y = b.y; y > a.y; y -= step)
+        points.push_back(ImVec2(a.x + (noise(++n) - 0.5f) * wobble, y));
+    draw->AddConvexPolyFilled(points.Data, points.Size, colour);
+}
+
+// A white keycap followed by what it does, like the game's prompts. Returns the width drawn.
+static float keycap(ImDrawList *draw, float scale, ImVec2 at, const char *key, const char *label) {
+    const ImVec2 cap = s_bold->CalcTextSizeA(12 * scale, FLT_MAX, 0, key);
+    draw->AddRectFilled(at, ImVec2(at.x + cap.x + 12 * scale, at.y + 20 * scale), paper, 3 * scale);
+    draw->AddText(s_bold, 12 * scale, ImVec2(at.x + 6 * scale, at.y + (20 * scale - cap.y) * .5f), black, key);
+    const ImVec2 text = s_bold->CalcTextSizeA(14 * scale, FLT_MAX, 0, label);
+    draw->AddText(s_bold, 14 * scale, ImVec2(at.x + cap.x + 20 * scale, at.y + 2 * scale), paper, label);
+    return cap.x + 20 * scale + text.x;
+}
+
+// ---------------------------------------------------------------- full screen controls (skate_menu.cpp)
+// Tall rows, on/off at the right end, a number as "< value >" with a bar, changed with left / right (which then never moves the
+// focus). What the focused control does shows in the bottom bar: a controller has no hover tooltips.
+
+static bool sideways_pressed(ImGuiKey a, ImGuiKey b, bool repeat) {
+    if (repeat)
+        return ImGui::GetKeyPressedAmount(a, 0.5f, 0.07f) > 0 || ImGui::GetKeyPressedAmount(b, 0.5f, 0.07f) > 0;
+    return ImGui::IsKeyPressed(a, false) || ImGui::IsKeyPressed(b, false);
+}
+static bool left_pressed(bool repeat = false) { return sideways_pressed(ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadLStickLeft, repeat); }
+static bool right_pressed(bool repeat = false) { return sideways_pressed(ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickRight, repeat); }
+static bool sideways_held(void) {
+    return ImGui::IsKeyDown(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyDown(ImGuiKey_GamepadDpadRight) ||
+           ImGui::IsKeyDown(ImGuiKey_GamepadLStickLeft) || ImGui::IsKeyDown(ImGuiKey_GamepadLStickRight);
+}
+static float held_for(void) {
+    float longest = 0;
+    const ImGuiKey keys[] = {ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight, ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight};
+    for (ImGuiKey key : keys)
+        longest = ImGui::GetKeyData(key)->DownDuration > longest ? ImGui::GetKeyData(key)->DownDuration : longest;
+    return longest;
+}
+static bool item_disabled(void) { return (GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0; }
+static bool item_focused(void) { return ImGui::IsItemFocused() && ImGui::GetIO().NavVisible; }
+
+// The row a control sits on: as the pause menu's tiles, rough-cut, blue under the focus.
+static void console_frame(ImDrawList *draw, ImVec2 at, ImVec2 end, bool focused, bool disabled) {
+    rough_rect(draw, at, end, disabled ? IM_COL32(26, 26, 26, 160) : focused ? blue : IM_COL32(26, 26, 26, 235),
+               (unsigned)ImGui::GetItemID() & 0xfff);
+}
+static void arrows(ImDrawList *draw, ImVec2 at, ImVec2 end, bool lit) {
+    const float h = end.y - at.y, s = px(7), mid = at.y + h * .5f;
+    const ImU32 colour = lit ? paper : muted;
+    draw->AddTriangleFilled(ImVec2(at.x + px(16), mid), ImVec2(at.x + px(16) + s, mid - s), ImVec2(at.x + px(16) + s, mid + s), colour);
+    draw->AddTriangleFilled(ImVec2(end.x - px(16), mid), ImVec2(end.x - px(16) - s, mid - s), ImVec2(end.x - px(16) - s, mid + s), colour);
+}
+
+// The first control of a page or tab takes the focus by itself (NavInitWindow on a page or tab change).
+static void claim_page_item_focus(void) {}
+
+// A tall row, its switch at the right end. Returns true when pressed (value flipped).
+static bool toggle_row(const char *label, const char *hint, bool &value, bool available = true, const char *unavailable = k_not_yet) {
+    ImGui::PushID(label);
+    ImGui::BeginDisabled(!available);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x, height = px(54);
+    const bool clicked = ImGui::Selectable("##toggle", false, ImGuiSelectableFlags_None, ImVec2(width, height));
+    const bool focused = item_focused();
+    const bool shown = available && !item_disabled();
+    if (clicked)
+        value = !value;
+    if (focused)
+        s_hint = hint;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 end(at.x + width, at.y + height);
+    console_frame(draw, at, end, focused, !shown);
+    const ImVec2 text = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, label);
+    draw->PushClipRect(at, ImVec2(end.x - px(110), end.y), true);
+    draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), at.y + (height - text.y) * .5f), shown ? paper : muted, label);
+    draw->PopClipRect();
+    // What it is now on the right, as the pause menu's settings show it: blue, white under the focus.
+    const char *state = available ? (value ? "ON" : "OFF") : unavailable;
+    const ImVec2 size = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, state);
+    const ImU32 state_ink = !shown ? muted : focused ? paper : value ? blue : muted;
+    draw->AddText(s_bold, px(17), ImVec2(end.x - px(24) - size.x, at.y + (height - size.y) * .5f), state_ink, state);
+    ImGui::EndDisabled();
+    ImGui::PopID();
+    return clicked;
+}
+
+// A row ReSkate has and the PS4 not yet: greyed, "NOT YET" at its end.
+static void not_yet(const char *label, const char *hint) {
+    bool off = false;
+    toggle_row(label, hint, off, false);
+}
+
+// The stepper behind a full screen slider: "< value >", left / right step it (held, it runs on after half a second and goes
+// four times faster after 1.2 s), the bar under it shows where the value sits in its range.
+template <class Value> static bool stepper(const char *id, Value *value, Value low, Value high, const char *format, double unit) {
+    const float width = ImGui::CalcItemWidth(), height = px(46);
+    ImGui::PushID(id);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImGui::InvisibleButton("##stepper", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    const bool focused = item_focused(), disabled = item_disabled();
+    if (focused && s_pending_hint)
+        s_hint = s_pending_hint;
+    int direction = 0;
+    if (focused && !disabled) {
+        if (left_pressed(true))
+            direction = -1;
+        if (right_pressed(true))
+            direction = 1;
+        if (direction || sideways_held())
+            ImGui::NavMoveRequestCancel();
     }
+    bool changed = false;
+    if (direction) {
+        const double speed = held_for() > 1.2f ? 4.0 : 1.0, range = (double)high - (double)low;
+        double next = (double)*value;
+        if (unit > 0)
+            next += direction * speed * unit;
+        else if (std::is_integral<Value>::value)
+            next += direction * speed * (range / 40.0 > 1.0 ? (double)(long long)(range / 40.0 + 0.5) : 1.0);
+        else
+            next += direction * speed * range / 40.0;
+        next = next < (double)low ? (double)low : next > (double)high ? (double)high : next;
+        const Value stepped = std::is_integral<Value>::value ? (Value)(next + (next >= 0 ? 0.5 : -0.5)) : (Value)next;
+        if (stepped != *value) {
+            *value = stepped;
+            changed = true;
+        }
+    }
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 end(at.x + width, at.y + height);
+    console_frame(draw, at, end, focused, disabled);
+    arrows(draw, at, end, focused);
+    char text[96];
+    snprintf(text, sizeof(text), format && *format ? format : (std::is_integral<Value>::value ? "%d" : "%.2f"), *value);
+    const ImVec2 size = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, text);
+    draw->AddText(s_bold, px(17), ImVec2(at.x + (width - size.x) * .5f, at.y + (height - size.y) * .5f - px(4)), disabled ? muted : paper, text);
+    const float bar_left = at.x + px(48), bar_width = width - px(96);
+    const double fraction = high > low ? ((double)*value - (double)low) / ((double)high - (double)low) : 0.0;
+    const int ticks = 20;
+    const float tick = bar_width / ticks;
+    for (int i = 0; i < ticks; ++i) {
+        const bool lit = (i + 0.5) / ticks <= fraction;
+        draw->AddRectFilled(ImVec2(bar_left + tick * i + px(1), end.y - px(10)), ImVec2(bar_left + tick * (i + 1) - px(1), end.y - px(6)),
+                            lit ? (focused ? paper : blue) : IM_COL32(255, 255, 255, 40));
+    }
+    ImGui::PopID();
+    return changed;
+}
+static bool slider_float(const char *id, float *value, float low, float high, const char *format, double unit = 0) {
+    return stepper(id, value, low, high, format, unit);
+}
+static bool slider_int(const char *id, int *value, int low, int high, const char *format) { return stepper(id, value, low, high, format, 1); }
+
+// A label in its column, then the control beside it (ReSkate's field()).
+static void field(const char *label, const char *hint = nullptr) {
+    s_pending_hint = hint;
+    const float start = ImGui::GetCursorPosX(), y = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(y + px(13));
+    ImGui::TextUnformatted(label);
+    ImGui::SameLine(start + px(300));
+    ImGui::SetCursorPosY(y);
+    ImGui::SetNextItemWidth(-FLT_MIN);
 }
 
 static void info_row(const char *label, const char *value) {
-    const float x0 = ImGui::GetCursorPosX();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+    const float start = ImGui::GetCursorPosX();
+    ImGui::PushStyleColor(ImGuiCol_Text, muted);
     ImGui::TextUnformatted(label);
     ImGui::PopStyleColor();
-    ImGui::SameLine(0.0f, 0.0f);
-    ImGui::SetCursorPosX(x0 + 210.0f);
+    ImGui::SameLine(start + px(300));
+    ImGui::PushTextWrapPos(0);
     ImGui::TextUnformatted(value);
+    ImGui::PopTextWrapPos();
 }
 
-static int page_nav_allowed(void) {
-    /* D-pad always walks page widgets after Cross opens a tab (mouse is optional cursor). */
-    return s_focus == FOCUS_PAGE;
+static void note(const char *text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, muted);
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
 }
 
-static void claim_page_item_focus(void) {
-    if (!s_page_focus_pending)
-        return;
-    ImGui::SetItemDefaultFocus();
-    s_page_focus_pending = 0;
+static void warn(const char *text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, warning);
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::PopStyleColor();
 }
 
-static void begin_card(const char *title, const char *subtitle) {
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::ColorConvertU32ToFloat4(tile));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
-    /* Flatten so D-pad walks checkboxes across cards; NoNav while rail / mouse mode. */
-    const ImGuiChildFlags child_flags = ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding |
-                                        (page_nav_allowed() ? ImGuiChildFlags_NavFlattened : ImGuiChildFlags_None);
-    const ImGuiWindowFlags card_flags = page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav;
-    ImGui::BeginChild(title, ImVec2(0.0f, 0.0f), child_flags, card_flags);
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    ImGui::TextUnformatted(title);
-    if (subtitle && subtitle[0]) {
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("%s", subtitle);
-        ImGui::PopStyleColor();
+// One row of equal tiles as the pause menu's buttons, blue under the focus, white for the one that is on. Returns the one pressed.
+struct RowButton {
+    const char *label;
+    bool enabled;
+    bool on;
+    const char *hint;
+};
+static int button_row(const char *id, const RowButton *buttons, int count) {
+    int pressed = -1;
+    ImGui::PushID(id);
+    const float gap = px(10), height = px(50);
+    const float width = (ImGui::GetContentRegionAvail().x - gap * (float)(count - 1)) / (float)count;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    for (int i = 0; i < count; i++) {
+        const RowButton &button = buttons[i];
+        if (i)
+            ImGui::SameLine(0, gap);
+        ImGui::PushID(i);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::BeginDisabled(!button.enabled);
+        if (ImGui::InvisibleButton("##button", ImVec2(width, height), ImGuiButtonFlags_EnableNav))
+            pressed = i;
+        const bool enabled = button.enabled && !item_disabled();
+        ImGui::EndDisabled();
+        const bool lit = enabled && item_focused();
+        if (lit && button.hint)
+            s_hint = button.hint;
+        const ImVec2 end(at.x + width, at.y + height);
+        const ImU32 fill = lit ? blue : button.on ? paper : enabled ? IM_COL32(26, 26, 26, 235) : IM_COL32(26, 26, 26, 140);
+        rough_rect(draw, at, end, fill, (unsigned)ImGui::GetItemID() & 0xfff);
+        const char *shown_end = ImGui::FindRenderedTextEnd(button.label);
+        const ImVec2 size = s_bold->CalcTextSizeA(px(16), FLT_MAX, 0, button.label, shown_end);
+        draw->PushClipRect(at, end, true);
+        const float x = (width - size.x) * .5f > px(10) ? (width - size.x) * .5f : px(10);
+        draw->AddText(s_bold, px(16), ImVec2(at.x + x, at.y + (height - size.y) * .5f), !enabled ? muted : button.on && !lit ? black : paper,
+                      button.label, shown_end);
+        draw->PopClipRect();
+        ImGui::PopID();
     }
-    ImGui::PopItemFlag();
-    ImGui::Spacing();
+    ImGui::PopID();
+    return pressed;
+}
+static bool primary_button(const char *label, bool enabled = true, const char *hint = nullptr) {
+    const RowButton button = {label, enabled, false, hint};
+    return button_row(label, &button, 1) == 0;
+}
+
+// A row of a list (a map, a challenge): its name, something about it at the right end.
+static bool list_row(const char *id, const char *text, const char *side, bool current, bool enabled) {
+    ImGui::PushID(id);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x, height = px(48);
+    ImGui::BeginDisabled(!enabled);
+    const bool clicked = ImGui::InvisibleButton("##row", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    ImGui::EndDisabled();
+    const bool lit = enabled && item_focused();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 end(at.x + width, at.y + height);
+    rough_rect(draw, at, end, lit ? blue : current ? paper : IM_COL32(26, 26, 26, 200), (unsigned)ImGui::GetItemID() & 0xfff);
+    const ImU32 text_ink = lit ? paper : current ? black : enabled ? paper : muted;
+    const ImVec2 side_size = s_body->CalcTextSizeA(px(15), FLT_MAX, 0, side);
+    draw->PushClipRect(at, ImVec2(end.x - side_size.x - px(36), end.y), true);
+    draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), at.y + (height - px(17)) * .5f), text_ink, text);
+    draw->PopClipRect();
+    draw->AddText(s_body, px(15), ImVec2(end.x - side_size.x - px(18), at.y + (height - side_size.y) * .5f),
+                  lit ? paper : current ? IM_COL32(40, 40, 40, 255) : muted, side);
+    ImGui::PopID();
+    return clicked && enabled;
+}
+
+// Full screen a card is a group, not a child window: its controls can always be reached by the D-pad.
+static void begin_card(const char *title, const char *subtitle) {
+    ImGui::PushID(title);
+    ImGui::BeginGroup();
+    ImGui::Dummy(ImVec2(0, px(2)));
+    if (title) {
+        ImGui::PushFont(s_bold, px(22));
+        ImGui::TextUnformatted(title);
+        ImGui::PopFont();
+        if (subtitle && subtitle[0]) {
+            ImGui::SameLine(0, px(10));
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(4));
+            ImGui::PushStyleColor(ImGuiCol_Text, muted);
+            ImGui::TextUnformatted(subtitle);
+            ImGui::PopStyleColor();
+        }
+        ImGui::Dummy(ImVec2(0, px(4)));
+    }
 }
 
 static void end_card(void) {
-    /* Accent drawn inside the child (clipped) — drawing on the parent after
-     * EndChild left a tall blue streak down the panel when pages changed. */
-    {
-        const ImVec2 wp = ImGui::GetWindowPos();
-        const ImVec2 ws = ImGui::GetWindowSize();
-        ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->PushClipRect(wp, ImVec2(wp.x + ws.x, wp.y + ws.y), true);
-        dl->AddRectFilled(wp, ImVec2(wp.x + 3.0f, wp.y + ws.y), blue);
-        dl->PopClipRect();
-    }
-    ImGui::Spacing();
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor();
-    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+    ImGui::Dummy(ImVec2(0, px(10)));
+    ImGui::EndGroup();
+    ImGui::PopID();
+    ImGui::Dummy(ImVec2(0, px(8)));
 }
 
-/* A row of sub-category tabs, as ReSkate's category_tabs: L2 / R2 step them, Cross on one opens it. */
-static int s_tabs[PAGE_COUNT];
+// A switch kept in RS_CONFIG (saved to menu.ini by cfg_set).
+static bool cfg_toggle(const char *label, const char *hint, const char *key) {
+    bool on = cfg_enabled(key) != 0;
+    if (!toggle_row(label, hint, on))
+        return false;
+    cfg_set(key, on ? 1 : 0);
+    return true;
+}
+
+// The right stick scrolls the window it is called in.
+static void pad_scroll(void) {
+    const float ry = g_pad.getRightStickY(0);
+    if (ry > 0.18f || ry < -0.18f)
+        ImGui::SetScrollY(ImGui::GetScrollY() + ry * px(48));
+}
+
+// The page's row of tabs as the pause menu's: rough tiles, the open one white with the game's blue line under it, L2 and R2 at the
+// ends (they step through them). The tab's body follows in its own scrolling region, closed by end_tabs().
 static int category_tabs(const char *const *labels, int count) {
     int &sel = s_tabs[s_page];
     if (sel < 0 || sel >= count)
         sel = 0;
-    if (page_nav_allowed()) {
+    const int was = sel;
+    if (!ImGui::IsAnyItemActive()) {
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadL2, false))
             sel = (sel + count - 1) % count;
         if (ImGui::IsKeyPressed(ImGuiKey_GamepadR2, false))
             sel = (sel + 1) % count;
     }
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    // In the pause menu's own units (hub_page.cpp: 4K pixels), as ReSkate draws them on a 1080-line screen.
+    const float u = s_ui / 2.6f;
+    const float height = 84 * u, size = 44 * u;
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    float x = start.x;
+    x += keycap(draw, u * 2.2f, ImVec2(x, start.y + 20 * u), "L2", "") + 4 * u;
     for (int i = 0; i < count; i++) {
-        if (i)
-            ImGui::SameLine();
-        const bool on = i == sel;
-        if (on)
-            push_primary_button();
-        if (ImGui::Button(labels[i]))
+        const float width = s_bold->CalcTextSizeA(size, FLT_MAX, 0, labels[i]).x + 56 * u;
+        ImGui::SetCursorScreenPos(ImVec2(x, start.y));
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##section", ImVec2(width, height), ImGuiButtonFlags_EnableNav))
             sel = i;
+        const bool lit = item_focused();
+        const unsigned seed = (unsigned)ImGui::GetItemID();
+        ImGui::PopID();
+        const bool on = sel == i;
+        const ImVec2 p(x, start.y), q(x + width, start.y + height);
+        rough_rect(draw, p, q, lit && !on ? blue : on ? paper : IM_COL32(26, 26, 26, 200), seed & 0xfff);
+        draw->AddText(s_bold, size, ImVec2(p.x + 28 * u, p.y + (height - size) * .5f), on ? black : paper, labels[i]);
         if (on)
-            pop_primary_button();
+            draw->AddRectFilled(ImVec2(p.x + 6 * u, q.y + 4 * u), ImVec2(q.x - 6 * u, q.y + 14 * u), blue, 5 * u);
+        x = q.x + 20 * u;
     }
-    ImGui::Dummy(ImVec2(0.0f, 6.0f));
+    keycap(draw, u * 2.2f, ImVec2(x, start.y + 20 * u), "R2", "");
+    ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + (84 + 64) * u));
+    if (sel != was)
+        s_focus_pending = 1;
+    s_tabbed = 1;
+    ImGui::PushID(sel);
+    ImGui::BeginChild("tab", ImVec2(0, ImGui::GetContentRegionAvail().y), ImGuiChildFlags_NavFlattened);
     return sel;
 }
 
-static void draw_home_page(void) {
-    RsDebugUiStatus st = {};
-    rs_debug_ui_fill_status(&st);
-    char buf[96];
-
-    begin_card("STATUS", "Offline boot diagnostics");
-    snprintf(buf, sizeof(buf), "%llu ms", (unsigned long long)st.elapsed_ms);
-    info_row("Uptime", buf);
-    info_row("client_tick", st.client_tick_hooked ? "hooked" : "no");
-    info_row("menu_execute", st.exec_hook_installed ? "hooked" : "no");
-    info_row("menu_expression", st.menu_hook_installed ? "hooked" : "no");
-    snprintf(buf, sizeof(buf), "0x%llx", (unsigned long long)st.client_ptr);
-    info_row("Client", buf);
-    snprintf(buf, sizeof(buf), "0x%08x", g_pad.buttons);
-    info_row("Pad", buf);
-    end_card();
-
-    begin_card("CONTROLS", nullptr);
-    ImGui::BulletText("D-pad — move rail highlight");
-    ImGui::BulletText("Cross — open highlighted page");
-    ImGui::BulletText("Circle — back to rail / close");
-    ImGui::BulletText("Square + left stick — move window");
-    ImGui::BulletText("Cross on a tab — then D-pad / Cross for that page");
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("MAP, PROGRESS, BUILD, SKATER, ONLINE and SETTINGS are live. Other pages stay stubs.");
-    ImGui::PopStyleColor();
-    end_card();
+static void end_tabs(void) {
+    pad_scroll();
+    ImGui::EndChild();
+    ImGui::PopID();
 }
 
-static void draw_stub_page(const char *feature, const char *pc_note) {
-    begin_card(feature, "Coming to OrbiSkate — not wired on PS4 yet");
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("%s", pc_note);
-    ImGui::PopStyleColor();
-    ImGui::Spacing();
-    ImGui::BeginDisabled(true);
-    bool off = false;
-    ImGui::Checkbox("Enable when ready", &off);
+// ---------------------------------------------------------------- pages
+
+// A HOME tile in the pause menu's look: its name at the top, what it is now (ON, OFF) or the page it opens under it.
+static bool home_tile(const char *id, const char *name, const char *value, ImVec2 size, bool enabled, bool on, const char *hint,
+                      bool big_value = true) {
+    ImGui::BeginDisabled(!enabled);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const bool pressed = ImGui::InvisibleButton(id, size, ImGuiButtonFlags_EnableNav);
+    const bool focused = item_focused();
+    const unsigned seed = (unsigned)ImGui::GetItemID() & 0xfff;
     ImGui::EndDisabled();
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextUnformatted("Circle — back to page list");
-    ImGui::PopStyleColor();
-    end_card();
+    if (focused)
+        s_hint = hint;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 end(at.x + size.x, at.y + size.y);
+    const bool lit = enabled && focused;
+    rough_rect(draw, at, end, lit ? blue : enabled ? IM_COL32(26, 26, 26, 235) : IM_COL32(26, 26, 26, 140), seed);
+    draw->PushClipRect(at, end, true);
+    draw->AddText(s_bold, px(14), ImVec2(at.x + px(18), at.y + px(14)), lit ? paper : muted, name);
+    const float value_size = big_value ? px(24) : px(15);
+    const ImU32 value_ink = !enabled ? muted : lit ? paper : on ? blue : paper;
+    draw->AddText(big_value ? s_bold : s_body, value_size, ImVec2(at.x + px(18), end.y - px(16) - value_size), value_ink, value, nullptr,
+                  size.x - px(36));
+    draw->PopClipRect();
+    return enabled && pressed;
+}
+
+static void heading(const char *text) {
+    ImGui::PushFont(s_bold, px(22));
+    ImGui::TextUnformatted(text);
+    ImGui::PopFont();
+    ImGui::Dummy(ImVec2(0, px(2)));
+}
+
+static void draw_home_page(void) {
+    const float gap = px(12);
+    const int columns = 5;
+    const float width = (ImGui::GetContentRegionAvail().x - gap * (columns - 1)) / columns;
+    const float left = ImGui::GetCursorPosX();
+    auto place = [&](int column) { ImGui::SameLine(left + (width + gap) * (float)column); };
+    const ImVec2 size(width, px(96));
+
+    // ---- the switches people reach for while skating
+    heading("QUICK");
+    home_tile("##time", "TIME OF DAY", k_not_yet, size, false, false, "Not on PS4 yet.");
+    place(1);
+    const bool noclip = rs_skater_noclip() != 0;
+    if (home_tile("##noclip", "NOCLIP", noclip ? "ON" : "OFF", size, true, noclip, "Fly with the normal player camera, through anything."))
+        rs_skater_set_noclip(noclip ? 0 : 1);
+    place(2);
+    const bool no_bail = rs_skater_no_bail() != 0;
+    if (home_tile("##no-bail", "NO BAIL", no_bail ? "ON" : "OFF", size, rs_skater_no_bail_ready() != 0, no_bail, "Never wipe out."))
+        rs_skater_set_no_bail(no_bail ? 0 : 1);
+    place(3);
+    home_tile("##hide-hud", "HIDE HUD", k_not_yet, size, false, false, "Not on PS4 yet.");
+    place(4);
+    RsFirstPersonStatus fp = {};
+    rs_first_person_fill_status(&fp);
+    const bool first_person = rs_first_person() != 0;
+    if (home_tile("##first-person", "FIRST PERSON", first_person ? "ON" : "OFF", size, fp.allowed != 0, first_person,
+                  "See it through your skater's eyes."))
+        rs_first_person_set(first_person ? 0 : 1);
+    ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
+    const bool freecam = rs_freecam_requested() != 0;
+    if (home_tile("##freecam", "FREECAM", freecam ? "ON" : "OFF", size, true, freecam, "Leave your skater and fly the camera."))
+        rs_freecam_request(freecam ? 0 : 1);
+    ImGui::Dummy(ImVec2(0, px(18)));
+
+    // ---- the rest of the menu
+    heading("GO TO");
+    const int state = online_state();
+    const char *session = state == 3 ? "In a session" : "Sessions on ReSkateServer";
+    if (home_tile("##go-online", "ONLINE", session, ImVec2(width * 2 + gap, size.y), true, state == 3, "Create or leave a session.", false))
+        open_page(PAGE_ONLINE);
+    place(2);
+    if (home_tile("##go-map", "MAP", "Travel, parks, time and weather", size, true, false, "Pick a map and load it.", false))
+        open_page(PAGE_MAP);
+    place(3);
+    if (home_tile("##go-addons", "ADDONS", "Music", size, true, false, "What OrbiSkate adds to skate.", false))
+        open_page(PAGE_ADDONS), s_tabs[PAGE_ADDONS] = 0;
+    place(4);
+    if (home_tile("##go-music", "MUSIC", "Now playing, queue, sources", size, true, false, "Your music in the game's player.", false))
+        open_page(PAGE_ADDONS), s_tabs[PAGE_ADDONS] = 1;
+    ImGui::Dummy(ImVec2(0, gap - ImGui::GetStyle().ItemSpacing.y));
+    if (home_tile("##go-skater", "SKATER", "Freecam, first person, cheats", size, true, false,
+                  "The free camera, first person, noclip and the boosts.", false))
+        open_page(PAGE_SKATER);
+    place(1);
+    if (home_tile("##go-sandbox", "SANDBOX", "Tuning, practice, HUD", size, true, false, "Tune the game's feel and drill your lines.", false))
+        open_page(PAGE_SANDBOX);
+    place(2);
+    if (home_tile("##go-build", "BUILD", "Park editor, park mods", size, true, false, "Make the park yours.", false))
+        open_page(PAGE_BUILD);
+    place(3);
+    if (home_tile("##go-mods", "MODS", "Yours and the official ones", size, true, false, "The mods the game has loaded.", false))
+        open_page(PAGE_MODS);
+    place(4);
+    if (home_tile("##go-settings", "SETTINGS", "Controls, screen, performance", size, true, false,
+                  "How the menu looks, the frame rate, the game's switches.", false))
+        open_page(PAGE_SETTINGS);
 }
 
 static void draw_online_page(void) {
     int state = online_state();
     const char *code = online_pairing_code();
-    begin_card("SESSION", "Custom sessions on ReSkateServer");
+    begin_card("SESSION", "ReSkateServer");
     if (code) {
-        ImGui::Text("Link code: %s", code);
-        ImGui::TextWrapped("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
+        info_row("Link code", code);
+        note("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
     } else if (state == 2) {
-        ImGui::TextUnformatted("Joining...");
+        note("Joining...");
     } else if (state == 3) {
-        ImGui::Text("In a session, slot %d", online_slot());
-        if (ImGui::Button("Leave session"))
+        char slot[32];
+        snprintf(slot, sizeof(slot), "%d", online_slot());
+        info_row("In a session, slot", slot);
+        if (primary_button("LEAVE SESSION", true, "Leave the session."))
             online_request_leave();
-        claim_page_item_focus();
     } else {
-        ImGui::TextUnformatted(state == 1 ? "Online: linked" : "Online: not started");
-        push_primary_button();
-        if (ImGui::Button("Create session"))
+        info_row("Online", state == 1 ? "linked" : "not started");
+        if (primary_button("CREATE SESSION", true, "Host a session of 8 on ReSkateServer."))
             online_request_create("OrbiSkate", 8, "", "");
-        pop_primary_button();
-        claim_page_item_focus();
     }
     end_card();
-}
-
-static void cfg_toggle(const char *label, const char *hint, const char *key) {
-    bool on = cfg_enabled(key) != 0;
-    if (ImGui::Checkbox(label, &on))
-        cfg_set(key, on ? 1 : 0);
-    claim_page_item_focus();
-    if (hint && hint[0]) {
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("%s", hint);
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
-    }
 }
 
 static void draw_map_page(void) {
-    begin_card("TRAVEL", "Ferry maps + dump extras (SDM Int B, FTUE). Loads Root + level.");
-    if (!cfg_enabled("local_travel")) {
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("local_travel is off (config.ini).");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
-    } else {
-        const int n = travel_destination_count();
-        if (n <= 0) {
-            ImGui::TextUnformatted("No destinations for this game version.");
+    static const char *const k_tabs[] = {"TRAVEL", "PARKS", "TIME AND WEATHER", "LAYERS AND CROWDS"};
+    const int tab = category_tabs(k_tabs, 4);
+    if (tab == 0) {
+        begin_card("TRAVEL", "Ferry maps and the dump's extras");
+        if (!cfg_enabled("local_travel")) {
+            warn("local_travel is off.");
+        } else if (travel_destination_count() <= 0) {
+            note("No destinations for this game version.");
         } else {
-            ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-            ImGui::TextWrapped("Use in-world after splash. Extras past San Van Open are experimental.");
-            ImGui::PopStyleColor();
-            ImGui::PopItemFlag();
-            ImGui::Spacing();
-            for (int i = 0; i < n; i++) {
-                ImGui::PushID(i);
-                if (ImGui::Button(travel_destination_name(i), ImVec2(-1.0f, 0.0f))) {
-                    if (!travel_queue_destination(i))
-                        ImGui::OpenPopup("travel-fail");
-                }
-                claim_page_item_focus();
-                ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-                ImGui::TextUnformatted(travel_destination_id(i));
-                ImGui::PopStyleColor();
-                ImGui::PopItemFlag();
-                ImGui::Spacing();
-                ImGui::PopID();
-            }
-            if (ImGui::BeginPopup("travel-fail")) {
-                ImGui::TextUnformatted("Travel not queued (hook off or bad index).");
-                ImGui::EndPopup();
+            note("Use it in the world, after the splash screen. Maps past San Van Open are experimental.");
+            static int s_failed = -1;
+            for (int i = 0; i < travel_destination_count(); i++) {
+                char id[16];
+                snprintf(id, sizeof(id), "dest%d", i);
+                if (list_row(id, travel_destination_name(i), s_failed == i ? "not queued (hook off)" : travel_destination_id(i), false, true))
+                    s_failed = travel_queue_destination(i) ? -1 : i;
             }
         }
-    }
-    end_card();
-}
-
-static void draw_build_page(void) {
-    begin_card("PLACEMENTS", "Save and restore placed objects (objects.sqlite3)");
-    cfg_toggle("Save and restore placed objects",
-               "local_placements — friend's offline placements path. Needs a map load to apply.",
-               "local_placements");
-    cfg_toggle("Log placement events", "log_placements — verbose placement hooks.", "log_placements");
-    end_card();
-
-    begin_card("NOT YET", nullptr);
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-    ImGui::TextWrapped("Park editor viewport and park mods — PC-only for now.");
-    ImGui::PopStyleColor();
-    end_card();
-}
-
-static void draw_progress_page(void) {
-    static const char *const k_tabs[] = {"CHALLENGES", "BUS STOPS", "PROFILE"};
-    const int tab = category_tabs(k_tabs, 3);
-    if (tab == 2) {
-        begin_card("DISTRICTS", "Neighborhood ranks");
-        cfg_toggle("Keep all districts maxed",
-                   "unlock_neighborhoods — default ON with friend's offline build.",
-                   "unlock_neighborhoods");
         end_card();
     }
     if (tab == 1) {
-        begin_card("BUS STOPS", nullptr);
-        bool bus = cfg_enabled("unlock_bus_stops") != 0;
-        if (ImGui::Checkbox("Unlock all bus stops", &bus)) {
-            cfg_set("unlock_bus_stops", bus ? 1 : 0);
-            if (bus)
-                unlock_bus_stops();
-        }
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("unlock_bus_stops — default ON. Turning on again grants any missing stop entitlements.");
-        ImGui::PopStyleColor();
+        begin_card("ROTATING PARKS", "San Vansterdam");
+        not_yet("Randomize on launch", "A random layout in every slot once each time the game starts.");
         end_card();
     }
+    if (tab == 2) {
+        begin_card("TIME OF DAY", nullptr);
+        not_yet("Time of day", "Morning, noon, afternoon, evening, night.");
+        end_card();
+        begin_card("POST PROCESSING", nullptr);
+        not_yet("Post processing", "The game's colour grading and effects.");
+        end_card();
+    }
+    if (tab == 3) {
+        begin_card("WORLD LAYERS", nullptr);
+        not_yet("World layers", "Turn the level's layers on and off.");
+        end_card();
+        begin_card("POPULATION", nullptr);
+        not_yet("Crowds", "Pedestrians and traffic.");
+        end_card();
+    }
+    end_tabs();
+}
+
+static void draw_build_page(void) {
+    static const char *const k_tabs[] = {"PARK EDITOR", "PARK MODS", "SAVED OBJECTS"};
+    const int tab = category_tabs(k_tabs, 3);
     if (tab == 0) {
+        begin_card("PARK EDITOR", nullptr);
+        not_yet("Park editor", "Place, move and save park objects.");
+        end_card();
+    }
+    if (tab == 1) {
+        begin_card("PARK MODS", nullptr);
+        not_yet("Park mods", "Parks made by others.");
+        end_card();
+    }
+    if (tab == 2) {
+        begin_card("OBJECT PERSISTENCE", "objects.sqlite3");
+        cfg_toggle("Save and restore placed objects", "Placed objects come back after a map load (local_placements).", "local_placements");
+        cfg_toggle("Log placement events", "Verbose placement hooks in the log (log_placements).", "log_placements");
+        end_card();
+    }
+    end_tabs();
+}
+
+static void draw_progress_page(void) {
+    static const char *const k_tabs[] = {"MISSIONS", "CHALLENGES", "BUS STOPS", "PROFILE"};
+    const int tab = category_tabs(k_tabs, 4);
+    if (tab == 0) {
+        begin_card("MISSIONS", nullptr);
+        not_yet("Missions", "The game's missions, started and replayed from here.");
+        end_card();
+    }
+    if (tab == 1) {
         begin_card("CHALLENGES", nullptr);
-        cfg_toggle("Local challenges", "local_challenges — catalog + save progress.", "local_challenges");
-        cfg_toggle("Start every goal completed",
-                   "complete_challenges — marks every criterion done in-game (all districts). Takes effect next tick.",
+        cfg_toggle("Local challenges", "Catalog and saved progress on the console (local_challenges).", "local_challenges");
+        cfg_toggle("Start every goal completed", "Marks every criterion done in-game, all districts. Takes effect next tick.",
                    "complete_challenges");
         if (cfg_enabled("local_challenges") && save_db_ready()) {
             const SaveDbChallenge *list = nullptr;
             int total = save_db_challenges(&list);
             if (total < 0)
-                ImGui::TextUnformatted("Catalog still loading…");
+                note("Catalog still loading...");
             else if (total == 0)
-                ImGui::TextUnformatted("No challenges.json on console.");
+                note("No challenges.json on the console.");
             else {
                 const int force = cfg_enabled("complete_challenges") != 0;
+                char summary[96], side[32];
                 int fully = 0;
                 for (int i = 0; i < total; i++) {
-                    if (force) {
-                        if (list[i].goal_count > 0)
-                            fully++;
-                        continue;
-                    }
                     int done = 0;
                     for (int g = 0; g < list[i].goal_count; g++)
-                        if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
+                        if (force || save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
                             done++;
                     if (list[i].goal_count > 0 && done >= list[i].goal_count)
                         fully++;
                 }
-                char summary[96];
-                snprintf(summary, sizeof(summary),
-                         force ? "%d challenges, %d fully complete (complete_challenges)"
-                               : "%d challenges, %d fully complete (saved)",
-                         total, fully);
-                ImGui::TextUnformatted(summary);
-                const ImGuiWindowFlags list_flags = page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav;
-                ImGui::BeginChild("challenge-list", ImVec2(0.0f, 180.0f), ImGuiChildFlags_Borders, list_flags);
+                snprintf(summary, sizeof(summary), "%d challenges, %d fully complete (%s)", total, fully, force ? "forced" : "saved");
+                note(summary);
                 const int show = total < 40 ? total : 40;
                 for (int i = 0; i < show; i++) {
                     int done = 0;
-                    if (force)
-                        done = list[i].goal_count;
-                    else {
-                        for (int g = 0; g < list[i].goal_count; g++)
-                            if (save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
-                                done++;
-                    }
-                    ImGui::Text("%s  %d/%d", list[i].id, done, list[i].goal_count);
+                    for (int g = 0; g < list[i].goal_count; g++)
+                        if (force || save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
+                            done++;
+                    snprintf(side, sizeof(side), "%d / %d", done, list[i].goal_count);
+                    list_row(list[i].id, list[i].id, side, list[i].goal_count > 0 && done >= list[i].goal_count, true);
                 }
-                if (total > show)
-                    ImGui::TextDisabled("…and %d more", total - show);
-                ImGui::EndChild();
+                if (total > show) {
+                    snprintf(summary, sizeof(summary), "...and %d more", total - show);
+                    note(summary);
+                }
             }
         }
         end_card();
     }
     if (tab == 2) {
-        begin_card("RIP SCORE", "Read-only on console for now (save has no write path yet)");
+        begin_card("BUS STOPS", nullptr);
+        bool bus = cfg_enabled("unlock_bus_stops") != 0;
+        if (toggle_row("Unlock all bus stops", "Turning it on again grants any missing stop entitlements.", bus)) {
+            cfg_set("unlock_bus_stops", bus ? 1 : 0);
+            if (bus)
+                unlock_bus_stops();
+        }
+        end_card();
+    }
+    if (tab == 3) {
+        begin_card("DISTRICT LEVELS", nullptr);
+        cfg_toggle("Keep all districts maxed", "Hold every district at its top level (unlock_neighborhoods).", "unlock_neighborhoods");
+        end_card();
+        begin_card("RIP SCORE", "Read only for now");
         if (!save_db_ready()) {
-            ImGui::TextUnformatted("Save DB not ready.");
+            note("Save not ready.");
         } else {
             SaveDbRipScore rip = {};
             int rc = save_db_rip_score(&rip);
             if (rc < 0)
-                ImGui::TextUnformatted("Loading…");
+                note("Loading...");
             else if (rc == 0)
-                ImGui::TextUnformatted("No saved RIP score row.");
+                note("No saved RIP score.");
             else {
                 char buf[96];
                 snprintf(buf, sizeof(buf), "%lld", (long long)rip.score);
@@ -462,6 +788,7 @@ static void draw_progress_page(void) {
         }
         end_card();
     }
+    end_tabs();
 }
 
 static void draw_skater_page(void) {
@@ -469,109 +796,100 @@ static void draw_skater_page(void) {
     rs_noclip_fill_status(&nc);
     char buf[96];
 
-    static const char *const k_tabs[] = {"FREECAM", "FIRST PERSON", "CHEATS", "TIME", "STATS"};
-    const int tab = category_tabs(k_tabs, 5);
+    static const char *const k_tabs[] = {"FREECAM", "FIRST PERSON", "CHEATS"};
+    const int tab = category_tabs(k_tabs, 3);
     if (tab == 0) {
-        begin_card("FREECAM", "Detach the camera and explore. Untested on console.");
+        begin_card("FREECAM", nullptr);
         bool flight = rs_freecam_requested() != 0;
-        if (ImGui::Checkbox("Freecam", &flight))
+        if (toggle_row("Freecam", "Detach the camera and explore. Untested on console.", flight))
             rs_freecam_request(flight ? 1 : 0);
-        claim_page_item_focus();
         bool block = rs_freecam_block_input() != 0;
-        if (ImGui::Checkbox("Block Input (controller flies the Freecam)", &block))
+        if (toggle_row("Block Input (Enable Controller Support)", "Block player input and use the controller for the Freecam.", block))
             rs_freecam_set_block_input(block ? 1 : 0);
-
-        float speed = rs_freecam_speed();
-        if (ImGui::SliderFloat("Flight speed (m/s)", &speed, 0.6f, 1500.0f, "%.1f", ImGuiSliderFlags_Logarithmic))
-            rs_freecam_set_speed(speed);
-
+        not_yet("Teleport to Freecam", "No teleport native found on PS4 yet.");
         const float custom = rs_freecam_fov();
-        float fov = custom > 0 ? custom : rs_freecam_game_fov() > 0 ? rs_freecam_game_fov() : 55.0f;
-        if (ImGui::SliderFloat("Freecam FOV", &fov, 40.0f, 120.0f, "%.0f"))
-            rs_freecam_set_fov(fov);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(custom <= 0);
-        if (ImGui::Button("Game FOV"))
+        int fov = (int)((custom > 0 ? custom : rs_freecam_game_fov() > 0 ? rs_freecam_game_fov() : 55.0f) + 0.5f);
+        field("Field of view");
+        if (slider_int("##free-camera-fov", &fov, 40, 120, custom > 0 ? "%d degrees" : "%d degrees (game)"))
+            rs_freecam_set_fov((float)fov);
+        if (primary_button("DEFAULT##fov", custom > 0, "Back to the game's field of view."))
             rs_freecam_set_fov(0.0f);
-        ImGui::EndDisabled();
-
-        ImGui::Spacing();
-        info_row("status", rs_freecam_status());
-        info_row("Teleport to Freecam", "not ported (no teleport native on PS4)");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("Close the menu to fly. Left stick moves, right stick looks, R2 / L2 up / down, L3 boost (x4).");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
+        // ReSkate's seven flight speeds (skate_menu_skater.cpp).
+        static const float k_speeds[7] = {0.6f, 3, 5, 15, 60, 300, 1500};
+        static const char *const k_speed_names[7] = {"Precise", "Slow", "Cruise", "Default", "Fast", "Travel", "Maximum"};
+        int selected = 3;
+        for (int i = 0; i < 7; i++)
+            if (rs_freecam_speed() > k_speeds[i] - .01f && rs_freecam_speed() < k_speeds[i] + .01f)
+                selected = i;
+        field("Flight speed", "Also used by Noclip.");
+        if (slider_int("##flight-speed", &selected, 0, 6, k_speed_names[selected]))
+            rs_freecam_set_speed(k_speeds[selected]);
+        info_row("Status", rs_freecam_status());
+        if (rs_freecam_requested())
+            note("Close the menu to fly. Left stick moves, right stick looks, R2 / L2 up / down, L3 boost.");
+        end_card();
+        begin_card("REPLAY EDITOR", nullptr);
+        not_yet("Keyframe smoothing", "The free camera glides through its keys instead of changing speed at each one.");
         end_card();
     }
     if (tab == 1) {
         RsFirstPersonStatus fp = {};
         rs_first_person_fill_status(&fp);
         RsFirstPersonSettings *set = rs_first_person_settings();
-        begin_card("FIRST PERSON", "See the world through the skater's eyes");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("Starts OFF each boot. Takes the game's FreeCamera and places it at the skater's eyes; the skater "
-                           "keeps its controls. Waits while Freecam holds the camera (and Freecam waits for it). Untested on console.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
-
+        begin_card("FIRST PERSON", nullptr);
         bool on = rs_first_person() != 0;
-        ImGui::BeginDisabled(!fp.allowed);
-        if (ImGui::Checkbox("First person", &on))
+        if (toggle_row("First person", "See the world through the skater's eyes. Waits while Freecam holds the camera. Untested on console.",
+                       on, fp.allowed != 0, "OFF IN CONFIG"))
             rs_first_person_set(on ? 1 : 0);
-        claim_page_item_focus();
-        ImGui::EndDisabled();
-
-        int fov = (int)(set->fov > 0 ? set->fov : fp.game_fov > 0 ? fp.game_fov : 55.0f);
-        if (ImGui::SliderInt("FOV (degrees)", &fov, 40, 120, "%d", ImGuiSliderFlags_AlwaysClamp))
+        int fov = (int)((set->fov > 0 ? set->fov : fp.game_fov > 0 ? fp.game_fov : 55.0f) + 0.5f);
+        field("Field of view");
+        if (slider_int("##first-person-fov", &fov, 40, 120, "%d degrees"))
             set->fov = (float)fov;
-        claim_page_item_focus();
-
         bool stabilize = set->stabilize != 0, flips = set->follow_flips != 0, hide = set->hide_head != 0;
-        if (ImGui::Checkbox("True first person", &stabilize))
+        if (toggle_row("True first person", "Keep the horizon level and the view steady; the head's heading is still followed.", stabilize))
             set->stabilize = stabilize;
-        claim_page_item_focus();
         ImGui::BeginDisabled(!stabilize);
-        ImGui::SliderFloat("Smoothing", &set->smoothing, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
-        claim_page_item_focus();
-        ImGui::SliderFloat("Head nod (up / down)", &set->head_pitch, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
-        claim_page_item_focus();
-        ImGui::SliderFloat("Head tilt (horizon roll)", &set->head_roll, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
-        claim_page_item_focus();
-        ImGui::SliderFloat("Head bob", &set->bob, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
-        claim_page_item_focus();
-        if (ImGui::Checkbox("Follow flips", &flips))
+        field("Smoothing");
+        slider_float("##fp-smoothing", &set->smoothing, 0, 100, "%.0f%%", 5);
+        field("Head nod (up / down)");
+        slider_float("##fp-head-pitch", &set->head_pitch, 0, 100, "%.0f%%", 5);
+        field("Head tilt (horizon roll)");
+        slider_float("##fp-head-roll", &set->head_roll, 0, 100, "%.0f%%", 5);
+        field("Head bob");
+        slider_float("##fp-bob", &set->bob, 0, 100, "%.0f%%", 5);
+        if (toggle_row("Follow flips", "Turn the view with the skater during flips and bails.", flips))
             set->follow_flips = flips;
-        claim_page_item_focus();
         ImGui::EndDisabled();
-        if (ImGui::Checkbox("Hide head", &hide))
+        if (toggle_row("Hide head", "Shrink the skater's head so it does not fill the view.", hide))
             set->hide_head = hide;
-        claim_page_item_focus();
-
-        ImGui::TextUnformatted("Position offset, metres from the head");
+        not_yet("Third person on foot", "Use the game's camera while walking.");
+        not_yet("First person in the camera cycle", "R3 on the board: high camera, low camera, first person.");
+        note("Nod, tilt and bob are the share of the head's own movement kept.");
+        end_card();
+        begin_card("SPRING ARM", nullptr);
+        not_yet("Spring", "Let the camera lag behind and soften animated head movement.");
+        note("Position offset, metres from the head");
         static const char *const k_offset[] = {"Right", "Up", "Forward"}, *const k_rotation[] = {"Pitch", "Yaw", "Roll"};
         for (int i = 0; i < 3; i++) {
-            ImGui::SliderFloat(k_offset[i], &set->offset[i], -3, 3, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            claim_page_item_focus();
+            field(k_offset[i]);
+            ImGui::PushID(i);
+            slider_float("##offset", &set->offset[i], -3, 3, "%.3f", 0.025);
+            ImGui::PopID();
         }
-        ImGui::TextUnformatted("Rotation offset, degrees");
+        note("Rotation offset, degrees");
         for (int i = 0; i < 3; i++) {
-            ImGui::SliderFloat(k_rotation[i], &set->rotation[i], -180, 180, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            claim_page_item_focus();
+            field(k_rotation[i]);
+            ImGui::PushID(i);
+            slider_float("##rotation", &set->rotation[i], -180, 180, "%.1f", 2.5);
+            ImGui::PopID();
         }
-        if (ImGui::Button("Reset settings"))
+        if (primary_button("RESET ARM SETTINGS"))
             rs_first_person_reset_settings();
-        claim_page_item_focus();
-
-        ImGui::Spacing();
-        info_row("allowed", fp.allowed ? "yes" : "no (first_person=0)");
-        info_row("camera", fp.active ? "ours (FreeCamera)" : "game");
-        info_row("local skater", fp.skater ? "seen" : "not seen");
+        info_row("Camera", fp.active ? "ours (FreeCamera)" : "game");
+        info_row("Local skater", fp.skater ? "seen" : "not seen");
         snprintf(buf, sizeof(buf), "%u", fp.mode);
-        info_row("camera mode", buf);
-        info_row("status", fp.status[0] ? fp.status : "-");
+        info_row("Camera mode", buf);
+        info_row("Status", fp.status[0] ? fp.status : "-");
         end_card();
     }
     if (tab == 2) {
@@ -612,136 +930,125 @@ static void draw_skater_page(void) {
         end_card();
     }
     if (tab == 2) {
-        begin_card("NO BAIL", "Never wipe out");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped(
-            "First step: the physics state selector never picks wipeout, the skater keeps its state. "
-            "The bail animation and sound may still play. Untested on console.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
+        begin_card("NO BAIL", nullptr);
         bool nobail = rs_skater_no_bail() != 0;
-        ImGui::BeginDisabled(!rs_skater_no_bail_ready());
-        if (ImGui::Checkbox("No Bail", &nobail))
+        if (toggle_row("No Bail", "Prevent new wipeouts: the physics state selector never picks wipeout. Recover from a bail first.", nobail,
+                       rs_skater_no_bail_ready() != 0, "WAITING"))
             rs_skater_set_no_bail(nobail ? 1 : 0);
-        claim_page_item_focus();
-        ImGui::EndDisabled();
         snprintf(buf, sizeof(buf), "%llu", rs_no_bail_filtered());
-        info_row("wipeouts refused", buf);
-        info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
+        info_row("Wipeouts refused", buf);
+        info_row("Hook", rs_no_bail_hooked() ? "ready" : "missing");
         end_card();
     }
     if (tab == 2) {
-        begin_card("BOOSTS", "Off-board velocity kick");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("Adds speed to the skater once, only while off the board (bailed or on foot). Untested on console.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
+        begin_card("BOOSTS", "Off the board only for now. Untested on console.");
         static float boost_forward = 15.0f, boost_up = 8.0f;
-        ImGui::SliderFloat("Forward (m/s)", &boost_forward, 1.0f, 100.0f, "%.0f");
-        claim_page_item_focus();
-        ImGui::SliderFloat("Up (m/s)", &boost_up, 1.0f, 60.0f, "%.0f");
-        claim_page_item_focus();
-        if (ImGui::Button("Forward boost"))
+        field("Forward boost");
+        slider_float("##forward-velocity", &boost_forward, 1.0f, 100.0f, "+%.0f", 1);
+        field("Up boost");
+        slider_float("##up-velocity", &boost_up, 1.0f, 60.0f, "+%.0f", 1);
+        const RowButton buttons[2] = {{"FORWARD BOOST", true, false, "Adds the forward speed once."},
+                                      {"UP BOOST", true, false, "Adds the up speed once."}};
+        const int pressed = button_row("boosts", buttons, 2);
+        if (pressed == 0)
             rs_skater_boost(boost_forward, 0.0f);
-        claim_page_item_focus();
-        ImGui::SameLine();
-        if (ImGui::Button("Up boost"))
+        if (pressed == 1)
             rs_skater_boost(0.0f, boost_up);
-        claim_page_item_focus();
+        not_yet("Revert Boost", "Speed boost when you land an auto revert or a board bend.");
+        note("Dark Pop is on SANDBOX > TUNE > TRICKLINING EXTRAS.");
         end_card();
     }
-    if (tab == 2) {
-        begin_card("DARK POP", "Catch a flip dark, press a D-pad direction in the air, land it dark");
+    end_tabs();
+}
+
+static void draw_sandbox_page(void) {
+    static const char *const k_tabs[] = {"TUNE", "PRACTICE", "MAP & HUD"};
+    const int tab = category_tabs(k_tabs, 3);
+    char buf[96];
+    if (tab == 0) {
+        begin_card("PHYSICS TUNING", nullptr);
+        not_yet("Presets and dials", "Tune the game's feel: presets, dials and switches.");
+        end_card();
+        begin_card("TRICKLINING EXTRAS", "What Skate 3's tricklining had");
         cfg_toggle("Dark Pop",
-                   "dark_pop: catch a flip trick dark (board upside down), press D-pad Left, Down or Right in the air and "
-                   "land it still dark: the game's sink-and-pop state throws the skater back up. Turn the board back over "
-                   "before landing and you land normally. Needs the No Bail hook. Untested on console.",
+                   "Catch a flip dark, press D-pad Left, Down or Right in the air and land it dark: the skater is thrown back up. "
+                   "Turn the board back over to land normally. Needs the No Bail hook. Untested on console.",
                    "dark_pop");
         RsDarkPopStatus dp = {};
         rs_dark_pop_status(&dp);
-        info_row("hook", rs_no_bail_hooked() ? "ready" : "missing");
+        info_row("Hook", rs_no_bail_hooked() ? "ready" : "missing");
         if (dp.board_ok)
             snprintf(buf, sizeof(buf), "%.2f", (double)dp.board_up);
         else
             snprintf(buf, sizeof(buf), "-");
-        info_row("board up (in the air)", buf);
-        info_row("armed", dp.armed ? "yes" : "no");
+        info_row("Board up (in the air)", buf);
+        info_row("Armed", dp.armed ? "yes" : "no");
         snprintf(buf, sizeof(buf), "%llu / %llu", (unsigned long long)dp.routes, (unsigned long long)dp.pops);
-        info_row("dark landings / pops", buf);
+        info_row("Dark landings / pops", buf);
         end_card();
     }
-    if (tab == 3) {
-        begin_card("GAME SPEED", "Slow motion (SimulationTime.TimeScale)");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("1.00 = the game's own speed. Applied within half a second, never in an online session. Untested on console.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
+    if (tab == 1) {
+        begin_card("GAME SPEED", "Slow motion for learning a line");
         float game_speed = rs_skater_game_speed();
-        if (ImGui::SliderFloat("Speed", &game_speed, 0.1f, 1.0f, "%.2fx"))
+        field("Speed", "How fast the whole game runs: 1x is normal. Never in an online session. Untested on console.");
+        if (slider_float("##game-speed", &game_speed, 0.1f, 1.0f, "x%.2f", 0.05))
             rs_skater_set_game_speed(game_speed);
-        claim_page_item_focus();
-        if (ImGui::Button("Normal speed"))
+        if (primary_button("NORMAL SPEED", game_speed < 0.999f))
             rs_skater_set_game_speed(1.0f);
-        claim_page_item_focus();
         RsSimTime sim = {};
         rs_skater_sim_time(&sim);
         if (sim.ready) {
             snprintf(buf, sizeof(buf), "%.3f", (double)sim.time_scale);
             info_row("TimeScale", buf);
             snprintf(buf, sizeof(buf), "%u / s", sim.sim_rate);
-            info_row("sim rate", buf);
+            info_row("Sim rate", buf);
             snprintf(buf, sizeof(buf), "%.0f", (double)sim.max_sim_fps);
-            info_row("max sim fps", buf);
+            info_row("Max sim fps", buf);
         } else {
-            info_row("settings", "not found yet");
+            info_row("Settings", "not found yet");
         }
         end_card();
+        begin_card("MARKERS", "Saved for each map");
+        not_yet("Return after a bail", "Go back to the selected marker when the skater wipes out.");
+        end_card();
+        begin_card("TELEPORT", nullptr);
+        not_yet("Teleport", "No teleport native found on PS4 yet.");
+        end_card();
     }
-    if (tab == 4) {
+    if (tab == 2) {
+        begin_card("HUD", nullptr);
+        not_yet("Speed and air HUD", "Speed, air time and height in the corner while you skate.");
+        end_card();
         begin_card("HALL OF MEAT", "Bails and the game's slam score");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("Bails as the physics state selector picks them (none while No Bail is on); slam score read from the "
-                           "game's score HUD. Read-only. Untested on console.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
         RsBailStats bails = {};
         rs_bail_stats(&bails);
         snprintf(buf, sizeof(buf), "%u%s", bails.bails, bails.in_bail ? " (bailing)" : "");
-        info_row("bails", buf);
+        info_row("Bails", buf);
         snprintf(buf, sizeof(buf), "%.1f s / %.1f s", (double)bails.last_seconds, (double)bails.longest_seconds);
-        info_row("last / longest", buf);
+        info_row("Last / longest", buf);
         snprintf(buf, sizeof(buf), "%.0f / %.0f", (double)bails.last_slam, (double)bails.best_slam);
-        info_row("slam last / best", buf);
-        if (ImGui::Button("Reset bails"))
+        info_row("Slam last / best", buf);
+        if (primary_button("RESET BAILS"))
             rs_bail_reset();
-        claim_page_item_focus();
-        ImGui::Spacing();
         RsScoreHud hud = {};
         rs_score_hud(&hud);
         if (hud.ready) {
             snprintf(buf, sizeof(buf), "%.0f x%.1f%s%s", (double)hud.line_score, (double)hud.multiplier, hud.action ? " live" : "",
                      hud.slam ? " SLAM" : "");
-            info_row("line", buf);
+            info_row("Line", buf);
             snprintf(buf, sizeof(buf), "%s %s", hud.header[0] ? hud.header : "-", hud.descriptor);
-            info_row("sequence", buf);
+            info_row("Sequence", buf);
             snprintf(buf, sizeof(buf), "%u / %u", hud.landed, hud.broken);
-            info_row("tricks ok / broken", buf);
+            info_row("Tricks ok / broken", buf);
             snprintf(buf, sizeof(buf), "%.0f (x%.1f)", (double)hud.last_points, (double)hud.last_multiplier);
-            info_row("last trick", buf);
+            info_row("Last trick", buf);
         } else {
-            info_row("score HUD", cfg_enabled("score_hud") ? "not found yet" : "off");
+            info_row("Score HUD", cfg_enabled("score_hud") ? "not found yet" : "off");
         }
         end_card();
-    }
-    if (tab == 4) {
         begin_card("TRICK FEED", "The score HUD's trick list");
-        cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.",
-                   "trick_feed");
-        info_row("hook", rs_trick_feed_hooked() ? "ready" : "missing");
+        cfg_toggle("Trick feed", "Reads each trick the game writes to its trick list (newest first). Untested on console.", "trick_feed");
+        info_row("Hook", rs_trick_feed_hooked() ? "ready" : "missing");
         RsTrickNote notes[8];
         int note_count = rs_trick_feed(notes, 8);
         for (int i = 0; i < note_count; i++) {
@@ -752,79 +1059,101 @@ static void draw_skater_page(void) {
         }
         end_card();
     }
+    end_tabs();
 }
 
-static void draw_settings_page(void) {
-    static const char *const k_tabs[] = {"DISPLAY", "MENU", "GAMEPLAY"};
-    const int tab = category_tabs(k_tabs, 3);
+static void draw_addons_page(void) {
+    static const char *const k_tabs[] = {"ALL ADDONS", "MUSIC"};
+    const int tab = category_tabs(k_tabs, 2);
     if (tab == 0) {
-        begin_card("DISPLAY", "Frame rate");
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("60 fps: the display flips every vblank instead of every second one, with dynamic resolution "
-                           "(16 ms GPU target, down to 50 %). The PS4 CPU holds the game near 30 (one simulation step a "
-                           "frame); late frames at once lets it run a little above. Off by default.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
-        int fps_state = fps60_state();
-        bool fps60 = cfg_enabled("fps60") != 0;
-        ImGui::BeginDisabled(fps_state < 0);
-        if (ImGui::Checkbox("60 fps", &fps60))
-            cfg_set("fps60", fps60 ? 1 : 0);
-        claim_page_item_focus();
-        ImGui::EndDisabled();
-        bool tear = cfg_enabled("fps60_tear") != 0;
-        ImGui::BeginDisabled(!fps60);
-        if (ImGui::Checkbox("Show late frames at once (tearing)", &tear))
-            cfg_set("fps60_tear", tear ? 1 : 0);
-        claim_page_item_focus();
-        ImGui::EndDisabled();
-        static float s_render_scale = 1.0f;
-        static bool s_scale_on;
-        if (ImGui::Checkbox("Lower render scale (session)", &s_scale_on))
-            fps60_set_render_scale(s_scale_on ? s_render_scale : 0);
-        claim_page_item_focus();
-        ImGui::BeginDisabled(!s_scale_on);
-        if (ImGui::SliderFloat("Render scale", &s_render_scale, 0.5f, 1.0f, "%.2f") && s_scale_on)
-            fps60_set_render_scale(s_render_scale);
-        claim_page_item_focus();
-        ImGui::EndDisabled();
-        char scale[32];
-        snprintf(scale, sizeof(scale), "%.2f", (double)fps60_render_scale());
-        info_row("render scale", scale);
-        info_row("applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
-        char rate[32];
-        snprintf(rate, sizeof(rate), "%.1f", (double)overlay_flip_rate());
-        info_row("frame rate", rate);
+        begin_card("MUSIC", "Your own files and radio through the game's music player.");
+        if (primary_button("OPEN MUSIC", true, "Open MUSIC."))
+            s_tabs[PAGE_ADDONS] = 1, s_focus_pending = 1;
         end_card();
     }
     if (tab == 1) {
-        begin_card("MENU", "Controls for this overlay");
-        static float s_scale = 1.0f;
-        ImGui::SliderFloat("Menu scale (session)", &s_scale, 0.75f, 1.35f, "%.2fx");
-        ImGui::GetStyle().FontScaleMain = s_scale;
-        claim_page_item_focus(); /* if toggle somehow skipped */
-        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
-        ImGui::TextWrapped("Scale is session-only. Circle — back to the rail.");
-        ImGui::PopStyleColor();
-        ImGui::PopItemFlag();
+        begin_card("NOW PLAYING", nullptr);
+        not_yet("Music player", "Not on PS4 yet.");
         end_card();
+    }
+    end_tabs();
+}
 
-        /* Engine settings groups (features/boot/engine_settings.c). Off puts the game's own value back. */
+static void draw_mods_page(void) {
+    begin_card("INSTALLED MODS", nullptr);
+    not_yet("Mods", "Mods are merged on a PC (pc/modmerge) and loaded by file redirection: a later phase.");
+    end_card();
+}
+
+static void draw_settings_page(void) {
+    static const char *const k_tabs[] = {"CONTROLS", "SCREEN", "PERFORMANCE"};
+    const int tab = category_tabs(k_tabs, 3);
+    char buf[96];
+    if (tab == 0) {
+        begin_card("MENU", nullptr);
+        info_row("L1 + R1", "Open the menu");
+        info_row("L1 / R1", "Pages");
+        info_row("L2 / R2", "Sections");
+        info_row("Circle", "Back to HOME, then close");
+        info_row("Right stick", "Scroll");
+        end_card();
+        begin_card("BINDS", nullptr);
+        not_yet("Controller binds", "Freecam, noclip and boosts on a controller combo.");
+        end_card();
+    }
+    if (tab == 1) {
+        begin_card("ON SCREEN", nullptr);
+        not_yet("Hide game UI", "Keep the view clear for riding and captures.");
+        end_card();
+        begin_card("MENU SIZE", "This session");
+        field("Menu size");
+        slider_float("##menu-scale", &s_menu_scale, 0.75f, 1.35f, "x%.2f", 0.05);
+        end_card();
     }
     if (tab == 2) {
-        begin_card("GAMEPLAY", "Engine switches, as ReSkate's gameplay settings");
+        begin_card("FRAME RATE", "Off by default");
+        const int fps_state = fps60_state();
+        cfg_toggle("60 fps", "The display flips every vblank, with dynamic resolution down to 50 %. The PS4 CPU holds the game near 30.",
+                   "fps60");
+        ImGui::BeginDisabled(!cfg_enabled("fps60"));
+        cfg_toggle("Show late frames at once (tearing)", "Lets the game run a little above 30.", "fps60_tear");
+        ImGui::EndDisabled();
+        static float s_render_scale = 1.0f;
+        static bool s_scale_on;
+        if (toggle_row("Lower render scale (session)", "Render below the screen's resolution.", s_scale_on))
+            fps60_set_render_scale(s_scale_on ? s_render_scale : 0);
+        ImGui::BeginDisabled(!s_scale_on);
+        field("Render scale");
+        if (slider_float("##render-scale", &s_render_scale, 0.5f, 1.0f, "%.2f", 0.05) && s_scale_on)
+            fps60_set_render_scale(s_render_scale);
+        ImGui::EndDisabled();
+        snprintf(buf, sizeof(buf), "%.2f", (double)fps60_render_scale());
+        info_row("Render scale", buf);
+        info_row("Applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
+        snprintf(buf, sizeof(buf), "%.1f", (double)overlay_flip_rate());
+        info_row("Frame rate", buf);
+        end_card();
+        begin_card("GAMEPLAY", "The game's own switches");
         cfg_toggle("Activities", "Challenges, quests and their markers in the world and on the map.", "gameplay_activities");
-        cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel on the throwdown picker; 1 s join countdown.",
-                   "throwdown_modes");
-        cfg_toggle("No idle kick", "Turns off the in-game timeouts and the inactivity kick back to the title screen.", "local_timeouts");
+        cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel; 1 s join countdown.", "throwdown_modes");
+        cfg_toggle("No idle kick", "Turns off the in-game timeouts and the inactivity kick to the title screen.", "local_timeouts");
         cfg_toggle("Skater collision", "Players collide with each other.", "party_collision");
         cfg_toggle("Player progression", "The game's progression graphs and competitive rank.", "gameplay_progression");
         cfg_toggle("Developer menus", "Dev-only menu, content browser, legacy progression menu, new map, old Build Kit browser.",
                    "gameplay_dev_menus");
         end_card();
+        begin_card("PERFORMANCE", nullptr);
+        not_yet("Performance HUD", "Client update and frame timing.");
+        RsDebugUiStatus st = {};
+        rs_debug_ui_fill_status(&st);
+        snprintf(buf, sizeof(buf), "%llu ms", (unsigned long long)st.elapsed_ms);
+        info_row("Uptime", buf);
+        info_row("client_tick", st.client_tick_hooked ? "hooked" : "no");
+        info_row("menu_execute", st.exec_hook_installed ? "hooked" : "no");
+        info_row("menu_expression", st.menu_hook_installed ? "hooked" : "no");
+        end_card();
     }
+    end_tabs();
 }
 
 static void draw_page_body(void) {
@@ -842,10 +1171,10 @@ static void draw_page_body(void) {
         draw_skater_page();
         break;
     case PAGE_SANDBOX:
-        draw_stub_page("SANDBOX", "Trainer tools (sandbox drills).");
+        draw_sandbox_page();
         break;
     case PAGE_ADDONS:
-        draw_stub_page("ADDONS", "Drone, Board Break, Road Rash, Hall of Meat, grind exits, music.");
+        draw_addons_page();
         break;
     case PAGE_ONLINE:
         draw_online_page();
@@ -854,7 +1183,7 @@ static void draw_page_body(void) {
         draw_progress_page();
         break;
     case PAGE_MODS:
-        draw_stub_page("MODS", "VFS and mod list — later phase.");
+        draw_mods_page();
         break;
     case PAGE_SETTINGS:
         draw_settings_page();
@@ -864,233 +1193,199 @@ static void draw_page_body(void) {
     }
 }
 
-/* Custom-drawn rail row — one highlight only, clipped to this row. */
-static void rail_row(ImDrawList *dl, const char *label, bool highlighted, float width, float height) {
-    const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImGui::Dummy(ImVec2(width, height));
+// ---------------------------------------------------------------- the frame around the page (draw_fullscreen)
 
-    /* Keep the highlighted row on-screen (stops a blue bar sitting under empty space). */
-    if (highlighted)
-        ImGui::SetScrollHereY(0.35f);
-
-    const ImVec2 z(at.x + width, at.y + height - 2.0f);
-    dl->PushClipRect(at, z, true);
-    if (highlighted) {
-        dl->AddRectFilled(at, z, blue);
-        dl->AddRectFilled(at, ImVec2(at.x + 3.0f, z.y), white);
-    }
-    dl->AddText(ImGui::GetFont(), 15.0f, ImVec2(at.x + 14.0f, at.y + (height - 17.0f) * 0.5f),
-                highlighted ? black : white, label);
-    dl->PopClipRect();
+static void wordmark(ImDrawList *draw, ImVec2 at, float size) {
+    const int start = draw->VtxBuffer.Size;
+    draw->AddText(s_title, size, ImVec2(at.x + px(2), at.y + px(3)), IM_COL32(0, 0, 0, 160), "ORBISKATE");
+    draw->AddText(s_title, size, at, paper, "ORBISKATE");
+    const ImVec2 extent = s_title->CalcTextSizeA(size, FLT_MAX, 0, "ORBISKATE");
+    rotate_since(draw, start, -4.0f, ImVec2(at.x + extent.x * .5f, at.y + extent.y * .5f));
 }
 
-static void handle_pad(void) {
-    const int square = g_pad.isButtonDown(0, BUTTON_SQUARE) ? 1 : 0;
+// The brushed title, tilted like the HUB's, with its subtitle beside it.
+static void brushed_title(ImDrawList *draw, ImVec2 at, const char *text, const char *subtitle, float size) {
+    const int start = draw->VtxBuffer.Size;
+    draw->AddText(s_title, size, ImVec2(at.x + px(2), at.y + px(3)), IM_COL32(0, 0, 0, 160), text);
+    draw->AddText(s_title, size, at, paper, text);
+    const ImVec2 extent = s_title->CalcTextSizeA(size, FLT_MAX, 0, text);
+    rotate_since(draw, start, -3.0f, ImVec2(at.x + extent.x * .5f, at.y + extent.y * .5f));
+    if (subtitle)
+        draw->AddText(s_body, px(14), ImVec2(at.x + extent.x + px(18), at.y + size * 0.5f), muted, subtitle);
+}
 
-    /* Square + left stick moves the window (ReSkate-style grab). */
-    if (square) {
-        float lx = g_pad.getLeftStickX(0);
-        float ly = g_pad.getLeftStickY(0);
-        if (lx > -0.15f && lx < 0.15f)
-            lx = 0.0f;
-        if (ly > -0.15f && ly < 0.15f)
-            ly = 0.0f;
-        if (lx != 0.0f || ly != 0.0f) {
-            ImVec2 p = ImGui::GetWindowPos();
-            const float spd = 14.0f;
-            ImGui::SetWindowPos(ImVec2(p.x + lx * spd, p.y + ly * spd));
-        }
-    }
-
-    const int up = g_pad.isButtonDown(0, BUTTON_UP) ? 1 : 0;
-    const int down = g_pad.isButtonDown(0, BUTTON_DOWN) ? 1 : 0;
-    const int cross = g_pad.isButtonDown(0, BUTTON_CROSS) ? 1 : 0;
-    const int circle = g_pad.isButtonDown(0, BUTTON_CIRCLE) ? 1 : 0;
-    const int l1 = g_pad.isButtonDown(0, BUTTON_L1) ? 1 : 0;
-    const int r1 = g_pad.isButtonDown(0, BUTTON_R1) ? 1 : 0;
-    const int both = (l1 && r1) ? 1 : 0;
-
-    if (!s_shoulders_armed) {
-        if (!l1 && !r1)
-            s_shoulders_armed = 1;
-    }
-
-    if (s_focus == FOCUS_RAIL) {
-        if (edge(up, &s_up_held))
-            s_cursor = (s_cursor + PAGE_COUNT - 1) % PAGE_COUNT;
-        if (edge(down, &s_down_held))
-            s_cursor = (s_cursor + 1) % PAGE_COUNT;
-
-        if (s_shoulders_armed && !both && !square) {
-            if (edge(l1, &s_l1_held))
-                s_cursor = (s_cursor + PAGE_COUNT - 1) % PAGE_COUNT;
-            if (edge(r1, &s_r1_held))
-                s_cursor = (s_cursor + 1) % PAGE_COUNT;
+// A PlayStation button as ReSkate draws it (the menu font has no cross, circle, square), the shoulders and triggers by name.
+enum Glyph { GLYPH_CROSS, GLYPH_CIRCLE, GLYPH_SQUARE, GLYPH_TRIANGLE, GLYPH_L1, GLYPH_R1, GLYPH_L2, GLYPH_R2, GLYPH_R };
+static float glyph(ImDrawList *draw, ImVec2 at, Glyph which) {
+    const float size = px(22);
+    const ImVec2 centre(at.x + size * .5f, at.y + size * .5f);
+    if (which <= GLYPH_TRIANGLE) {
+        static const ImU32 k_shape[4] = {IM_COL32(159, 185, 255, 255), IM_COL32(255, 154, 168, 255), IM_COL32(240, 166, 224, 255),
+                                         IM_COL32(127, 224, 200, 255)};
+        const ImU32 shape = k_shape[which];
+        const float r = size * .24f, w = px(2);
+        draw->AddCircleFilled(centre, size * .5f, IM_COL32(32, 32, 34, 255));
+        if (which == GLYPH_CROSS) {
+            draw->AddLine(ImVec2(centre.x - r, centre.y - r), ImVec2(centre.x + r, centre.y + r), shape, w);
+            draw->AddLine(ImVec2(centre.x - r, centre.y + r), ImVec2(centre.x + r, centre.y - r), shape, w);
+        } else if (which == GLYPH_CIRCLE) {
+            draw->AddCircle(centre, r, shape, 0, w);
+        } else if (which == GLYPH_SQUARE) {
+            draw->AddRect(ImVec2(centre.x - r, centre.y - r), ImVec2(centre.x + r, centre.y + r), shape, 0, 0, w);
         } else {
-            s_l1_held = l1;
-            s_r1_held = r1;
+            draw->AddTriangle(ImVec2(centre.x, centre.y - r * 1.1f), ImVec2(centre.x - r * 1.1f, centre.y + r * .8f),
+                              ImVec2(centre.x + r * 1.1f, centre.y + r * .8f), shape, w);
         }
-
-        if (edge(cross, &s_cross_held) && !square) {
-            s_page = s_cursor;
-            s_focus = FOCUS_PAGE;
-            s_page_focus_pending = 1;
-            s_page_nav_gate = 1; /* don't Activate until Cross is released */
-        }
-        if (edge(circle, &s_circle_held) && !square)
-            s_want_close = 1;
-    } else {
-        s_up_held = up;
-        s_down_held = down;
-        s_l1_held = l1;
-        s_r1_held = r1;
-        s_cross_held = cross;
-        if (s_page_nav_gate && !cross)
-            s_page_nav_gate = 0;
-        if (edge(circle, &s_circle_held) && !square) {
-            s_focus = FOCUS_RAIL;
-            s_cursor = s_page;
-            s_page_focus_pending = 0;
-            s_page_nav_gate = 0;
-        }
+        return size;
     }
+    static const char *const k_names[5] = {"L1", "R1", "L2", "R2", "R"};
+    const char *name = k_names[which - GLYPH_L1];
+    const ImVec2 text = s_bold->CalcTextSizeA(px(12), FLT_MAX, 0, name);
+    const float width = text.x + px(14);
+    draw->AddRectFilled(at, ImVec2(at.x + width, at.y + size), IM_COL32(45, 45, 47, 255), px(4));
+    draw->AddText(s_bold, px(12), ImVec2(at.x + px(7), at.y + (size - text.y) * .5f), paper, name);
+    return width;
+}
+// Buttons, then what they do, as one prompt (second glyph < 0: none). Returns the width drawn.
+static float prompt(ImDrawList *draw, ImVec2 at, Glyph a, int b, const char *label) {
+    float x = at.x + glyph(draw, at, a) + px(4);
+    if (b >= 0)
+        x += glyph(draw, ImVec2(x, at.y), (Glyph)b) + px(4);
+    draw->AddText(s_bold, px(14), ImVec2(x + px(4), at.y + px(3)), paper, label);
+    return x + px(4) + s_bold->CalcTextSizeA(px(14), FLT_MAX, 0, label).x - at.x;
 }
 
 extern "C" void debug_ui_menu_draw(int just_opened) {
     s_want_close = 0;
     if (just_opened) {
         s_page = PAGE_HOME;
-        s_cursor = PAGE_HOME;
-        s_focus = FOCUS_RAIL;
         s_shoulders_armed = 0;
-        s_page_focus_pending = 0;
-        s_page_nav_gate = 0;
-        s_l1_held = s_r1_held = 1;
-        s_up_held = s_down_held = s_cross_held = s_circle_held = 0;
+        s_focus_pending = 1;
+    }
+    ImGuiIO &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    s_ui = 1.3f * (float)RS_UI_H / 1080.0f * s_menu_scale;
+    s_hint = s_pending_hint = nullptr;
+    s_tabbed = 0;
+
+    // L1 / R1 step the pages, Circle goes back to HOME and then closes (ReSkate's draw_skate_menu).
+    const bool l1 = g_pad.isButtonDown(0, BUTTON_L1), r1 = g_pad.isButtonDown(0, BUTTON_R1);
+    if (!l1 && !r1)
+        s_shoulders_armed = 1;
+    const bool idle = !ImGui::IsAnyItemActive();
+    if (idle && s_shoulders_armed && !(l1 && r1)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false))
+            open_page((s_page + PAGE_COUNT - 1) % PAGE_COUNT);
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false))
+            open_page((s_page + 1) % PAGE_COUNT);
+    }
+    if (idle && !just_opened && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false)) {
+        if (s_page != PAGE_HOME)
+            open_page(PAGE_HOME);
+        else
+            s_want_close = 1;
     }
 
-    ImGuiIO &io = ImGui::GetIO();
-    const int square = g_pad.isButtonDown(0, BUTTON_SQUARE) ? 1 : 0;
-
-    const float max_w = io.DisplaySize.x > 48.0f ? io.DisplaySize.x - 40.0f : 900.0f;
-    const float max_h = io.DisplaySize.y > 48.0f ? io.DisplaySize.y - 40.0f : 640.0f;
-    const float want_w = max_w < 1080.0f ? max_w : 1080.0f;
-    const float want_h = max_h < 720.0f ? max_h : 720.0f;
-    ImGui::SetNextWindowSize(ImVec2(want_w, want_h), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSizeConstraints(ImVec2(720.0f < max_w ? 720.0f : max_w, 520.0f < max_h ? 520.0f : max_h),
-                                        ImVec2(max_w, max_h));
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver,
-                            ImVec2(0.5f, 0.5f));
+    ImGui::PushFont(s_body, px(17));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(10), px(7)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(8), px(8)));
+    // A controller's focus in white: the theme's blue vanishes on blue tiles.
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, paper);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(8, 9, 11, 238));
+    ImGui::SetNextWindowPos(ImVec2(0, 0));
+    ImGui::SetNextWindowSize(io.DisplaySize);
     if (just_opened)
         ImGui::SetNextWindowFocus();
-
-    /* NoNav on the shell — page child owns gamepad focus after Cross. */
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
-                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNav;
-    if (!ImGui::Begin("OrbiSkate###orbiskate-menu", nullptr, flags)) {
-        ImGui::End();
-        return;
-    }
-
-    handle_pad();
-
-    /* After pad: enable ImGui gamepad for the next NewFrame once Cross is released. */
-    if (page_nav_allowed() && !s_page_nav_gate)
-        io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-    else
-        io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
-
-    /* Square-move / rail: never treat Cross as a mouse click. R2 clicks when mouse is on. */
-    if (s_focus == FOCUS_RAIL || square)
-        io.MouseDown[0] = false;
-    io.MouseDown[1] = false;
-
-    const ImVec2 size = ImGui::GetWindowSize();
-    ImDrawList *draw = ImGui::GetWindowDrawList();
-    const float sidebar = 188.0f;
-
-    /* Keep on-screen after Square move / mouse drag. */
-    {
-        ImVec2 p = ImGui::GetWindowPos();
-        const float bx = p.x < 0.0f ? 0.0f : (p.x > io.DisplaySize.x - size.x ? io.DisplaySize.x - size.x : p.x);
-        const float by = p.y < 0.0f ? 0.0f : (p.y > io.DisplaySize.y - size.y ? io.DisplaySize.y - size.y : p.y);
-        if (bx != p.x || by != p.y)
-            ImGui::SetWindowPos(ImVec2(bx, by));
-    }
-
-    const ImVec2 o = ImGui::GetWindowPos();
-    draw->AddRectFilled(o, ImVec2(o.x + sidebar, o.y + size.y), sidebar_bg);
-    draw->AddRectFilled(ImVec2(o.x + sidebar - 1.0f, o.y), ImVec2(o.x + sidebar, o.y + size.y),
-                        IM_COL32(40, 41, 44, 255));
-    draw_wordmark(draw, ImVec2(o.x + 14.0f, o.y + 14.0f));
-    draw->AddText(ImGui::GetFont(), 10.0f, ImVec2(o.x + 14.0f, o.y + 50.0f), grey_text, "YOUR SESSION. YOUR RULES.");
-
-    ImGui::SetCursorPos(ImVec2(8.0f, 72.0f));
-    const float rail_h = size.y - 114.0f;
-    ImGui::BeginChild("navigation", ImVec2(sidebar - 16.0f, rail_h > 80.0f ? rail_h : 80.0f), ImGuiChildFlags_None,
-                      ImGuiWindowFlags_NoNav);
-    ImDrawList *rail_dl = ImGui::GetWindowDrawList();
-    const float rail = sidebar - 16.0f;
-    const float row_h = 26.0f;
-
-    /* Only one blue highlight: rail cursor, or the open page while inside it. */
-    const int hi = (s_focus == FOCUS_RAIL) ? s_cursor : s_page;
-
-    for (int i = 0; i < PAGE_COUNT; ++i) {
-        if (const char *group = group_of(i)) {
-            ImGui::Dummy(ImVec2(0.0f, 6.0f));
-            const ImVec2 gat = ImGui::GetCursorScreenPos();
-            rail_dl->AddText(ImGui::GetFont(), 10.0f, ImVec2(gat.x + 10.0f, gat.y), IM_COL32(100, 102, 108, 255), group);
-            ImGui::Dummy(ImVec2(rail, 14.0f));
+    const bool began = ImGui::Begin("OrbiSkate###orbiskate-menu", nullptr,
+                                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
+    if (began) {
+        if (s_focus_pending) {
+            ImGui::FocusWindow(ImGui::GetCurrentWindow());
+            ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+            s_focus_pending = 0;
         }
-        ImGui::PushID(i);
-        rail_row(rail_dl, k_page_names[i], hi == i, rail, row_h);
-        ImGui::PopID();
+        const ImVec2 size = ImGui::GetWindowSize();
+        const ImVec2 origin = ImGui::GetWindowPos();
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const float bar = px(68), footer = px(56);
+        draw->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + bar), IM_COL32(10, 10, 11, 255));
+        draw->AddRectFilled(ImVec2(origin.x, origin.y + bar - px(1)), ImVec2(origin.x + size.x, origin.y + bar), tile_grey);
+        wordmark(draw, ImVec2(origin.x + px(26), origin.y + px(16)), px(34));
+
+        // The pages across the top, L1 and R1 at their ends; narrowed to fit beside the wordmark.
+        const float wordmark_end = origin.x + px(26) + s_title->CalcTextSizeA(px(34), FLT_MAX, 0, "ORBISKATE").x + px(24);
+        float text_size = px(16), tab_pad = px(16), tabs_width = 0;
+        for (int i = 0; i < PAGE_COUNT; i++)
+            tabs_width += s_bold->CalcTextSizeA(text_size, FLT_MAX, 0, k_page_names[i]).x + tab_pad * 2 + px(2);
+        const float glyphs = px(36) * 2, room = origin.x + size.x - px(20) - wordmark_end;
+        if (tabs_width + glyphs > room) {
+            const float k = (room - glyphs) / tabs_width;
+            text_size *= k, tab_pad *= k, tabs_width *= k;
+        }
+        const float tab_height = px(42), tab_y = origin.y + (bar - tab_height) * .5f;
+        float x = origin.x + (size.x - tabs_width - glyphs) * .5f;
+        x = x > wordmark_end ? x : wordmark_end;
+        x += glyph(draw, ImVec2(x, tab_y + (tab_height - px(22)) * .5f), GLYPH_L1) + px(12);
+        for (int i = 0; i < PAGE_COUNT; i++) {
+            const ImVec2 text = s_bold->CalcTextSizeA(text_size, FLT_MAX, 0, k_page_names[i]);
+            const float width = text.x + tab_pad * 2;
+            const bool on = s_page == i;
+            if (on)
+                draw->AddRectFilled(ImVec2(x, tab_y), ImVec2(x + width, tab_y + tab_height), blue);
+            draw->AddText(s_bold, text_size, ImVec2(x + tab_pad, tab_y + (tab_height - text.y) * .5f), on ? black : paper, k_page_names[i]);
+            x += width + px(2);
+        }
+        glyph(draw, ImVec2(x + px(10), tab_y + (tab_height - px(22)) * .5f), GLYPH_R1);
+
+        // The page, in a column; the rail's group of the page (PLAY, RIDE...) at its right.
+        const float width = size.x - px(80) < px(1360) ? size.x - px(80) : px(1360);
+        const float left = (size.x - width) * .5f;
+        if (s_page != PAGE_HOME)
+            brushed_title(draw, ImVec2(origin.x + left, origin.y + bar + px(16)), k_page_names[s_page], k_page_subtitles[s_page], px(44));
+        if (const char *group = group_of(s_page))
+            draw->AddText(s_bold, px(12), ImVec2(origin.x + size.x - left - s_bold->CalcTextSizeA(px(12), FLT_MAX, 0, group).x, origin.y + bar + px(20)),
+                          IM_COL32(100, 102, 108, 255), group);
+        const float top = bar + (s_page == PAGE_HOME ? px(24) : px(84));
+        ImGui::SetCursorPos(ImVec2(left, top));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(16), px(13)));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(12), px(12)));
+        ImGui::BeginChild("page", ImVec2(width, size.y - top - footer - px(12)), ImGuiChildFlags_NavFlattened);
+        draw_page_body();
+        if (!s_tabbed)
+            pad_scroll();
+        ImGui::EndChild();
+        ImGui::PopStyleVar(2);
+
+        // What the buttons do, then what the focused control does.
+        const float foot = origin.y + size.y - footer;
+        draw->AddRectFilled(ImVec2(origin.x, foot), ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(10, 10, 11, 255));
+        draw->AddRectFilled(ImVec2(origin.x, foot), ImVec2(origin.x + size.x, foot + px(1)), tile_grey);
+        const ImVec2 at(origin.x + left, foot + (footer - px(22)) * .5f);
+        float across = 0;
+        across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_CROSS, -1, "Select") + px(26);
+        across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_CIRCLE, -1, s_page == PAGE_HOME ? "Close" : "Back") + px(26);
+        across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_L1, GLYPH_R1, "Pages") + px(26);
+        across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_L2, GLYPH_R2, "Sections") + px(26);
+        across += prompt(draw, ImVec2(at.x + across, at.y), GLYPH_R, -1, "Scroll") + px(40);
+        if (s_hint && s_hint[0]) {
+            // Wrapped (two lines fit): a controller has no tooltip to read the rest in.
+            const float hint_x = at.x + across, hint_w = origin.x + size.x - px(20) - hint_x;
+            const ImVec2 hint_size = s_body->CalcTextSizeA(px(13), FLT_MAX, hint_w, s_hint);
+            const float hint_y = foot + (footer - (hint_size.y < footer ? hint_size.y : footer)) * .5f;
+            draw->PushClipRect(ImVec2(hint_x, foot), ImVec2(origin.x + size.x - px(20), origin.y + size.y), true);
+            draw->AddText(s_body, px(13), ImVec2(hint_x, hint_y), muted, s_hint, nullptr, hint_w);
+            draw->PopClipRect();
+        }
     }
-    ImGui::EndChild();
-
-    {
-        const float py = o.y + size.y - 34.0f;
-        const char *hint = s_focus == FOCUS_RAIL ? "Close" : "Back";
-        draw->AddRectFilled(ImVec2(o.x + 12.0f, py), ImVec2(o.x + 38.0f, py + 20.0f), white, 2.0f);
-        draw->AddText(ImGui::GetFont(), 12.0f, ImVec2(o.x + 20.0f, py + 3.0f), black, "O");
-        draw->AddText(ImGui::GetFont(), 12.0f, ImVec2(o.x + 46.0f, py + 3.0f), white, hint);
-    }
-
-    draw_page_title(draw, ImVec2(o.x + sidebar + 22.0f, o.y + 12.0f), k_page_names[s_page], k_page_subtitles[s_page]);
-
-    ImGui::SetCursorPos(ImVec2(size.x - 44.0f, 14.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::ColorConvertU32ToFloat4(tile_grey));
-    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-    if (ImGui::Button("X##close", ImVec2(28.0f, 28.0f)))
-        s_want_close = 1;
-    ImGui::PopItemFlag();
-    ImGui::PopStyleColor();
-
-    /* Dim page body while picking from the rail. */
-    const float page_alpha = s_focus == FOCUS_RAIL ? 0.55f : 1.0f;
-    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, page_alpha);
-    ImGui::SetCursorPos(ImVec2(sidebar + 18.0f, 66.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 4.0f));
-    /* Own nav window (not flattened into NoNav parent) so D-pad reaches widgets. */
-    ImGui::BeginChild("page", ImVec2(size.x - sidebar - 32.0f, size.y - 84.0f),
-                      ImGuiChildFlags_AlwaysUseWindowPadding,
-                      page_nav_allowed() ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoNav);
-    if (s_page_focus_pending && page_nav_allowed())
-        ImGui::SetWindowFocus();
-    /* Right stick scrolls the page body (left stick is ImGui nav / noclip steer). */
-    if (page_nav_allowed() && !square) {
-        float ry = g_pad.getRightStickY(0);
-        if (ry > 0.18f || ry < -0.18f)
-            ImGui::SetScrollY(ImGui::GetScrollY() + ry * 48.0f);
-    }
-    draw_page_body();
-    if (s_page_focus_pending)
-        s_page_focus_pending = 0; /* stubs / empty pages */
-    ImGui::EndChild();
-    ImGui::PopStyleVar(2);
-
     ImGui::End();
+    ImGui::PopStyleColor(2);
+    ImGui::PopStyleVar(6);
+    ImGui::PopFont();
 }
 
 /* Pause Multiplayer / Mod Options use native Page_Widget in hub.c — not ImGui. */

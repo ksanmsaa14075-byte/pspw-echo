@@ -195,6 +195,7 @@ extern "C" const uint32_t *rs_ui_frame(void) {
         orbiskate::skate_theme::apply_style();
         ImGui::GetStyle().WindowPadding = ImVec2(18.f, 14.f);
         ImGui::GetStyle().FontSizeBase = 16.f;
+        debug_ui_menu_load_fonts();
         g_ready = true;
     }
     ImGuiIO &io = ImGui::GetIO();
@@ -234,7 +235,7 @@ extern "C" const uint32_t *rs_ui_frame(void) {
         overlay_menu_close();
     ImGui::Render();
     for (int i = 0; i < RS_UI_W * RS_UI_H; i++)
-        g_stage[i] = 0xff131312u; // skate_theme window_bg (18, 18, 19), opaque; R in the lowest byte
+        g_stage[i] = 0xff0b0908u; // the menu's window colour (8, 9, 11), opaque; R in the lowest byte
     render(ImGui::GetDrawData());
     g_serial++;
     return g_stage;
