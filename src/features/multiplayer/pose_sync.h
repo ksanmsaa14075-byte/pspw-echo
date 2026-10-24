@@ -2,7 +2,8 @@
 #pragma once
 
 // Step S2 of notes/re/multiplayer_00_plan.md: capture the local skater's pose and send it on the relay, receive and decode the
-// others' (counted and logged, nothing is applied to the game yet). Config key `mp_sync`.
+// others' (counted and logged). Config key `mp_sync`. Steps S3/S4: one skater entity per present peer, driven by its poses
+// (notes/re/multiplayer_remote_spawn.md). Config key `mp_remote`.
 #include <stdint.h>
 
 // From the skater animation hook, after the original ran (game thread). Ignores every component but the local skater's.
@@ -11,3 +12,9 @@ void pose_sync_capture(uint64_t component);
 void pose_sync_tick(void);
 // Pose buffer of a skater component (395 bones of 48 bytes: scale, rotation xyzw, position), checked readable; 0 if not.
 uint64_t pose_sync_buffer(uint64_t component);
+// From the animation hook, after pose_sync_capture: writes the received pose into a remote skater's component (others: no-op).
+void pose_sync_apply(uint64_t component);
+// From the entity_create_core probe hook: the game created a skater entity (remembered, a remote one is made the same way).
+void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params);
+// Menu (PLAYERS card): what a session slot shows; "" for a slot that is neither us nor a present peer.
+const char *pose_sync_slot_status(int slot);

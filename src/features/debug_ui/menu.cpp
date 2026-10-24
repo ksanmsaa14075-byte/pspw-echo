@@ -28,6 +28,7 @@ float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stdint.h>
 #include "features/online/online.h"
 #include "features/online/ime.h"
+#include "features/multiplayer/pose_sync.h"
 // features/debug_ui/fonts.c
 extern const unsigned char rs_font_heading[], rs_font_heading_end[];
 extern const unsigned char rs_font_body[], rs_font_body_end[];
@@ -922,6 +923,20 @@ static void draw_online_page(void) {
     }
 }
 
+// In a session: one row a slot of the 8 the pose sync follows (no names: the relay only gives slots).
+static void draw_players_card(void) {
+    if (!cfg_enabled("online") || online_state() != ONLINE_IN_SESSION)
+        return;
+    begin_card("PLAYERS", "Session slots");
+    for (int s = 0; s < 8; s++) {
+        char label[16];
+        const char *status = pose_sync_slot_status(s);
+        snprintf(label, sizeof(label), "Slot %d", s);
+        info_row(label, status[0] ? status : "absent");
+    }
+    end_card();
+}
+
 static void draw_map_page(void) {
     static const char *const k_tabs[] = {"TRAVEL", "PARKS", "TIME AND WEATHER", "LAYERS AND CROWDS"};
     const int tab = category_tabs(k_tabs, 4);
@@ -1498,6 +1513,7 @@ static void draw_page_body(void) {
         break;
     case PAGE_ONLINE:
         draw_online_page();
+        draw_players_card();
         break;
     case PAGE_PROGRESS:
         draw_progress_page();
