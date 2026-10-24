@@ -205,3 +205,10 @@ Implemented in `src/features/multiplayer/pose_sync.c` (config `mp_sync`, which a
 - Receive: `pose_sync_tick()` from the client tick, counts datagrams, bytes and seq gaps per slot (slots 0..7), applies nothing to the game.
 - One console test: `go run ./cmd/posebot https://api.orbiskate.interverti.fr` (in `backend/`) joins the console's room as a second player and prints
   the datagram rate. Expected: about 20 poses/s, each one datagram once the deltas are small.
+
+## 10. S3/S4 status
+
+Implemented in `src/features/multiplayer/pose_sync.c` (config `mp_remote`, needs `mp_sync`, `mp_probe`, `mp_probe_create`), from the game's own
+skater spawn `rs_skater_source_spawn` (`multiplayer_remote_spawn.md`): one skater entity per present peer once a full pose (395 bones + root) was
+received, spawned from the client tick; the animation hook places it at the received root (`vt[0x178]`) and writes rotations and positions;
+destroyed when the peer leaves (bus slot `+0x20` after the ReSkate soundness checks). Menu: PLAYERS card on the ONLINE page. **Not yet run on console.**
