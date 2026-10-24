@@ -62,6 +62,7 @@ static void on_client_tick(uint64_t client) {
     freecam_tick(client);
     rs_first_person_tick(client); // every tick: the camera pose is set after each client update
     noclip_tick(client);
+    fog_tick(); // every tick: a fog value the game rewrites is set again at once
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();
