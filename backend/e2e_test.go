@@ -224,4 +224,55 @@ func TestIdlePeerDropped(t *testing.T) {
 	}
 }
 
+func TestMembersKickClose(t *testing.T) {
+	r := newRig(t)
+	a, b, c := r.register("host2"), r.register("guest3"), r.register("guest4")
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Kick room", "capacity": 4}, a)
+	path := "/v1/sessions/" + itoa(int(made.body["session"].(map[string]any)["id"].(float64)))
+	joined := r.call("POST", path+"/join", nil, b)
+	if s := r.call("GET", path, nil, c).status; s != 403 {
+		t.Fatalf("outsider read the members: %d", s)
+	}
+	got := r.call("GET", path, nil, b)
+	members, _ := got.body["members"].([]any)
+	if got.status != 200 || len(members) != 2 || !members[0].(map[string]any)["host"].(bool) {
+		t.Fatalf("members: %d %s", got.status, got.raw)
+	}
+	if s := r.call("POST", path+"/kick", map[string]int{"slot": 0}, b).status; s != 403 {
+		t.Fatalf("guest kicked the host: %d", s)
+	}
+	cb := dial(t, r.port)
+	cb.hello(joined)
+	if s := r.call("POST", path+"/kick", map[string]int{"slot": 1}, a).status; s != 200 {
+		t.Fatalf("kick: %d", s)
+	}
+	if ev, ok := cb.next(time.Second); !ok || ev[1] != typeEvent || ev[8] != evKicked {
+		t.Fatalf("kicked player not told: %v", ev)
+	}
+	if e := r.call("POST", path+"/join", nil, b).body["error"]; e != "kicked" {
+		t.Fatalf("kicked player joined again: %v", e)
+	}
+	r.call("POST", path+"/join", nil, c)
+	cc := dial(t, r.port)
+	cc.hello(r.call("POST", path+"/join", nil, c)) // reconnect: same slot, fresh ticket
+	if s := r.call("POST", path+"/close", nil, c).status; s != 403 {
+		t.Fatalf("guest closed the session: %d", s)
+	}
+	if s := r.call("POST", path+"/close", nil, a).status; s != 200 {
+		t.Fatalf("close: %d", s)
+	}
+	for {
+		ev, ok := cc.next(time.Second)
+		if !ok {
+			t.Fatal("guest not told of the close")
+		}
+		if ev[1] == typeEvent && ev[8] == evClosed {
+			break
+		}
+	}
+	if s, p := r.hub.Counts(); s != 0 || p != 0 {
+		t.Fatalf("closed session kept: %d sessions, %d players", s, p)
+	}
+}
+
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }

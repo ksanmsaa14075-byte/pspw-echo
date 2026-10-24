@@ -19,7 +19,7 @@ import (
 //	client -> relay: [2] unused, [3] destination slot or 0xFF (everyone else), [4..7] the peer id from the ack.
 //	relay -> client: [2] sender's slot, [3] the destination the sender used, [4..7] 0.
 //	HELLO(1)  payload = ticket; answered by ACK(2): [2] your slot, [3] session capacity, [4..7] your peer id.
-//	DATA(3), KEEPALIVE(4, echoed), BYE(5), PING(6, no ticket, echoed), EVENT(7): payload [1 joined | 2 left, slot].
+//	DATA(3), KEEPALIVE(4, echoed), BYE(5), PING(6, no ticket, echoed), EVENT(7): payload [1 joined | 2 left | 3 you were kicked | 4 session closed, slot].
 const (
 	magic         = 0xa5
 	typeHello     = 1
@@ -29,6 +29,8 @@ const (
 	typeBye       = 5
 	typePing      = 6
 	typeEvent     = 7
+	evKicked      = 3
+	evClosed      = 4
 	broadcast     = 0xff
 	maxDatagram   = 1500
 )

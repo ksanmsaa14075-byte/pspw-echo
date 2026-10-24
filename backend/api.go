@@ -24,6 +24,9 @@ import (
 //	POST /v1/sessions {name, capacity, map?, password?}  -> {session, slot, relay: {host, port, ticket}}
 //	POST /v1/sessions/{id}/join {password?}              -> same
 //	POST /v1/sessions/{id}/leave
+//	GET  /v1/sessions/{id}                               -> {session, members: [{slot, name, host, connected}]} (members only)
+//	POST /v1/sessions/{id}/kick {slot}                   (host only; the player cannot join this session again)
+//	POST /v1/sessions/{id}/close                         (host only; everyone leaves)
 //	POST /v1/device/code                                 -> {code, device_secret, expires_in, interval}
 //	POST /v1/device/poll {device_secret}                 -> 202 pending | 200 {token, account} | 410
 //	POST /v1/device/approve {code}                       (Bearer token of a web user)
@@ -264,6 +267,54 @@ func (a *API) Handler() http.Handler {
 	}))
 	mux.HandleFunc("POST /v1/sessions/{id}/leave", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
 		a.hub.Leave(acc.ID)
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	sessionID := func(r *http.Request) (uint32, error) {
+		id, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+		if err != nil {
+			return 0, &apiError{http.StatusNotFound, "no_session"}
+		}
+		return uint32(id), nil
+	}
+	mux.HandleFunc("GET /v1/sessions/{id}", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		info, members, err := a.hub.Members(acc, id)
+		if err != nil {
+			return err
+		}
+		reply(w, 200, map[string]any{"session": info, "members": members})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/kick", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		b := struct{ Slot *int }{}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		if b.Slot == nil {
+			return &apiError{http.StatusBadRequest, "bad_slot"}
+		}
+		if err := a.hub.Kick(acc, id, *b.Slot); err != nil {
+			return err
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/close", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		if err := a.hub.Close(acc, id); err != nil {
+			return err
+		}
 		reply(w, 200, map[string]bool{"ok": true})
 		return nil
 	}))
