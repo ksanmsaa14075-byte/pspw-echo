@@ -97,8 +97,9 @@ static void flush_part(enc *e, int last) {
 }
 
 // Encodes `cur` against `ref` (updated to what was sent) and hands each datagram to emit(). The last part is always sent, even empty.
-static void encode_pose(const qbone *cur, qbone *ref, int key, const float *root, unsigned seq, void (*emit)(const uint8_t *, size_t, void *),
-                        void *ctx) {
+static unsigned encode_pose(const qbone *cur, qbone *ref, int key, const float *root, unsigned seq,
+                            void (*emit)(const uint8_t *, size_t, void *), void *ctx) {
+    unsigned total = 0;
     enc e = {.at = 6, .seq = seq, .key = key, .root = root, .emit = emit, .ctx = ctx};
     if (root)
         e.at += 64; // part 0 carries the root matrix
@@ -119,9 +120,10 @@ static void encode_pose(const qbone *cur, qbone *ref, int key, const float *root
             e.at += 12;
         }
         ref[i] = cur[i];
-        e.n++;
+        e.n++, total++;
     }
     flush_part(&e, 1);
+    return total;
 }
 
 // Applies one datagram to `state`; returns the entries applied, -1 if malformed.
@@ -211,6 +213,8 @@ static unsigned g_seq, g_key_in;
 static uint32_t g_sent_datagrams, g_sent_bytes, g_sent_poses, g_blocked;
 // why capture did not send, per 5 s window: local component calls, other components, local core lost, not in session, no peer, throttled
 static uint32_t g_x_local, g_x_other, g_x_nocore, g_x_state, g_x_nopeer, g_x_wait;
+static uint64_t g_local_seen;               // last animation of the local skater (process time, us)
+static uint32_t g_delta_poses, g_delta_bones; // delta poses sent and the bones they carried, per 5 s window
 
 static uint64_t rd64(uint64_t a) {
     uint64_t v = 0;
@@ -274,12 +278,11 @@ void pose_sync_capture(uint64_t comp) {
         comp == g_local ? g_x_nocore++ : g_x_other++;
         return;
     }
-    static uint64_t s_local_seen;
     uint64_t seen_now = sceKernelGetProcessTime();
     if (comp != g_local) {
         // another component already is the local skater, unless it stopped being animated: after a travel its memory still
         // reads as a skater with a core, the new level's skater would be refused for good (runs of 2026-10-24)
-        if (g_local && rd64(g_local + 0x78) && seen_now - s_local_seen < 1000000u) {
+        if (g_local && rd64(g_local + 0x78) && seen_now - g_local_seen < 1000000u) {
             g_x_other++;
             return;
         }
@@ -292,7 +295,7 @@ void pose_sync_capture(uint64_t comp) {
             return;
         g_local = comp, g_key_in = 0;
     }
-    s_local_seen = seen_now;
+    g_local_seen = seen_now;
     g_x_local++;
     uint64_t now = sceKernelGetProcessTime();
     if (online_state() != ONLINE_IN_SESSION) {
@@ -325,7 +328,9 @@ void pose_sync_capture(uint64_t comp) {
     int key = g_key_in-- == 0;
     if (key)
         g_key_in = RS_POSE_KEY_EVERY - 1;
-    encode_pose(g_cur, g_ref, key, root, g_seq++ & 0xffff, send_emit, NULL);
+    unsigned bones = encode_pose(g_cur, g_ref, key, root, g_seq++ & 0xffff, send_emit, NULL);
+    if (!key)
+        g_delta_poses++, g_delta_bones += bones;
     g_sent_poses++;
 }
 
@@ -373,6 +378,7 @@ typedef struct {
     void (*place)(uint64_t, const float *);
     int state, bones_ok;
     uint32_t applied;
+    volatile uint64_t seen_us; // last call of the animation hook for this remote's component (process time)
     char why[96];
 } remote;
 static remote g_remote[RS_POSE_PEERS];
@@ -504,7 +510,7 @@ static const char *spawn(remote *r, const float *root) {
         rs_log("OrbiSkate: remote skater:   appearance not requested (customization %p, local %p)", (void *)cust, (void *)mine);
     }
     r->entity = e, r->context = ctx, r->local = le, r->place = (void (*)(uint64_t, const float *))place;
-    r->bones_ok = 0, r->applied = 0;
+    r->bones_ok = 0, r->applied = 0, r->seen_us = sceKernelGetProcessTime();
     __atomic_store_n(&r->comp, comp, __ATOMIC_RELEASE);
     rs_log("OrbiSkate: [+%lu ms] remote skater: shown, entity %p component %p customization %p at %.2f %.2f %.2f", elapsed_ms(), (void *)e,
            (void *)comp, (void *)cust, root[12], root[13], root[14]);
@@ -538,6 +544,7 @@ void pose_sync_apply(uint64_t comp) {
         // the same address may hold another component once the level is gone: still ours, no physics
         if (rd64(rd64(comp + 0x18)) != r->entity || rd64(comp + 0x78) || comp == g_local)
             return;
+        r->seen_us = sceKernelGetProcessTime(); // still animated by the game, so still in the level
         // ponytail: the tick may be decoding into this state on another thread (a torn bone for a frame); no interpolation
         // between the 20 Hz poses either: add a playback buffer (ReSkate playback_buffers) if the motion looks choppy.
         rx_peer *p = &g_rx[s];
@@ -574,11 +581,19 @@ static void remote_tick(void) {
                 memset(p->seen, 0, sizeof(p->seen)), p->known = p->has_root = 0;
             continue;
         }
-        if (r->entity && le && le != r->local) {
-            if (rd64(le + 0x20) == r->context)
+        // The game animates every skater it keeps, near or far, every frame: a remote no longer animated while the local
+        // skater is was removed by the level (a travel, a reload; run of 2026-10-24: frozen at 4062 poses, never shown again).
+        // Its memory may be freed: forget it, never destroy it, and make a new one.
+        uint64_t now = sceKernelGetProcessTime();
+        int gone = r->entity && now - g_local_seen < 500000u && now - r->seen_us > 1500000u;
+        if (r->entity && (gone || (le && le != r->local))) {
+            if (!gone && rd64(le + 0x20) == r->context)
                 despawn(s, "local skater changed");
-            else // another level: the old one took its entities with it
+            else { // another level, or taken by this one
+                rs_log("OrbiSkate: [+%lu ms] remote skater: slot %d forgotten (%s), entity %p, last animated %lu ms ago", elapsed_ms(), s,
+                       gone ? "no longer animated" : "another level", (void *)r->entity, (unsigned long)((now - r->seen_us) / 1000));
                 __atomic_store_n(&r->comp, 0, __ATOMIC_RELEASE), r->entity = 0, r->state = REMOTE_NONE;
+            }
         }
         // A failure holds until the local skater changes (a travel or level load makes a new one): then it is tried again.
         if (r->state == REMOTE_FAILED && le != r->local)
@@ -682,8 +697,9 @@ void pose_sync_tick(void) {
         if (g_remote[s].entity)
             rs_log("OrbiSkate: remote skater:   slot %d entity %p, %u poses applied", s, (void *)g_remote[s].entity, g_remote[s].applied);
 #endif
-    rs_log("OrbiSkate: pose sync: capture local %u, other %u, core lost %u, not in session %u, no peer %u, waiting %u", g_x_local, g_x_other,
-           g_x_nocore, g_x_state, g_x_nopeer, g_x_wait);
+    rs_log("OrbiSkate: pose sync: capture local %u, other %u, core lost %u, not in session %u, no peer %u, waiting %u; %u bones changed per "
+           "delta pose", g_x_local, g_x_other, g_x_nocore, g_x_state, g_x_nopeer, g_x_wait, g_delta_poses ? g_delta_bones / g_delta_poses : 0);
+    g_delta_poses = g_delta_bones = 0;
     g_x_local = g_x_other = g_x_nocore = g_x_state = g_x_nopeer = g_x_wait = 0;
     g_blocked = g_sent_poses = g_sent_datagrams = g_sent_bytes = rx_datagrams = rx_bytes = rx_other = rx_bad = 0;
     for (int s = 0; s < RS_POSE_PEERS; s++)
