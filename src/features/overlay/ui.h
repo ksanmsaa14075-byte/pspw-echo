@@ -16,6 +16,12 @@ extern "C" {
 const uint32_t *rs_ui_frame(void);
 // Counts the frames really redrawn: the image is unchanged while it stays the same.
 uint32_t rs_ui_serial(void);
+// Nametag labels (overlay.c): text[i] drawn in row i of an RS_UI_W x (RS_LABEL_ROWS * RS_LABEL_H) image, transparent where alpha is 0;
+// width[i] its width in pixels (0: empty). Same thread as rs_ui_frame.
+#define RS_LABEL_ROWS 8
+#define RS_LABEL_H 36
+#define RS_LABEL_FONT 26.f
+const uint32_t *rs_ui_labels(const char *const *text, int n, int *width);
 
 #ifdef __cplusplus
 }

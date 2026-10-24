@@ -893,9 +893,10 @@ static void draw_online_page(void) {
     int state = online_state();
     static const char *const k_states[] = {"Not connected", "Linked", "Joining a session", "In a session", "Pairing", "Connecting"};
     info_row("Status", !on ? "Offline" : k_states[state >= 0 && state <= ONLINE_CONNECTING ? state : 0]);
-    if (on)
+    if (on) {
         info_row("Backend", RS_ONLINE_RELAY_HOST);
-    else
+        cfg_toggle("Nametags", "Each player's name and distance over their skater, with the menu closed.", "nametags");
+    } else
         note("The game keeps playing offline. Turn Online on to create or join a session.");
     end_card();
     if (!on)

@@ -18,3 +18,5 @@ void pose_sync_apply(uint64_t component);
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params);
 // Menu (PLAYERS card): what a session slot shows; "" for a slot that is neither us nor a present peer.
 const char *pose_sync_slot_status(int slot);
+// Game thread: world position of a present peer's last received root (no smoothing); 0 if none.
+int pose_sync_peer_position(int slot, float pos[3]);

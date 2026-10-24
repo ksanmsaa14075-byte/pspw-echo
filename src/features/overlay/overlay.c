@@ -9,6 +9,7 @@
 #include <pm4/sid.h>  // opengnm (MIT): PM4 packet encodings (DMA_DATA, ACQUIRE_MEM), see notes/re/overlay_01_gpu.md
 #include <orbis/VideoOut.h>
 
+#include "features/multiplayer/nametags.h"
 #include "features/overlay/ui.h"
 
 // Stage 1 probe (config overlay_probe). The game registers its display buffers with sceVideoOutRegisterBuffers: the GOT slot behind the
@@ -221,23 +222,114 @@ static int build_order(void) {
     return 1;
 }
 
+// One RGBA8 pixel (R in the lowest byte) in the pixel format of the display buffer.
+static inline uint32_t to_display(uint32_t p) {
+    uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
+    if (g_attr.format == (int32_t)0x88000000) // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
+        return 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
+    return 0xff000000u | r << 16 | g << 8 | b; // A8R8G8B8
+}
+static int format_handled(void) { return g_attr.format == (int32_t)0x88000000 || g_attr.format == (int32_t)0x80000000; }
+
 // The panel image in the pixel format of the display buffer (cached memory, off the critical path); 0 if the format is not handled.
 static int convert(const uint32_t *img) {
-    if (g_attr.format == (int32_t)0x88000000) { // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
-        for (uint32_t i = 0; i < g_order_n; i++) {
-            uint32_t p = img[g_order[i].idx], r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
-            g_disp[i] = 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
-        }
-        return 1;
+    if (!format_handled())
+        return 0;
+    for (uint32_t i = 0; i < g_order_n; i++)
+        g_disp[i] = to_display(img[g_order[i].idx]);
+    return 1;
+}
+
+// ---- nametags (features/multiplayer/nametags.c), drawn with the menu closed ----
+// The ui thread renders the labels (rs_ui_labels) into one of two sheets; after each flip the overlay thread writes their drawn pixels
+// into the buffer on screen. A pixel's offset is its 8x8 tile's (one sceGpaComputeSurfaceCoord, ~1 us) plus its place in the tile,
+// measured once and checked on a few tiles (tag_tiles_ok); if the check fails every pixel is computed (slower).
+typedef struct {
+    uint32_t px[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];
+    int width[RS_LABEL_ROWS];
+} tag_sheet;
+static tag_sheet g_sheets[2];
+static tag_sheet *volatile g_tag_front;
+static int64_t g_intra[64];
+static int g_intra_gen = -1, g_intra_ok;
+
+static void tag_tiles(void) {
+    if (g_intra_gen == g_layout_gen)
+        return;
+    g_intra_gen = g_layout_gen;
+    uint64_t base = pixel_offset(&g_layout, 64, 64);
+    for (int i = 0; i < 64; i++)
+        g_intra[i] = (int64_t)pixel_offset(&g_layout, 64 + (i & 7), 64 + (i >> 3)) - (int64_t)base;
+    static const uint32_t k_tiles[][2] = {{8, 8}, {512, 296}, {1000, 520}, {1904, 1064}, {1336, 72}};
+    g_intra_ok = base != ~0ull;
+    for (unsigned t = 0; g_intra_ok && t < sizeof(k_tiles) / sizeof(k_tiles[0]); t++) {
+        uint64_t b = pixel_offset(&g_layout, k_tiles[t][0], k_tiles[t][1]);
+        for (int i = 0; i < 64 && g_intra_ok; i++)
+            g_intra_ok = b != ~0ull && (int64_t)pixel_offset(&g_layout, k_tiles[t][0] + (i & 7), k_tiles[t][1] + (i >> 3)) - (int64_t)b == g_intra[i];
     }
-    if (g_attr.format == (int32_t)0x80000000) { // A8R8G8B8
-        for (uint32_t i = 0; i < g_order_n; i++) {
-            uint32_t p = img[g_order[i].idx];
-            g_disp[i] = 0xff000000u | (p & 0xff) << 16 | (p & 0xff00) | (p >> 16 & 0xff);
-        }
-        return 1;
+    rs_log("OrbiSkate: overlay: nametag tile offsets %s for layout 0x%x gpu %d", g_intra_ok ? "uniform (8x8 lookup)" : "NOT uniform (per pixel)",
+           g_layout.mode, g_layout.gpu);
+}
+
+// Ui thread, menu closed: renders the labels again when they change (at most 5 times a second).
+static void tags_ui(void) {
+    static char shown[RS_LABEL_ROWS][48];
+    static uint64_t last_us;
+    NametagFrame f;
+    if (!nametags_frame(&f)) {
+        g_tag_front = NULL;
+        memset(shown, 0, sizeof(shown));
+        return;
     }
-    return 0;
+    uint64_t now = sceKernelGetProcessTime();
+    if ((g_tag_front && memcmp(shown, f.label, sizeof(shown)) == 0) || now - last_us < 200000u)
+        return;
+    last_us = now;
+    const char *text[RS_LABEL_ROWS];
+    for (int i = 0; i < RS_LABEL_ROWS; i++)
+        text[i] = f.label[i];
+    // ponytail: two sheets and no handshake; the overlay thread copies one in ~1 ms, the next swap is 200 ms away.
+    tag_sheet *back = g_tag_front == &g_sheets[0] ? &g_sheets[1] : &g_sheets[0];
+    memcpy(back->px, rs_ui_labels(text, RS_LABEL_ROWS, back->width), sizeof(back->px));
+    memcpy(shown, f.label, sizeof(shown));
+    __atomic_store_n(&g_tag_front, back, __ATOMIC_RELEASE);
+}
+
+// Overlay thread, after a flip: each label centred over its anchor, its bottom on it.
+static void draw_tags(uint8_t *buf) {
+    const tag_sheet *sh = __atomic_load_n(&g_tag_front, __ATOMIC_ACQUIRE);
+    NametagFrame f;
+    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled() || !nametags_frame(&f))
+        return;
+    tag_tiles();
+    int W = (int)g_attr.width, H = (int)g_attr.height, tx = -1, ty = -1;
+    uint64_t tile = ~0ull;
+    for (int s = 0; s < RS_LABEL_ROWS; s++) {
+        int w = sh->width[s];
+        if (!f.label[s][0] || w <= 0)
+            continue;
+        int cx = W / 2 + (int)(f.x[s] * (float)H * 0.5f), cy = H / 2 - (int)(f.y[s] * (float)H * 0.5f);
+        int x0 = cx - w / 2, y0 = cy - RS_LABEL_H;
+        if (x0 < 0 || y0 < 0 || x0 + w > W || cy > H)
+            continue; // ponytail: a label touching the edge is dropped, not clipped
+        const uint32_t *src = sh->px + (size_t)s * RS_LABEL_H * RS_UI_W;
+        for (int y = 0; y < RS_LABEL_H; y++)
+            for (int x = 0; x < w; x++) {
+                uint32_t p = src[y * RS_UI_W + x];
+                if (!(p >> 24))
+                    continue;
+                int X = x0 + x, Y = y0 + y;
+                uint64_t off;
+                if (g_intra_ok) {
+                    if ((X & ~7) != tx || (Y & ~7) != ty)
+                        tx = X & ~7, ty = Y & ~7, tile = pixel_offset(&g_layout, (uint32_t)tx, (uint32_t)ty);
+                    off = tile == ~0ull ? ~0ull : (uint64_t)((int64_t)tile + g_intra[(Y & 7) * 8 + (X & 7)]);
+                } else
+                    off = pixel_offset(&g_layout, (uint32_t)X, (uint32_t)Y);
+                if (off + 4 <= g_layout.size)
+                    *(volatile uint32_t *)(buf + off) = to_display(p);
+            }
+    }
 }
 
 // The critical part, right after a flip: the display is already scanning this buffer, so only memcpy of converted runs.
@@ -264,6 +356,8 @@ static void *ui_thread(void *arg) {
     for (;;) {
         if (!overlay_menu_open() || g_gpu_mem_ok || !panel_fits()) {
             g_cpu_front = NULL;
+            if (!overlay_menu_open() && !g_gpu_mem_ok) // ponytail: no nametags on the GPU path (its panel frame runs ImGui on the overlay thread)
+                tags_ui();
             sceKernelUsleep(20 * 1000);
             continue;
         }
@@ -557,6 +651,7 @@ static void *overlay_thread(void *arg) {
                 gpu_update(flips);
             else if (!g_gpu_mem_ok) // gpu_overlay on but not hooked (yet): draw nothing, the CPU copy of 1080x720 into video memory tears badly
                 draw_ui(g_buffers[cur]);
+            draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)
                 worst_us = dt;

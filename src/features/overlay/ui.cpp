@@ -13,6 +13,9 @@
 #include <string.h>
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
+static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H]; // nametag labels, one row of RS_LABEL_H pixels each
+static uint32_t *g_dst = g_stage; // what the rasterizer draws into, RS_UI_W wide and g_dst_h high
+static int g_dst_h = RS_UI_H;
 static bool g_ready;
 static uint32_t g_serial;
 
@@ -79,7 +82,7 @@ static void raster_triangle(const ImDrawVert &v0, const ImDrawVert &v1, const Im
         if (xl > xr)
             continue;
         int x0 = clampi(ceil_i(xl - 0.5f), cx0, cx1), x1 = clampi(ceil_i(xr - 0.5f), cx0, cx1);
-        uint32_t *row = &g_stage[y * RS_UI_W];
+        uint32_t *row = &g_dst[y * RS_UI_W];
         if (flat) {
             if (fa == 255) {
                 uint32_t px = 0xff000000u | (fb << 16) | (fg << 8) | fr;
@@ -142,8 +145,8 @@ static void render(ImDrawData *dd) {
             const ImDrawCmd *cmd = &list->CmdBuffer[i];
             if (cmd->UserCallback)
                 continue;
-            int cx0 = clampi((int)cmd->ClipRect.x, 0, RS_UI_W), cy0 = clampi((int)cmd->ClipRect.y, 0, RS_UI_H);
-            int cx1 = clampi((int)cmd->ClipRect.z, 0, RS_UI_W), cy1 = clampi((int)cmd->ClipRect.w, 0, RS_UI_H);
+            int cx0 = clampi((int)cmd->ClipRect.x, 0, RS_UI_W), cy0 = clampi((int)cmd->ClipRect.y, 0, g_dst_h);
+            int cx1 = clampi((int)cmd->ClipRect.z, 0, RS_UI_W), cy1 = clampi((int)cmd->ClipRect.w, 0, g_dst_h);
             if (cx1 <= cx0 || cy1 <= cy0)
                 continue;
             const ImTextureData *tex = (const ImTextureData *)(uintptr_t)cmd->GetTexID();
@@ -183,21 +186,53 @@ static void feed_pad(ImGuiIO &io, uint32_t buttons, int lx, int ly) {
 
 extern "C" uint32_t rs_ui_serial(void) { return g_serial; }
 
+static void ensure_ready(void) {
+    if (g_ready)
+        return;
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
+    orbiskate::skate_theme::apply_style();
+    ImGui::GetStyle().WindowPadding = ImVec2(18.f, 14.f);
+    ImGui::GetStyle().FontSizeBase = 16.f;
+    debug_ui_menu_load_fonts();
+    g_ready = true;
+}
+
+// A frame of its own with no window, only text on the foreground list: label i in row i, white over a black shadow, on a clear
+// (alpha 0) background, so a drawn pixel is any with a non-zero alpha. Same thread as rs_ui_frame (the overlay's ui thread).
+extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *width) {
+    ensure_ready();
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2((float)RS_UI_W, (float)(RS_LABEL_ROWS * RS_LABEL_H));
+    io.DeltaTime = 1.f / 60.f;
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *font = ImGui::GetFont();
+    for (int i = 0; i < n && i < RS_LABEL_ROWS; i++) {
+        width[i] = 0;
+        if (!text[i] || !text[i][0])
+            continue;
+        float y = (float)(i * RS_LABEL_H) + 2.f;
+        ImVec2 size = font->CalcTextSizeA(RS_LABEL_FONT, FLT_MAX, 0.f, text[i]);
+        width[i] = clampi((int)size.x + 6, 0, RS_UI_W);
+        dl->AddText(font, RS_LABEL_FONT, ImVec2(4.f, y + 2.f), IM_COL32(0, 0, 0, 255), text[i]);
+        dl->AddText(font, RS_LABEL_FONT, ImVec2(2.f, y), IM_COL32(255, 255, 255, 255), text[i]);
+    }
+    ImGui::Render();
+    memset(g_labels, 0, sizeof(g_labels));
+    g_dst = g_labels, g_dst_h = RS_LABEL_ROWS * RS_LABEL_H;
+    render(ImGui::GetDrawData());
+    g_dst = g_stage, g_dst_h = RS_UI_H;
+    return g_labels;
+}
+
 extern "C" const uint32_t *rs_ui_frame(void) {
     static uint64_t last_us;
     static uint32_t last_buttons;
     static int last_lx, last_ly, last_rx, last_ry, live, idle;
-    if (!g_ready) {
-        ImGui::CreateContext();
-        ImGuiIO &io = ImGui::GetIO();
-        io.IniFilename = nullptr;
-        io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures | ImGuiBackendFlags_HasGamepad;
-        orbiskate::skate_theme::apply_style();
-        ImGui::GetStyle().WindowPadding = ImVec2(18.f, 14.f);
-        ImGui::GetStyle().FontSizeBase = 16.f;
-        debug_ui_menu_load_fonts();
-        g_ready = true;
-    }
+    ensure_ready();
     ImGuiIO &io = ImGui::GetIO();
     uint64_t now = sceKernelGetProcessTime();
     bool reopened = now - last_us > 500000u; // the menu was closed in between
