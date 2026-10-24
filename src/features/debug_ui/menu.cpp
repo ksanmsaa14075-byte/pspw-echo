@@ -22,6 +22,7 @@ extern "C" {
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
 #include "features/world/time_of_day.h"
+#include "features/world/fog.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stddef.h>
 #include <stdint.h>
@@ -706,6 +707,40 @@ static void draw_map_page(void) {
         end_card();
         begin_card("POST PROCESSING", nullptr);
         not_yet("Post processing", "The game's colour grading and effects.");
+        end_card();
+        // The fog part of ReSkate's atmosphere menu: its fog and fog_distance controls, and the fog colour.
+        begin_card("FOG", "Changes apply at once");
+        cfg_toggle("Fog controls", "Track the level's fog components (fog=1). Load a map after turning it on. Untested on console.", "fog");
+        RsFogSettings *fog = rs_fog_settings();
+        RsFogStatus fog_status = {};
+        rs_fog_fill_status(&fog_status);
+        static const char *const k_fog_modes[3] = {"Level's own", "Off", "On"};
+        field("Fog", "The level's fog, or forced off or on.");
+        slider_int("##fog-mode", &fog->mode, 0, 2, k_fog_modes[fog->mode < 0 || fog->mode > 2 ? 0 : fog->mode]);
+        field("Fog distance", "Fog visibility multiplier: start, end and height fog distances, times this. x1 is the level's.");
+        slider_float("##fog-distance", &fog->distance, 0.1f, 5.0f, "x%.2f", 0.05);
+        bool fog_color = fog->color != 0;
+        if (toggle_row("Fog colour", "Replace the level's fog colour with the one below.", fog_color))
+            fog->color = fog_color ? 1 : 0;
+        static const char *const k_channels[3] = {"Fog colour red", "Fog colour green", "Fog colour blue"};
+        for (int i = 0; i < 3; i++) {
+            ImGui::PushID(i);
+            field(k_channels[i]);
+            slider_float("##fog-lane", &fog->rgb[i], 0.0f, 1.0f, "%.2f", 0.02);
+            ImGui::PopID();
+        }
+        if (primary_button("RESTORE DEFAULTS##fog", fog->mode != 0 || fog->distance != 1.0f || fog->color,
+                           "Fog back to the level's own settings."))
+            fog->mode = 0, fog->distance = 1.0f, fog->color = 0;
+        char fog_line[96];
+        if (!cfg_enabled("fog"))
+            snprintf(fog_line, sizeof(fog_line), "off (fog=0)");
+        else if (!fog_status.hooked)
+            snprintf(fog_line, sizeof(fog_line), "not hooked, see the log");
+        else
+            snprintf(fog_line, sizeof(fog_line), "%u components, %u live, %u refused", fog_status.tracked, fog_status.live,
+                     fog_status.failed);
+        info_row("Status", fog_line);
         end_card();
     }
     if (tab == 3) {
