@@ -106,3 +106,22 @@ hook called by the game, thread that calls it, result awaited at once). To check
 `'bam' object 1 own_bkrails_generic_rainbowraillarge_00004 restored, entity 0x250000000501`; the user sees the object after the restart.
 The queue waited about 6 s for the next placement message. The native owner read was 0 (`owner 0x0`) and the create worked anyway.
 Only one object was in the save for that run.
+
+## Placement tick and server delete (2026-10-24) — confidence `probable`, nothing `validé console`
+
+The restore above only ever got one object back per level: `0x09b7ea47` comes once per level load (log 2026-10-21 and
+`orbiskate_exrazer.log`: objects 2 and 3 `did not acknowledge`, no placement message for minutes). Placement messages only
+run at load and on edits, so they cannot carry a stream of creates. ReSkate sends its creates from the park tick on the
+server thread (`local_park_rotation.cpp` `park_tick_hook` → `update_placement_creates`); the PS4 equivalent used here is the
+placement manager's own tick, called by the same server update.
+
+| Role | PC | PS4 IDA | `addr.h` | Evidence |
+|---|---|---|---|---|
+| placement tick `(manager, float delta)` | (ReSkate hooks the park tick `0x88a2e0` instead) | `0x25e88e0` `rs_placement_tick` | site `placement_tick` `0x21e88e0` | only caller `sub_2744790` (server update; it also calls the park tick `sub_25DEB00` just after): `mov rdi, cs:qword_CA308E0; … call sub_25E88E0` (`0x2744880`..`0x274489e`), with the frame delta in `xmm0`. `qword_CA308E0` is written at `0x274a3bc` with the object `rs_placement_construct` just built (`0x274a3a0`): it is the placement manager. The tick reads the table count `+0x1c` (`*(a1+28)`) and calls `rs_placement_server_delete` (`0x25e91f1`). First 32 bytes `554889e5 41574156 41554154 534881ec f80d0000 4c8b2d35 d1c509c5 fa118524`; the 20 displaced bytes are push/`sub rsp,0xdf8`, no RIP use. |
+| server delete `(manager, &ids, reason, notify, -)` | (ReSkate sends the client delete-list message, `send_placement_delete`) | `0x25e0ee0` `rs_placement_server_delete` | function `placement_server_delete` `0x21e0ee0` | called by the delete-list branch of `rs_placement_message` (`0x25ebdec`): `rsi` = an EASTL vector `{u32 *begin, u32 *end, …}` built from the message's id list at `message+0x48` (count at `-4`, as ReSkate's delete payload), `edx` = `message+0x40`, `ecx` = 0. In the function: returns at once if `manager+0xc` is 0; for each id, finds the `{u32 id, entity +8, next +0x18}` node in the `+0x10`/`+0x18` table, unlinks it and decrements `+0x1c`. `edx` is only used as an index into a 3-entry name table for its log (`dec; cmp 2; ja "Invalid"`, `0x25e185e`); `cl` picks "server"/"player" and, when set, sends a message `0x4DF8F115…` to the players (the message branch passes 0). The vector is only read (`[rsi]`, `[rsi+8]`, `0x25e0f5f`); the caller frees it. First 32 bytes `554889e5 41574156 41554154 534881ec 98020000 4c8b2d35 4bc60949 8b450048`. Also called by the tick (`0x25e91f1`, `edx`=`ecx`=0), `sub_25EC9A0` (owner/mode cleanup) and `rs_placement_server_create`. |
+
+Plugin (`src/features/profile/placements.c`): the restore create is now sent from the tick hook, once a `0x09b7ea47` message
+said this manager's level is ready (cleared again on `0x4963ab67` / `0x840d85e2`, the first load / unload messages of the
+logs), one object per client maintenance tick. The plugin calls the delete as the message branch does:
+`(manager, &{ids, ids + n}, 1, 0, 0)`. To check on console: `placements: tick hook on thread …`, every saved object
+`restored`, and `session objects: deleted N object(s)` followed by the object gone from the world.
