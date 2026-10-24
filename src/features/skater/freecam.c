@@ -262,37 +262,40 @@ int rs_view_pose(uint64_t client, float *out) {
     return check_code() && resolve(client, &ctrl, &cam) && current_view(ctrl, out);
 }
 
-#if defined(ADDR_VIEW_RECORD_SIZE)
-// FOV of the camera the local view shows: the record rs_view_manager_get_transform copies its pose from, found the same way (read
-// without the view manager's lock, on the game thread). notes/re/multiplayer_nametags.md
+#if defined(ADDR_VIEW_GET_FOV)
+// The FOV the game renders the local view with, computed as rs_view_get_fov does (read only, game thread); 0 if unknown.
+// notes/re/multiplayer_nametags.md
 float rs_view_fov(uint64_t client) {
-    static uint64_t logged_vt;
-    uint64_t ctrl = 0, cam = 0, vm = 0, views = 0, begin = 0, end = 0;
-    if (!check_code() || !resolve(client, &ctrl, &cam) || !read_u64(g_base + ADDR_VIEW_MANAGER, &vm) ||
-        !read_u64(vm + ADDR_VIEW_MANAGER_VIEWS, &views) || !read_u64(views + ADDR_VIEWS_BEGIN, &begin) ||
-        !read_u64(views + ADDR_VIEWS_END, &end) || end <= begin || (end - begin) % ADDR_VIEW_RECORD_SIZE ||
-        end - begin > 32 * ADDR_VIEW_RECORD_SIZE || !readable(begin, end - begin, NULL, NULL))
+    static int fov_checked; // 1 bytes OK, -1 mismatch
+    static int logged;
+    uint64_t ctrl = 0, cam = 0, vm = 0, vt = 0, begin = 0, end = 0;
+    if (!fov_checked) {
+        int ok = code_matches(ADDR_VIEW_GET_FOV, ADDR_VIEW_GET_FOV_BYTES, sizeof(ADDR_VIEW_GET_FOV_BYTES)) &&
+                 slot_is(ADDR_VIEW_VTABLE, ADDR_VIEW_GET_FOV_SLOT, ADDR_VIEW_GET_FOV);
+        fov_checked = ok ? 1 : -1;
+        rs_log("OrbiSkate: nametags: view FOV getter bytes %s", ok ? "OK" : "MISMATCH, FOV unknown");
+    }
+    if (fov_checked != 1 || !check_code() || !resolve(client, &ctrl, &cam) || !read_u64(g_base + ADDR_VIEW_MANAGER, &vm) ||
+        !read_u64(vm, &vt) || vt != g_base + ADDR_VIEW_MANAGER_VTABLE || !read_u64(vm + ADDR_VIEWS_BEGIN, &begin) ||
+        !read_u64(vm + ADDR_VIEWS_END, &end) || end <= begin || (end - begin) % 8 || end - begin > 32 * 8 ||
+        !readable(begin, end - begin, NULL, NULL))
         return 0.0f;
     uint32_t id = *(const volatile uint32_t *)(ctrl + ADDR_CAMERA_CONTROLLER_LOCAL_ID);
-    for (uint64_t rec = begin; rec < end; rec += ADDR_VIEW_RECORD_SIZE) {
-        uint64_t source = *(const volatile uint64_t *)(rec + ADDR_VIEW_RECORD_SOURCE), c = *(const volatile uint64_t *)rec, vt = 0;
-        uint64_t id_at = source ? source + ADDR_VIEW_SOURCE_LOCAL_ID : c ? c + ADDR_CAMERA_LOCAL_ID : 0;
-        uint32_t rid = 255;
-        if (id_at) {
-            if (!readable(id_at, 4, NULL, NULL))
-                continue;
-            rid = *(const volatile uint32_t *)id_at;
-        }
-        if (rid != id || *(const volatile uint32_t *)(rec + ADDR_VIEW_RECORD_KIND) != 0)
+    for (uint64_t at = begin; at < end; at += 8) {
+        uint64_t view = *(const volatile uint64_t *)at, settings = 0, c = 0;
+        if (!read_u64(view, &vt) || vt != g_base + ADDR_VIEW_VTABLE || !readable(view, ADDR_VIEW_SETTINGS + 8, NULL, NULL) ||
+            *(const volatile uint32_t *)(view + ADDR_VIEW_LOCAL_ID) != id || *(const volatile uint32_t *)(view + ADDR_VIEW_KIND) != 0)
             continue;
-        if (!c || !read_u64(c, &vt) || !readable(c, ADDR_CAMERA_FOV + 4, NULL, NULL))
-            return 0.0f;
-        float fov = *(const volatile float *)(c + ADDR_CAMERA_FOV);
-        if (vt != logged_vt) {
-            logged_vt = vt;
-            rs_log("OrbiSkate: [+%lu ms] view camera %p vtable +0x%lx (%s), fov %.1f", elapsed_ms(), (void *)c, (unsigned long)(vt - g_base),
-                   vt == g_base + ADDR_CAMERA_VTABLE ? "Camera" : vt == g_base + ADDR_FREE_CAMERA_VTABLE ? "FreeCamera" : "other", (double)fov);
-        }
+        float fov = 0.0f, factor = *(const volatile float *)(view + ADDR_VIEW_FOV_FACTOR);
+        c = *(const volatile uint64_t *)(view + ADDR_VIEW_CAMERA);
+        if (c && readable(c, ADDR_CAMERA_FOV + 4, NULL, NULL))
+            fov = *(const volatile float *)(c + ADDR_CAMERA_FOV);
+        if (!(fov > 1e-6f) && read_u64(view + ADDR_VIEW_SETTINGS, &settings) && readable(settings, ADDR_VIEW_SETTINGS_FOV + 4, NULL, NULL))
+            fov = *(const volatile float *)(settings + ADDR_VIEW_SETTINGS_FOV);
+        fov *= factor;
+        if (!logged++)
+            rs_log("OrbiSkate: [+%lu ms] nametags: view %p camera %p fov %.1f (factor %.2f)", elapsed_ms(), (void *)view, (void *)c,
+                   (double)fov, (double)factor);
         return isfinite(fov) && fov > 1.0f && fov < 175.0f ? fov : 0.0f;
     }
     return 0.0f;

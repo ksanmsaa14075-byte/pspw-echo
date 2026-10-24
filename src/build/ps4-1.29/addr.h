@@ -694,17 +694,25 @@ static const __attribute__((unused)) uint8_t ADDR_VIEW_GET_TRANSFORM_BYTES[20] =
 #define ADDR_CAMERA_CONTROLLER_LOCAL_ID 0x118
 #define ADDR_CAMERA_MATRIX 0x50
 #define ADDR_CAMERA_FOV 0xac
-// Nametags (notes/re/multiplayer_nametags.md, `probable`): the views rs_view_manager_get_transform walks. [view manager +0x28] = views
-// (mutex at +0x30), records of 0x1b0 bytes from [+0x08] to [+0x10]: +0x00 camera, +0x08 other source (local id at +0x50), u32 +0x34 kind
-// (0 = the one get_transform is asked for). Camera +0xa8 u32 local id. Base Camera vtable (slot +0xa0 returns "Camera").
-#define ADDR_VIEW_MANAGER_VIEWS 0x28
+// Nametags (notes/re/multiplayer_nametags.md, `probable`): the game's view FOV, as rs_view_get_fov (view vtable +0x60) computes it.
+// Views (0x490 bytes, rs_view_ctor) are the pointers from [view manager +0x08] to [+0x10] (PC: the same, spawn::view_manager);
+// view +0x148 u32 local id, +0x14c u32 kind (0), +0x2b0 active camera, +0x328 camera settings (current FOV at +0x6c), +0x15c FOV
+// factor. FOV = camera +0xac (ADDR_CAMERA_FOV, degrees) when above 1e-6, else settings +0x6c; times the factor.
+#define ADDR_VIEW_VTABLE 0xbbd4fb8ull
+#define ADDR_VIEW_GET_FOV 0x5b6ccb0ull // not called: its bytes prove the offsets below
+#define ADDR_VIEW_GET_FOV_SLOT 0x60
+static const __attribute__((unused)) uint8_t ADDR_VIEW_GET_FOV_BYTES[32] = {
+    0x55, 0x48, 0x89, 0xe5, 0x53, 0x50, 0x48, 0x8b, 0x07, 0x48, 0x89, 0xfb, 0xff, 0x90, 0x00, 0x01,
+    0x00, 0x00, 0x48, 0x85, 0xc0, 0x74, 0x12, 0xc5, 0xfa, 0x10, 0x80, 0xac, 0x00, 0x00, 0x00, 0xc5,
+};
 #define ADDR_VIEWS_BEGIN 0x08
 #define ADDR_VIEWS_END 0x10
-#define ADDR_VIEW_RECORD_SIZE 0x1b0
-#define ADDR_VIEW_RECORD_SOURCE 0x08
-#define ADDR_VIEW_SOURCE_LOCAL_ID 0x50
-#define ADDR_VIEW_RECORD_KIND 0x34
-#define ADDR_CAMERA_LOCAL_ID 0xa8
+#define ADDR_VIEW_LOCAL_ID 0x148
+#define ADDR_VIEW_KIND 0x14c
+#define ADDR_VIEW_FOV_FACTOR 0x15c
+#define ADDR_VIEW_CAMERA 0x2b0
+#define ADDR_VIEW_SETTINGS 0x328
+#define ADDR_VIEW_SETTINGS_FOV 0x6c
 #define ADDR_CAMERA_VTABLE 0xbbefae8ull
 
 // Dark Pop (notes/re/skater_dark_pop.md), read in the choose_physics_state hook. Selector (core+0x440, 0x50 bytes):

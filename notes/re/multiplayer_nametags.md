@@ -1,47 +1,60 @@
 # Nametags: the local view's camera (matrix, FOV) (1.29)
 
 Confidence: **`probable`** (IDA `eboot_129.i64`, 2026-10-24, never run on the console).
-ReSkate: `Extension/UI/Overlay/nametag_overlay.cpp` (`draw_nametags`: projection), `Extension/Multiplayer/Hud/custom_nametags.cpp`
-(`read_live_view`: camera `+0x50` matrix, `+0xac` FOV), `Extension/Skater/source_spawn_camera.cpp` (`source_camera_snapshot`: the active
-camera `[view+0x2b0]` of the view whose `+0x148`/`+0x14c` are 0; `publish_local_camera_view`). Addresses `addr::engine::camera_vtable`
-(`Build/20260929/engine.h`), `spawn::view_manager*` (`client_source_spawn.h`).
+ReSkate: `Extension/UI/Overlay/nametag_overlay.cpp` (`draw_nametags`: projection, style), `Extension/Multiplayer/Hud/custom_nametags.cpp`
+(`read_live_view`: camera `+0x50` matrix, `+0xac` FOV), `Extension/Skater/source_spawn_camera.cpp` (`source_camera_snapshot`: views
+`[view_manager+8 .. +0x10]`, the one whose `+0x148`/`+0x14c` are 0, active camera `[view+0x2b0]`, FOV `camera+0xac`).
+Addresses `spawn::view_manager*` (`Build/20260929/client_source_spawn.h`), `engine::camera_vtable` (`engine.h`).
 
-No hook, no patch, no new function called. The plugin reads, from the client tick:
+## Native or overlay
 
-- the view matrix with `rs_view_pose` (`freecam.c`: `rs_view_manager_get_transform`, already in `skater_freecam.md`);
-- the FOV of the camera that matrix comes from, by walking the same records as `rs_view_manager_get_transform` (`rs_view_fov`).
+ReSkate does **not** use the game's native nametags any more: `Session/session_commands.cpp` calls `set_native_nametags_enabled(false)`
+and `set_custom_nametags_enabled(...)`, i.e. its nametags are the overlay ones (`custom_nametags` + `nametag_overlay.cpp`). The native
+path (`native_indicators.cpp`: presenter/widget hooks, model manager, reflected-type checks, ~20 addresses) is dead code there, so it was
+not ported. OrbiSkate keeps the overlay path, fixed to ReSkate's behaviour.
 
-| item | IDA | offset (IDA - 0x400000) | value |
+## What the plugin reads (no hook, no patch, no game function called)
+
+From the client tick:
+- the view matrix with `rs_view_pose` (`freecam.c`: `rs_view_manager_get_transform`, see `skater_freecam.md`);
+- the FOV with `rs_view_fov`, which redoes in C what the game's own getter `rs_view_get_fov` computes.
+
+| item | IDA | offset (IDA - 0x400000) | notes |
 |---|---|---|---|
-| base Camera vtable (`rs_camera_vtable`, PC `engine::camera_vtable`) | `0xbfefae8` | `0xbbefae8` | slot `+0xa0` = `0x61494d0` (`lea rax, "Camera"; ret`) |
-| view manager pointer / vtable / get_transform | see `skater_freecam.md` | `0xc80d448` / `0xbbd4d68` / `0x5b62f70` | 32 bytes checked by `freecam.c` |
+| `rs_view_get_fov` (view vtable `+0x60`) | `0x5f6ccb0` | `0x5b6ccb0` | 16 bytes `55 48 89 e5 53 50 48 8b 07 48 89 fb ff 90 00 01` (32 checked, `ADDR_VIEW_GET_FOV_BYTES`) |
+| `rs_view_vtable` | `0xbfd4fb8` | `0xbbd4fb8` | slot `+0x60` = `0x5b6ccb0` (checked) |
+| `rs_view_ctor` | `0x5f6a4c0` | `0x5b6a4c0` | not used, proof only |
+| `rs_view_get_camera` (view vtable `+0x100`) | `0x5f6cbe0` | | `mov rax,[rdi+2B0h]; ret` |
+| `rs_view_manager_get_fov` (view manager vtable `+0x38`) | `0x5f66990` | | proof only |
+| `rs_view_manager_find_view` (view manager vtable `+0x90`) | `0x5f66c50` | | proof only |
 
-Fields (`addr.h`, block "Nametags"): `[view manager +0x28]` = views object (mutex at `+0x30`); records of `0x1b0` bytes from `[views+0x08]`
-to `[views+0x10]`; record `+0x00` camera, `+0x08` other source (its local id at `+0x50`), u32 `+0x34` kind; camera `+0xa8` u32 local id,
-`+0x50` 4x4 matrix (rows right, up, back, position), `+0xac` float FOV in degrees.
+Fields (`addr.h`, block "Nametags"): views = pointers from `[vm+0x08]` to `[vm+0x10]`; view `+0x148` u32 local id, `+0x14c` u32 kind,
+`+0x15c` float FOV factor, `+0x2b0` active camera, `+0x328` camera settings (float current FOV at `+0x6c`); camera `+0xac` FOV (degrees).
 
 ## Proof
 
-- `rs_view_manager_get_transform` (`0x5f62f70`, 16 bytes `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec`):
-  `mov rax,[rdi+28h]` / `lea r14,[rax+30h]` (mutex, `sub_50E2610` trylock loop, `scePthreadMutexUnlock(r14)` on every exit);
-  `mov rax,[rbx+8]` / `mov rcx,[rbx+10h]` / `add rax,1B0h` (the walk); `mov rdx,[rax+8]` then `[rdx+50h]` compared to the local id, else
-  `mov rsi,[rax]` then `[rsi+0A8h]` compared, else 255; `cmp [rax+34h], r15d` (4th argument, 0 for the local view); then
-  `vmovups ymm0/1, [rsi+50h]/[rsi+70h]` copies the camera's matrix to the output. `rs_view_fov` reproduces this match and reads `+0xac`
-  of the same camera.
-- Camera layout: `rs_free_camera_ctor` (`0x614b900`) inlines the base Camera constructor: stores `rs_camera_vtable`, the identity at
-  `+0x10`/`+0x50`, `*(u32*)(a1+168) = local id` (`+0xa8`, 255 = `dword_C9FF148`), `vmovups [rbx+0ACh]` (FOV slot, 0.0 for a base
-  Camera), then the FreeCamera vtable and `55.0` at `+0xac` (`skater_freecam.md`). PC reads `+0xac` on both camera types
-  (`publish_local_camera_view`, `read_live_view`).
-- `rs_camera_vtable` slot `+0xa0` returns `"Camera"` (`0xa68abe0`), as the FreeCamera's `+0xa0` returns `"FreeCamera"`.
+- `rs_view_get_fov` (`0x5f6ccb0`): `call [rax+100h]` (= `rs_view_get_camera`, `[view+0x2b0]`); if non-null, `vmovss xmm0,[rax+0ACh]`,
+  `vucomiss xmm0, 1e-6` (`dword_A685984`), `ja` keeps it; else `mov rax,[rbx+328h]` / `vmovss xmm0,[rax+6Ch]`; then
+  `vmulss xmm0, xmm0, [rbx+15Ch]`. The sibling `0x5f6cbf0` (slot `+0x58`) uses the same choice and copies it to the settings' `+0x70`.
+- `rs_view_manager_get_fov` (`0x5f66990`): `call [rax+90h]` (find the view for (local id, kind)), then `jmp [rcx+60h]` on the view;
+  1.0 when none. `rs_view_manager_find_view` walks `[vm+8 .. vm+0x10]` comparing vfunc `+0xb8` (`mov eax,[rdi+148h]`) and `+0xb0`
+  (`mov eax,[rdi+14Ch]`).
+- `rs_view_ctor` (`0x5f6a4c0`, called with `(view, vm, local id, 0)` by the view manager's `0x5f627f0`, which pushes the 0x490-byte object
+  into `vm+8`): stores `rs_view_vtable`, `+0x148 = local id`, `+0x14c = kind`, `+0x2b0 = 0`, `+0x15c = 1.0`. Same layout as the PC view
+  (`+0x148`/`+0x14c`/`+0x2b0`, ReSkate `source_camera_snapshot`).
+- View manager slot `+0x10` (`0x5f62ef0`, override): writes a matrix at `view+0x170` and `fov * 0.0174533` at `+0x1b0` (radians, flag
+  `+0x1b4`): not read by the plugin.
+- Why the previous walk failed on the console (log `nametags: view camera FOV unknown, using 55 degrees`, no `view camera ...` line):
+  the matching record of `[vm+0x28]` had no camera pointer (it is driven by another source), so `+0xac` was never read.
 
-## Not ported / differences / uncertainties
+## Behaviour (as ReSkate) and differences
 
-- PC finds the camera through the view collection (`[view+0x2b0]`); the PS4 walk is the one of `rs_view_manager_get_transform`, whose
-  records differ from the PC views (0x1b0 bytes, camera pointer first). Read without the views' mutex (the game thread is the one that
-  changes them, but this is not proven).
-- **FOV of the player camera not verified**: the base Camera ctor leaves `+0xac` at 0; something sets it later for the player camera.
-  If the value is outside 1..175 the plugin uses 55 degrees and logs `nametags: view camera FOV unknown`. The log line
-  `view camera ... vtable +0x... (Camera|FreeCamera|other), fov ...` tells which camera and FOV were found. The FOV is taken as vertical
-  (as ReSkate); a 16:9 picture is assumed.
-- Head point = received root + 2.1 m up (ReSkate uses the head bone). Distance from the camera (ReSkate: from the local skater).
-- Drawn by the CPU into the displayed buffer after each flip, menu closed only, not on the GPU overlay path (`gpu_overlay=1`).
+- Anchor: received root + 1.0 m up (ReSkate `session.cpp`: `tag.head = render_pose.root.position; tag.head[1] += 1.0f`). The head
+  bone was not used: the received bones are parent-relative, ReSkate does not use them either.
+- Shown up to 120 m (`name_distance`). Past it, or off screen: nothing (ReSkate draws a dot / an edge dot: not ported).
+- No FOV: nothing drawn (ReSkate `nametags_pending`), log `nametags: view FOV unknown, nametags hidden`.
+- Style: name in the menu's bold font, distance in grey, on an opaque rounded dark pill (the overlay writes pixels without reading the
+  screen, so ReSkate's shadowed text on the picture cannot be reproduced; no translucency).
+- Distance from the camera (ReSkate: from the local skater). Hidden only while the plugin menu is open (ReSkate also follows the game's
+  `DelMar_UI_ScreenData` menu/hide flags: not ported). Chat bubbles (40 m): no chat on PS4, not ported.
+- The FOV is taken as vertical (as ReSkate).

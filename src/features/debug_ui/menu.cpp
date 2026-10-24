@@ -113,6 +113,9 @@ extern "C" void debug_ui_menu_load_fonts(void) {
     s_title = atlas->AddFontFromMemoryTTF((void *)rs_font_brush, (int)(rs_font_brush_end - rs_font_brush), 44.0f, &config);
 }
 
+ImFont *debug_ui_menu_font_bold() { return s_bold; }
+ImFont *debug_ui_menu_font_body() { return s_body; }
+
 // ReSkate's full screen grows everything with the screen (x1.3 at 1080 lines); this image is RS_UI_H lines tall.
 static float px(float value) { return value * s_ui; }
 
