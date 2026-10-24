@@ -18,6 +18,7 @@ extern "C" {
 #include "features/skater/dark_pop.h"
 #include "features/skater/freecam.h"
 #include "features/multiplayer/spectate.h"
+#include "features/multiplayer/voice.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
@@ -891,6 +892,10 @@ static void draw_online_page(void) {
     if (on) {
         info_row("Backend", RS_ONLINE_RELAY_HOST);
         cfg_toggle("Nametags", "Each player's name and distance over their skater, with the menu closed.", "nametags");
+        bool voice = voice_enabled() != 0;
+        if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
+            voice_set_enabled(voice);
+        info_row("Voice", voice_status());
     } else
         note("The game keeps playing offline. Turn Online on to create or join a session.");
     end_card();
@@ -928,7 +933,7 @@ static void draw_players_card(void) {
         char label[16];
         const char *status = pose_sync_slot_status(s);
         snprintf(label, sizeof(label), "Slot %d", s);
-        info_row(label, status[0] ? status : "absent");
+        info_row(label, !status[0] ? "absent" : voice_peer_talking(s) ? "talking" : status);
         if (status[0] && s != online_slot()) {
             const bool on = spectate_slot() == s;
             char id[24];

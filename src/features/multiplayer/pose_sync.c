@@ -4,6 +4,7 @@
 #include "features/multiplayer/remote_board.h"
 #include "features/multiplayer/remote_cosmetics.h"
 #include "features/multiplayer/session_objects.h"
+#include "features/multiplayer/voice.h"
 
 #if defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
 
@@ -700,6 +701,10 @@ void pose_sync_tick(void) {
         }
         if (buf[0] == RS_COSMETICS_MAGIC || buf[0] == RS_BOARD_COSMETICS_MAGIC) {
             remote_cosmetics_receive(src, buf, (size_t)n);
+            continue;
+        }
+        if (buf[0] == RS_VOICE_MAGIC) {
+            voice_receive(src, buf, (size_t)n);
             continue;
         }
         if (buf[0] == RS_OBJECTS_MAGIC) {
