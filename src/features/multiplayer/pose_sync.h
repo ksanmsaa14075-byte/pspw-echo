@@ -18,3 +18,8 @@ void pose_sync_apply(uint64_t component);
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params);
 // Menu (PLAYERS card): what a session slot shows; "" for a slot that is neither us nor a present peer.
 const char *pose_sync_slot_status(int slot);
+// For remote_cosmetics.c (game thread): the local skater entity, slot's remote skater entity, an entity's customization
+// component (type range ADDR_MP_CUSTOMIZATION_TYPE_RANGE); 0 when none.
+uint64_t pose_sync_local_entity(void);
+uint64_t pose_sync_remote_entity(int slot);
+uint64_t pose_sync_customization(uint64_t entity);
