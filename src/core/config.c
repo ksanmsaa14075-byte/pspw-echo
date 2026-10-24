@@ -23,6 +23,9 @@ static struct {
     {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"online", 1}, {"online_selftest", 1}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 0}, {"noclip", 0}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fps60", 0}, {"fps60_tear", 0}, {"crash_log", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch.
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0},
+    // First person camera: no hook or patch of its own, nothing happens until the SKATER > FIRST PERSON toggle (off each boot)
+    // is set; then it calls the camera controller. Needs mp_probe=1 (its animation hook gives the skater pose).
+    {"first_person", 1},
     {"throwdown_modes", 1}, {"local_timeouts", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))

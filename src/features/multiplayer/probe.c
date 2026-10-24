@@ -137,6 +137,7 @@ static void describe_component(uint64_t comp, uint64_t info) {
 static void anim_hook(uint64_t comp, uint64_t info) {
     ((void (*)(uint64_t, uint64_t))g_anim_detour.StubPtr)(comp, info);
     pose_sync_capture(comp);
+    rs_first_person_on_animation(comp); // after the capture: the pose sent to others keeps the real head
     // Runs every frame for every skater, possibly on several threads: lock-free fast path, one logger at a time.
     static uint64_t seen[16];
     static volatile int nseen, busy;

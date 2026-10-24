@@ -1,0 +1,443 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// First person camera, port of ReSkate Extension/Skater/client_first_person.cpp and Engine/Game/Skater/first_person_spring.h
+// (stabilize and offsets; the spring arm, "third person on foot" and the camera cycle are not ported).
+// notes/re/skater_first_person.md
+
+#include "core/common.h"
+#include "features/skater/first_person.h"
+
+#include <math.h>
+
+#define FP_DEFAULTS {.stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, .hide_head = 1}
+static RsFirstPersonSettings g_set = FP_DEFAULTS;
+static volatile int g_on;
+static char g_status[96] = "off";
+static volatile int g_active, g_skater;
+static volatile unsigned g_mode;
+static float g_game_fov;
+
+void rs_first_person_reset_settings(void) {
+    const RsFirstPersonSettings d = FP_DEFAULTS;
+    g_set = d;
+}
+RsFirstPersonSettings *rs_first_person_settings(void) { return &g_set; }
+int rs_first_person(void) { return g_on; }
+void rs_first_person_set(int on) { g_on = on != 0; }
+void rs_first_person_fill_status(RsFirstPersonStatus *out) {
+    out->allowed = cfg_enabled("first_person");
+    out->active = g_active;
+    out->skater = g_skater;
+    out->mode = g_mode;
+    out->game_fov = g_game_fov;
+    memcpy(out->status, g_status, sizeof(out->status));
+    out->status[sizeof(out->status) - 1] = 0;
+}
+
+#if defined(ADDR_FREE_CAMERA_VTABLE) && defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
+
+static void set_status(const char *s) {
+    static unsigned long last_log;
+    if (strcmp(s, g_status) != 0) {
+        snprintf(g_status, sizeof(g_status), "%s", s);
+        if (elapsed_ms() - last_log >= 500) { // a status flapping every frame must not flood the log
+            last_log = elapsed_ms();
+            rs_log("OrbiSkate: [+%lu ms] first person: %s", last_log, s);
+        }
+    }
+}
+
+// ---- local skater (animation hook) ----
+// The 395-joint Animation/Dingo/AnimBase_Default_Skeleton (ReSkate skater_skeleton.h): Head (103) has local +X up, +Y out of
+// the face, -Z toward the skater's right. Joint 1 carries the world placement, so composing from the root gives world space.
+#define FP_BONES 395
+#define FP_HEAD 103
+#define FP_FACE 107
+#define FP_RIGHT_EYE 108
+#define FP_LEFT_EYE 109
+#define FP_FORWARD 0.05f // metres ahead of the eyes (keeps the face mesh behind the near plane)
+static const uint16_t k_head_chain[] = {0, 1, 7, 42, 43, 44, 45, 101, 102, FP_HEAD};
+
+static volatile uint64_t g_comp;     // local skater component: the one with a physics core
+static float g_head_scale[3];        // real head scale, kept while the drawn head is shrunk
+static volatile int g_head_scale_ok;
+
+static uint64_t rd64(uint64_t a) {
+    uint64_t v = 0;
+    return read_u64(a, &v) ? v : 0;
+}
+
+void rs_first_person_on_animation(uint64_t comp) {
+    if (!g_on || !comp || !cfg_enabled("first_person"))
+        return;
+    if (comp != g_comp) {
+        // ponytail: one readable() per foreign component call while on; cache a "not local" set if it shows in frame time
+        if (!rd64(comp + 0x78) || rd64(comp) != g_base + ADDR_MP_SKATER_COMPONENT_VTABLE)
+            return;
+        if (g_comp && rd64(g_comp + 0x78))
+            return; // another component already is the local skater
+        g_comp = comp, g_head_scale_ok = 0;
+        rs_log("OrbiSkate: [+%lu ms] first person: local skater component %p", elapsed_ms(), (void *)comp);
+    }
+    g_skater = 1;
+    if (!g_set.hide_head || !g_active)
+        return;
+    uint64_t buf = pose_sync_buffer(comp);
+    if (!buf)
+        return;
+    float *scale = (float *)(buf + 0x30ull * FP_HEAD);
+    for (int i = 0; i < 3; i++)
+        if (!(scale[i] >= 0.05f && scale[i] <= 20.0f))
+            return; // already hidden (or garbage)
+    memcpy(g_head_scale, scale, sizeof(g_head_scale));
+    g_head_scale_ok = 1;
+    scale[0] = scale[1] = scale[2] = 0.001f; // the next evaluation rewrites the pose (ReSkate first_person_hide_head)
+}
+
+// ---- head pose -> camera matrix (rows right, up, backward, position) ----
+typedef struct {
+    float q[4], p[3], s;
+} joint;
+
+static void qrot(const float *q, const float *v, float *o) {
+    float tx = 2 * (q[1] * v[2] - q[2] * v[1]), ty = 2 * (q[2] * v[0] - q[0] * v[2]), tz = 2 * (q[0] * v[1] - q[1] * v[0]);
+    o[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
+    o[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
+    o[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
+}
+static void qmul(const float *a, const float *b, float *o) {
+    float r[4] = {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+                  a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+    memcpy(o, r, sizeof(r));
+}
+static void qnorm(float *q) {
+    float n = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (!isfinite(n) || n < 0.00001f) {
+        q[0] = q[1] = q[2] = 0, q[3] = 1;
+        return;
+    }
+    for (int i = 0; i < 4; i++)
+        q[i] /= n;
+}
+
+// Appends one parent-local joint {scale, quaternion, translation} to a world transform. 0 if unreadable / not ready.
+static int child(const joint *parent, uint64_t buf, unsigned index, joint *out) {
+    float b[12];
+    memcpy(b, (const void *)(buf + 0x30ull * index), sizeof(b));
+    if (index == FP_HEAD && b[0] < 0.05f && b[1] < 0.05f && b[2] < 0.05f && g_head_scale_ok)
+        memcpy(b, g_head_scale, sizeof(g_head_scale)); // first person shrank it: compose with the real scale
+    static const int used[] = {0, 1, 2, 4, 5, 6, 7, 8, 9, 10};
+    for (unsigned i = 0; i < sizeof(used) / sizeof(used[0]); i++)
+        if (!isfinite(b[used[i]]) || fabsf(b[used[i]]) >= 1000000.0f)
+            return 0;
+    const float *q = parent->q;
+    float v[3] = {b[8] * parent->s, b[9] * parent->s, b[10] * parent->s}, off[3];
+    qrot(q, v, off);
+    for (int i = 0; i < 3; i++)
+        out->p[i] = parent->p[i] + off[i];
+    qmul(q, b + 4, out->q);
+    out->s = parent->s * (b[0] + b[1] + b[2]) / 3.0f;
+    return 1;
+}
+
+static int valid_matrix(const float *m) {
+    for (int i = 0; i < 16; i++)
+        if (!isfinite(m[i]) || fabsf(m[i]) > 1000000.0f)
+            return 0;
+    return 1;
+}
+
+static const char *head_matrix(uint64_t comp, float *m, float *origin) {
+    uint64_t buf = pose_sync_buffer(comp);
+    if (!buf)
+        return "waiting for the skater pose";
+    joint head = {{0, 0, 0, 1}, {0, 0, 0}, 1}, face, eye_r, eye_l;
+    for (unsigned i = 0; i < sizeof(k_head_chain) / sizeof(k_head_chain[0]); i++) {
+        if (!child(&head, buf, k_head_chain[i], &head))
+            return "head pose not ready";
+        if (k_head_chain[i] == 1)
+            memcpy(origin, head.p, 3 * sizeof(float));
+    }
+    if (!child(&head, buf, FP_FACE, &face) || !child(&face, buf, FP_RIGHT_EYE, &eye_r) || !child(&face, buf, FP_LEFT_EYE, &eye_l))
+        return "head pose not ready";
+    float sep = 0;
+    for (int i = 0; i < 3; i++)
+        sep += (eye_r.p[i] - eye_l.p[i]) * (eye_r.p[i] - eye_l.p[i]);
+    sep = sqrtf(sep) / (head.s > 0.01f ? head.s : 0.01f);
+    if (!(sep > 0.03f && sep < 0.15f))
+        return "head pose failed its shape check (eye distance)";
+    static const float vr[3] = {0, 0, -1}, vu[3] = {1, 0, 0}, vf[3] = {0, 1, 0};
+    float right[3], up[3], fwd[3];
+    qrot(head.q, vr, right), qrot(head.q, vu, up), qrot(head.q, vf, fwd);
+    for (int i = 0; i < 3; i++) {
+        m[i] = right[i], m[4 + i] = up[i], m[8 + i] = -fwd[i];
+        m[12 + i] = (eye_r.p[i] + eye_l.p[i]) * 0.5f + fwd[i] * FP_FORWARD * head.s;
+    }
+    m[3] = m[7] = m[11] = 0, m[15] = 1;
+    return valid_matrix(m) ? NULL : "head camera pose is invalid";
+}
+
+// ---- first_person_spring.h: stabilize and target ----
+#define FP_PI 3.14159265358979f
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static float wrap_angle(float r) { return remainderf(r, 2 * FP_PI); }
+
+static void orientation(const float *m, float *q) {
+    float t = m[0] + m[5] + m[10], s;
+    if (t > 0) {
+        s = 2 * sqrtf(t + 1);
+        q[0] = (m[6] - m[9]) / s, q[1] = (m[8] - m[2]) / s, q[2] = (m[1] - m[4]) / s, q[3] = s / 4;
+    } else if (m[0] > m[5] && m[0] > m[10]) {
+        s = 2 * sqrtf(1 + m[0] - m[5] - m[10]);
+        q[0] = s / 4, q[1] = (m[4] + m[1]) / s, q[2] = (m[8] + m[2]) / s, q[3] = (m[6] - m[9]) / s;
+    } else if (m[5] > m[10]) {
+        s = 2 * sqrtf(1 + m[5] - m[0] - m[10]);
+        q[0] = (m[4] + m[1]) / s, q[1] = s / 4, q[2] = (m[9] + m[6]) / s, q[3] = (m[8] - m[2]) / s;
+    } else {
+        s = 2 * sqrtf(1 + m[10] - m[0] - m[5]);
+        q[0] = (m[8] + m[2]) / s, q[1] = (m[9] + m[6]) / s, q[2] = s / 4, q[3] = (m[1] - m[4]) / s;
+    }
+    qnorm(q);
+}
+static void write_rt(float *m, const float *q, const float *pos) {
+    static const float ax[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (int a = 0; a < 3; a++) {
+        float v[3];
+        qrot(q, ax[a], v);
+        for (int i = 0; i < 3; i++)
+            m[a * 4 + i] = v[i];
+        m[12 + a] = pos[a];
+    }
+}
+// Rows (right, up, backward) of a level view looking along yaw / pitch, rolled about the view axis. World is Y-up.
+static void write_level(float *m, float yaw, float pitch, float roll) {
+    float f[3] = {sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch)}, r[3] = {-cosf(yaw), 0, sinf(yaw)};
+    float u[3] = {r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]};
+    float c = cosf(roll), s = sinf(roll);
+    for (int i = 0; i < 3; i++) {
+        m[i] = r[i] * c + u[i] * s;
+        m[4 + i] = u[i] * c - r[i] * s;
+        m[8 + i] = -f[i];
+    }
+}
+
+typedef struct {
+    float value, rate;
+} euro_t;
+static float euro_alpha(float cutoff, float seconds) { return 1 / (1 + 1 / (2 * FP_PI * cutoff) / seconds); }
+static void euro(euro_t *e, float change, float seconds, float min_cutoff, float beta) {
+    e->rate += (change / seconds - e->rate) * euro_alpha(0.5f, seconds);
+    e->value += change * euro_alpha(min_cutoff + beta * fabsf(e->rate), seconds);
+}
+static struct {
+    int ready;
+    double time;
+    euro_t yaw, pitch, roll, off[3];
+} g_st;
+
+static void stabilize(float *res, const float *head, const float *origin, double now) {
+    const RsFirstPersonSettings *c = &g_set;
+    const float right[3] = {head[0], head[1], head[2]}, up[3] = {head[4], head[5], head[6]};
+    const float fwd[3] = {-head[8], -head[9], -head[10]};
+    float level = sqrtf(fwd[0] * fwd[0] + fwd[2] * fwd[2]);
+    float yaw = level > 0.25f ? atan2f(fwd[0], fwd[2]) : fwd[1] < 0 ? atan2f(up[0], up[2]) : atan2f(-up[0], -up[2]);
+    float pitch = asinf(clampf(fwd[1], -1, 1)), lf[16];
+    memcpy(lf, head, sizeof(lf));
+    write_level(lf, yaw, pitch, 0);
+    float roll = atan2f(dot3(right, lf + 4), dot3(right, lf));
+    float pt = pitch * c->head_pitch * 0.01f, rt = roll * c->head_roll * 0.01f, off[3];
+    for (int i = 0; i < 3; i++)
+        off[i] = head[12 + i] - origin[i];
+    double el = now - g_st.time;
+    int snap = !g_st.ready || !(el >= 0) || el > 0.25;
+    for (int i = 0; i < 3 && !snap; i++)
+        snap = fabsf(off[i] - g_st.off[i].value) > 3;
+    if (snap) {
+        g_st.ready = 1, g_st.time = now;
+        g_st.yaw = (euro_t){yaw, 0}, g_st.pitch = (euro_t){pt, 0}, g_st.roll = (euro_t){rt, 0};
+        for (int i = 0; i < 3; i++)
+            g_st.off[i] = (euro_t){off[i], 0};
+    } else if (el > 0.00001) {
+        g_st.time = now;
+        float sec = (float)el, s = c->smoothing * 0.01f;
+        float cut = s <= 0 ? 1000.0f : 0.15f * powf(40.0f, 1 - s), beta = 0.6f;
+        euro(&g_st.yaw, wrap_angle(yaw - g_st.yaw.value), sec, cut, beta);
+        g_st.yaw.value = wrap_angle(g_st.yaw.value);
+        euro(&g_st.pitch, pt - g_st.pitch.value, sec, cut, beta);
+        euro(&g_st.roll, wrap_angle(rt - g_st.roll.value), sec, cut, beta);
+        for (int i = 0; i < 3; i++)
+            euro(&g_st.off[i], off[i] - g_st.off[i].value, sec, 0.6f, 1.5f);
+    }
+    memcpy(res, head, 16 * sizeof(float));
+    write_level(res, g_st.yaw.value, g_st.pitch.value, g_st.roll.value);
+    float bob = c->bob * 0.01f;
+    for (int i = 0; i < 3; i++)
+        res[12 + i] = origin[i] + g_st.off[i].value + (off[i] - g_st.off[i].value) * bob;
+    // Upside down (up.y below 0.4, fully past -0.1): blend to the real head.
+    float flip = c->follow_flips ? clampf((0.4f - up[1]) / 0.5f, 0, 1) : 0;
+    if (flip > 0) {
+        float qs[4], qr[4], qb[4];
+        orientation(res, qs), orientation(head, qr);
+        if (qs[0] * qr[0] + qs[1] * qr[1] + qs[2] * qr[2] + qs[3] * qr[3] < 0)
+            for (int i = 0; i < 4; i++)
+                qr[i] = -qr[i];
+        for (int i = 0; i < 4; i++)
+            qb[i] = qs[i] + (qr[i] - qs[i]) * flip;
+        qnorm(qb);
+        float pos[3] = {res[12], res[13], res[14]};
+        write_rt(res, qb, pos);
+    }
+}
+
+// Position offset in the head's frame (right, up, forward), then the rotation offset (pitch, yaw, roll in degrees).
+static void target(float *m) {
+    const RsFirstPersonSettings *c = &g_set;
+    float hq[4], v[3] = {clampf(c->offset[0], -3, 3), clampf(c->offset[1], -3, 3), -clampf(c->offset[2], -3, 3)}, d[3], pos[3];
+    orientation(m, hq);
+    qrot(hq, v, d);
+    for (int i = 0; i < 3; i++)
+        pos[i] = m[12 + i] + d[i];
+    const float half = FP_PI / 360;
+    float p = clampf(c->rotation[0], -180, 180) * half, y = -clampf(c->rotation[1], -180, 180) * half,
+          r = -clampf(c->rotation[2], -180, 180) * half;
+    float qy[4] = {0, sinf(y), 0, cosf(y)}, qp[4] = {sinf(p), 0, 0, cosf(p)}, qr[4] = {0, 0, sinf(r), cosf(r)}, o[4];
+    qmul(qy, qp, o), qmul(o, qr, o), qmul(hq, o, o);
+    qnorm(o);
+    write_rt(m, o, pos);
+}
+
+// ---- camera (client tick) ----
+typedef void (*set_mode_fn)(uint64_t controller, uint32_t mode);
+typedef void (*set_transform_fn)(uint64_t camera, const float *matrix);
+static uint64_t g_ctrl, g_cam; // owned while g_active
+static float g_saved_fov;
+
+// The local camera controller ([player manager + 0x710], local id 0) and its FreeCamera, type-checked. 0 if unavailable.
+static uint64_t controller(uint64_t client, uint64_t *camera) {
+    uint64_t ctx = rd64(client + 8), mgr = 0, ctrl = 0, cam = 0;
+    if (ctx && readable(g_base + ADDR_MP_PLAYER_MANAGER_OFFSET, 4, NULL, NULL))
+        mgr = rd64(ctx + *(const volatile uint32_t *)(g_base + ADDR_MP_PLAYER_MANAGER_OFFSET));
+    if (mgr)
+        ctrl = rd64(mgr + ADDR_PLAYER_MANAGER_CAMERA_CONTROLLER);
+    if (!ctrl || rd64(ctrl) != g_base + ADDR_CAMERA_CONTROLLER_VTABLE || !readable(ctrl, 0x120, NULL, NULL))
+        return 0;
+    cam = *(const volatile uint64_t *)(ctrl + ADDR_CAMERA_CONTROLLER_FREE_CAMERA);
+    if (!cam || rd64(cam) != g_base + ADDR_FREE_CAMERA_VTABLE || !readable(cam, 0x200, NULL, NULL))
+        return 0;
+    *camera = cam;
+    return ctrl;
+}
+
+// Both game functions, reached the way the game does (vtable slots), bytes checked once.
+static int functions(set_mode_fn *mode, set_transform_fn *transform) {
+    static int state; // 0 unchecked, 1 ok, -1 refused
+    static uint64_t m, t;
+    if (!state) {
+        m = checked_function("camera_mode_switch"), t = checked_function("free_camera_set_transform");
+        uint64_t ms = rd64(g_base + ADDR_CAMERA_CONTROLLER_VTABLE + ADDR_CAMERA_MODE_SWITCH_SLOT);
+        uint64_t ts = rd64(g_base + ADDR_FREE_CAMERA_VTABLE + ADDR_FREE_CAMERA_SET_TRANSFORM_SLOT);
+        state = m && t && ms == m && ts == t ? 1 : -1;
+        rs_log("OrbiSkate: first person: set_mode %p (slot %p), set_transform %p (slot %p): %s", (void *)m, (void *)ms, (void *)t,
+               (void *)ts, state > 0 ? "ok" : "REFUSED, first person off");
+    }
+    *mode = (set_mode_fn)m, *transform = (set_transform_fn)t;
+    return state > 0;
+}
+
+static float cam_fov(uint64_t cam) { return *(const volatile float *)(cam + ADDR_CAMERA_FOV); }
+static void put_fov(uint64_t cam, float fov) {
+    if (isfinite(fov) && fov > 1.0f && fov < 175.0f)
+        *(volatile float *)(cam + ADDR_CAMERA_FOV) = fov;
+}
+
+static void release(uint64_t ctrl, set_mode_fn set_mode) {
+    if (g_saved_fov > 0)
+        put_fov(g_cam, g_saved_fov);
+    if (*(const volatile uint32_t *)(ctrl + ADDR_CAMERA_CONTROLLER_MODE) == 1)
+        set_mode(ctrl, 0);
+    g_active = 0, g_saved_fov = 0, g_st.ready = 0;
+    set_status("off, game camera restored");
+}
+
+void rs_first_person_tick(uint64_t client) {
+    int want = g_on && g_world_ready && cfg_enabled("first_person");
+    if (!want && !g_active)
+        return;
+    set_mode_fn set_mode;
+    set_transform_fn set_transform;
+    if (!functions(&set_mode, &set_transform)) {
+        g_on = 0, g_active = 0;
+        set_status("game functions not recognised, off");
+        return;
+    }
+    uint64_t cam = 0, ctrl = controller(client, &cam);
+    if (g_active && (ctrl != g_ctrl || cam != g_cam)) {
+        g_active = 0, g_saved_fov = 0, g_st.ready = 0; // a new world owns a new camera: forget the old one, touch nothing
+        set_status("camera replaced by the game");
+    }
+    if (!ctrl) {
+        if (want)
+            set_status("waiting for the local camera controller");
+        return;
+    }
+    uint32_t mode = *(const volatile uint32_t *)(ctrl + ADDR_CAMERA_CONTROLLER_MODE);
+    g_mode = mode;
+    if (!want) {
+        release(ctrl, set_mode);
+        return;
+    }
+    if (g_active && mode != 1) {
+        g_active = 0, g_saved_fov = 0, g_st.ready = 0;
+        set_status("another camera mode took the view, paused");
+        return;
+    }
+    float head[16], origin[3], m[16];
+    const char *why = g_comp ? head_matrix(g_comp, head, origin) : "no local skater seen (needs mp_probe=1)";
+    if (why) {
+        set_status(why); // keep the last pose
+        return;
+    }
+    if (!g_active) {
+        if (mode != 0) {
+            char s[96];
+            snprintf(s, sizeof(s), "waiting for the gameplay camera (mode %u, want 0)", mode);
+            set_status(s);
+            return;
+        }
+        float fov = cam_fov(cam);
+        g_game_fov = g_saved_fov = isfinite(fov) && fov > 1.0f && fov < 175.0f ? fov : 0;
+        set_mode(ctrl, 1);
+        if (*(const volatile uint32_t *)(ctrl + ADDR_CAMERA_CONTROLLER_MODE) != 1) {
+            g_on = 0;
+            set_status("the FreeCamera did not take the view, off");
+            return;
+        }
+        g_ctrl = ctrl, g_cam = cam, g_active = 1, g_st.ready = 0;
+        rs_log("OrbiSkate: first person: controller %p camera %p, game FOV %.1f, eyes %.2f %.2f %.2f, joint 1 %.2f %.2f %.2f",
+               (void *)ctrl, (void *)cam, g_saved_fov, head[12], head[13], head[14], origin[0], origin[1], origin[2]);
+    }
+    if (g_set.stabilize)
+        stabilize(m, head, origin, (double)sceKernelGetProcessTime() / 1000000.0);
+    else
+        memcpy(m, head, sizeof(m)), g_st.ready = 0;
+    target(m);
+    if (!valid_matrix(m)) {
+        set_status("camera pose is invalid");
+        return;
+    }
+    set_transform(cam, m);
+    if (g_set.fov >= 40.0f && g_set.fov <= 120.0f)
+        put_fov(cam, g_set.fov); // every tick: the camera may refresh its FOV from its own settings
+    set_status(g_set.stabilize ? "on (true first person)" : "on (follows the head)");
+}
+
+#else
+void rs_first_person_on_animation(uint64_t component) { (void)component; }
+void rs_first_person_tick(uint64_t client) {
+    (void)client;
+    if (g_on) {
+        g_on = 0;
+        snprintf(g_status, sizeof(g_status), "no address for this game version");
+    }
+}
+#endif

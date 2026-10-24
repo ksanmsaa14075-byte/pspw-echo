@@ -221,7 +221,7 @@ static uint32_t rd32(uint64_t a) {
 }
 
 // Pose buffer of a skater component, the way rs_skater_anim_update finds it (notes/re/multiplayer_skater_anim_update.md). 0 if unreadable.
-static uint64_t pose_buffer(uint64_t comp) {
+uint64_t pose_sync_buffer(uint64_t comp) {
     uint64_t holder = rd64(comp + 0xa8), rig = rd64(holder + 0x78), header = rd64(rig + 0x20);
     if (!holder || !rig || !header)
         return 0;
@@ -299,7 +299,7 @@ void pose_sync_capture(uint64_t comp) {
     }
     // fixed schedule, so a hook slower than the period still averages the target rate (no burst after a long gap)
     next_us = now > next_us + RS_POSE_PERIOD_US ? now + RS_POSE_PERIOD_US : next_us + RS_POSE_PERIOD_US;
-    uint64_t buf = pose_buffer(comp), coll = rd64(comp + 0x18); // [comp+0x18] is the entity's collection, [collection] the entity
+    uint64_t buf = pose_sync_buffer(comp), coll = rd64(comp + 0x18); // [comp+0x18] is the entity's collection, [collection] the entity
     if (!buf || !coll || !rd64(coll)) {
         g_blocked++;
         return;
@@ -374,4 +374,5 @@ void pose_sync_tick(void) {
 #else
 void pose_sync_capture(uint64_t component) { (void)component; }
 void pose_sync_tick(void) {}
+uint64_t pose_sync_buffer(uint64_t component) { (void)component; return 0; }
 #endif

@@ -12,6 +12,7 @@ extern "C" {
 #include "features/skater/no_bail.h"
 #include "features/skater/dark_pop.h"
 #include "features/skater/freecam.h"
+#include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
@@ -505,7 +506,72 @@ static void draw_skater_page(void) {
         end_card();
     }
     if (tab == 1) {
-        begin_card("FIRST PERSON", "Not ported yet");
+        RsFirstPersonStatus fp = {};
+        rs_first_person_fill_status(&fp);
+        RsFirstPersonSettings *set = rs_first_person_settings();
+        begin_card("FIRST PERSON", "See the world through the skater's eyes");
+        ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(grey_text));
+        ImGui::TextWrapped("Starts OFF each boot. Takes the game's FreeCamera and places it at the skater's eyes; the skater "
+                           "keeps its controls. Waits while Freecam holds the camera (and Freecam waits for it). Untested on console.");
+        ImGui::PopStyleColor();
+        ImGui::PopItemFlag();
+
+        bool on = rs_first_person() != 0;
+        ImGui::BeginDisabled(!fp.allowed);
+        if (ImGui::Checkbox("First person", &on))
+            rs_first_person_set(on ? 1 : 0);
+        claim_page_item_focus();
+        ImGui::EndDisabled();
+
+        int fov = (int)(set->fov > 0 ? set->fov : fp.game_fov > 0 ? fp.game_fov : 55.0f);
+        if (ImGui::SliderInt("FOV (degrees)", &fov, 40, 120, "%d", ImGuiSliderFlags_AlwaysClamp))
+            set->fov = (float)fov;
+        claim_page_item_focus();
+
+        bool stabilize = set->stabilize != 0, flips = set->follow_flips != 0, hide = set->hide_head != 0;
+        if (ImGui::Checkbox("True first person", &stabilize))
+            set->stabilize = stabilize;
+        claim_page_item_focus();
+        ImGui::BeginDisabled(!stabilize);
+        ImGui::SliderFloat("Smoothing", &set->smoothing, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+        claim_page_item_focus();
+        ImGui::SliderFloat("Head nod (up / down)", &set->head_pitch, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+        claim_page_item_focus();
+        ImGui::SliderFloat("Head tilt (horizon roll)", &set->head_roll, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+        claim_page_item_focus();
+        ImGui::SliderFloat("Head bob", &set->bob, 0, 100, "%.0f%%", ImGuiSliderFlags_AlwaysClamp);
+        claim_page_item_focus();
+        if (ImGui::Checkbox("Follow flips", &flips))
+            set->follow_flips = flips;
+        claim_page_item_focus();
+        ImGui::EndDisabled();
+        if (ImGui::Checkbox("Hide head", &hide))
+            set->hide_head = hide;
+        claim_page_item_focus();
+
+        ImGui::TextUnformatted("Position offset, metres from the head");
+        static const char *const k_offset[] = {"Right", "Up", "Forward"}, *const k_rotation[] = {"Pitch", "Yaw", "Roll"};
+        for (int i = 0; i < 3; i++) {
+            ImGui::SliderFloat(k_offset[i], &set->offset[i], -3, 3, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            claim_page_item_focus();
+        }
+        ImGui::TextUnformatted("Rotation offset, degrees");
+        for (int i = 0; i < 3; i++) {
+            ImGui::SliderFloat(k_rotation[i], &set->rotation[i], -180, 180, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            claim_page_item_focus();
+        }
+        if (ImGui::Button("Reset settings"))
+            rs_first_person_reset_settings();
+        claim_page_item_focus();
+
+        ImGui::Spacing();
+        info_row("allowed", fp.allowed ? "yes" : "no (first_person=0)");
+        info_row("camera", fp.active ? "ours (FreeCamera)" : "game");
+        info_row("local skater", fp.skater ? "seen" : "not seen");
+        snprintf(buf, sizeof(buf), "%u", fp.mode);
+        info_row("camera mode", buf);
+        info_row("status", fp.status[0] ? fp.status : "-");
         end_card();
     }
     if (tab == 2) {

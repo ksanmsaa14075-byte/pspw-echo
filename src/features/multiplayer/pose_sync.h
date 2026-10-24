@@ -9,3 +9,5 @@
 void pose_sync_capture(uint64_t component);
 // From the client tick (game thread): drains the received datagrams, logs the rate every 5 s.
 void pose_sync_tick(void);
+// Pose buffer of a skater component (395 bones of 48 bytes: scale, rotation xyzw, position), checked readable; 0 if not.
+uint64_t pose_sync_buffer(uint64_t component);

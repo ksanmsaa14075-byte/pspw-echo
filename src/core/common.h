@@ -76,6 +76,7 @@
 #include "features/progression/rip_score.h"
 #include "features/progression/travel.h"
 #include "features/progression/triggers.h"
+#include "features/skater/first_person.h"
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
 #include "features/skater/skater_api.h"
