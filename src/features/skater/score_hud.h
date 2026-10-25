@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-/* Score HUD, bails and trick feed (Hall of Meat's inputs), for the SKATER page. notes/re/skater_score_hud.md */
+/* Score HUD and trick feed, for the SANDBOX page (MAP & HUD). notes/re/skater_score_hud.md */
 
 /* ScoringHUDViewModel as last read on the game thread (score_hud=1). ready 0: no model bound (menu, loading, schema differs). */
 typedef struct {
@@ -22,17 +22,8 @@ typedef struct {
 } RsScoreHud;
 void rs_score_hud(RsScoreHud *out);
 
-/* Bails seen by the physics state selector (no_bail_hooks), and the game's own slam scores from the HUD. */
-typedef struct {
-    uint32_t bails;
-    int in_bail;
-    float last_seconds, longest_seconds;
-    float last_slam, best_slam;
-} RsBailStats;
-void rs_bail_stats(RsBailStats *out);
-void rs_bail_reset(void);
-/* Physics thread, from the no_bail hook: the state the selector left and the one it chose. */
-void rs_bail_note_state(uint32_t current, uint32_t chosen);
+/* Physics thread, from the no_bail hook: the state the selector chose (300 is a wipeout, which breaks the trick watch). */
+void rs_score_hud_note_state(uint32_t state);
 
 /* Trick feed (trick_feed_hooks to hook, trick_feed to read): the score HUD's trick list as the game writes it.
  * kind: 'n' name, 's' side, 'l' landing, 'b' body spin, 'r' board spin, 'k' stance, 'm' modifier. */

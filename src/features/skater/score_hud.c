@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// Score HUD, bails and trick feed. ReSkate: Extension/Skater/score_hud.cpp (ScoringHUDViewModel read through the UI
-// model registry), trick_feed.cpp (the trick list read off the UI model's write of one value, hud_corner.cpp's hook),
-// skater_events.cpp (bails from the physics state selector). notes/re/skater_score_hud.md
+// Score HUD and trick feed. ReSkate: Extension/Skater/score_hud.cpp (ScoringHUDViewModel read through the UI model
+// registry), trick_feed.cpp (the trick list read off the UI model's write of one value, hud_corner.cpp's hook),
+// skater_events.cpp (the wipeout the trick watch needs, from the physics state selector).
+// notes/re/skater_score_hud.md
 
 #include "core/common.h"
 #include "features/skater/score_hud.h"
@@ -10,41 +11,14 @@
 
 static volatile int g_feed_on;
 
-// ---- Bails (physics thread writes, any thread reads) ----
+// ---- Wipeout (physics thread writes, any thread reads) ----
 
 enum { kWipeout = 300 };
-static volatile uint32_t g_bails;
-static volatile int g_in_bail;
-static volatile unsigned long g_bail_since;
-static volatile float g_last_bail, g_longest_bail, g_last_slam, g_best_slam;
+static volatile int g_wipeout;
 
-void rs_bail_note_state(uint32_t current, uint32_t chosen) {
+void rs_score_hud_note_state(uint32_t state) {
     // ponytail: every selector (no local-skater check, as no_bail.c); offline there is one skater
-    if (chosen == kWipeout && current != kWipeout) {
-        g_bail_since = elapsed_ms();
-        g_in_bail = 1;
-        g_bails++;
-    } else if (current == kWipeout && chosen != kWipeout && g_in_bail) {
-        float s = (float)(elapsed_ms() - g_bail_since) / 1000.0f;
-        g_last_bail = s;
-        if (s > g_longest_bail)
-            g_longest_bail = s;
-        g_in_bail = 0;
-    }
-}
-
-void rs_bail_stats(RsBailStats *out) {
-    out->bails = g_bails;
-    out->in_bail = g_in_bail;
-    out->last_seconds = g_last_bail;
-    out->longest_seconds = g_longest_bail;
-    out->last_slam = g_last_slam;
-    out->best_slam = g_best_slam;
-}
-
-void rs_bail_reset(void) {
-    g_bails = 0;
-    g_last_bail = g_longest_bail = g_last_slam = g_best_slam = 0.0f;
+    g_wipeout = state == kWipeout;
 }
 
 // ---- Score HUD (game thread) ----
@@ -237,12 +211,7 @@ void rs_score_hud_tick(void) {
     h.sequence_state = g_off[F_STATE] >= 0 && g_size[F_STATE] >= 4 ? *(const volatile uint32_t *)(at + g_off[F_STATE]) : 0;
     text_at(at, F_HEADER, h.header, sizeof(h.header));
     text_at(at, F_DESCRIPTOR, h.descriptor, sizeof(h.descriptor));
-    if (h.slam && h.line_score > 0.0f) { // the game's own slam score (Hall of Meat's card on PC is a plugin, not ported)
-        g_last_slam = h.line_score;
-        if (h.line_score > g_best_slam)
-            g_best_slam = h.line_score;
-    }
-    watch_trick(&h, g_in_bail);
+    watch_trick(&h, g_wipeout);
     if (h.slam != g_hud.slam || strcmp(h.header, g_hud.header) != 0) {
         static int said;
         if (said++ < 100)

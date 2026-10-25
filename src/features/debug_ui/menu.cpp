@@ -1381,17 +1381,7 @@ static void draw_sandbox_page(void) {
         begin_card("HUD", nullptr);
         not_yet("Speed and air HUD", "Speed, air time and height in the corner while you skate.");
         end_card();
-        begin_card("HALL OF MEAT", "Bails and the game's slam score");
-        RsBailStats bails = {};
-        rs_bail_stats(&bails);
-        snprintf(buf, sizeof(buf), "%u%s", bails.bails, bails.in_bail ? " (bailing)" : "");
-        info_row("Bails", buf);
-        snprintf(buf, sizeof(buf), "%.1f s / %.1f s", (double)bails.last_seconds, (double)bails.longest_seconds);
-        info_row("Last / longest", buf);
-        snprintf(buf, sizeof(buf), "%.0f / %.0f", (double)bails.last_slam, (double)bails.best_slam);
-        info_row("Slam last / best", buf);
-        if (primary_button("RESET BAILS"))
-            rs_bail_reset();
+        begin_card("SCORE HUD", "The game's line score as it is written");
         RsScoreHud hud = {};
         rs_score_hud(&hud);
         if (hud.ready) {

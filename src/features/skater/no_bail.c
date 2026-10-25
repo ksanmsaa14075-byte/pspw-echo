@@ -24,10 +24,10 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         if (__sync_add_and_fetch(&g_filtered, 1) <= 5)
             rs_log("OrbiSkate: [+%lu ms] no_bail: wipeout refused, selector 0x%lx stays in state %u", elapsed_ms(),
                    (unsigned long)selector, (unsigned)current);
-        rs_bail_note_state(current, current);
+        rs_score_hud_note_state(current);
         return current;
     }
-    rs_bail_note_state(current, next);
+    rs_score_hud_note_state(next);
     return next;
 }
 

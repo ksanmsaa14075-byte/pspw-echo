@@ -1,6 +1,6 @@
-# Score HUD, bails and trick feed (1.29) — confidence `probable`
+# Score HUD and trick feed (1.29) — confidence `probable`
 
-`src/features/skater/score_hud.{h,c}`, SKATER page cards HALL OF MEAT and TRICK FEED.
+`src/features/skater/score_hud.{h,c}`, SANDBOX page (MAP & HUD) cards SCORE HUD and TRICK FEED.
 ReSkate: `Extension/Skater/score_hud.cpp`, `trick_feed.cpp`, `skater_events.cpp`; `Build/20260929/hud_corner.h`, `ui_model.h`.
 IDA `eboot_129.i64`, 2026-10-23. Module offset = IDA − `0x400000`.
 
@@ -25,7 +25,8 @@ Renamed `rs_model_write` in IDA with the `addr::` comment.
   `1782700230`, ActionActive `2058053468`, SequenceHeader `3018447676`, SequenceDescriptor `3894822438`, SequenceState
   `2134799591`) are UI data, not eboot: checked at run time only (the log prints `score hud: ScoringHUDViewModel ...` with
   each field's offset and size, or `missing`).
-- Bails: the No Bail hook (`skater_no_bail.md`) reports each state change into/out of 300 (WipeoutGround).
+- Wipeout: the No Bail hook (`skater_no_bail.md`) reports the state it chose on each decision; 300 (WipeoutGround)
+  breaks the trick watch.
 - Trick feed: SmokeyDawg58's member ids (PC `trick_feed.cpp`: name `0x2`, side `0x9c`, landing `0x34`, body spin `0xbc`,
   board spin `0xac`, stance `0x4e`, late `0x7c`, darkflip `0x10d`, dark catch `0xfd`, low 16 bits of the handle) and
   `ADDR_STRING_TYPE`. **Not checked on PS4**: the ids are UI data indices; if 1.29's data differs nothing matches and the feed stays empty
@@ -35,8 +36,9 @@ Renamed `rs_model_write` in IDA with the `addr::` comment.
 `score_hud=1` (game thread, read-only), `trick_feed_hooks=1` (hook installed at load, forwards unchanged), `trick_feed=0`
 (SKATER > TRICK FEED checkbox: the hook reads only while it is on).
 
-## Not ported
-Hall of Meat itself is a ReSkate plugin (`contrib/plugins/hall-of-meat`, not in the repo): its score comes from the
-ragdoll's contacts per bone (`skater_physics::read_step`, `skater_body.h`), not mapped on PS4. The card shows the bail
-count and durations, and the game's own slam line score (`IsSlam`). The overlay only draws while the menu is open, so
-there is no HUD on screen during play.
+## Hall of Meat
+Removed from the plugin (1.29, 2026-10-25): it is a ReSkate mod now (`contrib/plugins/hall-of-meat`), shipped like any
+other mod, so the bail counters, the bail durations and the slam line score are no longer read. Its score comes from the
+ragdoll's contacts per bone (`skater_physics::read_step`, `skater_body.h`), not mapped on PS4. Only the wipeout state
+stays, as the trick watch's input. The overlay only draws while the menu is open, so there is no HUD on screen during
+play.
