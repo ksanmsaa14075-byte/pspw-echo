@@ -127,6 +127,7 @@ static int32_t do_plugin_init(void) {
     hook_trick_feed();          // trick_feed_hooks
     hook_time_of_day();         // time_of_day_hooks
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
+    hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {

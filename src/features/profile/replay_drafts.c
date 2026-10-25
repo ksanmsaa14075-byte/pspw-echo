@@ -26,6 +26,26 @@ typedef uint64_t (*lookup_fn)(uint64_t services);
 typedef void (*user_added_fn)(uint64_t container, void *user);
 typedef uint64_t (*vfs_mkdir_fn)(uint64_t vfs, const char *path);
 
+// The game's own mkdir, observed: the save job builds "<folder>/<id>" and hands it here, so the log line names the
+// exact path the save tried and what the VFS answered (nonzero = made, 0 = failed and the save is dropped silently).
+static Detour g_mkdir_detour;
+static volatile int g_mkdir_installed, g_mkdir_lines;
+static uint64_t vfs_mkdir_logged(uint64_t vfs, const char *path) {
+    uint64_t (*original)(uint64_t, const char *) = (uint64_t (*)(uint64_t, const char *))g_mkdir_detour.StubPtr;
+    uint64_t singleton = stall_u64(g_base + ADDR_MEDIA_CATALOG_VFS);
+    int ours = vfs && vfs == singleton && path && readable((uintptr_t)path, 1, NULL, NULL);
+    char text[RS_PATH_MAX];
+    if (ours)
+        read_cstr((uintptr_t)path, text, sizeof(text));
+    uint64_t made = original(vfs, path);
+    if (ours && g_mkdir_lines < 64) {
+        g_mkdir_lines++;
+        rs_log("OrbiSkate: replay_drafts: vfs mkdir '%s' -> 0x%lx%s", text, (unsigned long)(made & 0xff),
+               (made & 0xff) ? "" : " FAILED");
+    }
+    return made;
+}
+
 // What a signed-in user is to the catalogue: an engine string id at +0x18 (nothing else is read).
 typedef struct {
     uint8_t head[0x18];
@@ -111,7 +131,7 @@ static void explain_folder(uint64_t catalogue) {
     uint64_t manager = readable(catalogue + RS_CATALOGUE_MANAGER, 8, NULL, NULL) ? stall_u64(catalogue + RS_CATALOGUE_MANAGER) : 0;
     char job_folder[RS_PATH_MAX];
     if (manager && readable(manager + RS_MANAGER_FOLDER, 16, NULL, NULL) &&
-        engine_text(manager + RS_MANAGER_FOLDER, job_folder, sizeof(job_folder)))
+        engine_text(manager + RS_MANAGER_FOLDER, job_folder, sizeof(job_folder)) && plausible_path(job_folder))
         rs_log("OrbiSkate: replay_drafts: save jobs use '%s' (manager 0x%lx)", job_folder, (unsigned long)manager);
     if (!vfs || !mkdir_at || !plausible_path(folder)) {
         rs_log("OrbiSkate: replay_drafts: the folder cannot be probed (vfs 0x%lx, mkdir 0x%lx)", (unsigned long)vfs,
@@ -119,6 +139,14 @@ static void explain_folder(uint64_t catalogue) {
         return;
     }
     make_path((vfs_mkdir_fn)mkdir_at, vfs, folder);
+}
+
+// Install time, before the level loads: watch the VFS mkdir every catalogue file operation goes through.
+void hook_replay_drafts(void) {
+    static const uint8_t displaced[18] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                          0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x05};
+    install_logging_hook("replay_drafts", "media_catalog_vfs_mkdir", &g_mkdir_detour, (void *)vfs_mkdir_logged,
+                         displaced, sizeof(displaced), &g_mkdir_installed);
 }
 
 // Client tick (game thread).
@@ -223,4 +251,5 @@ void update_replay_drafts(uint32_t state) {
 }
 #else
 void update_replay_drafts(uint32_t state) { (void)state; }
+void hook_replay_drafts(void) {}
 #endif
