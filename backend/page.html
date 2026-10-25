@@ -32,7 +32,11 @@ button.alt:hover{background:rgba(255,255,255,.12)}
 <form id="auth" hidden>
 <input id="name" placeholder="Name (3-20: letters, digits, _ -; start and end with a letter or digit)" autocomplete="username" required>
 <input id="pw" type="password" placeholder="Password (8 characters min.)" autocomplete="current-password" required>
-<cap-widget id="cap" data-cap-api-endpoint="__CAP_ENDPOINT__/"></cap-widget>
+<cap-widget id="cap" data-cap-api-endpoint="__CAP_ENDPOINT__/"
+ data-cap-i18n-initial-state="Verify you're human" data-cap-i18n-verifying-label="Verifying..." data-cap-i18n-solved-label="You're human"
+ data-cap-i18n-error-label="Error" data-cap-i18n-troubleshooting-label="Troubleshooting" data-cap-i18n-wasm-disabled="Enable WASM for significantly faster solving"
+ data-cap-i18n-verify-aria-label="Click to verify you're a human" data-cap-i18n-verifying-aria-label="Verifying, please wait" data-cap-i18n-verified-aria-label="Verified"
+ data-cap-i18n-required-label="Please verify you're human" data-cap-i18n-error-aria-label="An error occurred, please try again"></cap-widget>
 <input class="hp" id="website" tabindex="-1" autocomplete="off" aria-hidden="true">
 <button data-act="login">Log in</button>
 <button data-act="register" class="alt">Create account</button>
@@ -47,7 +51,8 @@ button.alt:hover{background:rgba(255,255,255,.12)}
 </form>
 </main>
 <script type="module" src="https://cdn.jsdelivr.net/npm/cap-widget@0.1.58"></script>
-<script>
+<script nonce="__NONCE__">
+window.CAP_SCRIPT_NONCE=window.CAP_CSS_NONCE=document.currentScript.nonce;
 const $=id=>document.getElementById(id),msg=(t,bad)=>{$("msg").textContent=(bad?"\u26a0 ":"")+t};
 const errs={wrong_credentials:"Wrong name or password.",name_taken:"That name is already taken.",bad_credentials:"Invalid name or password.",no_such_code:"Unknown or expired code.",rate_limited:"Too many attempts, wait a minute.",banned:"Account banned.",name_not_allowed:"That name is not allowed, pick another.",bad_challenge:"Anti-bot check failed, try again.",captcha_unavailable:"Captcha service unavailable, try later.",proxy_blocked:"VPNs and proxies cannot create accounts."};
 let capTok=null;$("cap").addEventListener("solve",e=>{capTok=e.detail.token});

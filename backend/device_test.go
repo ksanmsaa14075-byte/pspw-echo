@@ -3,7 +3,10 @@
 package main
 
 import (
+	"io"
+	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +91,7 @@ func TestPage(t *testing.T) {
 	if r.call("GET", "/nope", nil, "").status != 404 || r.call("GET", "/healthz", nil, "").status != 200 {
 		t.Fatal("routing broken")
 	}
-	if c := csp(pageHTML, ""); !strings.Contains(c, "default-src 'self'") || !strings.Contains(c, "sha256-") {
+	if c := browserCSP; !strings.Contains(c, "default-src 'self'") || !strings.Contains(c, "sha256-") {
 		t.Fatal(c)
 	}
 }
@@ -107,5 +110,19 @@ func TestHTTPSOnlyBehindProxy(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("X-Forwarded-Proto %q: %d, want %d", proto, w.Code, want)
 		}
+	}
+}
+
+func TestSignupPageNonce(t *testing.T) {
+	r := newRig(t)
+	resp, err := http.Get(r.api.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	m := regexp.MustCompile(`'nonce-([^']+)'`).FindStringSubmatch(resp.Header.Get("Content-Security-Policy"))
+	if m == nil || !strings.Contains(string(body), `<script nonce="`+m[1]+`">`) || strings.Contains(string(body), "__NONCE__") {
+		t.Fatalf("nonce missing or mismatched: %v", resp.Header.Get("Content-Security-Policy"))
 	}
 }
