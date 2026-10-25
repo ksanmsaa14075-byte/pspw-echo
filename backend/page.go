@@ -22,26 +22,28 @@ var browserHTML []byte
 //go:embed banner.png
 var bannerPNG []byte
 
-// Inline <script> the pinned widget injects while solving (hash reported by the browser console); recompute when bumping the version.
-const capInlineHash = "'sha256-U2ar8+Z/DkpSmwETBb5jPWPxF7c0B/PoZeDFf/vzPRw='"
-
 const capWidgetURL = "https://cdn.jsdelivr.net/npm/cap-widget@0.1.58" // pinned; the page <script src> must match
 
 // csp allows exactly the page's own inline <style> and <script>, by hash, plus extra directives.
 // styles: the style-src value; the Cap widget injects its own <style> into its shadow root, which a hash would block.
-func csp(page []byte, extra string) string { return cspStyle(page, extra, "") }
+func csp(page []byte, extra string) string { return cspStyle(page, extra, "", "") }
 
-func cspStyle(page []byte, extra, styles string) string {
+// scripts: the script-src value (default: the page's script hash). The Cap widget's instrumentation runs a different
+// inline script in an iframe for every challenge, so a hash cannot allow it.
+func cspStyle(page []byte, extra, styles, scripts string) string {
 	h := func(tag string) string {
 		s := string(page)
 		i := strings.Index(s, "<"+tag+">") + len(tag) + 2
 		sum := sha256.Sum256([]byte(s[i : i+strings.Index(s[i:], "</"+tag+">")]))
 		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	}
+	if scripts == "" {
+		scripts = h("script")
+	}
 	if styles == "" {
 		styles = h("style")
 	}
-	return "default-src 'self'; script-src " + h("script") + " " + extra + "; style-src " + styles +
+	return "default-src 'self'; script-src " + scripts + " " + extra + "; style-src " + styles +
 		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
@@ -55,7 +57,7 @@ func (a *API) servePage() http.HandlerFunc {
 	if u, err := url.Parse(a.cfg.CapEndpoint); err == nil && u.Host != "" {
 		capOrigin = u.Scheme + "://" + u.Host
 	}
-	policy := cspStyle(pageHTML, "https://cdn.jsdelivr.net 'wasm-unsafe-eval' "+capInlineHash, "'self' 'unsafe-inline'") +
+	policy := cspStyle(pageHTML, "https://cdn.jsdelivr.net 'wasm-unsafe-eval'", "'self' 'unsafe-inline'", "'unsafe-inline'") +
 		"; connect-src 'self' https://cdn.jsdelivr.net " + capOrigin + "; worker-src blob:"
 	return func(w http.ResponseWriter, r *http.Request) { serveHTML(w, page, policy) }
 }
