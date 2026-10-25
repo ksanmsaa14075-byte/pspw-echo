@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/platform-PS4%20%7C%20GoldHEN-0070d1?logo=playstation&logoColor=white" alt="Platform">
   <img src="https://img.shields.io/badge/game-1.29-0a8aff" alt="Game update">
   <a href="../../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/status-en%20d%C3%A9veloppement-orange" alt="Status">
+  <img src="https://img.shields.io/badge/status-b%C3%AAta%20ouverte-orange" alt="Status">
 </p>
 
 <p align="center">
@@ -25,8 +25,8 @@ OrbiSkate est un plugin GoldHEN (`.prx`) qui porte les fonctionnalités de
 [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate), le projet PC, vers skate. sur PS4.
 
 > [!WARNING]
-> En cours de développement. OrbiSkate est un plugin expérimental à un stade précoce : attendez-vous à des plantages et sauvegardez vos données.
-> C'est un projet de fan, non affilié à Electronic Arts ni à Full Circle.
+> **Bêta ouverte.** OrbiSkate est un plugin expérimental en bêta ouverte et cherche des contributeurs actifs :
+> attendez-vous à des plantages et sauvegardez vos données. C'est un projet de fan, non affilié à Electronic Arts ni à Full Circle.
 
 ## Feuille de route
 
@@ -150,10 +150,30 @@ scripts/                   installation de la toolchain CI, déploiement sur la 
 
 </details>
 
+## Contribuer
+
+OrbiSkate est en **bêta ouverte** et cherche activement des contributeurs. Pas besoin d'une PS4 jailbreak pour aider :
+le reverse engineering, le backend Go, les outils de mods PC, la documentation et les rapports de bugs sont tout aussi utiles.
+
+- Dépôt et suivi des issues : <https://git.lbxmb.fr/interverti/orbiskate/issues>
+- Ouvrez une issue avant un changement important ; gardez une pull request par fonctionnalité et précisez ce qui a été testé sur console.
+- Les notes de reverse sont dans [`notes/re/`](../../../notes/re/) ; la méthode de travail est décrite dans [`CLAUDE.md`](../../../CLAUDE.md).
+
 ## Crédits et licence
 
 OrbiSkate est dérivé de [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) par Dingo Shenanigans et publié
 sous licence [GPL-3.0](../../../LICENSE). Compilé avec l'[OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain),
 le [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK) et [Dear ImGui](https://github.com/ocornut/imgui).
 
+### Personnes
+
+- [interverti](https://git.lbxmb.fr/interverti)
+- [Ex](https://git.lbxmb.fr/Exxx)
+- [wra111th](https://git.lbxmb.fr/WRA111TH) — a corrigé shadPS4 pour que skate. puisse tourner.
+- [Pooka](https://git.lbxmb.fr/pooka) — a réalisé un initfs optimisé.
+
 skate. est une marque d'Electronic Arts.
+
+---
+
+Ce projet a été réalisé à l'aide d'agents IA (principalement Claude, IA locale, Big Pickle (Open Code)).

@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/platform-PS4%20%7C%20GoldHEN-0070d1?logo=playstation&logoColor=white" alt="Platform">
   <img src="https://img.shields.io/badge/game-1.29-0a8aff" alt="Game update">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
-  <img src="https://img.shields.io/badge/status-work%20in%20progress-orange" alt="Status">
+  <img src="https://img.shields.io/badge/status-open%20beta-orange" alt="Status">
 </p>
 
 <p align="center">
@@ -25,8 +25,8 @@ OrbiSkate is a GoldHEN plugin (`.prx`) that ports the features of
 [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate), the PC project, to skate. on PS4.
 
 > [!WARNING]
-> Work in progress. OrbiSkate is an early, experimental plugin: expect crashes, and back up your saves.
-> It is a fan project, not affiliated with Electronic Arts or Full Circle.
+> **Open beta.** OrbiSkate is an experimental plugin in open beta and is looking for active contributors: expect
+> crashes, and back up your saves. It is a fan project, not affiliated with Electronic Arts or Full Circle.
 
 ## Roadmap
 
@@ -150,10 +150,30 @@ scripts/                   CI toolchain setup, deployment to the console
 
 </details>
 
+## Contributing
+
+OrbiSkate is in **open beta** and actively looking for contributors. You do not need a jailbroken PS4 to help: reverse
+engineering, the Go backend, the PC mod tools, the documentation and bug reports are just as useful.
+
+- Repository and issue tracker: <https://git.lbxmb.fr/interverti/orbiskate/issues>
+- Open an issue before a large change; keep pull requests to one feature at a time and say what you tested on console.
+- Reverse-engineering notes live in [`notes/re/`](notes/re/); the working method is described in [`CLAUDE.md`](CLAUDE.md).
+
 ## Credits and license
 
 OrbiSkate is derived from [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) by Dingo Shenanigans and is released
 under the [GPL-3.0](LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain),
 the [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK) and [Dear ImGui](https://github.com/ocornut/imgui).
 
+### People
+
+- [interverti](https://git.lbxmb.fr/interverti)
+- [Ex](https://git.lbxmb.fr/Exxx)
+- [wra111th](https://git.lbxmb.fr/WRA111TH) — fixed shadPS4 so skate. runs.
+- [Pooka](https://git.lbxmb.fr/pooka) — made an optimized initfs.
+
 skate. is a trademark of Electronic Arts.
+
+---
+
+This project was made using AI Agents (Mainly Claude, Local AI, Big Pickle (Open Code)).
