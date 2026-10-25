@@ -24,6 +24,8 @@ extern "C" {
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/render/fps60.h"
+#include "features/overlay/overlay.h"
+#include "features/replay/video_export.h"
 #include "features/world/time_of_day.h"
 #include "features/world/fog.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
@@ -1457,6 +1459,35 @@ static void draw_settings_page(void) {
         begin_card("MENU SIZE", "This session");
         field("Menu size");
         slider_float("##menu-scale", &s_menu_scale, 0.75f, 1.35f, "x%.2f", 0.05);
+        end_card();
+        begin_card("REPLAY VIDEO", "Records the screen to /data/OrbiSkate/replays as a Motion JPEG AVI (960x540, no audio).");
+        bool recording = video_export_active();
+        if (toggle_row("Record the screen", "Start or stop a capture. Frames the encoder cannot keep up with are dropped.", recording))
+            video_export_toggle();
+        RsVideoExportStatus ve = {};
+        video_export_status(&ve);
+        buf[0] = 0;
+        if (ve.active)
+            snprintf(buf, sizeof(buf), "%u frames, %.1f fps", (unsigned)ve.frames, ve.fps);
+        else if (ve.path[0])
+            snprintf(buf, sizeof(buf), "%u frames, %.1f MB", (unsigned)ve.frames, ve.mb);
+        if (buf[0])
+            info_row(ve.active ? "Recording" : "Last capture", buf);
+        if (ve.path[0]) {
+            const char *rel = strstr(ve.path, "/replays/");
+            info_row("File", rel ? rel + 1 : ve.path); // "replays/replay-....avi"
+        }
+        if (ve.dropped || ve.errors || ve.grab_failed) {
+            snprintf(buf, sizeof(buf), "%u dropped, %u errors, %u no grab", (unsigned)ve.dropped, (unsigned)ve.errors,
+                     (unsigned)ve.grab_failed);
+            info_row("Missed", buf);
+        }
+        if (ve.grab_ms > 0.0 || ve.encode_ms > 0.0) {
+            snprintf(buf, sizeof(buf), "grab %.2f ms, encode %.2f ms", ve.grab_ms, ve.encode_ms);
+            info_row("Per frame", buf);
+        }
+        if (!overlay_grab_supported())
+            info_row("Overlay", "no display buffer seen yet");
         end_card();
     }
     if (tab == 2) {

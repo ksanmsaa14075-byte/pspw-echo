@@ -6,6 +6,12 @@
 void hook_overlay(void);
 float overlay_flip_rate(void); // the game's flips a second (0 until measured)
 
+// Frame grab (features/replay/video_export.c): the displayed buffer `buf` box-downscaled to a BGRA8 image of dw x dh pixels
+// (multiples of 8, up to 1024x576): each output pixel is the 2x2 average of the display pixels at twice its coordinates.
+// 1 on success, 0 when the layout, the pixel format or the size does not fit.
+int overlay_grab_supported(void);
+int overlay_grab_frame(const void *buf, uint8_t *dst, int dw, int dh);
+
 // Controller (pad.c): L3+R3 opens and closes the overlay menu. While it is open the game gets an idle pad.
 int overlay_menu_open(void);
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, sticks -1000..1000

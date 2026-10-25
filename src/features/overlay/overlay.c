@@ -11,6 +11,7 @@
 
 #include "features/multiplayer/nametags.h"
 #include "features/overlay/ui.h"
+#include "features/replay/video_export.h"
 
 // Stage 1 probe (config overlay_probe). The game registers its display buffers with sceVideoOutRegisterBuffers: the GOT slot behind the
 // game's import stub is replaced to read the handle, the addresses and the attribute (format, tiling mode, size). A thread then waits for
@@ -332,6 +333,103 @@ static void draw_tags(uint8_t *buf) {
     }
 }
 
+// ---- frame grab (features/replay/video_export.c) ----
+// The replay export records 960x540, half of the 1920x1080 display: an output pixel is the 2x2 box average of the display
+// pixels at twice its coordinates, and an 8x8 display tile holds a 4x4 block of them (8 and 2 both divide the tile size).
+// The tile bases cost one sceGpaComputeSurfaceCoord each (~1 us), so they are computed once per layout and output size;
+// the pixels inside a tile come from the same g_intra permutation the nametags use (tag_tiles).
+#define GRAB_MAX_W 1024 // output size limits: 240x135 tiles for the 960x540 the export writes
+#define GRAB_MAX_H 576
+#define GRAB_COLS (GRAB_MAX_W / 4)
+#define GRAB_ROWS (GRAB_MAX_H / 4)
+static uint32_t g_tile_base[GRAB_COLS * GRAB_ROWS];
+static uint8_t g_grab_slot[64]; // tile pixel i is scratch[g_grab_slot[i]] when the tile is 256 contiguous bytes
+static int g_tile_gen = -1, g_tile_dw, g_tile_dh, g_tile_ok, g_grab_contig;
+static int64_t g_grab_lo, g_grab_hi; // first and last byte of the tile relative to its (8x, 8y) pixel
+
+static void grab_build(int dw, int dh) {
+    if (g_tile_gen == g_layout_gen && g_tile_dw == dw && g_tile_dh == dh)
+        return;
+    tag_tiles(); // fills g_intra and logs whether the offsets hold for every tile
+    g_tile_gen = g_layout_gen, g_tile_dw = dw, g_tile_dh = dh;
+    g_tile_ok = g_layout.valid && g_intra_ok;
+    g_grab_contig = 0, g_grab_lo = 0, g_grab_hi = 0;
+    if (g_tile_ok) {
+        int64_t lo = g_intra[0], hi = g_intra[0];
+        for (int i = 1; i < 64; i++)
+            lo = g_intra[i] < lo ? g_intra[i] : lo, hi = g_intra[i] > hi ? g_intra[i] : hi;
+        g_grab_lo = lo, g_grab_hi = hi;
+        g_grab_contig = lo >= 0 && hi - lo == 252;
+        if (g_grab_contig) { // the 64 pixels must be the 64 four-byte slots, each exactly once
+            uint64_t seen = 0;
+            for (int i = 0; i < 64 && g_grab_contig; i++) {
+                int64_t d = g_intra[i] - lo;
+                unsigned bit = (unsigned)(d >> 2);
+                g_grab_contig = !(d & 3) && bit < 64 && !(seen >> bit & 1);
+                seen |= 1ull << bit;
+                g_grab_slot[i] = (uint8_t)bit;
+            }
+        }
+    }
+    int cols = dw / 4, rows = dh / 4;
+    uint64_t span = (uint64_t)(g_grab_contig ? g_grab_lo + 256 : g_grab_hi + 4);
+    for (int y = 0; g_tile_ok && y < rows; y++)
+        for (int x = 0; x < cols; x++) {
+            uint64_t off = pixel_offset(&g_layout, (uint32_t)(x * 8), (uint32_t)(y * 8));
+            g_tile_base[y * cols + x] = off == ~0ull || off > 0xffffff00ull || off + span > g_layout.size ? 0xffffffffu : (uint32_t)off;
+        }
+    rs_log("OrbiSkate: overlay: grab %dx%d from %ux%u, %d tiles, %s%s", dw, dh, g_attr.width, g_attr.height, cols * rows,
+           g_tile_ok ? "8x8 tile lookup" : "unavailable (tile offsets not uniform)", g_tile_ok && g_grab_contig ? ", contiguous" : "");
+}
+
+int overlay_grab_supported(void) {
+    return g_layout.valid && format_handled() && g_attr.width >= 2 * 8 && g_attr.height >= 2 * 8;
+}
+
+int overlay_grab_frame(const void *buf, uint8_t *dst, int dw, int dh) {
+    if (!buf || !dst || dw < 8 || dh < 8 || (dw & 3) || (dh & 3) || dw > GRAB_MAX_W || dh > GRAB_MAX_H)
+        return 0;
+    if (!overlay_grab_supported() || g_attr.width != (uint32_t)dw * 2 || g_attr.height != (uint32_t)dh * 2)
+        return 0; // the box is exactly 2x2: a display of another size needs a sampling step, not this fast path
+    grab_build(dw, dh);
+    if (!g_tile_ok)
+        return 0;
+    const uint8_t *src = (const uint8_t *)buf;
+    int cols = dw / 4, ten = g_attr.format == (int32_t)0x88000000, contig = g_grab_contig; // A2R10G10B10, else A8R8G8B8
+    unsigned rs = ten ? 20 : 16, gs = ten ? 10 : 8, mask = ten ? 0x3ffu : 0xffu, shift = ten ? 4 : 2;
+    uint32_t scratch[64] __attribute__((aligned(16)));
+    for (int ty = 0; ty < dh / 4; ty++)
+        for (int tx = 0; tx < cols; tx++) {
+            uint32_t base = g_tile_base[ty * cols + tx];
+            uint32_t px[64];
+            if (base != 0xffffffffu) {
+                if (contig) {
+                    memcpy(scratch, src + base + (size_t)g_grab_lo, 256);
+                    for (int i = 0; i < 64; i++)
+                        px[i] = scratch[g_grab_slot[i]];
+                } else
+                    for (int i = 0; i < 64; i++)
+                        px[i] = *(const volatile uint32_t *)(src + base + (size_t)g_intra[i]);
+            }
+            uint8_t *out = dst + ((size_t)(ty * 4) * (size_t)dw + (size_t)(tx * 4)) * 4;
+            for (int by = 0; by < 4; by++, out += (size_t)dw * 4)
+                for (int bx = 0; bx < 4; bx++) {
+                    uint8_t *q = out + bx * 4;
+                    if (base == 0xffffffffu) {
+                        memset(q, 0, 4), q[3] = 0xff;
+                        continue;
+                    }
+                    const uint32_t *t = px + (by * 2) * 8 + bx * 2;
+                    uint32_t p0 = t[0], p1 = t[1], p2 = t[8], p3 = t[9];
+                    uint32_t sr = ((p0 >> rs) & mask) + ((p1 >> rs) & mask) + ((p2 >> rs) & mask) + ((p3 >> rs) & mask);
+                    uint32_t sg = ((p0 >> gs) & mask) + ((p1 >> gs) & mask) + ((p2 >> gs) & mask) + ((p3 >> gs) & mask);
+                    uint32_t sb = (p0 & mask) + (p1 & mask) + (p2 & mask) + (p3 & mask);
+                    q[0] = (uint8_t)(sb >> shift), q[1] = (uint8_t)(sg >> shift), q[2] = (uint8_t)(sr >> shift), q[3] = 0xff;
+                }
+        }
+    return 1;
+}
+
 // The critical part, right after a flip: the display is already scanning this buffer, so only memcpy of converted runs.
 static void blit(uint8_t *base, const uint32_t *src) {
     for (uint32_t i = 0; i < g_run_n; i++)
@@ -645,6 +743,8 @@ static void *overlay_thread(void *arg) {
                 g_detected = detect_tiling(g_buffers[cur]);
             }
             uint64_t t0 = sceKernelGetProcessTime();
+            if (g_layout.valid && video_export_active())
+                video_export_on_flip(g_buffers[cur]); // the frame as the game drew it, before this flip's overlay drawing
             if (g_layout.valid && (!g_order || g_order_gen != g_layout_gen))
                 build_order(); // once, before the menu is first opened (it takes about a second)
             if (g_gpu_active)
@@ -681,6 +781,8 @@ void hook_overlay(void) {
 
 #else
 void hook_overlay(void) {}
+int overlay_grab_supported(void) { return 0; }
+int overlay_grab_frame(const void *buf, uint8_t *dst, int dw, int dh) { return 0; }
 #endif
 
 // Status for the HOME page of the menu (features/debug_ui/menu.cpp).
