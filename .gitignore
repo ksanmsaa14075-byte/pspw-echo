@@ -28,3 +28,5 @@ tools/
 
 # Expression bytecode dumps from the console (game data)
 expr_*.bin
+# Game data: the optimized initfs is installed on the console through AFR, never committed
+initfs_*

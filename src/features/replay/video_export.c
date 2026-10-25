@@ -190,8 +190,8 @@ int video_export_active(void) { return __atomic_load_n(&g_active, __ATOMIC_ACQUI
 void video_export_on_flip(const void *buf) {
     if (!__atomic_load_n(&g_active, __ATOMIC_ACQUIRE))
         return;
-    // 30 fps ceiling: with fps60 on, the game flips twice as often; grabbing one flip in two keeps the file at ~30 fps
-    // rather than doubling its size for no visible gain.
+    // 30 fps ceiling: at 60 fps the game flips twice as often; grabbing one flip in two keeps the file at ~30 fps rather
+    // than doubling its size for no visible gain.
     static uint64_t last_us;
     uint64_t now = sceKernelGetProcessTime();
     if (last_us && now - last_us < 25000)

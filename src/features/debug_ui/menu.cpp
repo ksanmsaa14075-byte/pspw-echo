@@ -1491,13 +1491,8 @@ static void draw_settings_page(void) {
         end_card();
     }
     if (tab == 2) {
-        begin_card("FRAME RATE", "Off by default");
-        const int fps_state = fps60_state();
-        cfg_toggle("60 fps", "The display flips every vblank, with dynamic resolution down to 50 %. The PS4 CPU holds the game near 30.",
-                   "fps60");
-        ImGui::BeginDisabled(!cfg_enabled("fps60"));
-        cfg_toggle("Show late frames at once (tearing)", "Lets the game run a little above 30.", "fps60_tear");
-        ImGui::EndDisabled();
+        begin_card("FRAME RATE", nullptr);
+        info_row("60 fps (replay editor disabled)", "Pooka's optimized initfs, through the AFR plugin.");
         static float s_render_scale = 1.0f;
         static bool s_scale_on;
         if (toggle_row("Lower render scale (session)", "Render below the screen's resolution.", s_scale_on))
@@ -1509,7 +1504,6 @@ static void draw_settings_page(void) {
         ImGui::EndDisabled();
         snprintf(buf, sizeof(buf), "%.2f", (double)fps60_render_scale());
         info_row("Render scale", buf);
-        info_row("Applied", fps_state < 0 ? "refused (see log)" : fps_state ? "60 Hz" : "game's own");
         snprintf(buf, sizeof(buf), "%.1f", (double)overlay_flip_rate());
         info_row("Frame rate", buf);
         end_card();

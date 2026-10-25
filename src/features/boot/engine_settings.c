@@ -93,15 +93,6 @@ static const struct {
     {"local_timeouts", "setting_client_ingame_timeout", ADDR_CLIENT_SETTINGS_TYPE, 0x188, -1.0f},
     {"local_timeouts", "setting_server_ingame_timeout", ADDR_SERVER_SETTINGS_TYPE, 0x170, -1.0f},
 #endif
-#if defined(ADDR_GAME_RENDER_SETTINGS_TYPE)
-    // fps60 (features/render/fps60.c flips at 60 Hz): what the game's own 60 fps tiers (target_60_present, target_60_sim)
-    // change: dynamic resolution with a 16 ms GPU target (the PS4 data has 33, the regulator's own default is 16.6 ms)
-    // down to 50 % of the render scale (resolution_scale_0_5_to_1). The simulation stays at 30: the game takes one step a
-    // frame, so 60 steps of 1/60 s at ~30 frames a second ran it at half speed (console test 2026-10-23). notes/re/render_fps60.md
-    {"fps60", "setting_drs_enable", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 1},
-    {"fps60", "setting_drs_target_time", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 16.0f},
-    {"fps60", "setting_drs_min", ADDR_GAME_RENDER_SETTINGS_TYPE, 0x200, 0.5f},
-#endif
 };
 #define RS_ENGINE_SETTING_COUNT (sizeof(RS_ENGINE_SETTINGS) / sizeof(RS_ENGINE_SETTINGS[0]))
 _Static_assert(RS_ENGINE_SETTING_COUNT <= 64, "logged is a 64-bit mask");

@@ -1,7 +1,13 @@
 # 60 fps: the swap chain flip rate (1.29) — confidence `probable`
 
+> **Retired 2026-10-25.** The plugin's own 60 fps patch (flip-rate NOP, `sceVideoOutSetFlipRate`, DRS writes, `fps60` /
+> `fps60_tear` keys) no longer runs: 60 fps now comes from Pooka's optimized `initfs_Gen4b`, installed through the GoldHEN
+> AFR plugin (see the README). That initfs disables the replay editor, which crashes and locks the game at 30 fps.
+> `src/features/render/fps60.c` keeps only the render-scale slider. Everything below is the historical record of the
+> reverse-engineering, kept for when the initfs route is revisited.
+
 No ReSkate counterpart (the PC build has no frame cap of this kind). IDA `eboot_129.i64`, 2026-10-23. Module offset = IDA − `0x400000`.
-`src/features/render/fps60.c`, config key `fps60` (**off by default**), toggle "60 fps" in the menu's SETTINGS page (DISPLAY card).
+Historical: the plugin's `fps60` key (off by default) and its "60 fps" toggle in the menu's SETTINGS page (DISPLAY card), both removed.
 
 ## Chain
 
@@ -28,7 +34,7 @@ Because the swap chain is set up long before the plugin's first client tick, `fp
 maintenance tick, only when the switch changed) also calls `sceVideoOutSetFlipRate(handle, 0)` on the live swap chain
 (found through the global, its vtable checked). Off: original bytes back and the rate the game asked (`[+0xaa]` through the same mapping).
 
-## Making 60 hold: the game's own 60 fps settings (fps60 key, `engine_settings.c`)
+## Making 60 hold: the game's own 60 fps settings (fps60 key, `engine_settings.c`) — retired
 
 The tier data baked in the eboot (strings `target_30_present` / `target_60_present` / `target_60_sim`,
 `resolution_scaling_off`, `resolution_scale_0_5_to_0_66_30_fps`, the PS4 preset `Default Settings PS4` uses

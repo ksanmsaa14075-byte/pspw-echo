@@ -103,6 +103,16 @@ skater (freecam, vue à la première personne, noclip, etc.), la map, l'heure et
 Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**.
 Les joueurs ne se percutent que si les deux ont activé la collision de groupe (**SETTINGS > GAMEPLAY > Skater collision** dans le menu OrbiSkate).
 
+### 60 fps (éditeur de replay désactivé)
+
+Les 60 fps viennent d'un `initfs_Gen4b` optimisé réalisé par [Pooka](https://git.lbxmb.fr/pooka), pas du plugin. C'est une donnée
+du jeu : il n'est donc pas fourni ici. Installez-le sur la console avec le plugin **AFR** de GoldHEN (Application File Redirector).
+Créez le dossier du jeu sous `/data/GoldHEN/AFR/` (`CUSA37423`) et placez-y `initfs_Gen4b`, au chemin où le jeu le charge ; AFR
+sert alors ce fichier à la place de celui des données du jeu. La carte FRAME RATE du menu ne fait que l'indiquer.
+
+Cet initfs rapproche nettement le jeu des 60 fps, mais il **désactive l'éditeur de replay** : l'ouvrir fait planter le jeu et le
+bloque à 30 fps. Pooka enquête dessus ; en attendant, n'ouvrez pas l'éditeur de replay.
+
 ### Réglages
 
 Chaque fonctionnalité a une valeur par défaut intégrée, listée dans `RS_CONFIG` dans [`src/core/config.c`](../../../src/core/config.c) :
