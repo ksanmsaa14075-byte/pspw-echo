@@ -52,11 +52,11 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
 | Objets posés dans une session, partagés par tous | ✅ Marche sur console |
 | Nametags (nom et distance au-dessus de chaque joueur) | ✅ Marche sur console |
 | Carte PLAYERS dans le menu | ✅ Marche sur console |
-| Design de leurs planches et mouvement du deck (16 os) | 🧪 Écrit, pas encore testé |
-| Tout le monde sur la map de l'hôte | 🧪 Écrit, pas encore testé |
-| Regarder un joueur (spectateur) | 🧪 Écrit, pas encore testé |
-| Chat vocal de proximité (micro du casque) | 🧪 Écrit, pas encore testé |
-| Collisions entre joueurs | 🧪 Écrit, pas encore testé |
+| Design de leurs planches et mouvement du deck (16 os) | ✅ Marche sur console |
+| Tout le monde sur la map de l'hôte | ✅ Marche sur console |
+| Regarder un joueur (spectateur) | ✅ Marche sur console |
+| Chat vocal de proximité (micro du casque) | 🧪 Écrit, pas encore testé (micro et sortie audio ouverts sur console) |
+| Collisions entre joueurs | ✅ Marche sur console |
 | Sons du skater des autres joueurs | 🔍 Reverse en cours |
 | Leurs effets visuels | ⏳ Pas commencé |
 | Joueurs lointains allégés (performances) | ⏳ Pas commencé |

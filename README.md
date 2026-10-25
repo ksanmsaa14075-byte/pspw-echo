@@ -52,11 +52,11 @@ Each phase starts only once the previous one works on a console.
 | Objects placed in a session, shared by everyone | ✅ Works on console |
 | Nametags (name and distance over each player) | ✅ Works on console |
 | PLAYERS card in the menu | ✅ Works on console |
-| Their skateboards' design and the deck's movement (16 bones) | 🧪 Written, not tested yet |
-| Everyone on the host's map | 🧪 Written, not tested yet |
-| Spectating a player | 🧪 Written, not tested yet |
-| Proximity voice chat (headset microphone) | 🧪 Written, not tested yet |
-| Players colliding with each other | 🧪 Written, not tested yet |
+| Their skateboards' design and the deck's movement (16 bones) | ✅ Works on console |
+| Everyone on the host's map | ✅ Works on console |
+| Spectating a player | ✅ Works on console |
+| Proximity voice chat (headset microphone) | 🧪 Written, not tested yet (microphone and audio port open on console) |
+| Players colliding with each other | ✅ Works on console |
 | Other players' skater sounds | 🔍 Reverse engineering started |
 | Their visual effects | ⏳ Not started |
 | Lighter far-away players (performance) | ⏳ Not started |
