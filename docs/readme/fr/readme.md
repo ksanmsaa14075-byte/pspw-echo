@@ -51,6 +51,7 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
 | Leurs planches | ✅ Marche sur console |
 | Objets posés dans une session, partagés par tous | ✅ Marche sur console |
 | Nametags (nom et distance au-dessus de chaque joueur) | ✅ Marche sur console |
+| Chat texte et journal de session (en bas à droite, le touchpad sert à taper) | 🧪 Écrit, pas encore testé |
 | Carte PLAYERS dans le menu | ✅ Marche sur console |
 | Design de leurs planches et mouvement du deck (16 os) | ✅ Marche sur console |
 | Tout le monde sur la map de l'hôte | ✅ Marche sur console |
@@ -100,7 +101,8 @@ skater (freecam, vue à la première personne, noclip, etc.), la map, l'heure et
    Ouvrez la page web d'OrbiSkate, créez un compte ou connectez-vous, et saisissez le code sous « Link a console ». La console reste liée.
 3. Créez une session (elle prend la map où vous êtes) ou rejoignez-en une depuis le navigateur de sessions.
 
-Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**.
+Le journal de la session et les messages des autres joueurs s'affichent en bas à droite ; le **touchpad** ouvre le clavier du système
+pour parler. Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**.
 Les joueurs ne se percutent que si les deux ont activé la collision de groupe (**SETTINGS > GAMEPLAY > Skater collision** dans le menu OrbiSkate).
 
 ### 60 fps (éditeur de replay désactivé)

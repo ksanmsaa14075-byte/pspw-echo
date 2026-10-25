@@ -62,6 +62,7 @@ static void on_client_tick(uint64_t client) {
     update_challenge_requests();
     deliver_news();
     pose_sync_tick();
+    chat_tick(); // after pose_sync_tick: the chat lines of the datagrams it has just taken, and the session's own
     voice_tick();
     remote_collision_tick(); // after pose_sync_tick: the remote skaters of this tick exist
     rs_score_hud_tick();

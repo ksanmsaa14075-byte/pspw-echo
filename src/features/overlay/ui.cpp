@@ -13,7 +13,8 @@
 #include <string.h>
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
-static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H]; // nametag labels, one row of RS_LABEL_H pixels each
+static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];  // nametag labels, one row of RS_LABEL_H pixels each
+static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H];    // chat panel, one row of RS_CHAT_H pixels each
 static uint32_t *g_dst = g_stage; // what the rasterizer draws into, RS_UI_W wide and g_dst_h high
 static int g_dst_h = RS_UI_H;
 static bool g_ready;
@@ -237,6 +238,60 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_h = RS_UI_H;
     return g_labels;
+}
+
+// A line dimming towards its own pill as it ages: the overlay writes pixels without reading the screen, so ReSkate's translucent fade
+// cannot be reproduced, the two colours are mixed here instead.
+static ImU32 dim(ImU32 colour, uint8_t alpha) {
+    const uint32_t pill = 26, a = alpha;
+    const uint32_t r = (pill * (255 - a) + (colour & 0xff) * a) / 255;
+    const uint32_t g = (pill * (255 - a) + ((colour >> 8) & 0xff) * a) / 255;
+    const uint32_t b = (pill * (255 - a) + ((colour >> 16) & 0xff) * a) / 255;
+    return IM_COL32(r, g, b, 255);
+}
+
+// A frame of its own with no window, only the foreground list: row i on an opaque rounded pill at the left of an RS_CHAT_W x
+// (RS_CHAT_ROWS * RS_CHAT_H) image, transparent elsewhere.
+// "name\tmessage": the name in the sender's colour and the message after it, in white; a line of the session's own has no tab and is
+// drawn in its own colour. Same thread as rs_ui_frame (the overlay's ui thread).
+extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width) {
+    ensure_ready();
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2((float)RS_CHAT_W, (float)(RS_CHAT_ROWS * RS_CHAT_H));
+    io.DeltaTime = 1.f / 60.f;
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
+    ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
+    const float px = RS_CHAT_FONT, pad = 10.f, gap = 5.f, top = 3.f, h = RS_CHAT_H - 6.f;
+    const uint32_t paper = 0xfff5f5f5u;
+    for (int i = 0; i < n && i < RS_CHAT_ROWS; i++) {
+        width[i] = 0;
+        if (!text[i] || !text[i][0])
+            continue;
+        const char *tab = strchr(text[i], '\t'), *name_end = tab ? tab : text[i] + strlen(text[i]);
+        const char *said = tab ? tab + 1 : text[i];
+        ImVec2 name = tab ? bold->CalcTextSizeA(px, FLT_MAX, 0.f, text[i], name_end) : ImVec2(0.f, 0.f);
+        ImVec2 more = body->CalcTextSizeA(px, FLT_MAX, 0.f, said);
+        const uint32_t fade = alpha ? alpha[i] : 255;
+        float w = pad * 2.f + name.x + (tab ? gap : 0.f) + more.x;
+        w = w > (float)RS_CHAT_W ? (float)RS_CHAT_W : w;
+        const float y = (float)(i * RS_CHAT_H) + top;
+        dl->AddRectFilled(ImVec2(0.f, y), ImVec2(w, y + h), IM_COL32(26, 26, 26, 255), 5.f);
+        float x = pad;
+        if (tab) {
+            dl->AddText(bold, px, ImVec2(x, y + (h - name.y) * 0.5f), dim(colours ? colours[i] : paper, (uint8_t)fade), text[i], name_end);
+            x += name.x + gap;
+        }
+        dl->AddText(body, px, ImVec2(x, y + (h - more.y) * 0.5f), dim(tab ? paper : (colours ? colours[i] : paper), (uint8_t)fade), said);
+        width[i] = clampi((int)w + 1, 0, RS_CHAT_W);
+    }
+    ImGui::Render();
+    memset(g_chat, 0, sizeof(g_chat));
+    g_dst = g_chat, g_dst_h = RS_CHAT_ROWS * RS_CHAT_H;
+    render(ImGui::GetDrawData());
+    g_dst = g_stage, g_dst_h = RS_UI_H;
+    return g_chat;
 }
 
 extern "C" const uint32_t *rs_ui_frame(void) {

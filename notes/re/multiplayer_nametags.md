@@ -56,5 +56,6 @@ Fields (`addr.h`, block "Nametags"): views = pointers from `[vm+0x08]` to `[vm+0
 - Style: name in the menu's bold font, distance in grey, on an opaque rounded dark pill (the overlay writes pixels without reading the
   screen, so ReSkate's shadowed text on the picture cannot be reproduced; no translucency).
 - Distance from the camera (ReSkate: from the local skater). Hidden only while the plugin menu is open (ReSkate also follows the game's
-  `DelMar_UI_ScreenData` menu/hide flags: not ported). Chat bubbles (40 m): no chat on PS4, not ported.
+  `DelMar_UI_ScreenData` menu/hide flags: not ported). Chat bubbles (40 m) over a speaker's head: not ported; the chat is a corner
+  panel instead (`notes/re/overlay_02_chat.md`).
 - The FOV is taken as vertical (as ReSkate).

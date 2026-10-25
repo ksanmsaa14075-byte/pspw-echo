@@ -895,6 +895,8 @@ static void draw_online_page(void) {
     if (on) {
         info_row("Backend", RS_ONLINE_RELAY_HOST);
         cfg_toggle("Nametags", "Each player's name and distance over their skater, with the menu closed.", "nametags");
+        cfg_toggle("Text chat", "The session's log and the players' messages in the bottom-right corner; the touchpad opens the system keyboard.",
+                   "chat");
         bool voice = voice_enabled() != 0;
         if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
             voice_set_enabled(voice);

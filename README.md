@@ -51,6 +51,7 @@ Each phase starts only once the previous one works on a console.
 | Their skateboards | ✅ Works on console |
 | Objects placed in a session, shared by everyone | ✅ Works on console |
 | Nametags (name and distance over each player) | ✅ Works on console |
+| Text chat and session log (bottom-right corner, the touchpad types) | 🧪 Written, not tested yet |
 | PLAYERS card in the menu | ✅ Works on console |
 | Their skateboards' design and the deck's movement (16 bones) | ✅ Works on console |
 | Everyone on the host's map | ✅ Works on console |
@@ -100,7 +101,8 @@ first person, noclip and more), the map, time and weather, and the **ONLINE** pa
    Open the OrbiSkate web page, create an account or log in, and type the code under "Link a console". The console stays linked.
 3. Host a session (it takes the map you are on) or join one from the session browser.
 
-Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page.
+The session's log and the other players' messages show in the bottom-right corner; **touchpad** opens the system keyboard to
+say something. Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page.
 Players collide only if both have party collision on (**SETTINGS > GAMEPLAY > Skater collision** in the OrbiSkate menu).
 
 ### 60 fps (replay editor disabled)

@@ -5,6 +5,7 @@
 #include "features/multiplayer/remote_cosmetics.h"
 #include "features/multiplayer/session_objects.h"
 #include "features/multiplayer/voice.h"
+#include "features/online/chat.h"
 
 #if defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
 
@@ -691,12 +692,21 @@ int pose_sync_local_root(float m[16]) {
 void pose_sync_tick(void) {
     static uint64_t log_us;
     static uint32_t rx_datagrams, rx_bytes, rx_other, rx_bad;
-    if (!sync_on())
-        return;
     uint8_t buf[1500];
     int src;
+    if (!sync_on()) { // this loop is the relay socket's only reader: the chat still needs it with the pose sync off
+        if (chat_enabled())
+            for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++)
+                if (buf[0] == RS_CHAT_MAGIC)
+                    chat_receive(src, buf, (size_t)n);
+        return;
+    }
     for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++) {
         rx_datagrams++, rx_bytes += (uint32_t)n;
+        if (buf[0] == RS_CHAT_MAGIC) {
+            chat_receive(src, buf, (size_t)n);
+            continue;
+        }
         if (buf[0] == RS_BOARD_MAGIC) {
             remote_board_receive(src, buf, (size_t)n);
             continue;

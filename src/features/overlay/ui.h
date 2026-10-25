@@ -23,6 +23,16 @@ uint32_t rs_ui_serial(void);
 #define RS_LABEL_FONT 26.f
 const uint32_t *rs_ui_labels(const char *const *text, int n, int *width);
 
+// Chat panel (features/online/chat.c), the overlay's bottom-right corner: row i drawn at the left of an RS_CHAT_W x (RS_CHAT_ROWS *
+// RS_CHAT_H) image, on an opaque pill, transparent where nothing is drawn. text[i] is "name\tmessage" (the name in colour, in the bold
+// font) or a line of the session's own (no tab, drawn in `colours[i]`). alpha[i] dims the line towards the pill as it fades: the overlay
+// writes pixels without reading the screen, so a fade cannot be translucent. width[i] its width in pixels (0: empty).
+#define RS_CHAT_ROWS 6
+#define RS_CHAT_H 34
+#define RS_CHAT_W 1024
+#define RS_CHAT_FONT 20.f
+const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width);
+
 #ifdef __cplusplus
 }
 #endif

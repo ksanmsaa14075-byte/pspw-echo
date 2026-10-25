@@ -10,6 +10,7 @@
 #include <orbis/VideoOut.h>
 
 #include "features/multiplayer/nametags.h"
+#include "features/online/chat.h"
 #include "features/overlay/ui.h"
 #include "features/replay/video_export.h"
 
@@ -296,6 +297,31 @@ static void tags_ui(void) {
     __atomic_store_n(&g_tag_front, back, __ATOMIC_RELEASE);
 }
 
+// A drawn sheet's pixels (`stride` pixels a row) into the buffer on screen, its top left at (x0, y0). Only the drawn ones are written:
+// a sheet pixel with no alpha is where the game's picture stays. Bounds are checked per pixel.
+static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, int y0, int w, int h) {
+    int W = (int)g_attr.width, H = (int)g_attr.height, tx = -1, ty = -1;
+    uint64_t tile = ~0ull;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t p = src[y * stride + x];
+            if (!(p >> 24))
+                continue;
+            int X = x0 + x, Y = y0 + y;
+            if (X < 0 || Y < 0 || X >= W || Y >= H)
+                continue;
+            uint64_t off;
+            if (g_intra_ok) {
+                if ((X & ~7) != tx || (Y & ~7) != ty)
+                    tx = X & ~7, ty = Y & ~7, tile = pixel_offset(&g_layout, (uint32_t)tx, (uint32_t)ty);
+                off = tile == ~0ull ? ~0ull : (uint64_t)((int64_t)tile + g_intra[(Y & 7) * 8 + (X & 7)]);
+            } else
+                off = pixel_offset(&g_layout, (uint32_t)X, (uint32_t)Y);
+            if (off + 4 <= g_layout.size)
+                *(volatile uint32_t *)(buf + off) = to_display(p);
+        }
+}
+
 // Overlay thread, after a flip: each label centred over its anchor, its bottom on it.
 static void draw_tags(uint8_t *buf) {
     const tag_sheet *sh = __atomic_load_n(&g_tag_front, __ATOMIC_ACQUIRE);
@@ -303,8 +329,7 @@ static void draw_tags(uint8_t *buf) {
     if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled() || !nametags_frame(&f))
         return;
     tag_tiles();
-    int W = (int)g_attr.width, H = (int)g_attr.height, tx = -1, ty = -1;
-    uint64_t tile = ~0ull;
+    int W = (int)g_attr.width, H = (int)g_attr.height;
     for (int s = 0; s < RS_LABEL_ROWS; s++) {
         int w = sh->width[s];
         if (!f.label[s][0] || w <= 0)
@@ -313,23 +338,79 @@ static void draw_tags(uint8_t *buf) {
         int x0 = cx - w / 2, y0 = cy - RS_LABEL_H;
         if (x0 < 0 || y0 < 0 || x0 + w > W || cy > H)
             continue; // ponytail: a label touching the edge is dropped, not clipped
-        const uint32_t *src = sh->px + (size_t)s * RS_LABEL_H * RS_UI_W;
-        for (int y = 0; y < RS_LABEL_H; y++)
-            for (int x = 0; x < w; x++) {
-                uint32_t p = src[y * RS_UI_W + x];
-                if (!(p >> 24))
-                    continue;
-                int X = x0 + x, Y = y0 + y;
-                uint64_t off;
-                if (g_intra_ok) {
-                    if ((X & ~7) != tx || (Y & ~7) != ty)
-                        tx = X & ~7, ty = Y & ~7, tile = pixel_offset(&g_layout, (uint32_t)tx, (uint32_t)ty);
-                    off = tile == ~0ull ? ~0ull : (uint64_t)((int64_t)tile + g_intra[(Y & 7) * 8 + (X & 7)]);
-                } else
-                    off = pixel_offset(&g_layout, (uint32_t)X, (uint32_t)Y);
-                if (off + 4 <= g_layout.size)
-                    *(volatile uint32_t *)(buf + off) = to_display(p);
-            }
+        write_sheet(buf, sh->px + (size_t)s * RS_LABEL_H * RS_UI_W, RS_UI_W, x0, y0, w, RS_LABEL_H);
+    }
+}
+
+// ---- chat (features/online/chat.c), drawn with the menu closed ----
+// The same two sheets as the nametags: the ui thread renders the lines (rs_ui_chat) into one, the flip thread writes the drawn ones
+// stacked up from the bottom right.
+typedef struct {
+    uint32_t px[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H];
+    int width[RS_CHAT_ROWS];
+} chat_sheet;
+static chat_sheet g_chat_sheets[2];
+static chat_sheet *volatile g_chat_front;
+
+// Ui thread, menu closed: the touchpad and the keyboard first, then the lines still on screen, rendered again when one comes or goes
+// and while one fades.
+static void chat_ui(void) {
+    static ChatLine shown[RS_CHAT_ROWS];
+    static int shown_count;
+    static uint64_t last_us;
+    ChatLine rows[RS_CHAT_ROWS];
+    uint64_t at[RS_CHAT_ROWS];
+    int n = chat_rows(rows, at, RS_CHAT_ROWS);
+    uint64_t now = sceKernelGetProcessTime();
+    int fading = 0;
+    for (int i = 0; i < n; i++)
+        fading |= now - at[i] >= RS_CHAT_HOLD_US;
+    if (n == shown_count && memcmp(shown, rows, (size_t)n * sizeof(rows[0])) == 0 && (!fading || now - last_us < 100000u))
+        return;
+    last_us = now;
+    memcpy(shown, rows, sizeof(shown));
+    shown_count = n;
+    if (!n) {
+        __atomic_store_n(&g_chat_front, (chat_sheet *)NULL, __ATOMIC_RELEASE);
+        return;
+    }
+    static char text[RS_CHAT_ROWS][RS_CHAT_NAME + RS_CHAT_TEXT + 4];
+    static const char *lines[RS_CHAT_ROWS];
+    uint32_t colours[RS_CHAT_ROWS];
+    uint8_t alpha[RS_CHAT_ROWS];
+    for (int i = 0; i < n; i++) {
+        if (rows[i].name[0])
+            snprintf(text[i], sizeof(text[i]), "%s\t%s", rows[i].name, rows[i].text);
+        else
+            snprintf(text[i], sizeof(text[i]), "%s", rows[i].text);
+        lines[i] = text[i];
+        colours[i] = rows[i].colour;
+        uint64_t over = now - at[i] > RS_CHAT_HOLD_US ? now - at[i] - RS_CHAT_HOLD_US : 0;
+        alpha[i] = (uint8_t)(over >= RS_CHAT_FADE_US ? 0 : 255 - over * 255 / RS_CHAT_FADE_US);
+    }
+    chat_sheet *back = g_chat_front == &g_chat_sheets[0] ? &g_chat_sheets[1] : &g_chat_sheets[0];
+    memcpy(back->px, rs_ui_chat(lines, colours, alpha, n, back->width), sizeof(back->px));
+    __atomic_store_n(&g_chat_front, back, __ATOMIC_RELEASE);
+}
+
+// Overlay thread, after a flip: the lines right-aligned, the newest at the bottom, `margin` from the edges.
+static void draw_chat(uint8_t *buf) {
+    const chat_sheet *sh = __atomic_load_n(&g_chat_front, __ATOMIC_ACQUIRE);
+    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+        return;
+    int rows = 0;
+    for (int i = 0; i < RS_CHAT_ROWS; i++)
+        rows = sh->width[i] > 0 ? i + 1 : rows;
+    if (!rows)
+        return;
+    tag_tiles();
+    const int W = (int)g_attr.width, H = (int)g_attr.height, margin = W / 48;
+    const int top = H - margin - rows * RS_CHAT_H;
+    for (int s = 0; s < rows; s++) {
+        int w = sh->width[s];
+        if (w <= 0)
+            continue;
+        write_sheet(buf, sh->px + (size_t)s * RS_CHAT_H * RS_CHAT_W, RS_CHAT_W, W - margin - w, top + s * RS_CHAT_H, w, RS_CHAT_H);
     }
 }
 
@@ -452,10 +533,13 @@ static void *ui_thread(void *arg) {
     uint32_t converted_serial = 0;
     int warned = 0;
     for (;;) {
+        chat_input_tick(); // the keyboard is the system's: it is polled whether or not the menu or the panel is drawn
         if (!overlay_menu_open() || g_gpu_mem_ok || !panel_fits()) {
             g_cpu_front = NULL;
-            if (!overlay_menu_open() && !g_gpu_mem_ok) // ponytail: no nametags on the GPU path (its panel frame runs ImGui on the overlay thread)
+            if (!overlay_menu_open() && !g_gpu_mem_ok) { // ponytail: no nametags or chat on the GPU path (its panel frame runs ImGui on the overlay thread)
                 tags_ui();
+                chat_ui();
+            }
             sceKernelUsleep(20 * 1000);
             continue;
         }
@@ -752,6 +836,7 @@ static void *overlay_thread(void *arg) {
             else if (!g_gpu_mem_ok) // gpu_overlay on but not hooked (yet): draw nothing, the CPU copy of 1080x720 into video memory tears badly
                 draw_ui(g_buffers[cur]);
             draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
+            draw_chat(g_buffers[cur]); // the same, at the bottom right
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)
                 worst_us = dt;

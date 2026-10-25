@@ -9,6 +9,7 @@
 // L3+R3 (both sticks pressed) toggles the overlay menu (BO2 parity of Ex's notes: notes/re/overlay_00_plan.md). Both pad reads of the game are hooked through their
 // GOT slot; while the menu is open, and 350 ms after it closes, the game receives a pad with nothing pressed.
 #define RS_PAD_COMBO (ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3)
+#define RS_PAD_CHAT ORBIS_PAD_BUTTON_TOUCH_PAD // the game leaves it alone: a press is for the chat's keyboard
 #define RS_PAD_DEBOUNCE_US 350000u
 
 typedef int32_t (*pad_read_fn)(int32_t, OrbisPadData *, int32_t);
@@ -33,6 +34,13 @@ void overlay_pad_flight(OverlayPadFlight *out) {
 static volatile uint32_t g_raw;
 
 uint32_t overlay_pad_raw(void) { return g_raw; }
+
+// Chat (features/online/chat.c): a press of the touchpad asks for the system keyboard, and while it is up the game gets an idle pad.
+static volatile int g_chat_press, g_chat_capture;
+
+int overlay_pad_chat_press(void) { return __sync_lock_test_and_set(&g_chat_press, 0); }
+
+void overlay_pad_chat_capture(int on) { g_chat_capture = on ? 1 : 0; }
 
 int overlay_menu_open(void) { return g_open; }
 
@@ -66,9 +74,13 @@ static void process(int32_t handle, OrbisPadData *d) {
     }
     static volatile int held;
     static volatile uint64_t last_toggle;
+    static int chat_held;
     uint64_t now = sceKernelGetProcessTime();
     int combo = (d->buttons & RS_PAD_COMBO) == RS_PAD_COMBO;
     g_raw = d->buttons;
+    if ((d->buttons & RS_PAD_CHAT) && !chat_held)
+        g_chat_press = 1;
+    chat_held = (d->buttons & RS_PAD_CHAT) != 0;
     // Only in a level: the menu pages call into the game (travel, noclip, save), which crashed it on the splash and while loading.
     if (g_open && !g_world_ready) {
         g_open = 0;
@@ -105,7 +117,7 @@ static void process(int32_t handle, OrbisPadData *d) {
         g_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }
-    if (g_open || now < g_eat_until || g_capture) {
+    if (g_open || now < g_eat_until || g_capture || g_chat_capture) {
         d->buttons = 0;
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
         d->analogButtons.l2 = d->analogButtons.r2 = 0;
@@ -140,6 +152,8 @@ void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void overlay_pad_capture(int on) {}
+int overlay_pad_chat_press(void) { return 0; }
+void overlay_pad_chat_capture(int on) {}
 void overlay_pad_flight(OverlayPadFlight *out) { memset(out, 0, sizeof(*out)); }
 void hook_overlay_pad(void) {}
 #endif

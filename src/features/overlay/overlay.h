@@ -26,3 +26,7 @@ typedef struct {
 } OverlayPadFlight;
 void overlay_pad_flight(OverlayPadFlight *out);
 void overlay_pad_capture(int on); // 1: the game gets an idle pad (freecam flying with the menu closed)
+// Chat (features/online/chat.c): 1 once per touchpad press (the keyboard was asked for), and 1 while the keyboard is up so the game
+// gets an idle pad.
+int overlay_pad_chat_press(void);
+void overlay_pad_chat_capture(int on);

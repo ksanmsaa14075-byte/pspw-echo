@@ -35,6 +35,9 @@ static struct {
     {"mp_host_map", 1},
     // Nametags: names over the remote skaters (menu ONLINE > CONNECTION). Reads only; drawn by the overlay with the menu closed.
     {"nametags", 1},
+    // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
+    // (features/online/chat.c). Nothing shows outside a session, and the touchpad does nothing then.
+    {"chat", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 static uint8_t g_saved[RS_CONFIG_COUNT]; // changed in the menu: kept in RS_MENU_FILE
