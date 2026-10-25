@@ -459,11 +459,24 @@ static bool cfg_toggle(const char *label, const char *hint, const char *key) {
     return true;
 }
 
-// The right stick scrolls the window it is called in.
+// The right stick scrolls the window it is called in, and so does an up / down press that had nowhere to go (above the first
+// control or below the last: a card's title, an info line, a greyed row the focus cannot land on). ReSkate's pad_scroll.
 static void pad_scroll(void) {
-    const float ry = g_pad.getRightStickY(0);
-    if (ry > 0.18f || ry < -0.18f)
-        ImGui::SetScrollY(ImGui::GetScrollY() + ry * px(48));
+    static ImGuiID pressed_on;
+    static int pressed_frame = -10, pressed_dir;
+    const int frame = ImGui::GetFrameCount();
+    if (pressed_frame == frame - 1 && pressed_dir && GImGui->NavId == pressed_on && !ImGui::IsAnyItemActive())
+        ImGui::SetScrollY(ImGui::GetScrollY() + pressed_dir * px(220));
+    pressed_dir = 0;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadDown, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickDown, false))
+        pressed_dir = 1;
+    else if (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadUp, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickUp, false))
+        pressed_dir = -1;
+    pressed_on = GImGui->NavId, pressed_frame = frame;
+    const float stick = g_pad.getRightStickY(0);
+    // Gentle near the middle, about a page a second at full tilt, and the same at any frame rate.
+    if (stick > 0.05f || stick < -0.05f)
+        ImGui::SetScrollY(ImGui::GetScrollY() + stick * (stick < 0.f ? -stick : stick) * px(650) * ImGui::GetIO().DeltaTime);
 }
 
 // The page's row of tabs as the pause menu's: rough tiles, the open one white with the game's blue line under it, L2 and R2 at the
@@ -492,15 +505,11 @@ static int category_tabs(const char *const *labels, int count) {
         const float width = s_bold->CalcTextSizeA(size, FLT_MAX, 0, labels[i]).x + 56 * u;
         ImGui::SetCursorScreenPos(ImVec2(x, start.y));
         ImGui::PushID(i);
-        if (ImGui::InvisibleButton("##section", ImVec2(width, height), ImGuiButtonFlags_EnableNav))
+        // No ImGuiButtonFlags_EnableNav: the D-pad never leaves the body for this row (up from the body's first control used
+        // to land here, which read as being thrown back into the section). L2 / R2 step the sections, as the footer says.
+        if (ImGui::InvisibleButton("##section", ImVec2(width, height)))
             sel = i;
-        if (s_tab_focus && i == sel) { // a page or tab change puts the focus on the open tab, not on the first one
-            ImGuiContext &g = *GImGui;
-            ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
-            g.NavInitRequest = false, g.NavInitResult.ID = 0, g.NavCursorVisible = true;
-            s_tab_focus = 0;
-        }
-        const bool lit = item_focused();
+        const bool lit = ImGui::IsItemHovered() || item_focused(); // a mouse pointer is the only hover there is
         const unsigned seed = (unsigned)ImGui::GetItemID();
         ImGui::PopID();
         const bool on = sel == i;
@@ -1681,10 +1690,10 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
                                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                         ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
     if (began) {
-        if (s_focus_pending) {
+        if (s_focus_pending || s_tab_focus) { // a page or section change: the focus goes to the first control of the page body
             ImGui::FocusWindow(ImGui::GetCurrentWindow());
             ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
-            s_focus_pending = 0, s_tab_focus = 1;
+            s_focus_pending = 0, s_tab_focus = 0;
         }
         const ImVec2 size = ImGui::GetWindowSize();
         const ImVec2 origin = ImGui::GetWindowPos();
