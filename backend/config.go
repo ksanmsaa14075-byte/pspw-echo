@@ -28,6 +28,9 @@ type Config struct {
 	PeerBPS int
 	// A peer that sent nothing for this long is dropped from its session.
 	PeerIdle time.Duration
+	// Registration proof of work (leading zero bits) and the optional proxycheck.io key (empty: no proxy check).
+	PowBits       int
+	ProxyCheckKey string
 }
 
 func env(key, fallback string) string {
@@ -48,18 +51,20 @@ func loadConfig() Config {
 	c := Config{
 		Host: env("HOST", "0.0.0.0"),
 		// SERVER_PORT is the primary allocation on Pterodactyl / Calagopus.
-		HTTPPort:     envInt("HTTP_PORT", envInt("SERVER_PORT", 8080)),
-		RelayPort:    envInt("RELAY_PORT", 7777),
-		PublicHost:   env("PUBLIC_HOST", ""),
-		DBPath:       env("DB_PATH", "data/orbiskate.db"),
-		KeyPath:      env("KEY_PATH", "data/relay.key"),
-		TrustProxy:   env("TRUST_PROXY", "0") == "1",
-		MaxSessions:  envInt("MAX_SESSIONS", 2000),
-		MaxPlayers:   min(envInt("MAX_PLAYERS", 250), 250),
-		TokenTTLDays: envInt("TOKEN_TTL_DAYS", 30),
-		PeerPPS:      envInt("PEER_PPS", 200),
-		PeerBPS:      envInt("PEER_BPS", 400_000),
-		PeerIdle:     time.Duration(envInt("PEER_IDLE_MS", 15_000)) * time.Millisecond,
+		HTTPPort:      envInt("HTTP_PORT", envInt("SERVER_PORT", 8080)),
+		RelayPort:     envInt("RELAY_PORT", 7777),
+		PublicHost:    env("PUBLIC_HOST", ""),
+		DBPath:        env("DB_PATH", "data/orbiskate.db"),
+		KeyPath:       env("KEY_PATH", "data/relay.key"),
+		TrustProxy:    env("TRUST_PROXY", "0") == "1",
+		MaxSessions:   envInt("MAX_SESSIONS", 2000),
+		MaxPlayers:    min(envInt("MAX_PLAYERS", 250), 250),
+		TokenTTLDays:  envInt("TOKEN_TTL_DAYS", 30),
+		PeerPPS:       envInt("PEER_PPS", 200),
+		PeerBPS:       envInt("PEER_BPS", 400_000),
+		PeerIdle:      time.Duration(envInt("PEER_IDLE_MS", 15_000)) * time.Millisecond,
+		PowBits:       envInt("REGISTER_POW_BITS", 16),
+		ProxyCheckKey: env("PROXYCHECK_KEY", ""),
 	}
 	return c
 }

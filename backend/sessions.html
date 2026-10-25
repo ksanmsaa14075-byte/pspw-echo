@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="theme-color" content="#018dfd">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OrbiSkate sessions</title>
+<style>
+:root{color-scheme:dark;--bg:#018dfd;--fg:#fff;--mut:#d6ebff;--line:rgba(255,255,255,.55)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-serif}
+main{max-width:44rem;margin:0 auto;padding:1.5rem 16px 2rem}
+.banner{display:block;width:100%;max-width:26rem;height:auto;margin:0 auto .5rem}
+p{color:var(--mut)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.4rem .5rem;border-bottom:1px solid var(--line)}
+td:nth-child(n+4),th:nth-child(n+4){text-align:right}
+</style>
+</head>
+<body>
+<main>
+<img class="banner" src="/banner.png" width="665" height="205" alt="OrbiSkate">
+<p id="sum" role="status">Loading…</p>
+<table hidden id="t"><thead><tr><th>Session</th><th>Host</th><th>Map</th><th>Players</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+async function load(){
+ try{
+  const r=await fetch("/sessionbrowser.json");if(!r.ok)throw 0;
+  const s=await r.json(),b=$("rows");b.textContent="";
+  for(const x of s){
+   const tr=b.insertRow();
+   for(const v of [x.name,x.host,x.map||x.destination||"-",x.players+"/"+x.capacity,x.locked?"🔒":""])tr.insertCell().textContent=v;
+  }
+  $("t").hidden=!s.length;
+  $("sum").textContent=s.length?s.length+" session"+(s.length>1?"s":"")+" online.":"No session online.";
+ }catch(e){$("sum").textContent="Could not load sessions."}
+}
+load();setInterval(load,5000);
+</script>
+</body>
+</html>

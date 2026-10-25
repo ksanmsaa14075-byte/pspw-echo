@@ -4,13 +4,16 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	mbits "math/bits"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -71,8 +74,33 @@ func (r *rig) call(method, path string, body any, token string) resp {
 	return out
 }
 
+// regBody is a register request with a solved proof of work.
+func (r *rig) regBody(name, pw string) map[string]string {
+	ch := r.call("GET", "/v1/register/challenge", nil, "").body["challenge"].(string)
+	nb := loadConfig().PowBits
+	for i := 0; ; i++ {
+		c := strconv.Itoa(i)
+		if powOK(ch, c, nb) {
+			return map[string]string{"name": name, "password": pw, "challenge": ch, "counter": c}
+		}
+	}
+}
+
+func powOK(ch, counter string, nbits int) bool {
+	h := sha256.Sum256([]byte(ch + ":" + counter))
+	z := 0
+	for _, b := range h {
+		if b != 0 {
+			z += mbits.LeadingZeros8(b)
+			break
+		}
+		z += 8
+	}
+	return z >= nbits
+}
+
 func (r *rig) register(name string) string {
-	res := r.call("POST", "/v1/register", map[string]string{"name": name, "password": "password123"}, "")
+	res := r.call("POST", "/v1/register", r.regBody(name, "password123"), "")
 	if res.status != 201 {
 		r.t.Fatalf("register %s: %d %s", name, res.status, res.raw)
 	}
@@ -124,7 +152,7 @@ func TestAccounts(t *testing.T) {
 		t.Fatalf("short name: %d", s)
 	}
 	r.register("Alice")
-	if s := r.call("POST", "/v1/register", map[string]string{"name": "alice", "password": "whatever pw"}, "").status; s != 409 {
+	if s := r.call("POST", "/v1/register", r.regBody("alice", "whatever pw"), "").status; s != 409 {
 		t.Fatalf("duplicate: %d", s)
 	}
 	if s := r.call("POST", "/v1/login", map[string]string{"name": "alice", "password": "wrong password"}, "").status; s != 401 {
@@ -315,3 +343,59 @@ func TestHostMap(t *testing.T) {
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestRegisterRateLimitAndNames(t *testing.T) {
+	for _, n := range []string{"-ab", "ab-", "a", "_abc"} {
+		if validName(n) {
+			t.Errorf("%q accepted", n)
+		}
+	}
+	for _, n := range []string{"abc", "a_b-c", "Alice99"} {
+		if !validName(n) {
+			t.Errorf("%q rejected", n)
+		}
+	}
+	r := newRig(t)
+	for i := 0; i < 5; i++ {
+		r.register("limit" + string(rune('a'+i)))
+	}
+	if s := r.call("POST", "/v1/register", r.regBody("limitz", "password123"), "").status; s != 429 {
+		t.Fatalf("6th register: %d, want 429", s)
+	}
+	if s := r.call("GET", "/sessionbrowser.json", nil, "").status; s != 200 {
+		t.Fatalf("sessionbrowser.json: %d", s)
+	}
+}
+
+func TestRegisterAntiBotAndModeration(t *testing.T) {
+	r := newRig(t)
+	body := r.regBody("goodname", "password123")
+	body["website"] = "http://spam"
+	if s := r.call("POST", "/v1/register", body, "").status; s != 400 {
+		t.Fatalf("honeypot: %d", s)
+	}
+	nopow := map[string]string{"name": "goodname", "password": "password123"}
+	if s := r.call("POST", "/v1/register", nopow, "").status; s != 400 {
+		t.Fatalf("no pow: %d", s)
+	}
+	ok := r.regBody("goodname", "password123")
+	if s := r.call("POST", "/v1/register", ok, "").status; s != 201 {
+		t.Fatalf("valid: %d", s)
+	}
+	if s := r.call("POST", "/v1/register", ok, "").status; s != 400 {
+		t.Fatalf("replayed challenge: %d", s)
+	}
+	for _, n := range []string{"N1gg3r", "xX_hitl3r_Xx", "fuuuck", "sale_juif", "H3IL88"} {
+		if !badName(n) {
+			t.Errorf("%q allowed", n)
+		}
+		if s := r.call("POST", "/v1/register", r.regBody(n, "password123"), "").status; s != 400 {
+			t.Errorf("%q registered: %d", n, s)
+		}
+	}
+	for _, n := range []string{"SkaterBoy", "grindmaster", "Riwen_92"} {
+		if badName(n) {
+			t.Errorf("%q refused", n)
+		}
+	}
+}

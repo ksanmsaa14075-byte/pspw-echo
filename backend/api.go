@@ -32,18 +32,22 @@ import (
 //	POST /v1/device/poll {device_secret}                 -> 202 pending | 200 {token, account} | 410
 //	POST /v1/device/approve {code}                       (Bearer token of a web user)
 //	GET  /                                               web page: sign in, pair a console
+//	GET  /sessionbrowser, /sessionbrowser.json           public session list (page, JSON)
 //	GET  /healthz
 const maxBody = 4096
 
 type API struct {
-	cfg        Config
-	auth       *Auth
-	hub        *Hub
-	relayPort  int
-	authLimit  *limiter
-	generalLim *limiter
-	approveLim *limiter
-	devices    *Devices
+	cfg         Config
+	auth        *Auth
+	hub         *Hub
+	relayPort   int
+	authLimit   *limiter
+	generalLim  *limiter
+	approveLim  *limiter
+	registerLim *limiter
+	pow         *powGate
+	proxy       *proxyCheck
+	devices     *Devices
 }
 
 // limiter counts hits per key in fixed windows.
@@ -76,7 +80,7 @@ func (l *limiter) hit(key string) error {
 }
 
 func newAPI(cfg Config, auth *Auth, hub *Hub, relayPort int) *API {
-	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute), newLimiter(8, time.Minute), newDevices()}
+	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute), newLimiter(8, time.Minute), newLimiter(5, time.Hour), newPow(cfg.PowBits), &proxyCheck{key: cfg.ProxyCheckKey, cache: map[string]proxyVerdict{}}, newDevices()}
 }
 
 func reply(w http.ResponseWriter, status int, body any) {
@@ -160,7 +164,11 @@ func (a *API) wrap(needAuth, strict bool, h handler) http.HandlerFunc {
 	}
 }
 
-type credentials struct{ Name, Password string }
+type credentials struct {
+	Name, Password     string
+	Challenge, Counter string // register: proof of work
+	Website            string // register: honeypot, humans never see it
+}
 
 func (a *API) credentials(w http.ResponseWriter, r *http.Request) (credentials, error) {
 	var c credentials
@@ -187,9 +195,25 @@ func (a *API) Handler() http.Handler {
 	session := func(status int, tok string, acc Account) map[string]any {
 		return map[string]any{"token": tok, "account": acc}
 	}
+	mux.HandleFunc("GET /v1/register/challenge", a.wrap(false, false, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
+		reply(w, 200, powInfo(a.pow))
+		return nil
+	}))
 	mux.HandleFunc("POST /v1/register", a.wrap(false, true, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
 		c, err := a.credentials(w, r)
 		if err != nil {
+			return err
+		}
+		if c.Website != "" || !a.pow.verify(c.Challenge, c.Counter) {
+			return &apiError{http.StatusBadRequest, "bad_challenge"}
+		}
+		if badName(c.Name) {
+			return &apiError{http.StatusBadRequest, "name_not_allowed"}
+		}
+		if a.proxy.isProxy(a.clientIP(r)) {
+			return &apiError{http.StatusForbidden, "proxy_blocked"}
+		}
+		if err := a.registerLim.hit(a.clientIP(r)); err != nil { // ponytail: fixed window per IP; NAT/CGNAT users share it
 			return err
 		}
 		tok, acc, err := a.auth.Register(c.Name, c.Password)
@@ -336,6 +360,15 @@ func (a *API) Handler() http.Handler {
 	}))
 	a.deviceRoutes(mux)
 	mux.HandleFunc("GET /{$}", servePage)
+	mux.HandleFunc("GET /sessionbrowser", serveBrowser)
+	// Public, read-only: same cached list the in-game browser gets.
+	mux.HandleFunc("GET /sessionbrowser.json", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.generalLim.hit(a.clientIP(r)); err != nil {
+			reply(w, http.StatusTooManyRequests, map[string]string{"error": "rate_limited"})
+			return
+		}
+		reply(w, 200, a.hub.List())
+	})
 	mux.HandleFunc("GET /banner.png", serveBanner)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusNotFound, map[string]string{"error": "not_found"})

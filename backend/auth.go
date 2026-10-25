@@ -25,7 +25,7 @@ var (
 	errBusy     = errors.New("busy")
 	errBadCreds = errors.New("wrong credentials")
 	errBanned   = errors.New("banned")
-	nameRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{3,20}$`)
+	nameRe      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{1,18}[A-Za-z0-9]$`)
 )
 
 func validName(n string) bool     { return nameRe.MatchString(n) }
