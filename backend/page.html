@@ -32,6 +32,7 @@ button.alt:hover{background:rgba(255,255,255,.12)}
 <form id="auth" hidden>
 <input id="name" placeholder="Name (3-20: letters, digits, _ -; start and end with a letter or digit)" autocomplete="username" required>
 <input id="pw" type="password" placeholder="Password (8 characters min.)" autocomplete="current-password" required>
+<cap-widget id="cap" data-cap-api-endpoint="__CAP_ENDPOINT__/"></cap-widget>
 <input class="hp" id="website" tabindex="-1" autocomplete="off" aria-hidden="true">
 <button data-act="login">Log in</button>
 <button data-act="register" class="alt">Create account</button>
@@ -45,23 +46,17 @@ button.alt:hover{background:rgba(255,255,255,.12)}
 <button type="button" id="out" class="alt">Log out</button>
 </form>
 </main>
+<script type="module" src="https://cdn.jsdelivr.net/npm/cap-widget@0.1.58"></script>
 <script>
 const $=id=>document.getElementById(id),msg=(t,bad)=>{$("msg").textContent=(bad?"\u26a0 ":"")+t};
-const errs={wrong_credentials:"Wrong name or password.",name_taken:"That name is already taken.",bad_credentials:"Invalid name or password.",no_such_code:"Unknown or expired code.",rate_limited:"Too many attempts, wait a minute.",banned:"Account banned.",name_not_allowed:"That name is not allowed, pick another.",bad_challenge:"Anti-bot check failed, try again.",proxy_blocked:"VPNs and proxies cannot create accounts."};
+const errs={wrong_credentials:"Wrong name or password.",name_taken:"That name is already taken.",bad_credentials:"Invalid name or password.",no_such_code:"Unknown or expired code.",rate_limited:"Too many attempts, wait a minute.",banned:"Account banned.",name_not_allowed:"That name is not allowed, pick another.",bad_challenge:"Anti-bot check failed, try again.",captcha_unavailable:"Captcha service unavailable, try later.",proxy_blocked:"VPNs and proxies cannot create accounts."};
+let capTok=null;$("cap").addEventListener("solve",e=>{capTok=e.detail.token});
+$("cap").addEventListener("reset",()=>{capTok=null});
 let tok=null;try{tok=localStorage.getItem("tok")}catch(e){}
 async function api(path,body,auth){
  const h={"Content-Type":"application/json"};if(auth&&tok)h.Authorization="Bearer "+tok;
  const r=await fetch(path,{method:body?"POST":"GET",headers:h,body:body?JSON.stringify(body):undefined});
  let j={};try{j=await r.json()}catch(e){}return{ok:r.ok,status:r.status,j};
-}
-async function pow(){
- const c=await api("/v1/register/challenge");if(!c.ok)throw 0;
- const enc=new TextEncoder(),{challenge:ch,bits}=c.j;
- for(let n=0;;n++){
-  const h=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(ch+":"+n)));
-  let z=0;for(const b of h){if(b){z+=Math.clz32(b)-24;break}z+=8}
-  if(z>=bits)return{challenge:ch,counter:String(n)};
- }
 }
 function show(me){$("auth").hidden=!!me;$("pair").hidden=!me;if(me)$("who").textContent=me.name}
 function setTok(t){tok=t;try{t?localStorage.setItem("tok",t):localStorage.removeItem("tok")}catch(e){}}
@@ -69,10 +64,11 @@ $("auth").addEventListener("submit",async e=>{
  e.preventDefault();const act=e.submitter&&e.submitter.dataset.act||"login";
  const body={name:$("name").value,password:$("pw").value};
  if(act=="register"){
-  msg("Anti-bot check…");
-  try{Object.assign(body,await pow(),{website:$("website").value})}catch(x){msg("Anti-bot check unavailable (HTTPS needed).",1);return}
+  if(!capTok){msg("Solve the captcha first.",1);return}
+  Object.assign(body,{cap_token:capTok,website:$("website").value});
  }
  const r=await api("/v1/"+act,body);
+ if(act=="register"){capTok=null;$("cap").reset&&$("cap").reset()} // a Cap token is single use
  if(!r.ok){msg(errs[r.j.error]||"Error "+r.status,1);return}
  setTok(r.j.token);$("pw").value="";msg("");show(r.j.account);
 });

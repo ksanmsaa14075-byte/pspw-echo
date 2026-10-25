@@ -17,7 +17,7 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 
 | Route | Auth | Reply |
 |---|---|---|
-| `POST /v1/register`, `/v1/login` `{name, password}` | none, 10/min/IP; register also 5/hour/IP | `{token, account}`; names `[A-Za-z0-9_-]`, 3-20, start/end alphanumeric |
+| `POST /v1/register`, `/v1/login` `{name, password}` | none, 10/min/IP; register also 5/hour/IP + captcha | `{token, account}`; names `[A-Za-z0-9_-]`, 3-20, start/end alphanumeric |
 | `POST /v1/logout`, `GET /v1/me` | Bearer | |
 | `POST /v1/device/code` | none, 10/min/IP | `{code, device_secret, expires_in: 600, interval: 3}` |
 | `POST /v1/device/poll` `{device_secret}` | none | `202 {status:"pending"}`, `200 {token, account}` once (365-day token), `410` expired or unknown |
@@ -28,7 +28,6 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `POST /v1/sessions/{id}/close` | Bearer, host | relay EVENT 4 to everyone, session removed |
 | `POST /v1/sessions/{id}/map` `{destination, name?}` | Bearer, host | the map the host is on (travel destination id, shown name); relay EVENT 5 to the guests, who read `session.destination` back and travel there |
 | `GET /` | none | the web page (single file `page.html`, CSP by hash, no external asset) |
-| `GET /v1/register/challenge` | none | `{challenge, bits, expires_in}`: proof of work for register (below) |
 | `GET /sessionbrowser`, `/sessionbrowser.json` | none | public session list (page that polls the JSON every 5 s) |
 | `GET /healthz` | none | |
 
@@ -63,8 +62,11 @@ allocation to `127.0.0.1` in Calagopus (allocation IP) or firewall it; the relay
 
 ## Sign-up protection
 
-`POST /v1/register` also takes `challenge`, `counter` (from `GET /v1/register/challenge`: `sha256(challenge + ":" + counter)` must start with
-`REGISTER_POW_BITS` zero bits, default 16; single use, 10 min) and a hidden `website` field that must stay empty (honeypot).
-Names are refused (`400 name_not_allowed`) when they match the slur/insult list in `moderation.go` (leet-decoded, separators stripped);
-only checked at registration. Set `PROXYCHECK_KEY` to also refuse VPN/proxy IPs (`403 proxy_blocked`) through proxycheck.io:
-off by default because it sends the registering IP to that service; it fails open on errors. Rate limit: 5 sign-ups/hour/IP.
+`POST /v1/register` needs `cap_token`: a solved [Cap](https://trycap.dev) widget (self-hosted instance). Only the web page shows the widget; the server
+verifies the token with `POST <CAP_ENDPOINT>/siteverify {secret, response}` (single use). Set `CAP_ENDPOINT=https://cap.lbxmb.fr/<site key>` and `CAP_SECRET`.
+Unset, or Cap unreachable: sign-ups are refused (`503 captcha_unavailable`), logins keep working. The consoles never register, they pair with the web account.
+The page loads `cap-widget@0.1.58` from jsDelivr and the CSP allows jsDelivr and the Cap origin.
+Also: a hidden `website` field that must stay empty (honeypot), 5 sign-ups/hour/IP, and names matching the slur/insult list in `moderation.go`
+are refused (`400 name_not_allowed`; leet-decoded, separators stripped; checked at registration only).
+Set `PROXYCHECK_KEY` to also refuse VPN/proxy IPs (`403 proxy_blocked`) through proxycheck.io: off by default because it sends the registering IP to
+that service; it fails open on errors.

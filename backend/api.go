@@ -45,7 +45,7 @@ type API struct {
 	generalLim  *limiter
 	approveLim  *limiter
 	registerLim *limiter
-	pow         *powGate
+	cap         *capCheck
 	proxy       *proxyCheck
 	devices     *Devices
 }
@@ -80,7 +80,7 @@ func (l *limiter) hit(key string) error {
 }
 
 func newAPI(cfg Config, auth *Auth, hub *Hub, relayPort int) *API {
-	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute), newLimiter(8, time.Minute), newLimiter(5, time.Hour), newPow(cfg.PowBits), &proxyCheck{key: cfg.ProxyCheckKey, cache: map[string]proxyVerdict{}}, newDevices()}
+	return &API{cfg, auth, hub, relayPort, newLimiter(10, time.Minute), newLimiter(240, time.Minute), newLimiter(8, time.Minute), newLimiter(5, time.Hour), &capCheck{cfg.CapEndpoint, cfg.CapSecret}, &proxyCheck{key: cfg.ProxyCheckKey, cache: map[string]proxyVerdict{}}, newDevices()}
 }
 
 func reply(w http.ResponseWriter, status int, body any) {
@@ -165,9 +165,9 @@ func (a *API) wrap(needAuth, strict bool, h handler) http.HandlerFunc {
 }
 
 type credentials struct {
-	Name, Password     string
-	Challenge, Counter string // register: proof of work
-	Website            string // register: honeypot, humans never see it
+	Name, Password string
+	CapToken       string `json:"cap_token"` // register: solved Cap widget
+	Website        string // register: honeypot, humans never see it
 }
 
 func (a *API) credentials(w http.ResponseWriter, r *http.Request) (credentials, error) {
@@ -195,20 +195,22 @@ func (a *API) Handler() http.Handler {
 	session := func(status int, tok string, acc Account) map[string]any {
 		return map[string]any{"token": tok, "account": acc}
 	}
-	mux.HandleFunc("GET /v1/register/challenge", a.wrap(false, false, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
-		reply(w, 200, powInfo(a.pow))
-		return nil
-	}))
 	mux.HandleFunc("POST /v1/register", a.wrap(false, true, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
 		c, err := a.credentials(w, r)
 		if err != nil {
 			return err
 		}
-		if c.Website != "" || !a.pow.verify(c.Challenge, c.Counter) {
+		if c.Website != "" {
 			return &apiError{http.StatusBadRequest, "bad_challenge"}
 		}
 		if badName(c.Name) {
 			return &apiError{http.StatusBadRequest, "name_not_allowed"}
+		}
+		switch ok, err := a.cap.verify(c.CapToken); {
+		case errors.Is(err, errCaptchaDown):
+			return &apiError{http.StatusServiceUnavailable, "captcha_unavailable"}
+		case !ok:
+			return &apiError{http.StatusBadRequest, "bad_challenge"}
 		}
 		if a.proxy.isProxy(a.clientIP(r)) {
 			return &apiError{http.StatusForbidden, "proxy_blocked"}
@@ -359,7 +361,7 @@ func (a *API) Handler() http.Handler {
 		return nil
 	}))
 	a.deviceRoutes(mux)
-	mux.HandleFunc("GET /{$}", servePage)
+	mux.HandleFunc("GET /{$}", a.servePage())
 	mux.HandleFunc("GET /sessionbrowser", serveBrowser)
 	// Public, read-only: same cached list the in-game browser gets.
 	mux.HandleFunc("GET /sessionbrowser.json", func(w http.ResponseWriter, r *http.Request) {

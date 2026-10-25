@@ -88,8 +88,8 @@ func TestPage(t *testing.T) {
 	if r.call("GET", "/nope", nil, "").status != 404 || r.call("GET", "/healthz", nil, "").status != 200 {
 		t.Fatal("routing broken")
 	}
-	if !strings.Contains(pageCSP, "default-src 'self'") || !strings.Contains(pageCSP, "sha256-") {
-		t.Fatal(pageCSP)
+	if c := csp(pageHTML, ""); !strings.Contains(c, "default-src 'self'") || !strings.Contains(c, "sha256-") {
+		t.Fatal(c)
 	}
 }
 

@@ -28,8 +28,9 @@ type Config struct {
 	PeerBPS int
 	// A peer that sent nothing for this long is dropped from its session.
 	PeerIdle time.Duration
-	// Registration proof of work (leading zero bits) and the optional proxycheck.io key (empty: no proxy check).
-	PowBits       int
+	// Cap captcha (https://cap.example/<site key>, secret) required to register; the optional proxycheck.io key (empty: no proxy check).
+	CapEndpoint   string
+	CapSecret     string
 	ProxyCheckKey string
 }
 
@@ -63,7 +64,8 @@ func loadConfig() Config {
 		PeerPPS:       envInt("PEER_PPS", 200),
 		PeerBPS:       envInt("PEER_BPS", 400_000),
 		PeerIdle:      time.Duration(envInt("PEER_IDLE_MS", 15_000)) * time.Millisecond,
-		PowBits:       envInt("REGISTER_POW_BITS", 16),
+		CapEndpoint:   env("CAP_ENDPOINT", ""),
+		CapSecret:     env("CAP_SECRET", ""),
 		ProxyCheckKey: env("PROXYCHECK_KEY", ""),
 	}
 	return c

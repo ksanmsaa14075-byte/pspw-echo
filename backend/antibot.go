@@ -3,12 +3,10 @@
 package main
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
+	"bytes"
 	"encoding/json"
-	"math/bits"
+	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,72 +14,32 @@ import (
 	"time"
 )
 
-// Proof of work on registration: a script cannot mass-create accounts for free.
-// Stateless challenge = ts|nonce signed with a per-process key; replays are refused for its lifetime.
-// Solution: counter such that sha256(challenge ":" counter) starts with `bits` zero bits.
-type powGate struct {
-	key  []byte
-	bits int
-	mu   sync.Mutex
-	used map[string]time.Time
-}
+// Registration needs a Cap (trycap.dev, self-hosted) token: only the web page can get one, by solving the widget.
+// CAP_ENDPOINT is <instance>/<site key>, CAP_SECRET the key's secret. Unset: sign-ups are closed (fail closed).
+type capCheck struct{ endpoint, secret string }
 
-const powTTL = 10 * time.Minute
+var errCaptchaDown = errors.New("captcha unavailable")
 
-func newPow(bits int) *powGate {
-	return &powGate{key: randBytes(32), bits: bits, used: map[string]time.Time{}}
-}
-
-func (p *powGate) sign(msg []byte) []byte {
-	m := hmac.New(sha256.New, p.key)
-	m.Write(msg)
-	return m.Sum(nil)
-}
-
-func (p *powGate) challenge() string {
-	msg := make([]byte, 8, 24)
-	binary.BigEndian.PutUint64(msg, uint64(time.Now().Unix()))
-	msg = append(msg, randBytes(16)...)
-	return base64.RawURLEncoding.EncodeToString(msg) + "." + base64.RawURLEncoding.EncodeToString(p.sign(msg))
-}
-
-func (p *powGate) verify(ch, counter string) bool {
-	body, sig, ok := strings.Cut(ch, ".")
-	msg, err1 := base64.RawURLEncoding.DecodeString(body)
-	mac, err2 := base64.RawURLEncoding.DecodeString(sig)
-	if !ok || err1 != nil || err2 != nil || len(msg) != 24 || !hmac.Equal(mac, p.sign(msg)) {
-		return false
+// verify reports whether the token is valid (and consumes it). An outage of the Cap server is an error, not a pass.
+func (c *capCheck) verify(token string) (bool, error) {
+	if c.endpoint == "" || c.secret == "" {
+		return false, errCaptchaDown
 	}
-	age := time.Since(time.Unix(int64(binary.BigEndian.Uint64(msg)), 0))
-	if age < 0 || age > powTTL || len(counter) > 20 {
-		return false
+	if token == "" || len(token) > 512 {
+		return false, nil
 	}
-	h := sha256.Sum256([]byte(ch + ":" + counter))
-	zeros := 0
-	for _, b := range h {
-		if b != 0 {
-			zeros += bits.LeadingZeros8(b)
-			break
-		}
-		zeros += 8
+	body, _ := json.Marshal(map[string]string{"secret": c.secret, "response": token})
+	cl := http.Client{Timeout: 5 * time.Second}
+	resp, err := cl.Post(strings.TrimRight(c.endpoint, "/")+"/siteverify", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false, errCaptchaDown
 	}
-	if zeros < p.bits {
-		return false
+	defer resp.Body.Close()
+	var out struct{ Success bool }
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&out) != nil {
+		return false, errCaptchaDown
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, dup := p.used[ch]; dup {
-		return false
-	}
-	if len(p.used) > 1000 {
-		for k, t := range p.used {
-			if time.Since(t) > powTTL {
-				delete(p.used, k)
-			}
-		}
-	}
-	p.used[ch] = time.Now()
-	return true
+	return out.Success, nil
 }
 
 // Optional VPN/proxy/hosting check against proxycheck.io. Off unless PROXYCHECK_KEY is set, because it
@@ -129,8 +87,4 @@ func (c *proxyCheck) isProxy(ip string) bool {
 	c.cache[ip] = proxyVerdict{bad, time.Now().Add(6 * time.Hour)}
 	c.mu.Unlock()
 	return bad
-}
-
-func powInfo(p *powGate) map[string]any {
-	return map[string]any{"challenge": p.challenge(), "bits": p.bits, "expires_in": int(powTTL.Seconds())}
 }

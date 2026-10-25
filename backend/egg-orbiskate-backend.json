@@ -64,6 +64,36 @@
             "field_type": "text"
         },
         {
+            "name": "Cap endpoint",
+            "description": "Cap captcha site URL, https://cap.example/<site key>. Empty: sign-ups are closed.",
+            "env_variable": "CAP_ENDPOINT",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": true,
+            "rules": "nullable|string|max:300",
+            "field_type": "text"
+        },
+        {
+            "name": "Cap secret",
+            "description": "Secret of that Cap site key.",
+            "env_variable": "CAP_SECRET",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": true,
+            "rules": "nullable|string|max:300",
+            "field_type": "text"
+        },
+        {
+            "name": "proxycheck.io key",
+            "description": "Optional. Set to refuse VPN/proxy IPs at sign-up (sends the IP to proxycheck.io).",
+            "env_variable": "PROXYCHECK_KEY",
+            "default_value": "",
+            "user_viewable": false,
+            "user_editable": true,
+            "rules": "nullable|string|max:300",
+            "field_type": "text"
+        },
+        {
             "name": "Max sessions",
             "description": "Most game sessions at once.",
             "env_variable": "MAX_SESSIONS",

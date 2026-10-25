@@ -4,16 +4,16 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	mbits "math/bits"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -25,6 +25,7 @@ type rig struct {
 	hub  *Hub
 	port int
 	dev  *Devices
+	caps int
 }
 
 func newRig(t *testing.T) *rig {
@@ -40,10 +41,23 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seen := map[string]bool{}
+	var mu sync.Mutex
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		var b struct{ Secret, Response string }
+		json.NewDecoder(q.Body).Decode(&b)
+		mu.Lock()
+		ok := q.URL.Path == "/KEY/siteverify" && b.Secret == "s3cret" && strings.HasPrefix(b.Response, "ok-") && !seen[b.Response]
+		seen[b.Response] = true
+		mu.Unlock()
+		json.NewEncoder(w).Encode(map[string]bool{"success": ok})
+	}))
+	t.Cleanup(fake.Close)
+	cfg.CapEndpoint, cfg.CapSecret = fake.URL+"/KEY", "s3cret"
 	a := newAPI(cfg, newAuth(store, 30), hub, relay.port)
 	api := httptest.NewServer(a.Handler())
 	t.Cleanup(func() { api.Close(); relay.Close(); store.Close() })
-	return &rig{t, api, hub, relay.port, a.devices}
+	return &rig{t: t, api: api, hub: hub, port: relay.port, dev: a.devices}
 }
 
 type resp struct {
@@ -74,29 +88,10 @@ func (r *rig) call(method, path string, body any, token string) resp {
 	return out
 }
 
-// regBody is a register request with a solved proof of work.
+// regBody is a register request with a fresh captcha token the fake Cap server accepts once.
 func (r *rig) regBody(name, pw string) map[string]string {
-	ch := r.call("GET", "/v1/register/challenge", nil, "").body["challenge"].(string)
-	nb := loadConfig().PowBits
-	for i := 0; ; i++ {
-		c := strconv.Itoa(i)
-		if powOK(ch, c, nb) {
-			return map[string]string{"name": name, "password": pw, "challenge": ch, "counter": c}
-		}
-	}
-}
-
-func powOK(ch, counter string, nbits int) bool {
-	h := sha256.Sum256([]byte(ch + ":" + counter))
-	z := 0
-	for _, b := range h {
-		if b != 0 {
-			z += mbits.LeadingZeros8(b)
-			break
-		}
-		z += 8
-	}
-	return z >= nbits
+	r.caps++
+	return map[string]string{"name": name, "password": pw, "cap_token": "ok-" + strconv.Itoa(r.caps)}
 }
 
 func (r *rig) register(name string) string {
@@ -374,16 +369,20 @@ func TestRegisterAntiBotAndModeration(t *testing.T) {
 	if s := r.call("POST", "/v1/register", body, "").status; s != 400 {
 		t.Fatalf("honeypot: %d", s)
 	}
-	nopow := map[string]string{"name": "goodname", "password": "password123"}
-	if s := r.call("POST", "/v1/register", nopow, "").status; s != 400 {
-		t.Fatalf("no pow: %d", s)
+	nocap := map[string]string{"name": "goodname", "password": "password123"}
+	if s := r.call("POST", "/v1/register", nocap, "").status; s != 400 {
+		t.Fatalf("no captcha: %d", s)
+	}
+	nocap["cap_token"] = "forged"
+	if s := r.call("POST", "/v1/register", nocap, "").status; s != 400 {
+		t.Fatalf("forged captcha: %d", s)
 	}
 	ok := r.regBody("goodname", "password123")
 	if s := r.call("POST", "/v1/register", ok, "").status; s != 201 {
 		t.Fatalf("valid: %d", s)
 	}
 	if s := r.call("POST", "/v1/register", ok, "").status; s != 400 {
-		t.Fatalf("replayed challenge: %d", s)
+		t.Fatalf("replayed captcha: %d", s)
 	}
 	for _, n := range []string{"N1gg3r", "xX_hitl3r_Xx", "fuuuck", "sale_juif", "H3IL88"} {
 		if !badName(n) {
@@ -397,5 +396,13 @@ func TestRegisterAntiBotAndModeration(t *testing.T) {
 		if badName(n) {
 			t.Errorf("%q refused", n)
 		}
+	}
+}
+
+func TestRegisterClosedWithoutCap(t *testing.T) {
+	cfg := loadConfig()
+	a := newAPI(cfg, nil, newHub(cfg, nil), 0)
+	if ok, err := a.cap.verify("ok-1"); ok || err == nil {
+		t.Fatalf("unconfigured captcha passed: %v %v", ok, err)
 	}
 }

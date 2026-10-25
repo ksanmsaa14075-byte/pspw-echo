@@ -3,10 +3,13 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
+	"html"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -19,21 +22,34 @@ var browserHTML []byte
 //go:embed banner.png
 var bannerPNG []byte
 
-// CSP allows exactly the page's own inline <style> and <script>, by hash.
-func csp(page []byte) string {
+const capWidgetURL = "https://cdn.jsdelivr.net/npm/cap-widget@0.1.58" // pinned; the page <script src> must match
+
+// csp allows exactly the page's own inline <style> and <script>, by hash, plus extra directives.
+func csp(page []byte, extra string) string {
 	h := func(tag string) string {
 		s := string(page)
 		i := strings.Index(s, "<"+tag+">") + len(tag) + 2
 		sum := sha256.Sum256([]byte(s[i : i+strings.Index(s[i:], "</"+tag+">")]))
 		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	}
-	return "default-src 'self'; script-src " + h("script") + "; style-src " + h("style") +
-		"; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	return "default-src 'self'; script-src " + h("script") + " " + extra + "; style-src " + h("style") +
+		"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 }
 
-var pageCSP, browserCSP = csp(pageHTML), csp(browserHTML)
+var browserCSP = csp(browserHTML, "")
 
-func servePage(w http.ResponseWriter, r *http.Request) { serveHTML(w, pageHTML, pageCSP) }
+// servePage serves the sign-up page with the Cap widget pointed at CAP_ENDPOINT.
+// Without CAP_ENDPOINT the widget has nowhere to go and registering is closed anyway.
+func (a *API) servePage() http.HandlerFunc {
+	page := bytes.ReplaceAll(pageHTML, []byte("__CAP_ENDPOINT__"), []byte(html.EscapeString(a.cfg.CapEndpoint)))
+	capOrigin := ""
+	if u, err := url.Parse(a.cfg.CapEndpoint); err == nil && u.Host != "" {
+		capOrigin = u.Scheme + "://" + u.Host
+	}
+	policy := csp(pageHTML, "https://cdn.jsdelivr.net 'wasm-unsafe-eval'") +
+		"; connect-src 'self' https://cdn.jsdelivr.net " + capOrigin + "; worker-src blob:"
+	return func(w http.ResponseWriter, r *http.Request) { serveHTML(w, page, policy) }
+}
 
 func serveBrowser(w http.ResponseWriter, r *http.Request) { serveHTML(w, browserHTML, browserCSP) }
 
