@@ -11,14 +11,20 @@
 #if defined(ADDR_MEDIA_CATALOG_CONTAINER_VTABLE)
 #define RS_CONTAINER_LISTENER 0x60
 #define RS_CONTAINER_CATALOGUE 0x68
+#define RS_CATALOGUE_FOLDER 0x0
+#define RS_CATALOGUE_MANAGER 0x30
 #define RS_CATALOGUE_ENTRIES 0x38
 #define RS_CATALOGUE_ENTRY_SIZE 0x130
+#define RS_CATALOGUE_NEXT_ID 0x58
 #define RS_CATALOGUE_READY 0x5c
+#define RS_MANAGER_FOLDER 0x38
 #define RS_SIGN_IN_DELAY_MS 10000 // in a level this long: the game had its chance to sign a user in itself
 #define RS_READY_WAIT_MS 5000
+#define RS_PATH_MAX 256
 
 typedef uint64_t (*lookup_fn)(uint64_t services);
 typedef void (*user_added_fn)(uint64_t container, void *user);
+typedef uint64_t (*vfs_mkdir_fn)(uint64_t vfs, const char *path);
 
 // What a signed-in user is to the catalogue: an engine string id at +0x18 (nothing else is read).
 typedef struct {
@@ -43,12 +49,86 @@ static uint64_t entry_count(uint64_t catalogue) {
     return last >= first ? (last - first) / RS_CATALOGUE_ENTRY_SIZE : 0;
 }
 
+// An engine string: sixteen bytes, the text inline unless the last byte's top bit says heap
+// (reference/ReSkate Extension/Settings/replay_drafts.cpp, engine_string).
+static int engine_text(uint64_t at, char *out, size_t cap) {
+    uint8_t raw[16];
+    for (size_t i = 0; i < sizeof(raw); i++)
+        raw[i] = (uint8_t)stall_u8(at + i);
+    out[0] = '\0';
+    if (!(raw[15] & 0x80)) {
+        size_t n = 0;
+        while (n < 15 && raw[n])
+            out[n] = (char)raw[n], n++;
+        out[n] = '\0';
+        return n != 0;
+    }
+    uint64_t heap;
+    memcpy(&heap, raw, sizeof(heap));
+    if (!heap)
+        return 0;
+    read_cstr(heap, out, cap);
+    return out[0] != '\0';
+}
+
+static int plausible_path(const char *path) {
+    if (path[0] != '/' || !path[1] || strlen(path) >= RS_PATH_MAX)
+        return 0;
+    for (const char *c = path; *c; c++)
+        if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e)
+            return 0;
+    return 1;
+}
+
+// mkdir -p through the game's VFS: the save job makes "<folder>/<id>" with one call, so every level above it has to
+// exist already (0x8DC5010 walks no parents; sceKernelMkdir at its back).
+static void make_path(vfs_mkdir_fn mkdir, uint64_t vfs, const char *path) {
+    char work[RS_PATH_MAX];
+    size_t n = strlen(path);
+    memcpy(work, path, n + 1);
+    while (n > 1 && work[n - 1] == '/')
+        work[--n] = '\0';
+    for (size_t i = 1; i <= n; i++) {
+        if (work[i] != '/' && work[i] != '\0')
+            continue;
+        char keep = work[i];
+        work[i] = '\0';
+        unsigned int made = (unsigned int)(mkdir(vfs, work) & 0xff);
+        rs_log("OrbiSkate: replay_drafts: mkdir '%s' -> 0x%x%s", work, made, made ? "" : " FAILED");
+        work[i] = keep;
+    }
+}
+
+// What a draft save does with the catalogue's folder: <folder>/<id>/manifest.json, and a failed mkdir there drops
+// the save without a trace. Says what the folder is and makes it if it is missing (notes/re/profile_replay_drafts.md).
+static void explain_folder(uint64_t catalogue) {
+    uint64_t vfs = stall_u64(g_base + ADDR_MEDIA_CATALOG_VFS);
+    uint64_t mkdir_at = checked_function("media_catalog_vfs_mkdir");
+    char folder[RS_PATH_MAX];
+    engine_text(catalogue + RS_CATALOGUE_FOLDER, folder, sizeof(folder));
+    rs_log("OrbiSkate: replay_drafts: catalogue folder '%s', vfs 0x%lx, mkdir 0x%lx", folder, (unsigned long)vfs,
+           (unsigned long)mkdir_at);
+    uint64_t manager = readable(catalogue + RS_CATALOGUE_MANAGER, 8, NULL, NULL) ? stall_u64(catalogue + RS_CATALOGUE_MANAGER) : 0;
+    char job_folder[RS_PATH_MAX];
+    if (manager && readable(manager + RS_MANAGER_FOLDER, 16, NULL, NULL) &&
+        engine_text(manager + RS_MANAGER_FOLDER, job_folder, sizeof(job_folder)))
+        rs_log("OrbiSkate: replay_drafts: save jobs use '%s' (manager 0x%lx)", job_folder, (unsigned long)manager);
+    if (!vfs || !mkdir_at || !plausible_path(folder)) {
+        rs_log("OrbiSkate: replay_drafts: the folder cannot be probed (vfs 0x%lx, mkdir 0x%lx)", (unsigned long)vfs,
+               (unsigned long)mkdir_at);
+        return;
+    }
+    make_path((vfs_mkdir_fn)mkdir_at, vfs, folder);
+}
+
 // Client tick (game thread).
 void update_replay_drafts(uint32_t state) {
     static int stage; // 0 waiting, 1 loading, 2 done, -1 off
     static lookup_fn lookup;
     static user_added_fn user_added;
     static uint64_t in_level_at, signed_in_at, watched, seen;
+    static uint32_t next_seen;
+    static int explained;
     if (stage < 0)
         return;
     if (!lookup) {
@@ -62,12 +142,22 @@ void update_replay_drafts(uint32_t state) {
     }
     uint64_t container = container_of(lookup);
     uint64_t catalogue = container ? stall_u64(container + RS_CONTAINER_CATALOGUE) : 0;
+    if (catalogue && !explained) {
+        explained = 1;
+        explain_folder(catalogue);
+    }
     if (stage == 2) { // say when a draft is saved or deleted
         uint64_t n = catalogue == watched && catalogue ? entry_count(catalogue) : seen;
         if (n != seen)
             rs_log("OrbiSkate: [+%lu ms] replay_drafts: media catalogue %lu -> %lu entries", elapsed_ms(),
                    (unsigned long)seen, (unsigned long)n);
         seen = n;
+        uint32_t next = catalogue == watched && catalogue ? (uint32_t)stall_u32(catalogue + RS_CATALOGUE_NEXT_ID) : 0;
+        if (next != next_seen) {
+            rs_log("OrbiSkate: [+%lu ms] replay_drafts: entry id %lu -> %lu (a save or duplicate reached the catalogue)",
+                   elapsed_ms(), (unsigned long)next_seen, (unsigned long)next);
+            next_seen = next;
+        }
         return;
     }
     if (stage == 0) {
@@ -98,6 +188,7 @@ void update_replay_drafts(uint32_t state) {
         if (catalogue) {
             rs_log("OrbiSkate: [+%lu ms] replay_drafts: the game already has a media catalogue", elapsed_ms());
             stage = 2, watched = catalogue, seen = entry_count(catalogue);
+            next_seen = (uint32_t)stall_u32(catalogue + RS_CATALOGUE_NEXT_ID);
             return;
         }
         static LocalUser user;
@@ -126,6 +217,7 @@ void update_replay_drafts(uint32_t state) {
     if (!ready)
         *(volatile uint8_t *)(catalogue + RS_CATALOGUE_READY) = 1;
     stage = 2, watched = catalogue, seen = entry_count(catalogue);
+    next_seen = (uint32_t)stall_u32(catalogue + RS_CATALOGUE_NEXT_ID);
     rs_log("OrbiSkate: [+%lu ms] replay_drafts: media catalogue 0x%lx ready, %lu entries%s", elapsed_ms(),
            (unsigned long)catalogue, (unsigned long)seen, ready ? "" : " (its load never reported back: marked ready)");
 }

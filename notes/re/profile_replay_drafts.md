@@ -10,6 +10,11 @@
 | `lookup(services)` | `0x90c420` | `0x26faf10` `rs_media_catalog_lookup` | `0x22faf10` | `554889e5 41574156 41554154 534883ec 284c8b25 08abb409 4889fb4c 8db79004` | builds the `"catalog"` key (length 7) and binary-searches services `+0x468/+0x470` (32-byte entries, value at `+0x10`) under the mutex at `+0x490`, as PC (`+0x470/+0x478`, `+0x490`). 23 callers read `result+0x68` (catalogue) and `+0x70` (its control block). |
 | `user_added(container, &user)` | `0x651bb0` | `0x2154c30` `rs_media_catalog_user_added` | `0x1d54c30` | `554889e5 41574156 41554154 534881ec a8040000 488b05e5 0d0f0a49 89fe4889` | target of the thunk `0x21577f0` (`this - 0x60`), first entry of the vtable of the subobject at container `+0x60` (`0xbd90288`), as PC's listener vtable `[0]`. Reads `[rsi]` = user, then only the engine string at user `+0x18` (`rbx` reused afterwards). Allocates the 0x60-byte catalogue, stores it at container `+0x68` (`0x2157748`) and its control block at `+0x70`. |
 | catalogue first-load task | `0x659980` | `0x218b890` `rs_media_catalog_load_done` | — | — | same body: max of the first dword of each 0x130-byte entry, `+0x58` = max + 1, `byte [+0x5c] = 1`. |
+| VFS object (BSS pointer) | — | `0xCE474C8` | `0x8e474c8` `ADDR_MEDIA_CATALOG_VFS` | — | the singleton every catalogue file operation goes through: read by `user_added` (`0x215514d`), the save job (`0x218dc7a`), `sub_8DC47A0` open/create, `sub_8DC4E30`, `sub_8DC5F80` recursive delete, `sub_8DC6340` list. Written once at engine init, so scan for it before use. |
+| VFS mkdir | — | `0x8DC5010` | `0x4dc5010` `media_catalog_vfs_mkdir` | `554889e5 41574156 41554154 534881ec 28050000 4c8b2505 0a480349 89f74889` | `mkdir(vfs, path)`: pushes the path onto the VFS's pending path, then calls the back end's `+0x48` vtable slot (`0x8dbfc3c call qword ptr [rax+48h]`) with `sceKernelMkdir(path, 511)` behind it (`0x8DB7870`). **Nonzero = success** — the save job's `test al,al / jz 0x218dd17` skips all its work when it is zero. It creates one level only, never a parent. |
+| save job | — | `0x218DA30` (called from `0x214D810`) | — | — | `v3 = *job` is the manager; `v3[7]` (`manager+0x38`, an engine string) is the folder. Builds `"%s/%u"` (folder, next id) at `0x218dc64`, calls the VFS mkdir at `0x218dc81`, and on zero jumps to `0x218dd17` — no copy, no manifest, no log line, the save simply fails. On success: `sub_21578E0` copies the files, `sub_2158210` writes `<folder>/<id>/manifest.json` (same `"%s/%s"` / `"manifest.json"` pair as `user_added`). |
+| catalogue → manager | — | `catalogue+0x30` | — | — | `sub_214C6E0` (save entry) takes `*(catalogue+0x30)` and hands it to `sub_214D810`, the job runner; that is the object whose `+0x38` the save job formats into its path. |
+| catalogue next id | — | `catalogue+0x58` | — | — | `sub_2150400` (entry removal) recomputes it as max(first dword of each entry) + 1, or 1 when the vector is empty; the load task sets it the same way. It only moves when a save or a duplicate reaches the catalogue. |
 
 Container (`add_container` on PC, `0x279720`) is **inlined** in the backend services constructor `0x3135730` (writes
 `ADDR_BACKEND_SERVICES_VTABLE`): control block `{vtable 0xbe45de8, refcounts 1/1}`, object at `+0x10` with vtables
@@ -18,18 +23,27 @@ Container (`add_container` on PC, `0x279720`) is **inlined** in the backend serv
 constructor reaches this block (flow graph walked back 8 levels, no branch skips it): unlike PC, the container should
 exist offline. The plugin checks both vtables before using it.
 
-Catalogue offsets (same as PC): entries vector `+0x38`, entry size `0x130`, ready byte `+0x5c`.
+Catalogue offsets (same as PC): entries vector `+0x38`, entry size `0x130`, ready byte `+0x5c`, next id `+0x58`, the job
+manager pointer at `+0x30` (the manager's own folder engine string sits at `+0x38`).
 
 ## Plugin (`replay_drafts=1`, `src/features/profile/replay_drafts.c`)
 
 Client tick, after 10 s in state 13: if the container has no catalogue, calls `user_added(container, &user)` with a
 static user whose id is `"orbiskate"`; marks the catalogue ready after 5 s if the posted task never ran. Folder:
-`<CatalogVFSRoot>/orbiskate` (`"%s/%s"` at `0x2155241`); CatalogVFSRoot's value on the console is not known.
+`<CatalogVFSRoot>/orbiskate` (`"%s/%s"` at `0x2155241`).
+
+Diagnostics for the save failure (all guarded by `readable`, they cannot fault): it prints the catalogue folder engine
+string, `ADDR_MEDIA_CATALOG_VFS`, the resolved mkdir function and the folder the save jobs actually use, then walks the
+catalogue folder through the game's own `mkdir` level by level (`mkdir '%s' -> 0x%x`, `FAILED` when zero) so the missing
+level, if any, is named. Once the catalogue is ready it also logs `+0x58` changes, which only happen when a save or a
+duplicate reaches the catalogue — that separates "the save never got there" from "it got there and failed".
 
 ## Open points
 
 - Whether the PS4 user manager signs a user in offline (the log says "the game already has a media catalogue" then).
-- Whether CatalogVFSRoot is writable on the console. Not validated on console.
+- Whether CatalogVFSRoot is writable on the console: the folder is now printed and probed on every run, not yet seen.
+- Whether the manager's folder (`+0x38`) equals the catalogue's: if it does not, the save writes outside the folder the
+  catalogue lists.
 
 ## Console test 2026-10-19
 
