@@ -53,7 +53,7 @@ func (a *API) servePage() http.HandlerFunc {
 	styleHash := tagHash(pageHTML, "style")
 	return func(w http.ResponseWriter, r *http.Request) {
 		nonce := base64.RawURLEncoding.EncodeToString(randBytes(16))
-		policy := "default-src 'self'; script-src 'nonce-" + nonce + "' https://cdn.jsdelivr.net 'wasm-unsafe-eval'" +
+		policy := "default-src 'self'; script-src 'nonce-" + nonce + "' https://cdn.jsdelivr.net 'wasm-unsafe-eval' 'unsafe-eval'" + // unsafe-eval: Cap's instrumentation iframe evals its probes
 			"; style-src " + styleHash + " 'nonce-" + nonce + "'; style-src-attr 'unsafe-inline'" +
 			"; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" +
 			"; connect-src 'self' https://cdn.jsdelivr.net " + capOrigin + "; worker-src blob:"
