@@ -143,8 +143,10 @@ static void explain_folder(uint64_t catalogue) {
 
 // Install time, before the level loads: watch the VFS mkdir every catalogue file operation goes through.
 void hook_replay_drafts(void) {
-    static const uint8_t displaced[18] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
-                                          0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x05};
+    // Six whole prologue instructions, 20 bytes: push rbp / mov rbp,rsp / push r15 / push r14 / push r13 / push r12 / push rbx /
+    // sub rsp,0x528. 18 bytes cut the `sub rsp` in half (Detour displaced 20 and the size check refused it, 2026-10-25).
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x28, 0x05, 0x00, 0x00};
     install_logging_hook("replay_drafts", "media_catalog_vfs_mkdir", &g_mkdir_detour, (void *)vfs_mkdir_logged,
                          displaced, sizeof(displaced), &g_mkdir_installed);
 }

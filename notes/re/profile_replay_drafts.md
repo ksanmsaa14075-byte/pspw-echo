@@ -49,6 +49,13 @@ duplicate reaches the catalogue — that separates "the save never got there" fr
   under `/persistent/catalog/orbiskate` (FTP: empty), and `/scratch/temp_saved_content/` is empty too. The save job's
   mkdir therefore fails or writes elsewhere; the VFS mkdir hook (`hook_replay_drafts`, site `media_catalog_vfs_mkdir`)
   now logs the exact `(path, result)` of every catalogue mkdir, which settles both questions on the next save.
+- **2026-10-25, run 2**: the hook never installed on the console: `unexpected displaced size 20 (want 18), restoring`.
+  The prologue array held 18 bytes and cut `sub rsp, 0x528` (7 bytes) in half; Detour needs whole instructions, and
+  `0x8DC5010`'s prologue is 20 bytes. Fixed to 20 (the bytes are exactly the site's first 20 in `addr.h`), so the
+  mkdir lines, which had been coming from our own `make_path`, now also cover the game's own save-job mkdir.
+  `/persistent/catalog/orbiskate` itself exists (FTP: `/mnt/sandbox/CUSA37423_000/download0/persistent/catalog/orbiskate`)
+  and is empty: level by level `mkdir` answered 1 (made) for all three levels, so writing works and only the
+  `<id>` step is in question.
 
 ## Console test 2026-10-19
 

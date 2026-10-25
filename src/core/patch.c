@@ -110,7 +110,9 @@ void install_logging_hook(const char *name, const char *site_name, Detour *det, 
         return;
     }
     if (det->StubSize != displaced_len + 14) {
-        rs_log("OrbiSkate: %s: unexpected displaced size %zu (want %zu), restoring", name, det->StubSize - 14, displaced_len);
+        rs_log("OrbiSkate: %s: Detour displaced %zu bytes but the prologue given is %zu (it must hold whole instructions: %s),"
+               " restoring",
+               name, det->StubSize - 14, displaced_len, "recount from the bytes at the site");
         Detour_RestoreFunction(det);
         return;
     }
