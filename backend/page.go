@@ -22,6 +22,9 @@ var browserHTML []byte
 //go:embed banner.png
 var bannerPNG []byte
 
+// Inline <script> the pinned widget injects while solving (hash reported by the browser console); recompute when bumping the version.
+const capInlineHash = "'sha256-U2ar8+Z/DkpSmwETBb5jPWPxF7c0B/PoZeDFf/vzPRw='"
+
 const capWidgetURL = "https://cdn.jsdelivr.net/npm/cap-widget@0.1.58" // pinned; the page <script src> must match
 
 // csp allows exactly the page's own inline <style> and <script>, by hash, plus extra directives.
@@ -52,7 +55,7 @@ func (a *API) servePage() http.HandlerFunc {
 	if u, err := url.Parse(a.cfg.CapEndpoint); err == nil && u.Host != "" {
 		capOrigin = u.Scheme + "://" + u.Host
 	}
-	policy := cspStyle(pageHTML, "https://cdn.jsdelivr.net 'wasm-unsafe-eval'", "'self' 'unsafe-inline'") +
+	policy := cspStyle(pageHTML, "https://cdn.jsdelivr.net 'wasm-unsafe-eval' "+capInlineHash, "'self' 'unsafe-inline'") +
 		"; connect-src 'self' https://cdn.jsdelivr.net " + capOrigin + "; worker-src blob:"
 	return func(w http.ResponseWriter, r *http.Request) { serveHTML(w, page, policy) }
 }
