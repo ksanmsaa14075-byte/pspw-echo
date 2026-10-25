@@ -40,8 +40,8 @@ static uint64_t vfs_mkdir_logged(uint64_t vfs, const char *path) {
     uint64_t made = original(vfs, path);
     if (ours && g_mkdir_lines < 64) {
         g_mkdir_lines++;
-        rs_log("OrbiSkate: replay_drafts: vfs mkdir '%s' -> 0x%lx%s", text, (unsigned long)(made & 0xff),
-               (made & 0xff) ? "" : " FAILED");
+        rs_log("OrbiSkate: replay_drafts: vfs mkdir '%s' -> 0x%lx%s from 0x%lx", text, (unsigned long)(made & 0xff),
+               (made & 0xff) ? "" : " FAILED", (unsigned long)(uintptr_t)__builtin_return_address(0));
     }
     return made;
 }

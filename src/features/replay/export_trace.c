@@ -19,12 +19,15 @@
 #define TR_FILES 16      // FILE* tracked at once (tick thread only)
 
 enum { TR_OPEN = 1, TR_CLOSE, TR_WRITE, TR_UNLINK, TR_RENAME, TR_FOPEN, TR_FWRITE, TR_FCLOSE };
+enum { TR_CAPTURE_START = 20, TR_SCREENSHOT };
 
 typedef struct {
     volatile uint32_t seq; // 0 while being written, event index + 1 when complete
     uint32_t kind;
     int64_t fd;   // fd, or FILE* for the stdio events
     int64_t arg;  // flags, result, or byte count
+    int64_t aux;  // third argument of the capture entry points
+    uint64_t frames[6]; // code pointers found on the stack of the hooked game function (TR_CAPTURE_START/SCREENSHOT)
     char path[TR_PATH];
     char path2[TR_PATH];
 } TrEvent;
@@ -247,6 +250,86 @@ static int32_t tr_fclose(void *file) {
     return r;
 }
 
+// --- the export pipeline's own entry points (function hooks) ---------------------------------------------------
+// Unlike the import stubs above, these are game functions: the hook is jumped into at the function's first byte, so
+// rsp still belongs to the caller and [rsp] is the address the capture component will return to. Recording calls a C
+// function, which would clobber every caller-saved register the game function is about to read (sub_1FAA210 takes its
+// argument in xmm0 and sub_1FAB4C0 is reached through a thunk that fills xmm0 first), so the naked entry saves the
+// argument registers (rdi/rsi/rdx/rcx/r8-r11, xmm0-7) around the call and then jumps to the Detour stub with the
+// original rsp and registers. Nothing of the game function's own state is touched: its return value and stack frame
+// are exactly as if it had been entered directly.
+//
+// The stub is published after install_logging_hook returns; that is safe here because these functions only become
+// reachable once the capture component exists (sub_1F22450, after plugin load), and the log prints the service slot.
+
+static Detour g_start_detour, g_shot_detour;
+static volatile int g_start_installed, g_shot_installed;
+// Referenced from the trampolines' asm only, so `used` keeps them (and tr_note_call) in the object.
+static void *g_start_target __attribute__((used));
+static void *g_shot_target __attribute__((used));
+static uintptr_t g_start_sp __attribute__((used)); // rsp at entry: [sp] is the caller's return address
+static uintptr_t g_shot_sp __attribute__((used));
+
+// Called with all argument registers already saved. `sp` points at the caller's return address, so scanning upwards
+// walks the caller's frame: the first few game-code pointers found there are the call chain that reached the capture.
+static void tr_note_call(uint32_t kind, int64_t a1, int64_t a2, int64_t a3, uintptr_t sp)
+    __attribute__((used, noinline));
+static void tr_note_call(uint32_t kind, int64_t a1, int64_t a2, int64_t a3, uintptr_t sp) {
+    uint32_t n = __atomic_fetch_add(&g_head, 1, __ATOMIC_RELAXED);
+    TrEvent *e = &g_ring[n % TR_EVENTS];
+    size_t k = 0, slots = sizeof(e->frames) / sizeof(e->frames[0]);
+    __atomic_store_n(&e->seq, 0u, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    e->kind = kind;
+    e->fd = a1;
+    e->arg = a2;
+    e->aux = a3;
+    e->path[0] = e->path2[0] = '\0';
+    void *end = NULL;
+    if (readable(sp, 8, NULL, &end)) { // one page query, then scan up to the end of that region
+        size_t words = ((uintptr_t)end - sp) / 8;
+        if (words > 96)
+            words = 96;
+        for (size_t i = 0; i < words && k < slots; i++) {
+            uintptr_t v = ((const uintptr_t *)sp)[i];
+            if (v >= g_base && v < g_base + ADDR_TEXT_SIZE)
+                e->frames[k++] = v;
+        }
+    }
+    while (k < slots)
+        e->frames[k++] = 0;
+    __atomic_store_n(&e->seq, n + 1, __ATOMIC_RELEASE);
+}
+
+// Saves rdi/rsi/rdx/rcx/r8-r11 and xmm0-7, calls tr_note_call(kind, a1, a2, a3, sp), restores everything and enters
+// the Detour stub. The nine pushes leave rsp 16-byte aligned (entry rsp is 8 mod 16) and the 128-byte xmm area keeps
+// it that way, so the call is ABI-correct; the pops put rsp back exactly where the game function expects it.
+#define TR_ENTRY(sp, target, kind)                                                                                                 \
+    "movq %rsp, " sp "(%rip)\n\t"                                                                                                  \
+    "pushq %rax\n\tpushq %rcx\n\tpushq %rdx\n\tpushq %rsi\n\t"                                                                      \
+    "pushq %rdi\n\tpushq %r8\n\tpushq %r9\n\tpushq %r10\n\tpushq %r11\n\t"                                                          \
+    "subq $128, %rsp\n\t"                                                                                                          \
+    "movups %xmm0, 0(%rsp)\n\tmovups %xmm1, 16(%rsp)\n\tmovups %xmm2, 32(%rsp)\n\tmovups %xmm3, 48(%rsp)\n\t"                       \
+    "movups %xmm4, 64(%rsp)\n\tmovups %xmm5, 80(%rsp)\n\tmovups %xmm6, 96(%rsp)\n\tmovups %xmm7, 112(%rsp)\n\t"                     \
+    "movl $" kind ", %edi\n\t"                                                                                                     \
+    "movq 160(%rsp), %rsi\n\tmovq 168(%rsp), %rdx\n\tmovq 176(%rsp), %rcx\n\t"                                                     \
+    "movq " sp "(%rip), %r8\n\t"                                                                                                   \
+    "call tr_note_call\n\t"                                                                                                        \
+    "movups 0(%rsp), %xmm0\n\tmovups 16(%rsp), %xmm1\n\tmovups 32(%rsp), %xmm2\n\tmovups 48(%rsp), %xmm3\n\t"                       \
+    "movups 64(%rsp), %xmm4\n\tmovups 80(%rsp), %xmm5\n\tmovups 96(%rsp), %xmm6\n\tmovups 112(%rsp), %xmm7\n\t"                     \
+    "addq $128, %rsp\n\t"                                                                                                          \
+    "popq %r11\n\tpopq %r10\n\tpopq %r9\n\tpopq %r8\n\tpopq %rdi\n\tpopq %rsi\n\tpopq %rdx\n\tpopq %rcx\n\tpopq %rax\n\t"            \
+    "jmp *" target "(%rip)"
+
+// Basic asm (no operands): `%` is literal, and the symbols are local to this file.
+__attribute__((naked, used)) static void tr_capture_start_entry(void) {
+    __asm__ volatile(TR_ENTRY("g_start_sp", "g_start_target", "20"));
+}
+
+__attribute__((naked, used)) static void tr_screenshot_entry(void) {
+    __asm__ volatile(TR_ENTRY("g_shot_sp", "g_shot_target", "21"));
+}
+
 // --- printed side (client tick) --------------------------------------------------------------------------------
 
 static void tr_log(const char *fmt, ...) {
@@ -358,6 +441,20 @@ static void on_event(const TrEvent *e) {
         s->used = 0;
         break;
     }
+    case TR_CAPTURE_START:
+    case TR_SCREENSHOT: {
+        const char *what = e->kind == TR_CAPTURE_START ? "dingo capture start" : "dingo screenshot";
+        tr_log("%s a1=0x%lx a2=0x%lx a3=0x%lx", what, (unsigned long)e->fd, (unsigned long)e->arg,
+               (unsigned long)e->aux);
+        char back[200];
+        int n = 0;
+        back[0] = '\0';
+        for (size_t i = 0; i < sizeof(e->frames) / sizeof(e->frames[0]) && e->frames[i]; i++)
+            n += snprintf(back + n, sizeof(back) - (size_t)n, "%s0x%lx", i ? " " : "",
+                          (unsigned long)e->frames[i]);
+        tr_log("  back %s", back);
+        break;
+    }
     }
 }
 
@@ -380,6 +477,22 @@ void hook_export_trace(void) {
     };
     for (size_t i = 0; i < sizeof(sites) / sizeof(sites[0]); i++)
         hook_got_import("trace_export", "trace_export", sites[i].site, sites[i].hook, sites[i].orig);
+
+    // The game's own capture component: is it even created on this platform, and does the export reach it?
+    uint64_t service = stall_u64(g_base + ADDR_DINGO_CAPTURE_SERVICE);
+    rs_log("OrbiSkate: trace_export: dingo capture service 0x%lx%s", (unsigned long)service,
+           service ? "" : " (not created)");
+    static const uint8_t prologue[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
+                                         0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec,
+                                         0x58, 0x01, 0x00, 0x00};
+    install_logging_hook("trace_export", "dingo_capture_start", &g_start_detour, (void *)tr_capture_start_entry,
+                         prologue, sizeof(prologue), &g_start_installed);
+    install_logging_hook("trace_export", "dingo_screenshot", &g_shot_detour, (void *)tr_screenshot_entry,
+                         prologue, sizeof(prologue), &g_shot_installed);
+    if (g_start_installed)
+        g_start_target = g_start_detour.StubPtr; // published here: nothing can call these before the component exists
+    if (g_shot_installed)
+        g_shot_target = g_shot_detour.StubPtr;
 }
 
 // Client tick: drain the ring and print one line per open/close/unlink/rename (writes are summed per fd).
