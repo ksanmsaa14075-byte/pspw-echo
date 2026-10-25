@@ -62,6 +62,24 @@ export's own catalogue entry looks like (its media path is the file `trace_expor
   and is empty: level by level `mkdir` answered 1 (made) for all three levels, so writing works and only the
   `<id>` step is in question.
 
+## Console run 2026-10-25 with `trace_export=1` (the native export's own entry)
+
+The file trace (see `replay_video_export.md`) watched a full export from the replay editor. Result: **the catalogue entry
+is a thumbnail-only draft**; the game writes no video file at all.
+
+- The export wrote `/temp0/temp_saved_content/screenshot_2026_10_25_15_30_05Z_4c388b85529d7cae5be4bc94_000.png`
+  (3 603 965 bytes in 55 writes), copied it to `/download0/persistent/catalog/orbiskate/3/source.png` (220 writes) and
+  wrote `/download0/persistent/catalog/orbiskate/3/manifest.json` (548 bytes, one write).
+- `manifest.json` fetched over FTP: `schemaVersion 2`, empty `uploadId`/`name`/`uriCode`, `files` = only `source.png`,
+  `context {cid "", v_dur_i 120, rndr_dur_i 120, vis {filter_s "None", frame_s "None"}}`,
+  `metadata {UserLocation "", additionalTag "02:00"}`. It describes a 2-minute video draft whose only local file is the
+  thumbnail.
+- At +184 549 ms the game unlinked `source.png` and `manifest.json` and the catalogue went from 2 to 1 entries: the
+  failed export's entry was removed again. The entry dump taken while it existed showed only pointers and empty fields,
+  consistent with the manifest.
+- The `media_catalog_vfs_mkdir` hook now runs (the 20-byte prologue fix) and prints the caller address, so the code path
+  that creates the `<id>` folder is identifiable in the next log.
+
 ## Console test 2026-10-19
 
 Both sessions: `replay_drafts: media catalogue 0x… ready, 0 entries` about 25 s after start. The game made the catalogue

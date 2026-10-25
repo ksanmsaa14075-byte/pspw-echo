@@ -109,6 +109,47 @@ What a run should show, in the log (`grep -a trace_export /data/OrbiSkate/orbisk
 `trace_export=0` in `/data/OrbiSkate/config.ini` turns the whole module off; the hooks stay installed (observe-only) and
 the ring is simply not printed.
 
+### The capture component behind the export (static map, 2026-10-25)
+
+All addresses from `tools/ida/eboot_129.i64` (offset = EA − `0x400000`); prologues re-read from `1.29/eboot.bin` and
+checked by `patch.c` before anything is written.
+
+| Role | IDA EA | `addr.h` | Evidence |
+|---|---|---|---|
+| capture service constructor | `0x1F22450` | — | called from `0x547FAE`; allocates 168 bytes (`sub_16D5520`), stores vtable `off_BD87730`, calls the error map `sub_20D43D0`, publishes `qword_CA28E38`. Unconditional: the service object exists on every platform. |
+| service singleton | `0xCA28E38` | `ADDR_DINGO_CAPTURE_SERVICE` `0xc628e38` | read by `sub_1FAD420` (duration/settings, `+124/+128/+0x90`), `sub_1FAC340` (stop/teardown, reports `0x88880003`), `sub_1FAF60`, `sub_3056AA0`, `sub_36F1E60`. |
+| video start | `0x1FAB4C0` | `dingo_capture_start` `0x1bab4c0` | builds `"video-"` + `"webm"` (`sub_1FA9910`) under `/temp_saved_content`, sets up a `"GameCapture"` job (`sub_69D9D50`, resolution tables `qword_A564D38/50`, bitrate `qword_A564D68`); its **only** xref is `sub_3056950+0x31`. Prologue (20 B): `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec 58 01 00 00`. |
+| screenshot + draft save | `0x1FAB180` | — | calls `sub_1FAA210`; uses `/temp_saved_content`; **only** xref is `sub_30568F0+0x31`. This is the path the console run actually exercised. |
+| screenshot | `0x1FAA210` | `dingo_screenshot` `0x1baa210` | builds `"screenshot-"`; **only** xref is `sub_1FAB180+0x286`; decompiled prototype takes its argument in `xmm0` (`double a1`). Same 20-byte prologue. |
+| RPC thunks | `0x30568F0`, `0x3056950` | — | one `call` each into the two methods above; both reached from the component wiring `sub_1FAAAA0` (methods installed at `+24/+32/+40/+48/+56`). Outside these thunks nothing calls the capture methods. |
+| error map | `0x20D43D0` | — | `0x88880001` OK, `0x88880002` "Feature available on platform", `0x88880003` "Another capture in progress", `0x88880004` "Video capture not started", `0x88880005` "User not logged in", `0x88880006` "only available in replay (FB movie encoder)", `0x88880007` "encoder not in correct state", `0x88880008` "Capture prohibited", plus `0x95fd13ba`, `0xb87f89eb`, `0x8a55eb50`. |
+
+Negative evidence (why the presence of an encoder is not proof it is used): the `MovieEncodingCapture` job builder
+`sub_6A03990` has **no xrefs**, and the `MovieEncoderId_*`, `MovieEncoderContainer_*`, `MovieEncoderVideoCodec_*` and
+`FirstPartyScreenRecorderStatus_*` strings have **no code or data xrefs** — they are enum-name registries. The eboot does
+ship libvpx 1.7.0 (`WebM Project VP8 Encoder v1.7.0` at `0xa8b73a7`, `VP9 Encoder v1.7.0` at `0xa8b63d0`, `V_VP8` at
+`0xa6b94db/0xa6b9765`, `VP80` at `0x69a5642`), next to its decoders, so an offline VP8/VP9 encode is possible in the
+engine; the strings alone do not say who calls it.
+
+### Probing the two entry points (`trace_export=1`, 2026-10-25)
+
+`hook_export_trace` also installs `install_logging_hook` on `dingo_capture_start` and `dingo_screenshot`, so the next
+export run shows whether the native path reaches the component at all:
+
+- The hook is jumped into at the function's first byte, so a normal C wrapper would clobber the registers the function is
+  about to read (the screenshot's argument is in `xmm0`, and the start thunk fills `xmm0` before calling). The naked entry
+  saves `rdi/rsi/rdx/rcx/r8-r11` and `xmm0-7`, calls `tr_note_call(kind, a1, a2, a3, sp)`, restores everything and
+  `jmp`s to the Detour stub. Nine pushes keep `rsp` 16-byte aligned, and the pops put it back exactly where the game
+  function expects it, so its stack frame, return value and `[rsp]` are untouched.
+- The event carries the first three arguments and the first six game-code pointers found above the return address (one
+  `sceKernelQueryMemoryProtection` for the page, at most 96 qwords): that is the call chain inside the replay editor.
+- At load the log prints the service slot: `trace_export: dingo capture service 0x…` (or `(not created)`).
+- Expected lines during an export: `dingo screenshot a1=… a2=… a3=…` + `back 0x… 0x…`, and the same for
+  `dingo capture start`. The screenshot line is the control: the file trace proved that path runs. If the start line is
+  missing, the editor refuses before asking for video (then walk the `back` addresses of the screenshot / catalogue mkdir
+  to find the gate, and check the error-map codes above). If it is present, the failure is inside the encoder and `a2`
+  is the settings block to decode.
+
 ## Open on the console
 
 - Grab cost: 1920x1080 read as 8x8 tiles, ~2 M uncached 32-bit loads per frame (contiguous path: 518 k 16-byte loads). Logged
