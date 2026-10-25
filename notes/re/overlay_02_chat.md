@@ -10,7 +10,7 @@ rounded dark pill, 10 s hold then a 1 s fade), `Extension/Multiplayer/Session/se
 
 | line | source |
 |---|---|
-| a player's message | a `'C'` datagram of the relay (`features/online/chat.c`), relayed to the others by `online_send(ONLINE_BROADCAST, …)` |
+| a player's message | an `'M'` datagram of the relay (`features/online/chat.c`), relayed to the others by `online_send(ONLINE_BROADCAST, …)` |
 | `Name:` - the sender's colour | hashed from the name (ReSkate's six-colour palette, `sender_colour`) |
 | `Joined <session>`, `Left the session`, `Session ended: <why>` | `online_state()` transitions, `online_current()`, `online_ended()` |
 | `<name> joined the session` / `left the session` | diff of `online_members()` every 15 client ticks |
@@ -26,10 +26,14 @@ Nothing is shown outside a session: `chat_rows` answers none, and the touchpad d
 
 ## Wire format
 
-One datagram: `u8 'C'`, `u8 0` (flags, as the other sub-protocols), `u8 name length`, the name (UTF-8, at most 24 bytes), then the text
+One datagram: `u8 'M'`, `u8 0` (flags, as the other sub-protocols), `u8 name length`, the name (UTF-8, at most 24 bytes), then the text
 (UTF-8, at most 64 bytes, no terminator). 91 bytes at most. Received in `pose_sync_tick`'s loop (`features/multiplayer/pose_sync.c`),
-which is the relay socket's only reader; with the pose sync off (`mp_sync=0`) that loop still drains the socket for `'C'` when `chat` is
+which is the relay socket's only reader; with the pose sync off (`mp_sync=0`) that loop still drains the socket for `'M'` when `chat` is
 on. Control codes are dropped and the text is cut at 64 characters on both ends.
+
+`'M'`, not `'C'`: the first version sent chat as `'C'`, which is also `RS_COSMETICS_MAGIC` (the skater's outfit, `remote_cosmetics.h`).
+The dispatch tests the chat byte first, so every outfit datagram (resent about once a second) was drawn as a chat line of `?` and the
+outfit itself never reached `remote_cosmetics_receive` (run of 2026-10-25: the remote skater's board arrived, its clothes never did).
 
 The sender's name travels in the datagram (as our own voice module carries nothing of the sort): the member list is a separate HTTP round
 trip and lags behind a fresh joiner. Nothing authenticates it, the relay is not the place to (ReSkate resolves the name server-side).
@@ -40,6 +44,11 @@ A touchpad press (`ORBIS_PAD_BUTTON_TOUCH_PAD`, latched in `features/overlay/pad
 (`ime_open("Chat", "", 64)`); the game gets an idle pad while it is up (`overlay_pad_chat_capture`, the same idle pad as the menu's). On
 the keyboard's OK the text is sent and shown at once as our own line. The keyboard is polled from the overlay's UI thread, where the
 menu's own keyboard already runs. Cancel sends nothing.
+
+The keyboard used to open again right after sending, run of 2026-10-25: a press seen while it was up stayed latched (`g_chat_press` is
+only read by `chat_input_tick`, which returns early while typing) and the first pass after the close opened a new one. Now every pass
+while typing drops that press, `overlay_pad_chat_capture(0)` asks for the touchpad to go up once before a new press counts
+(`g_chat_rearm`), and only a connected handle's touchpad opens the keyboard at all (the game also reads a disconnected one).
 
 ## Drawing
 

@@ -36,11 +36,17 @@ static volatile uint32_t g_raw;
 uint32_t overlay_pad_raw(void) { return g_raw; }
 
 // Chat (features/online/chat.c): a press of the touchpad asks for the system keyboard, and while it is up the game gets an idle pad.
-static volatile int g_chat_press, g_chat_capture;
+// g_chat_rearm: once the keyboard closes, a touchpad still down (or reported by an idle handle) counts only after it went up, so
+// the press that closed the keyboard cannot open it again.
+static volatile int g_chat_press, g_chat_capture, g_chat_rearm = 1;
 
 int overlay_pad_chat_press(void) { return __sync_lock_test_and_set(&g_chat_press, 0); }
 
-void overlay_pad_chat_capture(int on) { g_chat_capture = on ? 1 : 0; }
+void overlay_pad_chat_capture(int on) {
+    if (!on)
+        g_chat_rearm = 0;
+    g_chat_capture = on ? 1 : 0;
+}
 
 int overlay_menu_open(void) { return g_open; }
 
@@ -78,9 +84,12 @@ static void process(int32_t handle, OrbisPadData *d) {
     uint64_t now = sceKernelGetProcessTime();
     int combo = (d->buttons & RS_PAD_COMBO) == RS_PAD_COMBO;
     g_raw = d->buttons;
-    if ((d->buttons & RS_PAD_CHAT) && !chat_held)
+    int chat_down = d->connected && (d->buttons & RS_PAD_CHAT) != 0; // a pad that is not connected must not open the keyboard
+    if (chat_down && !chat_held && g_chat_rearm)
         g_chat_press = 1;
-    chat_held = (d->buttons & RS_PAD_CHAT) != 0;
+    if (!chat_down)
+        g_chat_rearm = 1;
+    chat_held = chat_down;
     // Only in a level: the menu pages call into the game (travel, noclip, save), which crashed it on the splash and while loading.
     if (g_open && !g_world_ready) {
         g_open = 0;

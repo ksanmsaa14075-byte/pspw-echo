@@ -2,7 +2,7 @@
 
 // Session chat and log in the bottom-right corner, as ReSkate's (Extension/UI/Overlay/chat_overlay.cpp): the newest lines stay up
 // for a few seconds and fade, and take no input; a press of the touchpad opens the system keyboard (features/online/ime.c) and the
-// text goes to the other players as a 'C' datagram beside the pose ones. Config key `chat`.
+// text goes to the other players as an 'M' datagram beside the pose ones ('C' is the skater's outfit). Config key `chat`.
 //
 // The lines are the players' messages plus the session's own events, ReSkate's server lines: joined, players in and out, the map the
 // host is on, how a session ended, server errors. The feed is only written by this file and read from the overlay thread: each entry
@@ -117,10 +117,13 @@ void chat_input_tick(void) {
     if (typing) {
         char text[RS_CHAT_TEXT + 1];
         int r = ime_poll(text, sizeof(text));
-        if (r == IME_RUNNING)
+        if (r == IME_RUNNING) {
+            overlay_pad_chat_press(); // a press seen while the keyboard is up would open it again once this one is done
             return;
+        }
+        overlay_pad_chat_press(); // same, for the press that closed the keyboard
         typing = 0;
-        overlay_pad_chat_capture(0); // the game gets its pad back
+        overlay_pad_chat_capture(0); // the game gets its pad back, and the next press only counts once the touchpad is up
         if (r == IME_DONE)
             chat_say(text);
         return;

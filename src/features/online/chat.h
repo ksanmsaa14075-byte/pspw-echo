@@ -7,12 +7,12 @@
 // Session chat and log in the bottom-right corner, as ReSkate's (Extension/UI/Overlay/chat_overlay.cpp): the newest lines stay up a
 // few seconds and fade, taking no input; a press of the touchpad opens the system keyboard (features/online/ime.c) and the text goes
 // to the other players on the relay. Also the session's own lines (joined, players in and out, map, end, errors), ReSkate's server
-// lines. Config key `chat`. Wire format: u8 'C', u8 0, u8 name length, the name, then the text, no terminator.
+// lines. Config key `chat`. Wire format: u8 'M', u8 0, u8 name length, the name, then the text, no terminator.
 #define RS_CHAT_NAME 24 // characters kept of a sender's name
 #define RS_CHAT_TEXT 64 // characters kept of a message (the system keyboard's limit)
 #define RS_CHAT_HOLD_US 10000000ull  // a line stays fully lit this long (ReSkate chat_hold)
 #define RS_CHAT_FADE_US 1000000ull   // then fades out over this (ReSkate chat_fade)
-#define RS_CHAT_MAGIC 'C'           // the datagram's first byte, as the other relay sub-protocols'
+#define RS_CHAT_MAGIC 'M'           // the datagram's first byte; not 'C', which is the skater's outfit (remote_cosmetics.h)
 #define RS_CHAT_COLOUR 0xfff09ba9u  // the session's own lines (ReSkate's muted lavender)
 
 typedef struct {
