@@ -26,26 +26,29 @@ attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = 0x00000001;
 
 // ShellUI downloads the icon itself: it must be an http(s) URL it can reach (a /data path shows a plain blue square).
-// The plugin serves its built-in icon on the loopback (plugin/logo.c).
+// The plugin serves its built-in icon on the loopback (plugin/logo.c) and falls back to the public one when that server
+// cannot start, so a toast always carries an icon URL.
 #include "plugin/logo.h"
+#define RS_LOGO_FALLBACK_URI RS_ASSETS_URL "/orbiskate.png"
 
 // Toasts with the logo. sceKernelSendNotificationRequest only queues them (the system shows each one about 5 s, in order),
 // so no thread is needed.
-static void notify(const char *message) {
+static void notify(const char *message, const char *icon) {
     static OrbisNotificationRequest req; // 3 KiB: not on the stack
     memset(&req, 0, sizeof(req));
     req.type = NotificationRequest;
     req.targetId = -1;
     req.useIconImageUri = 1;
     strncpy(req.message, message, sizeof(req.message) - 1);
-    strncpy(req.iconUri, RS_LOGO_URI, sizeof(req.iconUri) - 1);
+    strncpy(req.iconUri, icon, sizeof(req.iconUri) - 1);
     int rc = sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
-    rs_log("OrbiSkate: notification rc=%d icon %s", rc, RS_LOGO_URI);
+    rs_log("OrbiSkate: notification rc=%d icon %s", rc, icon);
 }
 
 static void notify_loaded(void) {
-    notify("OrbiSkate\nMade by interverti and Ex");
-    notify("L3+R3 to open the OrbiSkate menu");
+    const char *icon = logo_start() ? RS_LOGO_URI : RS_LOGO_FALLBACK_URI;
+    notify("OrbiSkate\nMade by interverti and Ex", icon);
+    notify("L3+R3 to open the OrbiSkate menu", icon);
 }
 
 static volatile int g_plugin_inited = 0;
@@ -138,8 +141,7 @@ static int32_t do_plugin_init(void) {
     rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
-    logo_start();
-    notify_loaded();
+    notify_loaded(); // starts the icon server first, then queues the two toasts
 
     return 0;
 }
