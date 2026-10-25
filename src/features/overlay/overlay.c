@@ -406,6 +406,12 @@ static void draw_chat(uint8_t *buf) {
     tag_tiles();
     const int W = (int)g_attr.width, H = (int)g_attr.height, margin = W / 48;
     const int top = H - margin - rows * RS_CHAT_H;
+    static int logged_rows, logged_top; // what the klog says about the panel, once per layout of the lines
+    if (rows != logged_rows || top != logged_top) {
+        logged_rows = rows, logged_top = top;
+        rs_log("OrbiSkate: overlay: chat %d line(s) at y %d..%d, %d px wide, display %dx%d", rows, top, top + rows * RS_CHAT_H,
+               sh->width[0], W, H);
+    }
     for (int s = 0; s < rows; s++) {
         int w = sh->width[s];
         if (w <= 0)

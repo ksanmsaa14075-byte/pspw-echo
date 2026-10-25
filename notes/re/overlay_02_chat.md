@@ -49,6 +49,15 @@ the sheet over to `draw_chat` (flip thread), which writes the drawn pixels right
 newest at the bottom, through the same 8x8 tile lookup the nametags use (`write_sheet`, shared by both). Two sheets, no handshake: the
 flip thread copies one in ~1 ms and the swap is 100 ms away at worst.
 
+## Fixed after the first console run (2026-10-25)
+
+- The rasterizer took its destination row stride from `RS_UI_W` (1080) whatever the target image: the chat sheet is `RS_CHAT_W` (1024)
+  wide, so each row was written 56 px further right than the last and the eleven last rows wrote ~45 KB past the sheet, over `g_dst`
+  itself. `features/overlay/ui.cpp` now keeps `g_dst_w` beside `g_dst_h`, set by the caller of each frame (1080 for the menu and the
+  nametags, 1024 for the chat). That wrong stride is what the console showed: a thin smeared strip instead of pills and text.
+- `draw_chat` logs `overlay: chat N line(s) at y a..b, W px wide, display 1920x1080` once each time the panel changes size, so a klog
+  says where the panel went.
+
 ## Differences from ReSkate
 
 - **No translucency and no real fade.** The overlay writes pixels without reading the screen, so a line cannot be blended with the game's

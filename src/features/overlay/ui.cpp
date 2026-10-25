@@ -15,8 +15,8 @@
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
 static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];  // nametag labels, one row of RS_LABEL_H pixels each
 static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H];    // chat panel, one row of RS_CHAT_H pixels each
-static uint32_t *g_dst = g_stage; // what the rasterizer draws into, RS_UI_W wide and g_dst_h high
-static int g_dst_h = RS_UI_H;
+static uint32_t *g_dst = g_stage; // what the rasterizer draws into, g_dst_w wide and g_dst_h high
+static int g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
 static bool g_ready;
 static uint32_t g_serial;
 
@@ -83,7 +83,7 @@ static void raster_triangle(const ImDrawVert &v0, const ImDrawVert &v1, const Im
         if (xl > xr)
             continue;
         int x0 = clampi(ceil_i(xl - 0.5f), cx0, cx1), x1 = clampi(ceil_i(xr - 0.5f), cx0, cx1);
-        uint32_t *row = &g_dst[y * RS_UI_W];
+        uint32_t *row = &g_dst[y * g_dst_w];
         if (flat) {
             if (fa == 255) {
                 uint32_t px = 0xff000000u | (fb << 16) | (fg << 8) | fr;
@@ -146,8 +146,8 @@ static void render(ImDrawData *dd) {
             const ImDrawCmd *cmd = &list->CmdBuffer[i];
             if (cmd->UserCallback)
                 continue;
-            int cx0 = clampi((int)cmd->ClipRect.x, 0, RS_UI_W), cy0 = clampi((int)cmd->ClipRect.y, 0, g_dst_h);
-            int cx1 = clampi((int)cmd->ClipRect.z, 0, RS_UI_W), cy1 = clampi((int)cmd->ClipRect.w, 0, g_dst_h);
+            int cx0 = clampi((int)cmd->ClipRect.x, 0, g_dst_w), cy0 = clampi((int)cmd->ClipRect.y, 0, g_dst_h);
+            int cx1 = clampi((int)cmd->ClipRect.z, 0, g_dst_w), cy1 = clampi((int)cmd->ClipRect.w, 0, g_dst_h);
             if (cx1 <= cx0 || cy1 <= cy0)
                 continue;
             const ImTextureData *tex = (const ImTextureData *)(uintptr_t)cmd->GetTexID();
@@ -234,9 +234,9 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
     }
     ImGui::Render();
     memset(g_labels, 0, sizeof(g_labels));
-    g_dst = g_labels, g_dst_h = RS_LABEL_ROWS * RS_LABEL_H;
+    g_dst = g_labels, g_dst_w = RS_UI_W, g_dst_h = RS_LABEL_ROWS * RS_LABEL_H;
     render(ImGui::GetDrawData());
-    g_dst = g_stage, g_dst_h = RS_UI_H;
+    g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     return g_labels;
 }
 
@@ -288,9 +288,9 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
     }
     ImGui::Render();
     memset(g_chat, 0, sizeof(g_chat));
-    g_dst = g_chat, g_dst_h = RS_CHAT_ROWS * RS_CHAT_H;
+    g_dst = g_chat, g_dst_w = RS_CHAT_W, g_dst_h = RS_CHAT_ROWS * RS_CHAT_H;
     render(ImGui::GetDrawData());
-    g_dst = g_stage, g_dst_h = RS_UI_H;
+    g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     return g_chat;
 }
 
