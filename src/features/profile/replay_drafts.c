@@ -141,6 +141,33 @@ static void explain_folder(uint64_t catalogue) {
     make_path((vfs_mkdir_fn)mkdir_at, vfs, folder);
 }
 
+// A catalogue entry: the printable runs name its manifest fields (name, uriCode, MIME, media path) and the raw bytes
+// show the rest; 0x130 bytes, dumped when an entry appears (notes/re/profile_replay_drafts.md).
+static void dump_entry(uint64_t entry) {
+    char run[48];
+    size_t n = 0;
+    for (size_t i = 0; i <= RS_CATALOGUE_ENTRY_SIZE; i++) {
+        int c = i < RS_CATALOGUE_ENTRY_SIZE ? (int)stall_u8(entry + i) : 0;
+        if (c >= 0x20 && c < 0x7f) {
+            if (n + 1 < sizeof(run))
+                run[n++] = (char)c;
+        } else {
+            if (n >= 4) {
+                run[n] = '\0';
+                rs_log("OrbiSkate: replay_drafts:   entry +0x%03zx text '%s'", i - n, run);
+            }
+            n = 0;
+        }
+    }
+    for (size_t off = 0; off < RS_CATALOGUE_ENTRY_SIZE; off += 32) {
+        char hex[32 * 3 + 1];
+        size_t w = 0;
+        for (size_t k = 0; k < 32; k++)
+            w += (size_t)snprintf(hex + w, sizeof(hex) - w, "%02x ", (unsigned)stall_u8(entry + off + k));
+        rs_log("OrbiSkate: replay_drafts:   entry +0x%03zx: %s", off, hex);
+    }
+}
+
 // Install time, before the level loads: watch the VFS mkdir every catalogue file operation goes through.
 void hook_replay_drafts(void) {
     // Six whole prologue instructions, 20 bytes: push rbp / mov rbp,rsp / push r15 / push r14 / push r13 / push r12 / push rbx /
@@ -178,9 +205,22 @@ void update_replay_drafts(uint32_t state) {
     }
     if (stage == 2) { // say when a draft is saved or deleted
         uint64_t n = catalogue == watched && catalogue ? entry_count(catalogue) : seen;
-        if (n != seen)
+        if (n != seen) {
             rs_log("OrbiSkate: [+%lu ms] replay_drafts: media catalogue %lu -> %lu entries", elapsed_ms(),
                    (unsigned long)seen, (unsigned long)n);
+            static int dumps; // entries dumped this session (the manifest fields of a new one)
+            if (n > seen && catalogue == watched && dumps < 6) {
+                // The entries just added; a bulk load dumps only its last two, so the export's own entry is not missed.
+                uint64_t first = stall_u64(catalogue + RS_CATALOGUE_ENTRIES);
+                uint64_t from = n - seen > 2 ? n - 2 : seen;
+                for (uint64_t i = from; i < n && dumps < 6; i++, dumps++) {
+                    uint64_t at = first + i * RS_CATALOGUE_ENTRY_SIZE;
+                    rs_log("OrbiSkate: replay_drafts: entry %lu at 0x%lx", (unsigned long)i, (unsigned long)at);
+                    if (readable(at, RS_CATALOGUE_ENTRY_SIZE, NULL, NULL))
+                        dump_entry(at);
+                }
+            }
+        }
         seen = n;
         uint32_t next = catalogue == watched && catalogue ? (uint32_t)stall_u32(catalogue + RS_CATALOGUE_NEXT_ID) : 0;
         if (next != next_seen) {

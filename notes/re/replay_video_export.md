@@ -1,7 +1,9 @@
 # Replay video export: recording the screen ourselves
 
 Confidence: **`validated on host`** (encoder and AVI writer), **`à vérifier`** on the console (grab speed, frame rate).
-No new game address: nothing here reads the game, it only reads the display buffer the overlay already knows.
+The recorder itself reads no game address (only the display buffer the overlay already knows). The investigation added
+to it (`trace_export`, "Following the native export at the file level") does hook game import stubs, each with its bytes
+and proof.
 
 ## Why not the game's or the platform's encoder
 
@@ -60,6 +62,52 @@ panel code already proved the CPU can read it. No GPU work, no game memory, no g
 - AVI (`avi_writer.c`): 30 frames at 30/1 = 1.0 s; `ffprobe` sees 30 frames, 30/1; `ffmpeg -f null -` clean; `-ss` seek works;
   `idx1` offsets point at the `00dc` fourccs; RIFF/movi sizes exact; rate patch 30 frames/1500 ms -> 20/1; no-index mode
   (`flags 0`, no `idx1`) still plays; odd frame sizes are padded.
+
+## Following the native export at the file level (`trace_export=1`)
+
+The catalogue entry is created (and removed) by the game's own export, so the export is real; what is not known is whether
+it ever writes a video locally, and where. Guessing from the decompiled catalogue code is not enough (the write goes
+through the engine VFS, then a platform service). Instead the plugin watches the file calls the game itself makes:
+`src/features/replay/export_trace.c` hooks the game's import stubs for `sceKernelOpen/Close/Write/Unlink/Rename` and
+`fopen/fwrite/fclose` at their GOT slots (`hook_got_import`, the same mechanism as `vo_register_buffers_plt`). Every hook
+forwards to the original; none logs, allocates or calls anything else (a game thread could be inside the loader).
+
+| Role | IDA EA | `addr.h` name | `ADDR_SITES` offset | First 6 bytes |
+|---|---|---|---|---|
+| `sceKernelOpen` | `0xa440d10` | `media_io_open_plt` | `0xa040d10` | `ff 25 a2 69 e0 01` |
+| `sceKernelClose` | `0xa440e10` | `media_io_close_plt` | `0xa040e10` | `ff 25 22 69 e0 01` |
+| `sceKernelWrite` | `0xa4411f0` | `media_io_write_plt` | `0xa0411f0` | `ff 25 32 67 e0 01` |
+| `sceKernelUnlink` | `0xa4411e0` | `media_io_unlink_plt` | `0xa0411e0` | `ff 25 3a 67 e0 01` |
+| `sceKernelRename` | `0xa441250` | `media_io_rename_plt` | `0xa041250` | `ff 25 02 67 e0 01` |
+| `fopen` | `0xa440c50` | `media_io_fopen_plt` | `0xa040c50` | `ff 25 02 6a e0 01` |
+| `fwrite` | `0xa440b00` | `media_io_fwrite_plt` | `0xa040b00` | `ff 25 aa 6a e0 01` |
+| `fclose` | `0xa440900` | `media_io_fclose_plt` | `0xa040900` | `ff 25 aa 6b e0 01` |
+
+Bytes read from `1.29/eboot.bin` on 2026-10-25 (file offset = IDA EA − `0x3fc000`); the control is
+`vo_register_buffers_plt` (`0xa040710`, `ff 25 a2 6c e0 01`), already proven on the console. `patch.c` verifies these
+six bytes before patching, so a wrong address only logs a MISMATCH.
+
+The hooks never touch the plugin's own log: `rs_log` opens the file through the **plugin's** GOT, not the game's, so a
+hook on the game's `sceKernelOpen` cannot recurse into it. The hooks write into a lock-free ring (256 events, a per-slot
+sequence number, no locks and no allocation); the client tick drains it and prints. Only fds whose **write-mode** open
+was seen (`O_WRONLY`/`O_RDWR`/`O_CREAT`/`O_TRUNC`) get their writes and close recorded — the lock-free 64-entry table
+keeps streaming reads from flooding the ring — while read-only opens are printed only when the path looks like media or
+catalogue content (`video`, `movie`, `captur`, `export`, `catalog`, `manifest`, `replay`, `.mp4`, `.jpg`, …). Same for
+`fopen`/`fwrite`/`fclose` on the stdio side. The output stops at 400 lines per session so a stuck loop cannot fill the card.
+
+What a run should show, in the log (`grep -a trace_export /data/OrbiSkate/orbiskate.log`):
+
+- `open '<path>' flags 0x31 -> 7` — a write-mode open (`0x201` = create+write, `0x601` = create+truncate+write); `FAILED`
+  appended when the call returned a negative fd. The `-1` line is as interesting as a success.
+- `write fd 7: 65536 bytes` / `close fd 7 after 1234567 bytes in 19 writes to '<path>'` — this is the file the export
+  actually produced, and its size.
+- `unlink '<path>' -> 0` / `rename 'a' -> 'b' = 0` — where a finished file is moved, or the local copy deleted after the
+  upload (the catalogue entry disappears about 72 s after it appears).
+- `fopen '<path>' mode 'wb' -> 0x…` and `fclose FILE* 0x… after N bytes in M writes` — the same for the movie encoder
+  if it uses stdio rather than the VFS.
+
+`trace_export=0` in `/data/OrbiSkate/config.ini` turns the whole module off; the hooks stay installed (observe-only) and
+the ring is simply not printed.
 
 ## Open on the console
 

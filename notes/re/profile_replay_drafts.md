@@ -39,6 +39,11 @@ catalogue folder through the game's own `mkdir` level by level (`mkdir '%s' -> 0
 level, if any, is named. Once the catalogue is ready it also logs `+0x58` changes, which only happen when a save or a
 duplicate reaches the catalogue — that separates "the save never got there" from "it got there and failed".
 
+When the entry count grows, the entries just added are dumped (at most 6 per session; a bulk load dumps only its last
+two): first the printable runs of the 0x130-byte entry (`entry +0x021 text '...'`), then 32 bytes of hex per line. The
+runs are the manifest fields — name, `uriCode`, MIME type, media path — and the hex shows the ids. That is what the native
+export's own catalogue entry looks like (its media path is the file `trace_export` then follows).
+
 ## Open points
 
 - Whether the PS4 user manager signs a user in offline (the log says "the game already has a media catalogue" then).
