@@ -162,6 +162,10 @@ et `updates.txt` en assets, puis remplace les assets de la release du canal `upd
 build qu'il nomme sont donc des assets de release : rien n'est commité dans l'arbre, et aucun autre dépôt n'est à mettre à
 jour.
 
+Il lui faut un secret `RELEASER_TOKEN` : un jeton d'accès personnel (`write:repository`) créé dans
+`Settings → Applications`. C'est le propriétaire du jeton qui signe la release, donc un jeton personnel affiche un vrai nom
+là où le jeton automatique des Actions afficherait `Ghost`. Sans lui, le workflow s'arrête avant de créer quoi que ce soit.
+
 Le backend est publié à part : `make -C backend dist`, publiez le binaire dans le dépôt d'assets, puis réinstallez le serveur
 depuis le panel (son egg télécharge le binaire à l'installation).
 

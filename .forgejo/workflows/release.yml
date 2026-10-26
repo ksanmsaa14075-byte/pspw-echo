@@ -7,6 +7,10 @@
 #   - v<version>: the build people download, its assets never change again;
 #   - `update` (fixed tag): the channel the plugin itself reads, its single asset updates.txt replaced at every release, so
 #     the URL compiled into the plugin (RS_UPDATE_CHANNEL_URL, src/core/download.h) never moves.
+#
+# Secret: RELEASER_TOKEN, a personal access token (Settings > Applications, write:repository scope). Whoever owns the
+# token that calls the API is the author of the release; the automatic GITHUB_TOKEN of Actions has no user behind it, so
+# releases created with it are attributed to Ghost. The first step stops the run when it is missing.
 name: release
 
 on:
@@ -32,6 +36,26 @@ jobs:
           $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates python3
           clang-18 --version
           ld.lld-18 --version
+
+      - name: Check the release token
+        env:
+          TOKEN: ${{ secrets.RELEASER_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TOKEN:-}" ]; then
+            echo "::error::RELEASER_TOKEN is missing. Create a personal access token on"
+            echo "::error::${GITHUB_SERVER_URL}/user/settings/applications with the"
+            echo "::error::write:repository scope, then add it to this repository as a"
+            echo "::error::secret named RELEASER_TOKEN."
+            exit 1
+          fi
+          WHO="$(curl -sS "${GITHUB_SERVER_URL}/api/v1/user" -H "Authorization: token ${TOKEN}" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin).get("login", ""))' 2>/dev/null || true)"
+          if [ -z "$WHO" ]; then
+            echo "::error::RELEASER_TOKEN was rejected by ${GITHUB_SERVER_URL}."
+            exit 1
+          fi
+          echo "Releases will be authored by $WHO."
 
       - name: Setup toolchain
         run: bash scripts/ci/setup-toolchain.sh
@@ -61,7 +85,7 @@ jobs:
 
       - name: Create the release and refresh the update channel
         env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOKEN: ${{ secrets.RELEASER_TOKEN }}
         run: |
           set -euo pipefail
           API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"

@@ -117,8 +117,9 @@ La CI ne construit que la 1.29 pour l'instant (matrice `game_ver`, 1.25 et 1.30 
 `https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
 
 **Release** : tag `v<RS_VERSION>` (`.forgejo/workflows/release.yml`) → build 1.29, release `v<version>` avec
-`orbiskate.prx` et `updates.txt` en assets, puis rafraîchissement de la release du tag `update` (jeton du workflow,
-aucun secret à poser). Le plugin lit son `updates.txt` à chaque démarrage, télécharge le `.prx` qu'il nomme, le vérifie et
+`orbiskate.prx` et `updates.txt` en assets, puis rafraîchissement de la release du tag `update`. Le workflow exige le
+secret `RELEASER_TOKEN` (PAT `write:repository`) : c'est lui qui met un vrai nom sur la release (le jeton automatique des
+Actions signe `Ghost`), et sans lui le run s'arrête avant de rien créer. Le plugin lit son `updates.txt` à chaque démarrage, télécharge le `.prx` qu'il nomme, le vérifie et
 l'installe aussitôt (`src/features/update/`, staging dans `/data/OrbiSkate/update/`) : le démarrage suivant du jeu lance la
 nouvelle version. La version se change uniquement dans `src/core/version.h` ; hors tag, aucune release n'est créée.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
