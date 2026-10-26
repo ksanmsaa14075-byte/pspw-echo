@@ -84,8 +84,13 @@ int rs_download(const char *url, const char *path) {
             break;
     }
 done:
-    if (fd >= 0)
+    if (fd >= 0) {
+        // The update downloads the plugin over itself: what is written here has to be on the card before the rename, or a
+        // console switched off later could load half a file. One flush per download is nothing next to the transfer.
+        if (ok)
+            sceKernelFsync(fd);
         sceKernelClose(fd);
+    }
     if (ok)
         ok = sceKernelRename(part, path) == 0;
     else if (fd >= 0)

@@ -114,11 +114,14 @@ The plugin writes its log to `/data/OrbiSkate/orbiskate.log` and to the GoldHEN 
 
 ### Updates
 
-A few seconds after the game starts, then every six hours, the plugin reads `updates.txt` from the
-[public assets repository](https://git.lbxmb.fr/interverti/orbiskate-assets) and compares the version there with its own.
-When a newer build is published for the same game update, it downloads it, verifies its SHA-256 and **installs it the next
-time the game starts** (the running plugin cannot be replaced while it is loaded). The previous build is kept as
-`/data/GoldHEN/plugins/orbiskate.prx.bak`: if a new build does not boot, copy that file back over `orbiskate.prx` with FTP.
+At every start of the game, then every six hours, the plugin reads [`dist/updates.txt`](dist/updates.txt) from this
+repository and compares the version there with its own. When a newer build is published for the same game update, it
+downloads it, verifies its SHA-256 and installs it right away: the copy this session already loaded stays alive, so **the
+next start of the game runs the new build**. The previous build is kept as `/data/GoldHEN/plugins/orbiskate.prx.bak`: if a
+new build does not boot, copy that file back over `orbiskate.prx` with FTP.
+
+The notifications after loading say which build is running, how to open the menu, then the result of the check:
+`version 0.1.0 - already up to date`, or `version 0.2.0 - updating` and `Relaunch your game to apply the update`.
 
 The HOME page shows the version and the state of the check; **Cross** checks again right away. `update_check=0` turns the
 check off and `auto_update=0` only announces a new build (see `RS_CONFIG` below). Only a plugin installed under
@@ -141,9 +144,9 @@ The backend is a single Go program; see [`backend/README.md`](backend/README.md)
 
 The version lives in [`src/core/version.h`](src/core/version.h): bump `RS_VERSION` and `RS_VERSION_HEX`, commit, then push the
 tag `v<version>`. The [release workflow](.forgejo/workflows/release.yml) builds game update 1.29, refuses a tag that does not
-match the version, opens the Forgejo release with the `.prx` attached, and publishes `prx/orbiskate-1.29.prx` and
-`updates.txt` to the assets repository, which is what a console downloads. It needs an `ASSETS_TOKEN` secret with write
-access to that repository; without it the release is created and no console sees it.
+match the version, commits `dist/orbiskate-1.29.prx` and `dist/updates.txt` to `main` — that directory is the update
+channel a console reads, so a version and the manifest naming it always come from the same commit — then opens the Forgejo
+release with both files attached. Nothing has to be pushed anywhere else.
 
 The backend is released on its own: `make -C backend dist`, publish the binary to the assets repository, then reinstall the
 server from the panel (its egg downloads the binary on install).
@@ -171,6 +174,7 @@ pc/catalog/                PC tools: challenge, cosmetic and travel catalogs fro
 notes/re/                  reverse-engineering notes, one per identified function
 reference/ReSkate/         the PC project, as a read-only git submodule
 scripts/                   CI toolchain setup, deployment to the console
+dist/                      published update channel: updates.txt and the .prx it names (release workflow output)
 ```
 
 </details>

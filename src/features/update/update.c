@@ -11,7 +11,7 @@
 #define RS_UPDATE_MANIFEST RS_UPDATE_DIR "/updates.txt"
 #define RS_UPDATE_PRX RS_UPDATE_DIR "/orbiskate.prx"
 #define RS_UPDATE_RECORD RS_UPDATE_DIR "/staged.ini"
-#define RS_UPDATE_URL RS_ASSETS_URL "/updates.txt"
+#define RS_UPDATE_URL RS_DIST_URL "/updates.txt"
 
 // Where GoldHEN loads this plugin from (plugins.ini). The rename only changes the directory entry: the copy the loader
 // already mapped stays alive, so the new build is what the next start of the game loads.
@@ -28,6 +28,9 @@ static char s_latest[24];
 // Version installed by install_staged() this boot: the running build is still the old one, so the check must not download
 // the same file again (the manifest keeps naming it until this session ends).
 static char s_installed[24];
+// Only the check of the session's start speaks to the player (the third and fourth toasts, after the two of
+// plugin_load): a check the menu asks for just refreshes the tile, and the six-hourly one stays silent.
+static int s_announce;
 
 // ---------------------------------------------------------------- small file helpers
 
@@ -134,16 +137,16 @@ static int version_cmp(const char *a, const char *b) {
 
 // A build downloaded by a previous run of the game, checked again here: the SHA-256 catches a file cut short by a crash
 // or by the console being switched off, and the SELF magic catches anything that is not a plugin.
-static void install_staged(void) {
+static int install_staged(void) {
     char record[256], version[24] = "", sha[80] = "", size_text[24] = "";
     if (read_text(RS_UPDATE_RECORD, record, sizeof(record)) <= 0)
-        return; // nothing staged
+        return 0; // nothing staged
     if (!kv(record, "version", version, sizeof(version)) || !kv(record, "sha256", sha, sizeof(sha)) ||
         !kv(record, "size", size_text, sizeof(size_text))) {
         rs_log("OrbiSkate: update: staged record unreadable, dropped");
         sceKernelUnlink(RS_UPDATE_RECORD);
         sceKernelUnlink(RS_UPDATE_PRX);
-        return;
+        return 0;
     }
     char hex[65];
     uint64_t size = 0;
@@ -153,7 +156,7 @@ static void install_staged(void) {
                (unsigned long)size, (unsigned long)want);
         sceKernelUnlink(RS_UPDATE_RECORD);
         sceKernelUnlink(RS_UPDATE_PRX);
-        return;
+        return 0;
     }
     char head[4];
     const int32_t fd = sceKernelOpen(RS_UPDATE_PRX, 0, 0);
@@ -161,7 +164,7 @@ static void install_staged(void) {
         if (fd >= 0)
             sceKernelClose(fd);
         rs_log("OrbiSkate: update: staged %s unreadable, kept for the next start", version);
-        return;
+        return 0;
     }
     sceKernelClose(fd);
     if (memcmp(head, RS_SELF_MAGIC, sizeof(head)) != 0) {
@@ -169,38 +172,48 @@ static void install_staged(void) {
                head[1], head[2], head[3]);
         sceKernelUnlink(RS_UPDATE_RECORD);
         sceKernelUnlink(RS_UPDATE_PRX);
-        return;
+        return 0;
     }
     // The build in place is copied aside first: if the new one does not boot, /data/GoldHEN/plugins/orbiskate.prx.bak
     // is a working plugin again (FTP it back over orbiskate.prx).
     sceKernelUnlink(RS_PLUGIN_BACKUP);
     if (!copy_file(RS_PLUGIN_PATH, RS_PLUGIN_BACKUP)) {
         rs_log("OrbiSkate: update: cannot back up %s, install of %s postponed", RS_PLUGIN_PATH, version);
-        return;
+        return 0;
     }
     const int had_previous = sceKernelUnlink(RS_PLUGIN_PATH) == 0;
     if (sceKernelRename(RS_UPDATE_PRX, RS_PLUGIN_PATH) < 0) {
         if (had_previous)
             copy_file(RS_PLUGIN_BACKUP, RS_PLUGIN_PATH); // the previous build goes back in place
         rs_log("OrbiSkate: update: cannot write %s, install of %s postponed", RS_PLUGIN_PATH, version);
-        return;
+        return 0;
     }
     sceKernelUnlink(RS_UPDATE_RECORD);
     snprintf(s_installed, sizeof(s_installed), "%s", version);
     s_state = UPDATE_STAGED; // installed on disk, this session still runs the previous build
     rs_log("OrbiSkate: update: %s installed, %s kept as the previous build", version, RS_PLUGIN_BACKUP);
+    return 1;
 }
 
 // ---------------------------------------------------------------- check and download
 
+// The one line the player reads at every start when there is nothing to install: the build in place is the newest one
+// the manifest knows (or no release is published yet, which for a console means the same thing).
+static void announce_current(void) {
+    if (s_announce)
+        rs_notify("version " RS_VERSION " - already up to date");
+}
+
 static void check_once(void) {
     sceKernelMkdir(RS_UPDATE_DIR, 0777); // RS_LOG_DIR is created by rs_log at start
     if (!rs_download(RS_UPDATE_URL, RS_UPDATE_MANIFEST)) {
-        // 404 is the normal state before the first tagged release (only the release workflow publishes the manifest), so
-        // it is not a failure: any other status (offline, server error) is.
+        // 404 covers both states where there is nothing to install: no tagged release yet, and a main repository that is
+        // not public yet (the raw URL of a private repository reads as "not found" for an anonymous console). Any other
+        // status (offline, server error) is a real failure.
         if (rs_download_status() == 404) {
             rs_log("OrbiSkate: update: no release published yet, %s stays as is", RS_VERSION);
             s_state = UPDATE_UNPUBLISHED;
+            announce_current();
         } else {
             s_state = UPDATE_FAILED;
         }
@@ -223,11 +236,13 @@ static void check_once(void) {
     if (version_cmp(version, s_installed[0] ? s_installed : RS_VERSION) <= 0) {
         rs_log("OrbiSkate: update: %s is the newest build (this one is %s)", version, RS_VERSION);
         s_state = UPDATE_CURRENT;
+        announce_current();
         return;
     }
     if (game[0] && strcmp(game, RS_GAME_VER) != 0) {
         rs_log("OrbiSkate: update: newest build %s is for game %s, this plugin is for %s", version, game, RS_GAME_VER);
         s_state = UPDATE_CURRENT;
+        announce_current(); // nothing to install for this game update
         return;
     }
     rs_log("OrbiSkate: update: %s is available (this build is %s)", version, RS_VERSION);
@@ -237,7 +252,9 @@ static void check_once(void) {
         return;
     }
     s_state = UPDATE_DOWNLOADING;
-    rs_notify("OrbiSkate update downloading\nIt installs the next time the game starts");
+    char message[64];
+    snprintf(message, sizeof(message), "version %s - updating", version);
+    rs_notify(message);
     if (!rs_download(url, RS_UPDATE_PRX)) {
         s_state = UPDATE_FAILED;
         return;
@@ -261,8 +278,12 @@ static void check_once(void) {
         return;
     }
     s_state = UPDATE_STAGED;
-    rs_log("OrbiSkate: update: %s downloaded and verified, it installs the next time the game starts", version);
-    rs_notify("OrbiSkate update ready\nIt installs the next time the game starts");
+    // Installed right away rather than at the next start: the rename only changes the directory entry, the copy this
+    // session already mapped stays alive, so the next start of the game runs the new build and one relaunch is enough.
+    const int installed = install_staged();
+    rs_log("OrbiSkate: update: %s downloaded and verified, %s", version,
+           installed ? "installed" : "kept for the next start");
+    rs_notify("Relaunch your game to apply the update");
 }
 
 // Waits 10 s at a time so a menu request (or the end of the boot storm) is seen without a flag per slice. 6 hours between
@@ -273,6 +294,7 @@ static void *update_thread(void *arg) {
     install_staged(); // first thing: the rename only matters for the next start anyway
     sceKernelUsleep(6 * 1000000); // let the game finish booting before touching the network
     int slices = RS_UPDATE_SLICES;
+    s_announce = 1; // the first check of the session is the one the player hears (third toast, or third and fourth)
     for (;;) {
         if (s_request) { // the menu asks even when update_check is off
             s_request = 0;
@@ -282,6 +304,7 @@ static void *update_thread(void *arg) {
             slices = 0;
             check_once();
         }
+        s_announce = 0; // from now on the tile is the only thing that changes
         sceKernelUsleep(10 * 1000000);
         slices++;
     }

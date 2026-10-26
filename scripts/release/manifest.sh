@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Writes the plugin's update manifest (updates.txt, published in interverti/orbiskate-assets) on stdout.
+# Writes the plugin's update manifest (dist/updates.txt, committed to main of interverti/orbiskate) on stdout.
 # The plugin reads it at start (src/features/update/update.c): one `key=value` per line, nothing else to parse.
 #   scripts/release/manifest.sh <version> <game> <prx-file> <prx-url> [notes...]
 set -euo pipefail

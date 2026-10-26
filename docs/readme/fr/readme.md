@@ -124,12 +124,15 @@ Le plugin écrit son log dans `/data/OrbiSkate/orbiskate.log` et dans le klog de
 
 ### Mises à jour
 
-Quelques secondes après le démarrage du jeu, puis toutes les six heures, le plugin lit `updates.txt` dans le
-[dépôt d'assets public](https://git.lbxmb.fr/interverti/orbiskate-assets) et compare la version qui s'y trouve avec la sienne.
-Quand une version plus récente est publiée pour la même mise à jour du jeu, il la télécharge, vérifie son SHA-256 et
-**l'installe au démarrage suivant** (le plugin en cours d'exécution ne peut pas être remplacé tant qu'il est chargé). La
-version précédente est gardée en `/data/GoldHEN/plugins/orbiskate.prx.bak` : si une nouvelle version ne démarre pas, recopiez
-ce fichier par FTP par-dessus `orbiskate.prx`.
+À chaque démarrage du jeu, puis toutes les six heures, le plugin lit [`dist/updates.txt`](../../../dist/updates.txt) dans ce
+dépôt et compare la version qui s'y trouve avec la sienne. Quand une version plus récente est publiée pour la même mise à
+jour du jeu, il la télécharge, vérifie son SHA-256 et l'installe tout de suite : la copie que cette session a déjà chargée
+reste vivante, donc **le démarrage suivant du jeu lance la nouvelle version**. La version précédente est gardée en
+`/data/GoldHEN/plugins/orbiskate.prx.bak` : si une nouvelle version ne démarre pas, recopiez ce fichier par FTP par-dessus
+`orbiskate.prx`.
+
+Les notifications du chargement disent quelle version tourne, comment ouvrir le menu, puis le résultat de la vérification :
+`version 0.1.0 - already up to date`, ou `version 0.2.0 - updating` puis `Relaunch your game to apply the update`.
 
 La page HOME affiche la version et l'état de la vérification ; **Croix** relance une vérification tout de suite.
 `update_check=0` désactive la vérification et `auto_update=0` se contente d'annoncer une nouvelle version (voir `RS_CONFIG`
@@ -153,9 +156,10 @@ Le backend est un seul programme Go ; voir [`backend/README.md`](../../../backen
 
 La version vit dans [`src/core/version.h`](../../../src/core/version.h) : augmentez `RS_VERSION` et `RS_VERSION_HEX`,
 commitez, puis poussez le tag `v<version>`. Le [workflow de release](../../../.forgejo/workflows/release.yml) compile la mise à
-jour 1.29 du jeu, refuse un tag qui ne correspond pas à la version, ouvre la release Forgejo avec le `.prx` attaché, et publie
-`prx/orbiskate-1.29.prx` et `updates.txt` dans le dépôt d'assets, ce que la console télécharge. Il lui faut un secret
-`ASSETS_TOKEN` avec le droit d'écriture sur ce dépôt ; sans lui la release est créée et aucune console ne la voit.
+jour 1.29 du jeu, refuse un tag qui ne correspond pas à la version, commite `dist/orbiskate-1.29.prx` et `dist/updates.txt`
+sur `main` — ce dossier est le canal de mise à jour que lit la console, donc une version et le manifeste qui la nomme
+viennent toujours du même commit — puis ouvre la release Forgejo avec les deux fichiers attachés. Rien d'autre n'est à
+pousser.
 
 Le backend est publié à part : `make -C backend dist`, publiez le binaire dans le dépôt d'assets, puis réinstallez le serveur
 depuis le panel (son egg télécharge le binaire à l'installation).

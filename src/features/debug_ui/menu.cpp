@@ -644,8 +644,8 @@ static void draw_home_page(void) {
         open_page(PAGE_SETTINGS);
     ImGui::Dummy(ImVec2(0, px(18)));
 
-    // The build and its update state: the plugin checks updates.txt in the assets repo at start and downloads a newer
-    // .prx in the background (features/update/), which installs the next time the game starts.
+    // The build and its update state: the plugin checks dist/updates.txt of the main repository at start and downloads a
+    // newer .prx in the background (features/update/), which the next start of the game runs.
     heading("VERSION");
     const int update_st = update_state();
     char version[96];
@@ -657,7 +657,7 @@ static void draw_home_page(void) {
         snprintf(version, sizeof(version), "v%s - %s", update_version(), update_state_text());
     if (home_tile("##update", "ORBISKATE", version, ImVec2(width * 2 + gap, size.y), true,
                   update_st == UPDATE_AVAILABLE || update_st == UPDATE_STAGED,
-                  "Cross checks for a new build now. One that is downloaded installs the next time the game starts; the "
+                  "Cross checks for a new build now. One that is downloaded is in place for the next start of the game; the "
                   "previous build is kept as orbiskate.prx.bak.",
                   false))
         update_request_check();
