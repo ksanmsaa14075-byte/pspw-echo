@@ -703,6 +703,8 @@ static const char *error_text(const char *code) {
         return "That session is no longer open.";
     if (!strcmp(code, "bad_session"))
         return "The server refused the session settings.";
+    if (!strcmp(code, "name_not_allowed"))
+        return "That name is not allowed. Pick another one.";
     if (!strcmp(code, "server_full"))
         return "The server has no room for another session.";
     if (!strcmp(code, "not_host"))

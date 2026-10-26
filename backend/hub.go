@@ -176,6 +176,11 @@ func (h *Hub) Create(acc Account, name string, capacity int, mapName, password s
 		!printable(mapName, 0, 128) || !printable(password, 0, 64) {
 		return nil, &apiError{http.StatusBadRequest, "bad_session"}
 	}
+	// The name is public in the session browser, which needs no account: same filter as registration
+	// (moderation.go). Checked at creation only, so a list update never closes a running session.
+	if badName(name) {
+		return nil, &apiError{http.StatusBadRequest, "name_not_allowed"}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.byID) >= h.cfg.MaxSessions {

@@ -399,6 +399,17 @@ func TestRegisterAntiBotAndModeration(t *testing.T) {
 	}
 }
 
+func TestSessionNameModeration(t *testing.T) {
+	r := newRig(t)
+	a := r.register("host2")
+	if got := r.call("POST", "/v1/sessions", map[string]any{"name": "N1gg3r party", "capacity": 4}, a); got.status != 400 || got.body["error"] != "name_not_allowed" {
+		t.Fatalf("slur session name: %d %s", got.status, got.raw)
+	}
+	if got := r.call("POST", "/v1/sessions", map[string]any{"name": "Downtown session", "capacity": 4}, a); got.status != 201 {
+		t.Fatalf("valid session name: %d %s", got.status, got.raw)
+	}
+}
+
 func TestRegisterClosedWithoutCap(t *testing.T) {
 	cfg := loadConfig()
 	a := newAPI(cfg, nil, newHub(cfg, nil), 0)

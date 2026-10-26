@@ -22,7 +22,7 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `POST /v1/device/code` | none, 10/min/IP | `{code, device_secret, expires_in: 600, interval: 3}` |
 | `POST /v1/device/poll` `{device_secret}` | none | `202 {status:"pending"}`, `200 {token, account}` once (365-day token), `410` expired or unknown |
 | `POST /v1/device/approve` `{code}` | Bearer (web user) | `200`, or `404` unknown/expired/used code; 8 tries/min per account and per IP |
-| `GET/POST /v1/sessions`, `POST /v1/sessions/{id}/join\|leave` | Bearer | see `hub.go` |
+| `GET/POST /v1/sessions`, `POST /v1/sessions/{id}/join\|leave` | Bearer | see `hub.go`; a session name goes through the same filter as a registration (`400 name_not_allowed`) |
 | `GET /v1/sessions/{id}` | Bearer, member | `{session, members: [{slot, name, host, connected}]}`; `403 not_member` |
 | `POST /v1/sessions/{id}/kick` `{slot}` | Bearer, host | relay EVENT 3 to the player, who cannot join that session again (`403 kicked`) |
 | `POST /v1/sessions/{id}/close` | Bearer, host | relay EVENT 4 to everyone, session removed |
