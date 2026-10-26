@@ -647,9 +647,14 @@ static void draw_home_page(void) {
     // The build and its update state: the plugin checks updates.txt in the assets repo at start and downloads a newer
     // .prx in the background (features/update/), which installs the next time the game starts.
     heading("VERSION");
-    char version[96];
-    snprintf(version, sizeof(version), "v%s - %s", update_version(), update_state_text());
     const int update_st = update_state();
+    char version[96];
+    // A newer build has a number worth reading: "v0.1.0 - v0.2.0 available" tells more than "update available".
+    if ((update_st == UPDATE_AVAILABLE || update_st == UPDATE_STAGED) && update_latest()[0])
+        snprintf(version, sizeof(version), "v%s - v%s %s", update_version(), update_latest(),
+                 update_st == UPDATE_STAGED ? "downloaded" : "available");
+    else
+        snprintf(version, sizeof(version), "v%s - %s", update_version(), update_state_text());
     if (home_tile("##update", "ORBISKATE", version, ImVec2(width * 2 + gap, size.y), true,
                   update_st == UPDATE_AVAILABLE || update_st == UPDATE_STAGED,
                   "Cross checks for a new build now. One that is downloaded installs the next time the game starts; the "
