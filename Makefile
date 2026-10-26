@@ -107,8 +107,9 @@ clean:
 PRX ?= $(BUILD)/$(NAME).prx
 deploy: $(PRX)
 	@test -n "$(PS4_IP)" || { echo "PS4_IP is not set"; exit 1; }
-	# GoldHEN's FTP does not replace an existing file: delete it first (a leading '-' ignores a missing file).
-	curl -sS -o /dev/null -Q "-DELE /data/GoldHEN/plugins/$(NAME).prx" ftp://$(PS4_IP):2121/
+	# GoldHEN's FTP does not replace an existing file: delete it first. A missing file is not an error (the mail target
+	# prefix '-'), and with curl a DELE the server refuses is fatal even with the QUOT '-', so the whole line is ignored.
+	-curl -sS -o /dev/null -Q "-DELE /data/GoldHEN/plugins/$(NAME).prx" ftp://$(PS4_IP):2121/
 	curl -sS --ftp-create-dirs -T $(PRX) ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx
 	# GoldHEN's FTP serves a SELF as its decrypted ELF, so the readback is not byte-identical: only report its size.
 	@echo "uploaded $$(stat -c %s $(PRX)) bytes, console now serves $$(curl -sS ftp://$(PS4_IP):2121/data/GoldHEN/plugins/$(NAME).prx | wc -c) bytes (decrypted view)"
