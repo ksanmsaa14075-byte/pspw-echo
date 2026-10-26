@@ -64,19 +64,19 @@ Each phase starts only once the previous one works on a console.
 
 ## Requirements
 
-- A PS4 running GoldHEN (developed on firmware 11.50).
+- A PS4 running GoldHEN or PS5 running NexHEN or any HEN who supports PS4 prx.
 - skate. `CUSA37423` (US). Supported game updates:
-  - **1.29**: the only stable, well-supported version.
+  - **1.29**: the only stable, well-supported version. [Download](https://files.lbxmb.fr/public/api/resources/download?hash=cgMdEQ6gYrbmtOO5GDrusQ)
   - **1.30**: broken.
   - **1.25**: no longer developed, may be unstable.
 
   The plugin checks the game's bytes before every patch and turns a feature off if they do not match.
 - The console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
 
-## Installation
+## PS4 Installation using GoldHEN
 
-1. Download the `orbiskate-<version>` artifact matching your game update (e.g. `orbiskate-1.29`) from the latest successful run on the
-   [Actions page](https://git.lbxmb.fr/interverti/orbiskate/actions).
+1. Download the `orbiskate.prx` on the
+   [Releases page](https://git.lbxmb.fr/interverti/orbiskate/releases).
 2. Copy `orbiskate.prx` to `/data/GoldHEN/plugins/` on the console (GoldHEN FTP, port `2121`).
 3. Declare it in `/data/GoldHEN/plugins.ini`:
 
@@ -104,16 +104,6 @@ first person, noclip and more), the map, time and weather, and the **ONLINE** pa
 The session's log and the other players' messages show in the bottom-right corner; **touchpad** opens the system keyboard to
 say something. Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page.
 Players collide only if both have party collision on (**SETTINGS > GAMEPLAY > Skater collision** in the OrbiSkate menu).
-
-### 60 fps (replay editor disabled)
-
-60 fps comes from an optimized `initfs_Gen4b` made by [Pooka](https://git.lbxmb.fr/pooka), not from the plugin. It is game data, so
-it is not shipped here: install it on the console with the GoldHEN **AFR** plugin (Application File Redirector). Create the game's
-folder under `/data/GoldHEN/AFR/CUSA37423/Data and put `initfs_Gen4b` there, at the path the game loads it from; AFR then serves
-that file instead of the one in the game data. The FRAME RATE card in the menu only reports it.
-
-This initfs keeps the game much closer to 60 fps, but it **disables the replay editor**: opening it crashes the game and locks it
-at 30 fps. Pooka is looking into it; until then, stay out of the replay editor.
 
 ### Settings
 
