@@ -37,13 +37,13 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 - Dépôt public des fichiers hors `.prx` : `https://git.lbxmb.fr/interverti/orbiskate-assets` (icône de notification,
   `challenges.json`, `cosmetics.json`, `travel/`, binaire du backend). Le plugin les télécharge (`RS_ASSETS_URL`,
   `src/core/download.h`).
-- Le canal de mise à jour du plugin vit dans **ce** dépôt, pas dans les assets : `dist/updates.txt` et le `.prx` qu'il nomme
-  (`RS_DIST_URL`), commités par le workflow de release. `dist/` est donc le seul dossier où un `.prx` est commité, et il
-  doit rester aligné sur `src/core/version.h`.
+- Le canal de mise à jour du plugin vit dans les **releases** de ce dépôt, jamais dans l'arbre ni dans les assets : le
+  workflow de release remplit la release du tag fixe `update` avec `updates.txt` (URL compilée, `RS_UPDATE_CHANNEL_URL`),
+  qui nomme le `.prx` de la release `v<version>`, elle figée. Rien de tout ça n'est commité.
 - Autorisation permanente : après chaque commit de correctif ou de fonctionnalité, `git push origin main`, puis attendre la CI
   et déployer l'artefact sur la console (`scripts/wait_ci_deploy.sh <sha court>`), sans demander.
   Jamais de push forcé, jamais vers une autre branche ou un autre remote sans demande.
-- Ne jamais commiter de fichiers du jeu : eboot, `.prx`/`.sprx` du jeu, dumps, `.pkg`, bases IDA (`*.i64`, `*.idb`). Ils doivent rester dans `.gitignore`. Seule exception : `dist/`, le `.prx` publié du plugin et son manifeste.
+- Ne jamais commiter de fichiers du jeu : eboot, `.prx`/`.sprx` du jeu, dumps, `.pkg`, bases IDA (`*.i64`, `*.idb`). Ils doivent rester dans `.gitignore`.
 
 ## Arborescence
 
@@ -58,7 +58,6 @@ backend/               # serveur en ligne (Go) : comptes, sessions, relais UDP ;
 pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
 notes/re/              # notes de reverse : une fiche par fonction identifiée
 docs/readme/fr/        # README en français (le README.md racine est en anglais)
-dist/                  # canal de mise à jour publié : updates.txt + orbiskate-1.29.prx (écrits par le workflow de release)
 
 # Dossiers locaux, ignorés par git — ne jamais les commiter ni les modifier sans demande :
 1.30/                  # eboot.bin déchiffré de l'Update 1.30
@@ -117,11 +116,11 @@ La CI ne construit que la 1.29 pour l'instant (matrice `game_ver`, 1.25 et 1.30 
 (contient `orbiskate.prx`), à télécharger depuis la page du run :
 `https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
 
-**Release** : tag `v<RS_VERSION>` (`.forgejo/workflows/release.yml`) → build 1.29, `dist/orbiskate-1.29.prx` et
-`dist/updates.txt` commités sur `main` (jeton du workflow, aucun secret à poser), puis release Forgejo avec les deux
-fichiers. Le plugin lit ce `updates.txt` à chaque démarrage, télécharge le `.prx`, le vérifie et l'installe aussitôt
-(`src/features/update/`, staging dans `/data/OrbiSkate/update/`) : le démarrage suivant du jeu lance la nouvelle version.
-La version se change uniquement dans `src/core/version.h` ; hors tag, `dist/` n'est pas mis à jour.
+**Release** : tag `v<RS_VERSION>` (`.forgejo/workflows/release.yml`) → build 1.29, release `v<version>` avec
+`orbiskate-1.29.prx` et `updates.txt` en assets, puis rafraîchissement de la release du tag `update` (jeton du workflow,
+aucun secret à poser). Le plugin lit son `updates.txt` à chaque démarrage, télécharge le `.prx` qu'il nomme, le vérifie et
+l'installe aussitôt (`src/features/update/`, staging dans `/data/OrbiSkate/update/`) : le démarrage suivant du jeu lance la
+nouvelle version. La version se change uniquement dans `src/core/version.h` ; hors tag, aucune release n'est créée.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
 Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scripts/ci/setup-toolchain.sh`) :

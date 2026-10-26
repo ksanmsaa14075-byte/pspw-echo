@@ -11,7 +11,7 @@
 #define RS_UPDATE_MANIFEST RS_UPDATE_DIR "/updates.txt"
 #define RS_UPDATE_PRX RS_UPDATE_DIR "/orbiskate.prx"
 #define RS_UPDATE_RECORD RS_UPDATE_DIR "/staged.ini"
-#define RS_UPDATE_URL RS_DIST_URL "/updates.txt"
+#define RS_UPDATE_URL RS_UPDATE_CHANNEL_URL "/updates.txt"
 
 // Where GoldHEN loads this plugin from (plugins.ini). The rename only changes the directory entry: the copy the loader
 // already mapped stays alive, so the new build is what the next start of the game loads.

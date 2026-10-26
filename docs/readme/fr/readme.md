@@ -124,9 +124,10 @@ Le plugin écrit son log dans `/data/OrbiSkate/orbiskate.log` et dans le klog de
 
 ### Mises à jour
 
-À chaque démarrage du jeu, puis toutes les six heures, le plugin lit [`dist/updates.txt`](../../../dist/updates.txt) dans ce
-dépôt et compare la version qui s'y trouve avec la sienne. Quand une version plus récente est publiée pour la même mise à
-jour du jeu, il la télécharge, vérifie son SHA-256 et l'installe tout de suite : la copie que cette session a déjà chargée
+À chaque démarrage du jeu, puis toutes les six heures, le plugin lit l'asset `updates.txt` de la
+[release du canal de mise à jour](https://git.lbxmb.fr/interverti/orbiskate/releases/tag/update) et compare la version qui
+s'y trouve avec la sienne. Quand une version plus récente est publiée pour la même mise à jour du jeu, il la télécharge
+depuis la release de cette version, vérifie son SHA-256 et l'installe tout de suite : la copie que cette session a déjà chargée
 reste vivante, donc **le démarrage suivant du jeu lance la nouvelle version**. La version précédente est gardée en
 `/data/GoldHEN/plugins/orbiskate.prx.bak` : si une nouvelle version ne démarre pas, recopiez ce fichier par FTP par-dessus
 `orbiskate.prx`.
@@ -156,10 +157,10 @@ Le backend est un seul programme Go ; voir [`backend/README.md`](../../../backen
 
 La version vit dans [`src/core/version.h`](../../../src/core/version.h) : augmentez `RS_VERSION` et `RS_VERSION_HEX`,
 commitez, puis poussez le tag `v<version>`. Le [workflow de release](../../../.forgejo/workflows/release.yml) compile la mise à
-jour 1.29 du jeu, refuse un tag qui ne correspond pas à la version, commite `dist/orbiskate-1.29.prx` et `dist/updates.txt`
-sur `main` — ce dossier est le canal de mise à jour que lit la console, donc une version et le manifeste qui la nomme
-viennent toujours du même commit — puis ouvre la release Forgejo avec les deux fichiers attachés. Rien d'autre n'est à
-pousser.
+jour 1.29 du jeu, refuse un tag qui ne correspond pas à la version, publie la release `v<version>` avec `orbiskate-1.29.prx`
+et `updates.txt` en assets, puis remplace les assets de la release du canal `update`. Le manifeste que lit la console et le
+build qu'il nomme sont donc des assets de release : rien n'est commité dans l'arbre, et aucun autre dépôt n'est à mettre à
+jour.
 
 Le backend est publié à part : `make -C backend dist`, publiez le binaire dans le dépôt d'assets, puis réinstallez le serveur
 depuis le panel (son egg télécharge le binaire à l'installation).

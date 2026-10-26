@@ -3,8 +3,9 @@
 
 #include <stdint.h>
 
-// Update of the plugin itself (no game address, no hook): the release workflow commits dist/updates.txt and the .prx it
-// names to the main repository. At every start, then every six hours, this module compares that version with RS_VERSION,
+// Update of the plugin itself (no game address, no hook): the release workflow keeps updates.txt, as an asset of the
+// release on the fixed tag `update`, naming the .prx of the version's own release. At every start, then every six hours,
+// this module compares that version with RS_VERSION,
 // downloads the build into /data/OrbiSkate/update/, verifies it and installs it at once over the loaded plugin (the
 // running file is already mapped, so the rename is safe): the next start of the game runs it, and the boot toast says so.
 enum {

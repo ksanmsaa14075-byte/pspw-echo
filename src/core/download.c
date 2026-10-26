@@ -66,6 +66,8 @@ int rs_download(const char *url, const char *path) {
     sceHttpSetSendTimeOut(tmpl, RS_DOWNLOAD_TIMEOUT_US);
     // orbis/Http.h declares it without parameters; the libSceHttp export takes (id, usec) like the other setters.
     ((int32_t (*)(int32_t, uint32_t))sceHttpSetRecvTimeOut)(tmpl, RS_DOWNLOAD_TIMEOUT_US);
+    // A release asset is a redirect to the file on some storage backends, and the update is downloaded from there.
+    ((int32_t (*)(int32_t, int32_t))sceHttpSetAutoRedirect)(tmpl, 1);
     conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
     req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, url, 0) : -1;
     if (req < 0 || sceHttpSendRequest(req, NULL, 0) < 0 || sceHttpGetStatusCode(req, &status) < 0 || status != 200)

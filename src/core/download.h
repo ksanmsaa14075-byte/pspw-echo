@@ -3,9 +3,9 @@
 
 // Public repository of the files the plugin needs besides the .prx (icon, challenge catalog): interverti/orbiskate-assets.
 #define RS_ASSETS_URL "https://git.lbxmb.fr/interverti/orbiskate-assets/raw/branch/main"
-// The plugin's own releases, in the main repository (dist/): updates.txt and the build it names are committed there by
-// .forgejo/workflows/release.yml, so a version and its manifest always come from the same commit.
-#define RS_DIST_URL "https://git.lbxmb.fr/interverti/orbiskate/raw/branch/main/dist"
+// The plugin's own update channel: a release kept on the fixed tag `update`, whose assets the release workflow replaces at
+// every version, so these URLs never move. Its updates.txt names the build of a version's own release, where it is frozen.
+#define RS_UPDATE_CHANNEL_URL "https://git.lbxmb.fr/interverti/orbiskate/releases/download/update"
 
 #include <stdint.h>
 

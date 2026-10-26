@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# OrbiSkate - release of a version: build the plugin, commit dist/updates.txt and the .prx it names to main, open the
-# Forgejo release.
+# OrbiSkate - release of a version: build the plugin, publish it and updates.txt as release assets, refresh the update
+# channel.
 #
 # A tag is the only thing that publishes: push v<RS_VERSION> (scripts/release/check_version.sh refuses a mismatch).
-# What a console downloads is dist/, in this repository: the manifest and the build always come from the same commit, and
-# the repository is the same one the sources (and the open beta) are read from.
+# Two releases come out of it:
+#   - v<version>: the build people download, its assets never change again;
+#   - `update` (fixed tag): the channel the plugin itself reads, its single asset updates.txt replaced at every release, so
+#     the URL compiled into the plugin (RS_UPDATE_CHANNEL_URL, src/core/download.h) never moves.
 name: release
 
 on:
@@ -43,45 +45,49 @@ jobs:
       - name: Build
         run: make CC=clang-18 LD_LLD=ld.lld-18 GAME_VER=1.29
 
-      # dist/ is the update channel: updates.txt names the .prx next to it, its SHA-256 and its size, and the plugin reads
-      # that file at every start (src/features/update/update.c). It goes on main, with the sources that built it.
-      - name: Publish dist/ on main
+      # The manifest names the asset of this version's own release, not the channel: what a console downloads is then frozen
+      # at this version, even if the channel moves to a newer one while it is downloading.
+      - name: Write the update manifest
         run: |
           set -euo pipefail
-          git fetch --quiet origin main
-          git reset --hard --quiet FETCH_HEAD
-          mkdir -p dist
-          cp build/1.29/orbiskate.prx dist/orbiskate-1.29.prx
-          URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/raw/branch/main/dist/orbiskate-1.29.prx"
-          NOTES="$(git log --no-merges --pretty='- %s' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD | head -n 40)"
-          bash scripts/release/manifest.sh "$VERSION" 1.29 dist/orbiskate-1.29.prx "$URL" "$NOTES" > dist/updates.txt
-          cat dist/updates.txt
-          git config user.name "OrbiSkate release"
-          git config user.email "orbiskate@lbxmb.fr"
-          git add dist
-          if git diff --cached --quiet; then
-            echo "dist/ already holds this build"
-            exit 0
-          fi
-          # A release commit is data, not a change to build: one build run per release is enough.
-          git commit --quiet -m "Release ${VERSION}: dist/ [skip ci]"
-          git push --quiet origin HEAD:main
-          echo "published ${VERSION} in dist/ on main"
+          URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/orbiskate-1.29.prx"
+          NOTES="$(git log --no-merges -n 40 --pretty='- %s' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD)"
+          bash scripts/release/manifest.sh "$VERSION" 1.29 build/1.29/orbiskate.prx "$URL" "$NOTES" > updates.txt
+          cat updates.txt
 
-      - name: Create the Forgejo release
+      - name: Create the release and refresh the update channel
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
-          MANIFEST="$(head -n 20 dist/updates.txt)"
-          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThe plugin checks this release by itself: dist/updates.txt on main is what a console reads at start, and the build it names is dist/orbiskate-1.29.prx in the same commit.\n\n```\n%s```\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. Previous builds are kept as orbiskate.prx.bak by the update.\n' "$VERSION" "$MANIFEST")"
-          JSON="$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
-            "$GITHUB_REF_NAME" "$VERSION" "$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' <<<"$BODY")")"
-          ID="$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
-            -d "$JSON" "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-          for f in dist/orbiskate-1.29.prx dist/updates.txt; do
-            curl -fsS -X POST -H "Authorization: token $TOKEN" \
-              -F "attachment=@$f" "$API/releases/$ID/assets?name=$(basename "$f")" >/dev/null
-            echo "uploaded $(basename "$f")"
+          api() { curl -fsS -H "Authorization: token ${TOKEN}" -H "Content-Type: application/json" "$@"; }
+          json_str() { python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))'; }
+          upload() { # upload <release-id> <file> <asset-name>
+            curl -fsS -H "Authorization: token ${TOKEN}" -F "attachment=@$2" "$API/releases/$1/assets?name=$3" >/dev/null
+            echo "uploaded $3 to release $1"
+          }
+          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.\n' "$VERSION")"
+          ID="$(api -X POST \
+            -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
+              "$GITHUB_REF_NAME" "$VERSION" "$(json_str <<<"$BODY")")" \
+            "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          upload "$ID" build/1.29/orbiskate.prx orbiskate-1.29.prx
+          upload "$ID" updates.txt updates.txt
+
+          # The channel: same tag and URLs every time, its assets replaced. A console only ever sees the newest manifest.
+          CH="$(api "$API/releases/tags/update" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null || true)"
+          if [ -z "$CH" ]; then
+            CH_BODY="Moving release: its updates.txt names the newest OrbiSkate build, replaced at every release. The plugin reads it at start (src/features/update/update.c). The tag is not a source state."
+            CH="$(api -X POST \
+              -d "$(printf '{"tag_name":"update","name":"OrbiSkate update channel","body":%s,"prerelease":true}' "$(json_str <<<"$CH_BODY")")" \
+              "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+            echo "created the update channel release"
+          fi
+          for asset in $(api "$API/releases/$CH/assets" | python3 -c 'import json,sys; [print(a["id"]) for a in json.load(sys.stdin)]'); do
+            curl -fsS -X DELETE -H "Authorization: token ${TOKEN}" "$API/releases/$CH/assets/$asset" >/dev/null \
+              || echo "asset $asset was already gone"
           done
+          upload "$CH" updates.txt updates.txt
+          api -X PATCH -d "$(printf '{"name":"OrbiSkate update channel (%s)"}' "$VERSION")" "$API/releases/$CH" >/dev/null
+          echo "update channel now announces $VERSION"
