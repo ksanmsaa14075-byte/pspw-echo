@@ -73,3 +73,5 @@ int logo_start(void) {
     rs_log("OrbiSkate: logo: serving the icon on port %d", RS_LOGO_PORT);
     return 1;
 }
+
+int logo_ready(void) { return s_listen >= 0; }

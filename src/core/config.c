@@ -21,6 +21,9 @@ static struct {
     {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1}, {"local_travel", 1}, {"local_bus_stops", 1}, {"unlock_bus_stops", 1},
     {"offline_settings", 1}, {"board_wear", 1}, {"ea_block", 1}, {"local_native_settings", 1}, {"local_cosmetics", 1}, {"local_objects", 1}, {"complete_challenges", 1},
     {"pause_tabs_probe", 1}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"mp_remote", 1}, {"mp_cosmetics", 1}, {"mp_objects", 1}, {"voice", 1}, {"mp_collision", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 1}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"gpu_overlay", 0}, {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"trace_export", 1}, {"log_placements", 1}, {"local_placements", 1}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"crash_log", 1},
+    // Update of the plugin itself (features/update/): the check and the download run on their own thread. auto_update=0
+    // only announces a new build (toast + menu); a downloaded one is installed at the next start either way.
+    {"update_check", 1}, {"auto_update", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch.
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0},
     // First person camera: no hook or patch of its own, nothing happens until the SKATER > FIRST PERSON toggle (off each boot)

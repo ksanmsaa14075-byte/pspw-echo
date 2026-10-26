@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# OrbiSkate - release of a version: build the plugin, publish updates.txt and the .prx the update check reads.
+#
+# A tag is the only thing that publishes: push v<RS_VERSION> (scripts/release/check_version.sh refuses a mismatch) and
+# this workflow builds 1.29, opens the release, then copies the .prx and the manifest into interverti/orbiskate-assets,
+# which is what a console downloads (raw URLs, no account).
+#
+# Secrets:
+#   ASSETS_TOKEN  Forgejo token with write access to interverti/orbiskate-assets. Without it the release is created but
+#                 the assets repo is left alone (no console can see the update).
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: docker
+    container:
+      image: catthehacker/ubuntu:act-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: true # SQLite is built from reference/ReSkate/External/sqlite
+          fetch-depth: 0 # the notes list the commits since the previous tag
+
+      - name: Install clang-18 and lld
+        run: |
+          SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
+          $SUDO apt-get update
+          $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates
+          clang-18 --version
+          ld.lld-18 --version
+
+      - name: Setup toolchain
+        run: bash scripts/ci/setup-toolchain.sh
+
+      - name: Check the tag against the plugin version
+        run: |
+          VERSION="$(bash scripts/release/check_version.sh "${GITHUB_REF_NAME}")"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "releasing $VERSION"
+
+      - name: Build
+        run: make CC=clang-18 LD_LLD=ld.lld-18 GAME_VER=1.29
+
+      - name: Stage the artifact and the manifest
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp build/1.29/orbiskate.prx out/orbiskate-1.29.prx
+          URL="https://git.lbxmb.fr/interverti/orbiskate-assets/raw/branch/main/prx/orbiskate-1.29.prx"
+          NOTES="$(git log --no-merges --pretty='- %s' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD | head -n 40)"
+          bash scripts/release/manifest.sh "$VERSION" 1.29 out/orbiskate-1.29.prx "$URL" "$NOTES" > out/updates.txt
+          cat out/updates.txt
+          ls -l out/
+
+      - name: Publish the .prx and the manifest for the console
+        env:
+          ASSETS_TOKEN: ${{ secrets.ASSETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ASSETS_TOKEN:-}" ]; then
+            echo "::warning::ASSETS_TOKEN is not set: orbiskate-assets not updated, no console can see this release"
+            exit 0
+          fi
+          git clone --quiet "https://orbiskate-release:${ASSETS_TOKEN}@git.lbxmb.fr/interverti/orbiskate-assets.git" assets
+          mkdir -p assets/prx
+          cp out/orbiskate-1.29.prx assets/prx/orbiskate-1.29.prx
+          cp out/updates.txt assets/updates.txt
+          cd assets
+          git config user.name "OrbiSkate release"
+          git config user.email "orbiskate@lbxmb.fr"
+          git add prx/orbiskate-1.29.prx updates.txt
+          if git diff --cached --quiet; then
+            echo "assets repo already up to date"
+          else
+            git commit --quiet -m "Plugin ${VERSION}: orbiskate-1.29.prx and updates.txt"
+            git push --quiet origin HEAD
+            echo "published $VERSION to orbiskate-assets"
+          fi
+
+      - name: Create the Forgejo release
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          API="${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}"
+          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThe plugin checks this release by itself: build %s of the update manifest in orbiskate-assets is what a console sees.\n\n```\n%s```\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. Previous builds are kept as orbiskate.prx.bak by the update.\n' "$VERSION" "$VERSION" "$(cat out/updates.txt)")"
+          JSON="$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
+            "$GITHUB_REF_NAME" "$VERSION" "$(python3 -c 'import json,sys; print(json.dumps(sys.stdin.read()))' <<<"$BODY")")"
+          ID="$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
+            -d "$JSON" "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+          for f in out/orbiskate-1.29.prx out/updates.txt; do
+            curl -fsS -X POST -H "Authorization: token $TOKEN" \
+              -F "attachment=@$f" "$API/releases/$ID/assets?name=$(basename "$f")" >/dev/null
+            echo "uploaded $(basename "$f")"
+          done

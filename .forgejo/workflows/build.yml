@@ -33,6 +33,9 @@ jobs:
       - name: Setup toolchain
         run: bash scripts/ci/setup-toolchain.sh
 
+      - name: Check the plugin's SHA-256 on the host
+        run: bash scripts/check_sha256.sh
+
       - name: Build
         run: make CC=clang-18 LD_LLD=ld.lld-18 GAME_VER=${{ matrix.game_ver }}
 

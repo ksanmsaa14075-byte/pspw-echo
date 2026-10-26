@@ -112,6 +112,18 @@ config file. Options changed in the menu are kept in `/data/OrbiSkate/menu.ini`.
 
 The plugin writes its log to `/data/OrbiSkate/orbiskate.log` and to the GoldHEN klog.
 
+### Updates
+
+A few seconds after the game starts, then every six hours, the plugin reads `updates.txt` from the
+[public assets repository](https://git.lbxmb.fr/interverti/orbiskate-assets) and compares the version there with its own.
+When a newer build is published for the same game update, it downloads it, verifies its SHA-256 and **installs it the next
+time the game starts** (the running plugin cannot be replaced while it is loaded). The previous build is kept as
+`/data/GoldHEN/plugins/orbiskate.prx.bak`: if a new build does not boot, copy that file back over `orbiskate.prx` with FTP.
+
+The HOME page shows the version and the state of the check; **Cross** checks again right away. `update_check=0` turns the
+check off and `auto_update=0` only announces a new build (see `RS_CONFIG` below). Only a plugin installed under
+`/data/GoldHEN/plugins/orbiskate.prx` is updated by itself: under another name, the update is skipped.
+
 ## Building
 
 The reference build is the Forgejo CI ([`.forgejo/workflows/build.yml`](.forgejo/workflows/build.yml)), on every push and pull request to `main`.
@@ -124,6 +136,17 @@ make                                 # produces build/1.29/orbiskate.prx (GAME_V
 ```
 
 The backend is a single Go program; see [`backend/README.md`](backend/README.md) to build and host it.
+
+### Releasing
+
+The version lives in [`src/core/version.h`](src/core/version.h): bump `RS_VERSION` and `RS_VERSION_HEX`, commit, then push the
+tag `v<version>`. The [release workflow](.forgejo/workflows/release.yml) builds game update 1.29, refuses a tag that does not
+match the version, opens the Forgejo release with the `.prx` attached, and publishes `prx/orbiskate-1.29.prx` and
+`updates.txt` to the assets repository, which is what a console downloads. It needs an `ASSETS_TOKEN` secret with write
+access to that repository; without it the release is created and no console sees it.
+
+The backend is released on its own: `make -C backend dist`, publish the binary to the assets repository, then reinstall the
+server from the panel (its egg downloads the binary on install).
 
 ## Repository layout
 

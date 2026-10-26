@@ -18,6 +18,7 @@ extern "C" {
 #include "features/skater/dark_pop.h"
 #include "features/skater/freecam.h"
 #include "features/multiplayer/spectate.h"
+#include "features/update/update.h"
 #include "features/multiplayer/voice.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
@@ -641,6 +642,20 @@ static void draw_home_page(void) {
     if (home_tile("##go-settings", "SETTINGS", "Controls, screen, performance", size, true, false,
                   "How the menu looks, the frame rate, the game's switches.", false))
         open_page(PAGE_SETTINGS);
+    ImGui::Dummy(ImVec2(0, px(18)));
+
+    // The build and its update state: the plugin checks updates.txt in the assets repo at start and downloads a newer
+    // .prx in the background (features/update/), which installs the next time the game starts.
+    heading("VERSION");
+    char version[96];
+    snprintf(version, sizeof(version), "v%s - %s", update_version(), update_state_text());
+    const int update_st = update_state();
+    if (home_tile("##update", "ORBISKATE", version, ImVec2(width * 2 + gap, size.y), true,
+                  update_st == UPDATE_AVAILABLE || update_st == UPDATE_STAGED,
+                  "Cross checks for a new build now. One that is downloaded installs the next time the game starts; the "
+                  "previous build is kept as orbiskate.prx.bak.",
+                  false))
+        update_request_check();
 }
 
 // ReSkate's multiplayer pages (Extension/UI/Overlay/multiplayer_lobbies.cpp, multiplayer_menu.cpp host_page,

@@ -31,13 +31,24 @@ int32_t rs_http_context(void) {
     return s_http;
 }
 
+// One download at a time: the save thread fetches the catalogs and the update thread fetches the manifest and the new
+// plugin, and they share the read buffer below and one SceHttp context. The winner is the only one touching either.
+static volatile int s_busy;
+static void download_lock(void) {
+    while (__sync_lock_test_and_set(&s_busy, 1))
+        sceKernelUsleep(1000);
+}
+
 // Downloads `url` to `path` (through `path`.part, renamed on success). Off the game thread only: it blocks up to a few
 // timeouts. Returns 1 on success; on any failure the existing file is left as is.
 int rs_download(const char *url, const char *path) {
     rs_log("OrbiSkate: download %s: start", url);
+    download_lock();
     int32_t http = rs_http_context();
-    if (http < 0)
+    if (http < 0) {
+        __sync_lock_release(&s_busy);
         return 0;
+    }
     char part[160];
     snprintf(part, sizeof(part), "%s.part", path);
     int32_t tmpl = sceHttpCreateTemplate(http, "OrbiSkate", ORBIS_HTTP_VERSION_1_1, 1);
@@ -81,6 +92,7 @@ done:
         sceHttpDeleteConnection(conn);
     if (tmpl >= 0)
         sceHttpDeleteTemplate(tmpl);
+    __sync_lock_release(&s_busy);
     rs_log("OrbiSkate: download %s: %s (HTTP %d, %lu bytes)", url, ok ? "saved" : "FAILED, local copy kept", status,
            (unsigned long)total);
     return ok;

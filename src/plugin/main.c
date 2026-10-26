@@ -17,38 +17,24 @@
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
 #include "core/common.h"
+#include "core/version.h"
 #include "features/multiplayer/remote_board.h"
+#include "features/update/update.h"
+#include "plugin/logo.h"
+#include "plugin/notify.h"
 
 // Metadata read by the GoldHEN plugin loader.
 attr_public const char *g_pluginName = "orbiskate";
 attr_public const char *g_pluginDesc = "OrbiSkate";
 attr_public const char *g_pluginAuth = "OrbiSkate contributors";
-attr_public uint32_t g_pluginVersion = 0x00000001;
+attr_public uint32_t g_pluginVersion = RS_VERSION_HEX;
 
-// ShellUI downloads the icon itself: it must be an http(s) URL it can reach (a /data path shows a plain blue square).
-// The plugin serves its built-in icon on the loopback (plugin/logo.c) and falls back to the public one when that server
-// cannot start, so a toast always carries an icon URL.
-#include "plugin/logo.h"
-#define RS_LOGO_FALLBACK_URI RS_ASSETS_URL "/orbiskate.png"
-
-// Toasts with the logo. sceKernelSendNotificationRequest only queues them (the system shows each one about 5 s, in order),
-// so no thread is needed.
-static void notify(const char *message, const char *icon) {
-    static OrbisNotificationRequest req; // 3 KiB: not on the stack
-    memset(&req, 0, sizeof(req));
-    req.type = NotificationRequest;
-    req.targetId = -1;
-    req.useIconImageUri = 1;
-    strncpy(req.message, message, sizeof(req.message) - 1);
-    strncpy(req.iconUri, icon, sizeof(req.iconUri) - 1);
-    int rc = sceKernelSendNotificationRequest(0, &req, sizeof(req), 0);
-    rs_log("OrbiSkate: notification rc=%d icon %s", rc, icon);
-}
-
+// The icon server (plugin/logo.c) has to be up before the first toast: ShellUI fetches the icon itself. rs_notify falls
+// back to the public icon when the server could not start, so a toast always carries an icon URL.
 static void notify_loaded(void) {
-    const char *icon = logo_start() ? RS_LOGO_URI : RS_LOGO_FALLBACK_URI;
-    notify("OrbiSkate\nMade by interverti and Ex", icon);
-    notify("L3+R3 to open the OrbiSkate menu", icon);
+    logo_start();
+    rs_notify("OrbiSkate " RS_VERSION "\nMade by interverti and Ex");
+    rs_notify("L3+R3 to open the OrbiSkate menu");
 }
 
 static volatile int g_plugin_inited = 0;
@@ -59,7 +45,7 @@ static int32_t do_plugin_init(void) {
 
     g_t0_us = sceKernelGetProcessTime();
     rs_log_reset();
-    rs_log("OrbiSkate loaded (init called), plugin built %s %s", __DATE__, __TIME__);
+    rs_log("OrbiSkate %s loaded (init called), plugin built %s %s", RS_VERSION, __DATE__, __TIME__);
 
     // Read-only on the game: no hook, no memory write.
     if (!find_main_module()) {
@@ -91,6 +77,9 @@ static int32_t do_plugin_init(void) {
     if (cfg_enabled("save_db") && !save_db_start((cfg_enabled("local_challenges") ? SAVE_DB_LOAD_CHALLENGES : 0) |
                                                     (cfg_enabled("local_cosmetics") ? SAVE_DB_LOAD_COSMETICS : 0)))
         rs_log("OrbiSkate: save db: scePthreadCreate failed");
+    // Update of the plugin itself (features/update/): file I/O and HTTP on its own thread, no game call. Returns at once.
+    if (!update_start())
+        rs_log("OrbiSkate: update: scePthreadCreate failed");
     // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
     verify_sites();
     patch_ea_block(); // before any DirtySock name lookup

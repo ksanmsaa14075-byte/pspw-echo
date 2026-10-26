@@ -111,6 +111,11 @@ conteneur `catthehacker/ubuntu:act-24.04`), déclenchée sur push et pull reques
 La CI ne construit que la 1.29 pour l'instant (matrice `game_ver`, 1.25 et 1.30 retirées). Artefact : **`orbiskate-1.29`**
 (contient `orbiskate.prx`), à télécharger depuis la page du run :
 `https://git.lbxmb.fr/interverti/orbiskate/actions` → run → *Artifacts*.
+
+**Release** : tag `v<RS_VERSION>` (`.forgejo/workflows/release.yml`) → build 1.29, release Forgejo avec le `.prx`, puis
+`prx/orbiskate-1.29.prx` et `updates.txt` poussés dans `orbiskate-assets` (secret `ASSETS_TOKEN`). Le plugin lit cet
+`updates.txt` et s'installe tout seul au démarrage suivant (`src/features/update/`, staging dans `/data/OrbiSkate/update/`).
+La version se change uniquement dans `src/core/version.h`.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
 Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scripts/ci/setup-toolchain.sh`) :

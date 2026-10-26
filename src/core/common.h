@@ -32,6 +32,15 @@
 #else
 #define RS_LOCAL_CHALLENGES 1
 #endif
+// The game update this build targets, as written in the release manifest (`game=`): the update check refuses a build
+// meant for another update instead of installing a plugin whose patches would all mismatch.
+#if defined(PS4_VERSION_125)
+#define RS_GAME_VER "1.25"
+#elif defined(PS4_VERSION_130)
+#define RS_GAME_VER "1.30"
+#else
+#define RS_GAME_VER "1.29"
+#endif
 #define RS_MENU_COUNTER_PERIOD_MS 10000u
 #define RS_FAKE_NP_ACCOUNT_ID 0x52534b41u // "RSKA"
 // FreeBSD open flags.
