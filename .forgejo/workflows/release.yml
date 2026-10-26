@@ -53,7 +53,9 @@ jobs:
           # The asset keeps the name the plugin installs it under (/data/OrbiSkate/update/orbiskate.prx, then
           # /data/GoldHEN/plugins/orbiskate.prx): one name in the release, on the console, in plugins.ini.
           URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/orbiskate.prx"
-          NOTES="$(git log --no-merges -n 40 --pretty='- %s' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD)"
+          # Since the previous version, not since any tag: the `update` channel tag sits on a release commit too.
+          PREVIOUS="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"
+          NOTES="$(git log --no-merges -n 40 --pretty='- %s' "$PREVIOUS"..HEAD)"
           bash scripts/release/manifest.sh "$VERSION" 1.29 build/1.29/orbiskate.prx "$URL" "$NOTES" > updates.txt
           cat updates.txt
 
