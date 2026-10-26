@@ -93,7 +93,10 @@ with open(sys.argv[1], "wb") as f:
     f.write(bytes((i * 37 + 11) % 251 for i in range(3 * 1024 * 1024)))
 EOF
 
-cc -O2 -Wall -Wextra -Wno-unused-parameter -DRS_HOST_TEST -I"$ROOT/src" \
+# CC when set (CI passes clang-18: the act image has no `cc`), else the host default.
+COMPILER="${CC:-cc}"
+command -v "$COMPILER" >/dev/null || { echo "check_sha256: no compiler ($COMPILER); pass CC=..." >&2; exit 1; }
+"$COMPILER" -O2 -Wall -Wextra -Wno-unused-parameter -DRS_HOST_TEST -I"$ROOT/src" \
     "$ROOT/src/core/sha256.c" "$TMP/main.c" -o "$TMP/test"
 set +e
 OUT="$(cd "$TMP" && ./test)"

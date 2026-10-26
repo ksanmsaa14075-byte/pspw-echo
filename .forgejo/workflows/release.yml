@@ -30,7 +30,7 @@ jobs:
         run: |
           SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates
+          $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates python3
           clang-18 --version
           ld.lld-18 --version
 
