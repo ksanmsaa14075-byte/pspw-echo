@@ -3,6 +3,7 @@
 #include "core/common.h"
 
 #include "core/sha256.h"
+#include "core/version.h"
 #include "features/update/update.h"
 #include "plugin/notify.h"
 
