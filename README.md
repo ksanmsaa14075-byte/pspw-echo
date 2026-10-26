@@ -51,7 +51,7 @@ Each phase starts only once the previous one works on a console.
 | Their skateboards | ✅ Works on console |
 | Objects placed in a session, shared by everyone | ✅ Works on console |
 | Nametags (name and distance over each player) | ✅ Works on console |
-| Text chat and session log (bottom-right corner, the touchpad types) | 🧪 Written, not tested yet |
+| Text chat and session log (bottom-right corner, the touchpad types) | ✅ Works on console |
 | PLAYERS card in the menu | ✅ Works on console |
 | Their skateboards' design and the deck's movement (16 bones) | ✅ Works on console |
 | Everyone on the host's map | ✅ Works on console |
