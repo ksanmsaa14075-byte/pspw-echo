@@ -157,7 +157,7 @@ Le backend est un seul programme Go ; voir [`backend/README.md`](../../../backen
 
 La version vit dans [`src/core/version.h`](../../../src/core/version.h) : augmentez `RS_VERSION` et `RS_VERSION_HEX`,
 commitez, puis poussez le tag `v<version>`. Le [workflow de release](../../../.forgejo/workflows/release.yml) compile la mise à
-jour 1.29 du jeu, refuse un tag qui ne correspond pas à la version, publie la release `v<version>` avec `orbiskate-1.29.prx`
+jour 1.29 du jeu, refuse un tag qui ne correspond pas à la version, publie la release `v<version>` avec `orbiskate.prx`
 et `updates.txt` en assets, puis remplace les assets de la release du canal `update`. Le manifeste que lit la console et le
 build qu'il nomme sont donc des assets de release : rien n'est commité dans l'arbre, et aucun autre dépôt n'est à mettre à
 jour.

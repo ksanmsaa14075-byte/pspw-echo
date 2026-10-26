@@ -145,7 +145,7 @@ The backend is a single Go program; see [`backend/README.md`](backend/README.md)
 
 The version lives in [`src/core/version.h`](src/core/version.h): bump `RS_VERSION` and `RS_VERSION_HEX`, commit, then push the
 tag `v<version>`. The [release workflow](.forgejo/workflows/release.yml) builds game update 1.29, refuses a tag that does not
-match the version, publishes the release `v<version>` with `orbiskate-1.29.prx` and `updates.txt` attached, then replaces
+match the version, publishes the release `v<version>` with `orbiskate.prx` and `updates.txt` attached, then replaces
 the assets of the `update` channel release. Both the manifest a console reads and the build it names are release assets;
 nothing is committed to the tree, and no other repository has to be pushed to.
 

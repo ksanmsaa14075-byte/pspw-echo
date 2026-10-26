@@ -50,7 +50,9 @@ jobs:
       - name: Write the update manifest
         run: |
           set -euo pipefail
-          URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/orbiskate-1.29.prx"
+          # The asset keeps the name the plugin installs it under (/data/OrbiSkate/update/orbiskate.prx, then
+          # /data/GoldHEN/plugins/orbiskate.prx): one name in the release, on the console, in plugins.ini.
+          URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/orbiskate.prx"
           NOTES="$(git log --no-merges -n 40 --pretty='- %s' "$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"..HEAD)"
           bash scripts/release/manifest.sh "$VERSION" 1.29 build/1.29/orbiskate.prx "$URL" "$NOTES" > updates.txt
           cat updates.txt
@@ -72,7 +74,7 @@ jobs:
             -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
               "$GITHUB_REF_NAME" "$VERSION" "$(json_str <<<"$BODY")")" \
             "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
-          upload "$ID" build/1.29/orbiskate.prx orbiskate-1.29.prx
+          upload "$ID" build/1.29/orbiskate.prx orbiskate.prx
           upload "$ID" updates.txt updates.txt
 
           # The channel: same tag and URLs every time, its assets replaced. A console only ever sees the newest manifest.
