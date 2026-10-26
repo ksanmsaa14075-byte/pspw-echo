@@ -13,6 +13,7 @@ enum {
     UPDATE_AVAILABLE,   // newer version published, not downloaded (auto_update off, or the download failed)
     UPDATE_DOWNLOADING, // fetching the new .prx
     UPDATE_STAGED,      // downloaded and verified: installed the next time the game starts
+    UPDATE_UNPUBLISHED, // no manifest published yet (the release workflow writes it): this build is the newest
     UPDATE_FAILED,      // the check or the download failed (offline, bad manifest, bad checksum)
 };
 

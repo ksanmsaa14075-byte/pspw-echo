@@ -11,3 +11,6 @@ int32_t rs_net_pool(void);
 int32_t rs_http_context(void);
 
 int rs_download(const char *url, const char *path);
+
+// HTTP status of the last rs_download (0 if the request never got one): 404 means the file is not published yet.
+int rs_download_status(void);

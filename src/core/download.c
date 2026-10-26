@@ -34,6 +34,9 @@ int32_t rs_http_context(void) {
 // One download at a time: the save thread fetches the catalogs and the update thread fetches the manifest and the new
 // plugin, and they share the read buffer below and one SceHttp context. The winner is the only one touching either.
 static volatile int s_busy;
+// HTTP status of the last download (0 when the request never got one): the caller tells a 404, meaning the file is not
+// published yet, from a network failure.
+static volatile int s_last_status;
 static void download_lock(void) {
     while (__sync_lock_test_and_set(&s_busy, 1))
         sceKernelUsleep(1000);
@@ -44,6 +47,7 @@ static void download_lock(void) {
 int rs_download(const char *url, const char *path) {
     rs_log("OrbiSkate: download %s: start", url);
     download_lock();
+    s_last_status = 0;
     int32_t http = rs_http_context();
     if (http < 0) {
         __sync_lock_release(&s_busy);
@@ -92,8 +96,11 @@ done:
         sceHttpDeleteConnection(conn);
     if (tmpl >= 0)
         sceHttpDeleteTemplate(tmpl);
+    s_last_status = status;
     __sync_lock_release(&s_busy);
     rs_log("OrbiSkate: download %s: %s (HTTP %d, %lu bytes)", url, ok ? "saved" : "FAILED, local copy kept", status,
            (unsigned long)total);
     return ok;
 }
+
+int rs_download_status(void) { return s_last_status; }

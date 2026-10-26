@@ -196,7 +196,14 @@ static void install_staged(void) {
 static void check_once(void) {
     sceKernelMkdir(RS_UPDATE_DIR, 0777); // RS_LOG_DIR is created by rs_log at start
     if (!rs_download(RS_UPDATE_URL, RS_UPDATE_MANIFEST)) {
-        s_state = UPDATE_FAILED;
+        // 404 is the normal state before the first tagged release (only the release workflow publishes the manifest), so
+        // it is not a failure: any other status (offline, server error) is.
+        if (rs_download_status() == 404) {
+            rs_log("OrbiSkate: update: no release published yet, %s stays as is", RS_VERSION);
+            s_state = UPDATE_UNPUBLISHED;
+        } else {
+            s_state = UPDATE_FAILED;
+        }
         return; // the previous manifest stays: a console offline at boot keeps what it knows
     }
     static char text[1024];
@@ -292,6 +299,7 @@ void update_request_check(void) { s_request = 1; }
 const char *update_state_text(void) {
     switch (s_state) {
     case UPDATE_CURRENT:
+    case UPDATE_UNPUBLISHED: // no release published yet: this build is the newest one there is
         return "up to date";
     case UPDATE_AVAILABLE:
         return "update available, press Cross";
