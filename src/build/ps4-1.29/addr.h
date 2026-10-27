@@ -740,6 +740,7 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_CORE_CONTEXT 0x3c0
 #define ADDR_CORE_OFFBOARD 0x3a8                      // off-board owner, built by the core constructor
 #define ADDR_CORE_MOVEMENT 0x3b0                      // active movement controller (the owner while off-board)
+#define ADDR_CORE_CAUSES 0x428                        // bail cause collector, its +0x20 is the context
 #define ADDR_CORE_BOARD 0x430
 #define ADDR_CORE_RIG 0x438
 #define ADDR_CTX_DT 0x17cc                            // float physics step (PC 0x17ec)

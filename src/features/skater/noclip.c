@@ -15,6 +15,7 @@
 #include "core/common.h"
 #include "features/skater/noclip.h"
 #include "features/skater/freecam.h"
+#include "features/skater/no_bail.h"
 #include <math.h>
 
 #if defined(ADDR_OFFBOARD_VTABLE)
@@ -220,6 +221,7 @@ static void physics_pre_hook(uint64_t core) {
     Flight f;
     float in[3] = {0, 0, 0}, v[3], *sv;
     int flying = 0, active = 0, riding = 0;
+    rs_no_bail_reset_causes(core);
     ((core_fn)g_pre_detour.StubPtr)(core); // the state the update will run is chosen here
     g_step.core = 0;
     __sync_add_and_fetch(&g_calls, 1);
@@ -252,6 +254,7 @@ static void physics_pre_hook(uint64_t core) {
 
 // After the movement update (the call that follows it in the core's update): ReSkate's post-update writes.
 static void physics_post_hook(uint64_t core) {
+    rs_no_bail_reset_causes(core); // before the animation publishes the causes
     if (g_step.core == core) {
         g_step.core = 0;
         flight_after(&g_step.f, g_step.in, g_step.flying, g_step.active, g_step.riding);

@@ -57,3 +57,21 @@ void hook_no_bail(void) {
 
 int rs_no_bail_hooked(void) { return g_hooked; }
 unsigned long long rs_no_bail_filtered(void) { return g_filtered; }
+
+// The game's own per-step reset of the cause collector (core+0x428), inlined at IDA 0x86303ee: count at +0xe0 and the cause bytes and
+// magnitudes in +0x28..+0xd8. ReSkate resets it at the consumers (animation publish, skeleton response) so no cause reaches the bail
+// animation; here at the physics hooks (noclip.c). Game thread. notes/re/skater_no_bail.md
+#if defined(ADDR_CORE_CAUSES)
+void rs_no_bail_reset_causes(uint64_t core) {
+    uint64_t causes, ctx;
+    if (!cfg_enabled("no_bail") && !rs_noclip_flying())
+        return;
+    if (!read_u64(core + ADDR_CORE_CAUSES, &causes) || !read_u64(core + ADDR_CORE_CONTEXT, &ctx) || !causes ||
+        !readable(causes, 0xe4, NULL, NULL) || *(const volatile uint64_t *)(causes + 0x20) != ctx)
+        return;
+    memset((void *)(causes + 0x28), 0, 0xb0);
+    *(volatile uint32_t *)(causes + 0xe0) = 0;
+}
+#else
+void rs_no_bail_reset_causes(uint64_t core) { (void)core; }
+#endif
