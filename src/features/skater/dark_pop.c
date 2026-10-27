@@ -29,7 +29,7 @@ static const CtxBit kBail[] = {{ADDR_CTX_WORD_A, 15}, {ADDR_CTX_WORD_A, 46}, {AD
                                {ADDR_CTX_WORD_C, 10}, {ADDR_CTX_WORD_E, 8},  {ADDR_CTX_WORD_E, 27}};
 
 // Game thread only (the selector hook), apart from the menu reading the status.
-static int g_armed, g_need_release, g_raised_a, g_raised_b, g_live, g_board_ok;
+static int g_airborne, g_armed, g_need_release, g_raised_a, g_raised_b, g_live, g_board_ok;
 static unsigned g_live_ticks, g_guard;
 static float g_board_up;
 static uint64_t g_routes, g_pops, g_selector;
@@ -161,13 +161,17 @@ void rs_no_bail_clear_context(uint64_t ctx) {
         return;
     // The bail package without bit 8 of word E (the player's own dismount): the whole package froze the left stick (user report 2026-10-27)
     // and the two request bits alone left falls (201 -> 504 in the log), so the collision bail words go too.
-    for (size_t i = 0; i < sizeof(kBail) / sizeof(kBail[0]); i++)
-        if (!(kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 8))
+    // The collision words (A46.., C10) also steer on the ground: cleared only in the air states 200..299, where the falls start (user report: left stick dead).
+    for (size_t i = 0; i < sizeof(kBail) / sizeof(kBail[0]); i++) {
+        int request = (kBail[i].word == ADDR_CTX_WORD_A && kBail[i].bit == 15) || (kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 27);
+        if ((request || g_airborne) && !(kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 8))
             clear_bit(ctx, kBail[i]);
+    }
 }
 
-void rs_no_bail_clear_requests(uint64_t selector) {
+void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) {
     uint64_t ctx = 0;
+    g_airborne = current >= kAir && current < kWipeout;
     if (read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx))
         rs_no_bail_clear_context(ctx);
 }
@@ -181,6 +185,6 @@ void rs_dark_pop_status(RsDarkPopStatus *out) {
 void rs_dark_pop_before(uint64_t selector, uint32_t current) { (void)selector, (void)current; }
 uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen) { return (void)selector, (void)current, chosen; }
 void rs_dark_pop_status(RsDarkPopStatus *out) { memset(out, 0, sizeof(*out)); }
-void rs_no_bail_clear_requests(uint64_t selector) { (void)selector; }
+void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) { (void)selector, (void)current; }
 void rs_no_bail_clear_context(uint64_t ctx) { (void)ctx; }
 #endif

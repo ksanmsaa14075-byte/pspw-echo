@@ -20,7 +20,7 @@ static volatile uint64_t g_filtered;
 static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, double x1) {
     rs_dark_pop_before(selector, current);
     if (cfg_enabled("no_bail") || rs_noclip_flying())
-        rs_no_bail_clear_requests(selector);
+        rs_no_bail_clear_requests(selector, current);
     uint32_t next = rs_dark_pop_after(selector, current, ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1));
     // ponytail: every selector, not only the local skater's (ReSkate checks the owner); fine offline, add the check with multiplayer
     // Only 300 is held, as ReSkate: a 504 refused from the air kept the skater in state 200 on the ground (jumps, landings and slams broke, 2026-10-27);

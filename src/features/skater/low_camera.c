@@ -63,23 +63,13 @@ static int functions(set_mode_fn *mode, set_transform_fn *transform) {
 }
 
 // Low behind the board: tunable from menu.ini (lc_height, lc_distance, lc_pitch) without a rebuild.
-static float g_pitch_add; // degrees from the right stick, on top of lc_pitch
+static float g_pitch_add; // unused now (kept 0)
 
 static void frame(const float *root, float seconds, float *m) {
     const float *pos = root + 12;
     float vx = (pos[0] - g_last[0]) / seconds, vz = (pos[2] - g_last[2]) / seconds, speed = sqrtf(vx * vx + vz * vz);
-    // The right stick orbits (x) and tilts (y) the camera, as the game's own camera: while it is held the heading stays where the player put it.
-    OverlayPadFlight pad;
-    overlay_pad_flight(&pad);
-    float sx = overlay_menu_open() ? 0.0f : pad.rx / 1000.0f, sy = overlay_menu_open() ? 0.0f : pad.ry / 1000.0f;
-    sx = fabsf(sx) < 0.15f ? 0.0f : sx, sy = fabsf(sy) < 0.15f ? 0.0f : sy;
-    if (sx != 0.0f) {
-        float a = sx * 2.2f * seconds, hx = g_hx + g_hz * a, hz = g_hz - g_hx * a, length = sqrtf(hx * hx + hz * hz);
-        if (length > .01f)
-            g_hx = hx / length, g_hz = hz / length;
-    }
-    if (sy != 0.0f)
-        g_pitch_add = clampf(g_pitch_add - sy * 50.0f * seconds, -30.0f, 40.0f);
+    // The right stick belongs to the skater: no orbit; distance, height and pitch are menu sliders.
+    const float sx = 0.0f;
     if (sx == 0.0f && speed > 1.0f && speed < 60.0f) { // the heading follows the travel a little behind, like spectate
         float turn = 1.0f - expf(-seconds / 0.25f), hx = g_hx + (vx / speed - g_hx) * turn, hz = g_hz + (vz / speed - g_hz) * turn;
         float length = sqrtf(hx * hx + hz * hz);
