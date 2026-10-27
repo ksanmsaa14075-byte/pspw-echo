@@ -177,7 +177,7 @@ int rs_no_bail_dismounting(uint64_t selector) {
 
 void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) {
     uint64_t ctx = 0;
-    g_airborne = current >= kAir && current < kWipeout;
+    g_airborne = (current >= kAir && current < kWipeout) || (current >= 400 && current < 500); // air, and the grinds (400s: the bail from a grind needs the collision words too)
     if (read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx))
         rs_no_bail_clear_context(ctx);
 }

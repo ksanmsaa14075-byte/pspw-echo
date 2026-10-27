@@ -63,6 +63,8 @@ static int functions(set_mode_fn *mode, set_transform_fn *transform) {
 }
 
 // Low behind the board: tunable from menu.ini (lc_height, lc_distance, lc_pitch) without a rebuild.
+// The entity root sits about at the pelvis (screenshot 2026-10-27: 0.08 m above it framed the torso), height is above the ground under the skater.
+static const float kRootAboveGround = 0.8f;
 static float g_pitch_add; // unused now (kept 0)
 
 static void frame(const float *root, float seconds, float *m) {
@@ -77,8 +79,8 @@ static void frame(const float *root, float seconds, float *m) {
             g_hx = hx / length, g_hz = hz / length;
     }
     memcpy(g_last, pos, sizeof(g_last));
-    float height = clampf(cfg_value("lc_height", 0.08f), 0.05f, 3.0f), distance = clampf(cfg_value("lc_distance", 1.0f), 0.6f, 8.0f);
-    float pitch = clampf(clampf(cfg_value("lc_pitch", 3.0f), -45.0f, 45.0f) + g_pitch_add, -60.0f, 60.0f) / 57.2958f; // degrees, positive looks up: the camera sits on the ground
+    float height = clampf(cfg_value("lc_height", 0.1f), 0.05f, 3.0f), distance = clampf(cfg_value("lc_distance", 1.5f), 0.6f, 8.0f);
+    float pitch = clampf(clampf(cfg_value("lc_pitch", 0.0f), -45.0f, 45.0f) + g_pitch_add, -60.0f, 60.0f) / 57.2958f; // degrees, positive looks up: the camera sits on the ground
     float cp = cosf(pitch), sp = sinf(pitch);
     float back[3] = {-g_hx * cp, -sp, -g_hz * cp}, right[3] = {back[2], 0, -back[0]};
     float flat = sqrtf(right[0] * right[0] + right[2] * right[2]);
@@ -89,7 +91,7 @@ static void frame(const float *root, float seconds, float *m) {
     float up[3] = {back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0]};
     // ponytail: no wall collision and no vertical smoothing; the game camera's own avoidance would need its graph values
     const float out[16] = {right[0], right[1], right[2], 0, up[0], up[1], up[2], 0, back[0], back[1], back[2], 0,
-                           pos[0] - g_hx * distance, pos[1] + height, pos[2] - g_hz * distance, 1};
+                           pos[0] - g_hx * distance, pos[1] - kRootAboveGround + height, pos[2] - g_hz * distance, 1};
     memcpy(m, out, sizeof(out));
 }
 
