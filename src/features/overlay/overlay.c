@@ -826,8 +826,12 @@ static void *overlay_thread(void *arg) {
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
             if (!g_layout.valid) { // first guess, validated on the console of 2026-10-21: display 2D thin, GPU base (a linear attribute: linear)
-                if (layout_init(&g_layout, g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN, 0))
+                // a PS4 Pro (and a PS5) running the game in Neo mode tiles its display buffers the Neo way: read as base, the panel is scrambled
+                const int neo = sceKernelIsNeoMode() == 1;
+                if (layout_init(&g_layout, g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN, neo))
                     g_layout_gen++;
+                rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
+                       sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
             } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 20) { // check it once the picture has detail
                 tries++;
                 g_detected = detect_tiling(g_buffers[cur]);
