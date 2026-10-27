@@ -216,6 +216,13 @@ typedef struct {
 static blit_entry g_order_buf[RS_UI_W * RS_UI_H];
 static uint32_t g_disp_buf[RS_UI_W * RS_UI_H];
 static uint32_t g_disp_buf2[RS_UI_W * RS_UI_H]; // CPU path: the panel is converted into one while the other is copied
+// PS4 Pro 4K (3840 wide): the panel is shown at x2 (nearest), too small otherwise. Its pixels are then not tabled one by one: one entry per
+// 8x8 display tile (a 4x4 block of the panel), the 64 pixels of a tile being consecutive in memory, row by row (checked in build_order).
+#define RS_TILE_COUNT ((RS_UI_W * 2 / 8) * (RS_UI_H * 2 / 8))
+static uint32_t g_tile_off[RS_TILE_COUNT];
+static int panel_scale(void) { return g_layout.valid && g_layout.neo4k && !cfg_enabled("gpu_overlay") ? 2 : 1; }
+static uint32_t ui_x(void) { return RS_UI_X * (uint32_t)panel_scale(); }
+static uint32_t ui_y(void) { return RS_UI_Y * (uint32_t)panel_scale(); }
 static blit_entry *g_order;
 static uint32_t g_order_n;
 static int g_order_gen;
@@ -235,9 +242,28 @@ static int build_order(void) {
     if (!g_disp)
         g_disp = g_disp_buf;
     g_order_n = 0;
+    if (panel_scale() == 2) {
+        const uint32_t tiles_x = RS_UI_W * 2 / 8, tiles_y = RS_UI_H * 2 / 8;
+        for (uint32_t ty = 0; ty < tiles_y; ty++)
+            for (uint32_t tx = 0; tx < tiles_x; tx++) {
+                uint32_t x = ui_x() + tx * 8, y = ui_y() + ty * 8;
+                uint64_t off = pixel_offset(&g_layout, x, y);
+                if (off >= 0xffffffffull || pixel_offset(&g_layout, x + 7, y + 7) != off + 252 || pixel_offset(&g_layout, x, y + 1) != off + 32) {
+                    rs_log("OrbiSkate: overlay: tile (%u,%u) is not row by row at offset 0x%llx, panel not drawn", tx, ty, (unsigned long long)off);
+                    return 0;
+                }
+                g_tile_off[ty * tiles_x + tx] = (uint32_t)off;
+            }
+        free(g_runs);
+        g_runs = NULL;
+        g_run_n = 0;
+        g_order_gen = g_layout_gen;
+        rs_log("OrbiSkate: [+%lu ms] overlay: panel x2 on %u tiles for layout 0x%x gpu %d", elapsed_ms(), tiles_x * tiles_y, g_layout.mode, g_layout.gpu);
+        return 1;
+    }
     for (uint32_t y = 0; y < RS_UI_H; y++)
         for (uint32_t x = 0; x < RS_UI_W; x++) {
-            uint64_t off = pixel_offset(&g_layout, RS_UI_X + x, RS_UI_Y + y);
+            uint64_t off = pixel_offset(&g_layout, ui_x() + x, ui_y() + y);
             if (off < 0xffffffffull)
                 g_order[g_order_n++] = (blit_entry){(uint32_t)off, y * RS_UI_W + x};
         }
@@ -299,6 +325,11 @@ static int format_handled(void) {
 static int convert(const uint32_t *img) {
     if (!format_handled())
         return 0;
+    if (panel_scale() == 2) { // the panel as it is, in display format; blit() spreads it over the tiles
+        for (uint32_t i = 0; i < RS_UI_W * RS_UI_H; i++)
+            g_disp[i] = to_display(img[i]);
+        return 1;
+    }
     for (uint32_t i = 0; i < g_order_n; i++)
         g_disp[i] = to_display(img[g_order[i].idx]);
     return 1;
@@ -581,12 +612,25 @@ int overlay_grab_frame(const void *buf, uint8_t *dst, int dw, int dh) {
 
 // The critical part, right after a flip: the display is already scanning this buffer, so only memcpy of converted runs.
 static void blit(uint8_t *base, const uint32_t *src) {
+    if (panel_scale() == 2) {
+        const uint32_t tiles_x = RS_UI_W * 2 / 8, tiles_y = RS_UI_H * 2 / 8;
+        for (uint32_t ty = 0; ty < tiles_y; ty++)
+            for (uint32_t tx = 0; tx < tiles_x; tx++) {
+                uint32_t *dst = (uint32_t *)(base + g_tile_off[ty * tiles_x + tx]);
+                for (uint32_t dy = 0; dy < 8; dy++) {
+                    const uint32_t *row = src + (ty * 4 + dy / 2) * RS_UI_W + tx * 4;
+                    for (uint32_t dx = 0; dx < 8; dx++)
+                        *dst++ = row[dx / 2];
+                }
+            }
+        return;
+    }
     for (uint32_t i = 0; i < g_run_n; i++)
         memcpy(base + g_runs[i].off, src + g_runs[i].start, (size_t)g_runs[i].count * 4);
 }
 
 static int panel_fits(void) {
-    return g_layout.valid && g_attr.width >= RS_UI_X + RS_UI_W && g_attr.height >= RS_UI_Y + RS_UI_H && g_order && g_order_gen == g_layout_gen;
+    return g_layout.valid && g_attr.width >= ui_x() + RS_UI_W * (uint32_t)panel_scale() && g_attr.height >= ui_y() + RS_UI_H * (uint32_t)panel_scale() && g_order && g_order_gen == g_layout_gen;
 }
 
 // The panel last converted, ready to copy (NULL: none yet). The ImGui frame and its software rasterizer take 13-26 ms,
@@ -812,7 +856,7 @@ static void gpu_update(uint32_t flips) {
     static uint32_t converted_serial, swap_submit;
     static int was_open;
     int open = overlay_menu_open() && g_world_ready;
-    if (!open || !g_layout.valid || g_attr.width < RS_UI_X + RS_UI_W || g_attr.height < RS_UI_Y + RS_UI_H) {
+    if (!open || !g_layout.valid || g_attr.width < ui_x() + RS_UI_W * (uint32_t)panel_scale() || g_attr.height < ui_y() + RS_UI_H * (uint32_t)panel_scale()) {
         g_live_set = -1;
         was_open = 0;
         return;
