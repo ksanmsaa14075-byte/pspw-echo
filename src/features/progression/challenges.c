@@ -12,8 +12,8 @@ typedef void (*delegate_manager_fn)(uint64_t *, const uint64_t *, int);
 typedef void (*challenge_invoke_fn)(uint64_t *, uint64_t *);
 typedef void (*request_create_fn)(uint64_t *, uint64_t);
 typedef void (*error_construct_fn)(uint64_t *, uint32_t, const char *);
-static Detour g_challenge_detour[3];
-static volatile int g_challenge_hook_installed[3];
+static Detour g_challenge_detour[4];
+static volatile int g_challenge_hook_installed[4];
 
 #define RS_MAX_PENDING_CHALLENGES 8
 #define RS_MAX_CHALLENGE_PLAYERS 16
@@ -233,6 +233,23 @@ static uint8_t challenge_select_hook(uint64_t owner, const char *const *id) {
 }
 #endif
 
+// rs_challenge_available(char **id) asks EA's challenges_v2_v2 service, absent offline: false, so the activity never sends its
+// begin and end requests (console 2026-10-27: two challenges selected, no begin/end, the pause menu stuck after the second).
+// ReSkate challenge_available_hook. notes/re/progression_challenge_available.md
+typedef uint8_t (*challenge_available_fn)(const char *const *);
+static uint8_t challenge_available_hook(const char *const *id) {
+    char name[64] = {0};
+    if (id)
+        read_cstr((uint64_t)*id, name, sizeof(name));
+    const int local = name[0] && strlen(name) < 63 && local_challenge(name);
+    const uint8_t available = local ? 1 : ((challenge_available_fn)g_challenge_detour[3].StubPtr)(id);
+    static volatile int logs;
+    if (__sync_fetch_and_add(&logs, 1) < 32)
+        rs_log("OrbiSkate: [+%lu ms] challenge available '%s': %s, returned %u", elapsed_ms(), name, local ? "local" : "native",
+               available);
+    return available;
+}
+
 void hook_challenge_requests(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xc8  (20 bytes, no RIP use)
     static const uint8_t begin[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
@@ -263,6 +280,12 @@ void hook_challenge_requests(void) {
     install_logging_hook(key, "challenge_select", &g_challenge_detour[2], (void *)challenge_select_hook, select,
                          sizeof(select), &g_challenge_hook_installed[2]);
 #endif
+    // push rbp; mov rbp,rsp; push rbx; push rax; mov rbx,rdi; mov rax,fs:0  (21 bytes, no RIP use)
+    static const uint8_t available[21] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50, 0x48, 0x89, 0xfb, 0x66, 0x66,
+                                          0x66, 0x64, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00};
+    if (cfg_enabled("local_challenges"))
+        install_logging_hook("local_challenges", "challenge_available", &g_challenge_detour[3], (void *)challenge_available_hook,
+                             available, sizeof(available), &g_challenge_hook_installed[3]);
 }
 
 // log_challenges=1: read-only probe of the challenge owner system, from the client tick (game thread). The Flow natives
