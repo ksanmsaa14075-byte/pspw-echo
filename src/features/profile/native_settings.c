@@ -71,8 +71,26 @@ static int restore(uint64_t group, const char *key, uint64_t type, int kind, con
     return native_set(group, key, type, &boxed);
 }
 
+// "Low camera" (ReSkate's camera height option, first_person_cycle.h): the game's UseHighCam profile option (true = the high camera, R3 flips
+// it) is kept false, so the camera stays low behind the board. Done on the game's own read, like the restore below.
+static int is_high_cam(const char *key) {
+    static const char name[] = "UseHighCam";
+    for (size_t i = 0; i < sizeof(name); i++)
+        if (key[i] != name[i])
+            return 0;
+    return 1;
+}
+
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
+    double high;
+    if (key && cfg_enabled("low_camera") && g_set_installed && is_high_cam(key) && native_value(result, &high) == 1 && high != 0) {
+        SaveDbNativeOption low = {.kind = 1, .value = 0};
+        static volatile uint32_t logged;
+        if (restore(group, key, result->type, 1, &low) && __sync_fetch_and_add(&logged, 1) < 5)
+            rs_log("OrbiSkate: [+%lu ms] native settings: UseHighCam forced low (group %lu)", elapsed_ms(), (unsigned long)group);
+        return native_get(group, key);
+    }
     int location = cloud_location(group);
     SaveDbNativeOption saved;
     double current;
