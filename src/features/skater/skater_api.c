@@ -69,8 +69,12 @@ static void hud_tick(void) {
             original = *draw ? 1 : 0, owned = 1;
             rs_log("OrbiSkate: [+%lu ms] hide hud: UISettings 0x%lx DrawEnable was %u", elapsed_ms(), (unsigned long)o, (unsigned)original);
         }
-        if (*draw)
+        if (*draw) {
+            static unsigned rewrites;
+            if (owned && rewrites++ < 3)
+                rs_log("OrbiSkate: hide hud: the game wrote DrawEnable back to %u", (unsigned)*draw); // ponytail: diagnostic, drop once Hide HUD is confirmed
             *draw = 0;
+        }
     } else if (owned) {
         *draw = original, owned = 0;
         rs_log("OrbiSkate: [+%lu ms] hide hud: DrawEnable back to %u", elapsed_ms(), (unsigned)original);
@@ -120,6 +124,7 @@ int rs_skater_teleport_to_freecam(void) {
 }
 
 void rs_skater_teleport_tick(void) {
+    hud_tick(); // every tick: the game may write DrawEnable back
     uint64_t manager = 0;
     if (!g_tp_pending)
         return;
@@ -147,12 +152,11 @@ int rs_skater_teleport_pending(void) { return 0; }
 int rs_skater_teleport_heading(float x, float y, float z, float heading) { (void)x, (void)y, (void)z, (void)heading; return 0; }
 int rs_skater_teleport(float x, float y, float z) { (void)x, (void)y, (void)z; return 0; }
 int rs_skater_teleport_to_freecam(void) { return 0; }
-void rs_skater_teleport_tick(void) {}
+void rs_skater_teleport_tick(void) { hud_tick(); }
 #endif
 
 #if defined(ADDR_SIMULATION_TIME_SETTINGS_TYPE)
 void rs_skater_tick(void) {
-    hud_tick();
     static int state; // 0 unchecked, 1 ready, -1 off
     static uint32_t off_scale, off_fps, off_rate;
     static uint64_t cache;
@@ -195,5 +199,5 @@ void rs_skater_tick(void) {
     g_sim.ready = 1;
 }
 #else
-void rs_skater_tick(void) { hud_tick(); }
+void rs_skater_tick(void) {}
 #endif
