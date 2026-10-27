@@ -65,3 +65,21 @@ Patch (`local_challenges`): `31 db` → `b3 01` (`mov bl, 1`). Sites `challenge_
 `0x20df5b8` / `0x20dfa88`, 32 bytes checked, the instruction at +26): `48 c7 80 70 fb ff ff 00 00 00 00 48 8b 80 70 fb
 ff ff 89 5d a4 48 85 c0 75 8c 31 db 4c 8d 6d c0` (no RIP-relative byte, identical in both). Every challenge the client
 starts is then sent as available, not only the local catalog's (offline there is no other source). Not tested.
+
+## Console 2026-10-27 (build of 4ed86a8): still no begin
+
+Both patches applied (`read back matches`), the label shows the kind ("Session"), but `challenge select` is still not
+followed by any `challenge begin` / `challenge end`; at the end "récupération" takes long and the game stays in the
+challenge.
+
+## Server side of the start (IDA, 2026-10-27) — confidence `à vérifier`
+
+`sub_24DEAB0` (server realm only: context hash `0x98be5555`) subscribes `sub_250A850` to the `qword_CA64860` event
+and `sub_250AB80` to `qword_CA64898`. `sub_250A850`: if `DingoActivitySettings` (`rs_DingoActivitySettings_type`)
+byte `+135` is set → `sub_24DFCE0(...)`, else `sub_2C0E6D0(coordinator, series, participants, id, 1, group, host,
+available = [ev+24], contest = [ev+25])`, the PC `StartChallenge` thunk's signature (`native_throwdowns.h`
+`start_challenge`).
+
+Logging hooks (`log_challenges`, pass-through): `challenge_start_request_a|b` (`0x20df510` / `0x20df9e0`, 17 bytes
+displaced), `challenge_start_server` (`0x280e6d0`, 20), `challenge_start_server_alt` (`0x20dfce0`, 20). Purpose: see
+which step of request → event → StartChallenge → begin is missing offline.

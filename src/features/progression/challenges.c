@@ -12,8 +12,8 @@ typedef void (*delegate_manager_fn)(uint64_t *, const uint64_t *, int);
 typedef void (*challenge_invoke_fn)(uint64_t *, uint64_t *);
 typedef void (*request_create_fn)(uint64_t *, uint64_t);
 typedef void (*error_construct_fn)(uint64_t *, uint32_t, const char *);
-static Detour g_challenge_detour[4];
-static volatile int g_challenge_hook_installed[4];
+static Detour g_challenge_detour[8];
+static volatile int g_challenge_hook_installed[8];
 
 #define RS_MAX_PENDING_CHALLENGES 8
 #define RS_MAX_CHALLENGE_PLAYERS 16
@@ -279,6 +279,32 @@ static uint8_t challenge_available_hook(const char *const *id) {
     return available;
 }
 
+// log_challenges=1: the start path, from the client's request to the server realm's StartChallenge (PC
+// challenge_start_request / StartChallenge thunk), logged and passed through. A String is one char pointer.
+static const char *str_of(const char *const *s) { return s && readable((uint64_t)s, 8, NULL, NULL) && *s ? *s : "?"; }
+typedef uint64_t (*start_request_fn)(uint64_t, const char *const *, const char *const *, uint32_t);
+static uint64_t start_request_log(int k, uint64_t unused, const char *const *series, const char *const *id, uint32_t contest) {
+    rs_log("OrbiSkate: [+%lu ms] challenge start request %c: '%s' series '%s' contest %u", elapsed_ms(), 'a' + k, str_of(id),
+           str_of(series), contest & 0xff);
+    return ((start_request_fn)g_challenge_detour[4 + k].StubPtr)(unused, series, id, contest);
+}
+static uint64_t start_request_a_hook(uint64_t u, const char *const *s, const char *const *i, uint32_t c) { return start_request_log(0, u, s, i, c); }
+static uint64_t start_request_b_hook(uint64_t u, const char *const *s, const char *const *i, uint32_t c) { return start_request_log(1, u, s, i, c); }
+typedef uint64_t (*start_server_fn)(uint64_t, const char *const *, uint64_t, const char *const *, uint32_t, uint64_t, uint32_t, uint32_t,
+                                    uint32_t);
+static uint64_t start_server_hook(uint64_t coordinator, const char *const *series, uint64_t participants, const char *const *id,
+                                  uint32_t coop, uint64_t group, uint32_t host, uint32_t available, uint32_t contest) {
+    rs_log("OrbiSkate: [+%lu ms] challenge StartChallenge (server): '%s' series '%s' coop %u group 0x%lx host %u available %u contest %u",
+           elapsed_ms(), str_of(id), str_of(series), coop & 0xff, (unsigned long)group, host, available & 0xff, contest & 0xff);
+    return ((start_server_fn)g_challenge_detour[6].StubPtr)(coordinator, series, participants, id, coop, group, host, available, contest);
+}
+typedef uint64_t (*start_alt_fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint32_t, uint32_t);
+static uint64_t start_alt_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint32_t a5, uint32_t a6) {
+    rs_log("OrbiSkate: [+%lu ms] challenge start (server, activity settings path): args 0x%lx 0x%lx 0x%lx 0x%lx %u %u", elapsed_ms(),
+           (unsigned long)a1, (unsigned long)a2, (unsigned long)a3, (unsigned long)a4, a5 & 0xff, a6 & 0xff);
+    return ((start_alt_fn)g_challenge_detour[7].StubPtr)(a1, a2, a3, a4, a5, a6);
+}
+
 void hook_challenge_requests(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xc8  (20 bytes, no RIP use)
     static const uint8_t begin[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
@@ -321,6 +347,20 @@ void hook_challenge_requests(void) {
             apply_patch(site->name, "local_challenges", g_base + site->offset + 26, site->bytes, site->length, g_base + site->offset,
                         start_available, sizeof(start_available));
     }
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x38  (17 bytes, no RIP use)
+    static const uint8_t request[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                        0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38};
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xa8  (20 bytes, no RIP use)
+    static const uint8_t server[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                       0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xa8, 0x00, 0x00, 0x00};
+    install_logging_hook("log_challenges", "challenge_start_request_a", &g_challenge_detour[4], (void *)start_request_a_hook, request,
+                         sizeof(request), &g_challenge_hook_installed[4]);
+    install_logging_hook("log_challenges", "challenge_start_request_b", &g_challenge_detour[5], (void *)start_request_b_hook, request,
+                         sizeof(request), &g_challenge_hook_installed[5]);
+    install_logging_hook("log_challenges", "challenge_start_server", &g_challenge_detour[6], (void *)start_server_hook, server,
+                         sizeof(server), &g_challenge_hook_installed[6]);
+    install_logging_hook("log_challenges", "challenge_start_server_alt", &g_challenge_detour[7], (void *)start_alt_hook, server,
+                         sizeof(server), &g_challenge_hook_installed[7]);
     if (cfg_enabled("local_challenges"))
         install_logging_hook("local_challenges", "challenge_available", &g_challenge_detour[3], (void *)challenge_available_hook,
                              available, sizeof(available), &g_challenge_hook_installed[3]);
