@@ -160,8 +160,7 @@ void rs_no_bail_clear_requests(uint64_t selector) {
     uint64_t ctx = 0;
     if (!read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx) || !ctx || !readable(ctx, 0x2000, NULL, NULL))
         return;
-    clear_bit(ctx, kBail[0]);
-    clear_bit(ctx, kBail[6]);
+    clear_bail(ctx); // the whole package: the first test (log of 2026-10-27) still fell off the board with only the two request bits cleared
 }
 
 void rs_dark_pop_status(RsDarkPopStatus *out) {
