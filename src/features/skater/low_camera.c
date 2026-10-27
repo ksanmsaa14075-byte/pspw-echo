@@ -77,8 +77,8 @@ static void frame(const float *root, float seconds, float *m) {
             g_hx = hx / length, g_hz = hz / length;
     }
     memcpy(g_last, pos, sizeof(g_last));
-    float height = clampf(cfg_value("lc_height", 0.2f), 0.05f, 3.0f), distance = clampf(cfg_value("lc_distance", 1.2f), 0.6f, 8.0f);
-    float pitch = clampf(clampf(cfg_value("lc_pitch", 4.0f), -45.0f, 45.0f) + g_pitch_add, -60.0f, 60.0f) / 57.2958f; // degrees, positive looks up: the camera sits on the ground
+    float height = clampf(cfg_value("lc_height", 0.08f), 0.05f, 3.0f), distance = clampf(cfg_value("lc_distance", 1.0f), 0.6f, 8.0f);
+    float pitch = clampf(clampf(cfg_value("lc_pitch", 3.0f), -45.0f, 45.0f) + g_pitch_add, -60.0f, 60.0f) / 57.2958f; // degrees, positive looks up: the camera sits on the ground
     float cp = cosf(pitch), sp = sinf(pitch);
     float back[3] = {-g_hx * cp, -sp, -g_hz * cp}, right[3] = {back[2], 0, -back[0]};
     float flat = sqrtf(right[0] * right[0] + right[2] * right[2]);

@@ -222,7 +222,7 @@ static void matrix_quat(const float *m, float q[4]) {
     }
 }
 
-// Every other skater-category shape of the world (the rig's bodies, the board's): LocalSkater (bit 26) or CharacterProxy (bit 28) in their
+// Every other skater-category shape of the world (the rig's bodies, the board's): Skateboard (bit 25, the nine board shapes: 0x2001000), LocalSkater (bit 26) or CharacterProxy (bit 28) in their
 // categories. The capsule alone did not let the flight through buildings (console log of 2026-10-27), the others are the likely blockers.
 // The histogram of the categories found is logged once, to refine this list. Game thread.
 #define GHOST_MAX 256
@@ -255,7 +255,7 @@ static void ghost_others(const handle *capsule, int on) {
                 hist_in[kinds++] = in;
             if (k < kinds)
                 hist_n[k]++;
-            if (i == capsule->index || !(in & ((1u << 26) | (1u << 28))) || s_others_n == GHOST_MAX)
+            if (i == capsule->index || !(in & ((1u << 25) | (1u << 26) | (1u << 28))) || s_others_n == GHOST_MAX)
                 continue;
             s_others[s_others_n].index = i, s_others[s_others_n].in = in, s_others[s_others_n].with = with;
             s_others_n++;
@@ -263,6 +263,13 @@ static void ghost_others(const handle *capsule, int on) {
             set_mask(&h, ADDR_PHYS_SHAPE_WITH, 0);
         }
         rs_log("OrbiSkate: noclip: %d other skater-category shapes cleared (filter range %u..%u)", s_others_n, first, end);
+        // ponytail: the skeleton's bodies stopped at a wall (log 2026-10-27: body1 25 m behind the root), so some of their shapes are not in the list
+        // above; every shape allocated next to the capsule's, with owner, to tell them apart. Drop once the rule is known.
+        uint64_t owners = rd64(st + ADDR_PHYS_SHAPE_OWNER);
+        for (uint32_t i = capsule->index > 80 ? capsule->index - 80 : 0; i < capsule->index + 80 && i < end; i++)
+            if (shape_allocated(st, i) && rd32(ins + 4ull * i))
+                rs_log("OrbiSkate: noclip:   near shape %u in 0x%x with 0x%x owner 0x%x%s", i, rd32(ins + 4ull * i), rd32(withs + 4ull * i),
+                       owners ? rd32(owners + 4ull * i) : 0u, (rd32(withs + 4ull * i) == 0) ? " (cleared)" : "");
         for (uint32_t k = 0; k < kinds; k++)
             rs_log("OrbiSkate: noclip:   shapes with categories 0x%x: %u", hist_in[k], hist_n[k]);
     } else {
