@@ -205,6 +205,28 @@ static uint64_t *challenge_end_hook(uint64_t *out, const char *const *id, const 
 // notes/re/progression_challenge_owner.md
 #if defined(ADDR_CHALLENGES_BUCKETS)
 typedef uint8_t (*challenge_select_fn)(uint64_t, const char *const *);
+// The prefab path names the activity "default" (title, field 1 at +0x38; description, field 2 at +0x40): the challenge
+// screen showed "ERR default". As ReSkate's fill_text (update_selected_challenge_progress), our catalog's keys replace them.
+static void name_selected(uint64_t owner, const char *id) {
+    typedef uint64_t (*field_fn)(uint64_t, uint64_t, uint32_t, uint32_t, uint8_t);
+    typedef uint8_t (*publish_fn)(uint64_t, uint64_t, uint64_t, const void *);
+    field_fn field = (field_fn)checked_function("model_field");
+    publish_fn publish = (publish_fn)checked_site(&ADDR_CHALLENGE_SITES[1], "model_publish_value");
+    uint64_t mgr = stall_u64(owner + ADDR_CHALLENGES_MANAGER), activity = stall_u64(owner + ADDR_CHALLENGES_SELECTED);
+    const SaveDbChallenge *list = NULL, *c = NULL;
+    for (int i = 0, n = save_db_challenges(&list); i < n && !c; i++)
+        if (strcmp(list[i].id, id) == 0)
+            c = &list[i];
+    if (!field || !publish || !c || !mgr || mgr == ~0ull || !activity || activity == ~0ull)
+        return;
+    const char *text[2] = {c->title_key[0] ? c->title_key : c->id, c->description_key};
+    for (uint32_t k = 0; k < 2; k++) {
+        uint64_t f = text[k][0] ? field(mgr, activity, k + 1, ~0u, 0) : 0;
+        if (f)
+            publish(mgr, f, g_base + ADDR_STRING_TYPE, &text[k]);
+    }
+}
+
 static uint8_t challenge_select_hook(uint64_t owner, const char *const *id) {
     static uint64_t empty_buckets[2];
     int local = id && *id && local_challenge(*id);
@@ -220,6 +242,8 @@ static uint8_t challenge_select_hook(uint64_t owner, const char *const *id) {
     if (local) {
         *(volatile uint64_t *)(owner + ADDR_CHALLENGES_BUCKETS) = buckets;
         *(volatile uint32_t *)(owner + ADDR_CHALLENGES_BUCKET_COUNT) = count;
+        if (authored)
+            name_selected(owner, *id);
     }
     static volatile int logs;
     if (__sync_fetch_and_add(&logs, 1) < 32) {

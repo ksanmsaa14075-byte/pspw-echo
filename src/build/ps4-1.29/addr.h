@@ -550,6 +550,7 @@ static const __attribute__((unused)) struct {
 #define ADDR_CHALLENGES_CONTEXT 0x18 // backlink to the game context, first argument of the dispatch
 #define ADDR_CHALLENGES_KINDS 0x60   // kind map, same layout as the activity map at +0x38
 #define ADDR_CHALLENGES_MANAGER 0x1b0
+#define ADDR_CHALLENGES_SELECTED 0x150 // ActivityData handle rs_challenge_select builds from the prefab (notes/re/progression_challenge_owner.md)
 #define ADDR_CHALLENGE_INDEX 0x100 // neighborhood index (notes/re/progression_challenge_catalog_natives.md)
 // Game allocator function pointers: alloc(allocator *, size, align, 0, name), free(allocator *, ptr, size).
 #define ADDR_GAME_ALLOC_DEFAULT 0xc1fa460ull // alloc(void **heap_ref (0: default), size, flags), as the native strings

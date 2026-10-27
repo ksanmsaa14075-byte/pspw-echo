@@ -69,5 +69,13 @@ have no goal/rule data). The lookup is inlined here, so the plugin swaps `+0x38/
 during the call, then restores them. Console test 2026-10-18: challenges could not be started and no begin request was
 logged; the select log line says whether the UI reaches this function.
 
+Prefab path layout (Hex-Rays, 2026-10-27): the ActivityData value on the stack gets the id at `+0x10` (copied from `*a2`),
+the group handle at `+0x30`, `"default"` at `+0x38` (field 1, title) and `+0x40` (field 2, description); the new
+ActivityData handle is published into `[owner+0x148]` (uint64) and stored at **`[owner+0x150]`** (`a1 + 336`,
+`ADDR_CHALLENGES_SELECTED`). Console 2026-10-27: the challenge screen showed "ERR default" once a local challenge was
+selected. Plugin (`name_selected`, right after the native in the hook): `model_field(mgr, [owner+0x150], 1|2)` then
+publish our catalog's `title_key` / `description_key` (ReSkate repairs only the description, whose PC placeholder is the
+id). Not tested.
+
 Not ported: the neighborhood index (`owner+0x100`, inlined insert, see `progression_challenge_catalog_natives.md`), used
 by the per-neighborhood counts and lists.
