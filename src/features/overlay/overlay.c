@@ -412,17 +412,19 @@ static void tags_ui(void) {
     __atomic_store_n(&g_tag_front, back, __ATOMIC_RELEASE);
 }
 
-// A drawn sheet's pixels (`stride` pixels a row) into the buffer on screen, its top left at (x0, y0). Only the drawn ones are written:
-// a sheet pixel with no alpha is where the game's picture stays. Bounds are checked per pixel.
+// Sheets are drawn for a 1080-line screen: on the 4K display (PS4 Pro) each sheet pixel is a 2x2 block.
+static int sheet_scale(void) { return g_attr.width >= 3840 ? 2 : 1; }
+
+// A drawn sheet's pixels (`stride` pixels a row) into the buffer on screen, its top left at (x0, y0), each `scale` pixels wide and tall.
+// Only the drawn ones are written: a sheet pixel with no alpha is where the game's picture stays. Bounds are checked per pixel.
 static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, int y0, int w, int h) {
-    int W = (int)g_attr.width, H = (int)g_attr.height, tx = -1, ty = -1;
+    int W = (int)g_attr.width, H = (int)g_attr.height, tx = -1, ty = -1, scale = sheet_scale();
     uint64_t tile = ~0ull;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            uint32_t p = src[y * stride + x];
+    for (int Y = y0; Y < y0 + h * scale; Y++)
+        for (int X = x0; X < x0 + w * scale; X++) {
+            uint32_t p = src[((Y - y0) / scale) * stride + (X - x0) / scale];
             if (!(p >> 24))
                 continue;
-            int X = x0 + x, Y = y0 + y;
             if (X < 0 || Y < 0 || X >= W || Y >= H)
                 continue;
             uint64_t off;
@@ -450,8 +452,8 @@ static void draw_tags(uint8_t *buf) {
         if (!f.label[s][0] || w <= 0)
             continue;
         int cx = W / 2 + (int)(f.x[s] * (float)H * 0.5f), cy = H / 2 - (int)(f.y[s] * (float)H * 0.5f);
-        int x0 = cx - w / 2, y0 = cy - RS_LABEL_H;
-        if (x0 < 0 || y0 < 0 || x0 + w > W || cy > H)
+        int k = sheet_scale(), x0 = cx - w * k / 2, y0 = cy - RS_LABEL_H * k;
+        if (x0 < 0 || y0 < 0 || x0 + w * k > W || cy > H)
             continue; // ponytail: a label touching the edge is dropped, not clipped
         write_sheet(buf, sh->px + (size_t)s * RS_LABEL_H * RS_UI_W, RS_UI_W, x0, y0, w, RS_LABEL_H);
     }
@@ -520,18 +522,18 @@ static void draw_chat(uint8_t *buf) {
         return;
     tag_tiles();
     const int W = (int)g_attr.width, H = (int)g_attr.height, margin = W / 48;
-    const int top = H - margin - rows * RS_CHAT_H;
+    const int k = sheet_scale(), top = H - margin - rows * RS_CHAT_H * k;
     static int logged_rows, logged_top; // what the klog says about the panel, once per layout of the lines
     if (rows != logged_rows || top != logged_top) {
         logged_rows = rows, logged_top = top;
-        rs_log("OrbiSkate: overlay: chat %d line(s) at y %d..%d, %d px wide, display %dx%d", rows, top, top + rows * RS_CHAT_H,
+        rs_log("OrbiSkate: overlay: chat %d line(s) at y %d..%d, %d px wide, display %dx%d", rows, top, top + rows * RS_CHAT_H * k,
                sh->width[0], W, H);
     }
     for (int s = 0; s < rows; s++) {
         int w = sh->width[s];
         if (w <= 0)
             continue;
-        write_sheet(buf, sh->px + (size_t)s * RS_CHAT_H * RS_CHAT_W, RS_CHAT_W, W - margin - w, top + s * RS_CHAT_H, w, RS_CHAT_H);
+        write_sheet(buf, sh->px + (size_t)s * RS_CHAT_H * RS_CHAT_W, RS_CHAT_W, W - margin - w * k, top + s * RS_CHAT_H * k, w, RS_CHAT_H);
     }
 }
 
