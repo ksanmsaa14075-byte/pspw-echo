@@ -17,6 +17,7 @@
 #include "features/skater/noclip.h"
 #include "features/skater/freecam.h"
 #include "features/skater/no_bail.h"
+#include "features/multiplayer/remote_collision.h"
 #include <math.h>
 
 #if defined(ADDR_OFFBOARD_VTABLE)
@@ -260,6 +261,7 @@ static void physics_pre_hook(uint64_t core) {
 // After the movement update (the call that follows it in the core's update): ReSkate's post-update writes.
 static void physics_post_hook(uint64_t core) {
     rs_no_bail_reset_causes(core); // before the animation publishes the causes
+    rs_core_ghost(core, g_step.core == core && g_step.flying); // flight passes through the world
     if (g_step.core == core) {
         g_step.core = 0;
         flight_after(&g_step.f, g_step.in, g_step.flying, g_step.active, g_step.riding);

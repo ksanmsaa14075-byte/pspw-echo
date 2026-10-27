@@ -222,6 +222,36 @@ static void matrix_quat(const float *m, float q[4]) {
     }
 }
 
+// The skater core's capsule shape: handle {world +0xa80, index +0xa88, generation +0xa8c} (rs_skater_core_set_party_collision, IDA 0xc25c10).
+void rs_core_ghost(uint64_t core, int on) {
+    static uint64_t s_core;
+    static handle s_shape;
+    static uint32_t s_in, s_with;
+    if (!on && s_core != core)
+        return;
+    handle h = {rd64(core + ADDR_CORE_BODY + 0x10), rd32(core + ADDR_CORE_BODY + 0x18), rd32(core + ADDR_CORE_BODY + 0x1c)};
+    if (!h.world || !shape_valid(&h)) {
+        if (!on)
+            s_core = 0;
+        return;
+    }
+    uint64_t st = state_of(h.world);
+    if (on && !s_core) {
+        s_core = core, s_shape = h;
+        s_in = rd32(rd64(st + ADDR_PHYS_SHAPE_IN) + 4ull * h.index), s_with = rd32(rd64(st + ADDR_PHYS_SHAPE_WITH) + 4ull * h.index);
+        rs_log("OrbiSkate: noclip: capsule shape %u masks in 0x%x with 0x%x cleared", h.index, s_in, s_with);
+    }
+    if (on && s_core == core && s_shape.index == h.index && s_shape.generation == h.generation) {
+        set_mask(&h, ADDR_PHYS_SHAPE_IN, 0);
+        set_mask(&h, ADDR_PHYS_SHAPE_WITH, 0);
+    } else if (!on || s_core == core) {
+        if (s_shape.index == h.index && s_shape.generation == h.generation && s_shape.world == h.world)
+            set_mask(&h, ADDR_PHYS_SHAPE_IN, s_in), set_mask(&h, ADDR_PHYS_SHAPE_WITH, s_with);
+        s_core = 0;
+        rs_log("OrbiSkate: noclip: capsule masks restored");
+    }
+}
+
 int remote_collision_local_on(void) {
     uint64_t core = pose_sync_local_core();
     uint64_t vt = rd64(core);
@@ -304,6 +334,7 @@ const char *remote_collision_status(void) {
 }
 #else
 void remote_collision_tick(void) {}
+void rs_core_ghost(uint64_t core, int on) { (void)core, (void)on; }
 int remote_collision_local_on(void) { return 0; }
 const char *remote_collision_status(void) { return "no address for this game version"; }
 #endif
