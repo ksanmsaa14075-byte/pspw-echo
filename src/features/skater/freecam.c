@@ -317,6 +317,12 @@ float rs_view_fov(uint64_t client) {
 float rs_view_fov(uint64_t client) { (void)client; return 0.0f; }
 #endif
 
+int rs_freecam_position(float out[3]) {
+    if (!g_owned)
+        return 0;
+    out[0] = g_matrix[12], out[1] = g_matrix[13], out[2] = g_matrix[14];
+    return out[0] == out[0] && out[1] == out[1] && out[2] == out[2];
+}
 void rs_freecam_request(int on) { g_want = on ? 1 : 0; }
 int rs_freecam_requested(void) { return g_want; }
 int rs_freecam_active(void) { return g_owned; }
@@ -334,6 +340,7 @@ const char *rs_freecam_status(void) { return g_status; }
 void freecam_tick(uint64_t client) {}
 int rs_view_pose(uint64_t client, float *out) { return 0; }
 float rs_view_fov(uint64_t client) { return 0.0f; }
+int rs_freecam_position(float out[3]) { (void)out; return 0; }
 void rs_freecam_request(int on) {}
 int rs_freecam_requested(void) { return 0; }
 int rs_freecam_active(void) { return 0; }

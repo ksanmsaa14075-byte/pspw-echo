@@ -13,6 +13,7 @@ void freecam_tick(uint64_t client);
 
 void rs_freecam_request(int on);    // takes effect on the next tick
 int rs_freecam_requested(void);
+int rs_freecam_position(float out[3]); // where the freecam is (1), 0 when it is not ours
 int rs_freecam_active(void);        // the plugin owns the FreeCamera (mode 1)
 void rs_freecam_set_block_input(int on); // the game gets an idle pad while flying with the menu closed
 int rs_freecam_block_input(void);

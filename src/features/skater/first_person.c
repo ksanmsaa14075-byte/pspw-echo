@@ -19,8 +19,38 @@ static float g_game_fov;
 void rs_first_person_reset_settings(void) {
     const RsFirstPersonSettings d = FP_DEFAULTS;
     g_set = d;
+    rs_first_person_save();
 }
 RsFirstPersonSettings *rs_first_person_settings(void) { return &g_set; }
+
+// The settings kept in menu.ini: read once on the first tick, written (only what changed) when the menu edits them.
+static volatile int g_loaded;
+#define FP_SAVED(X)                                                                                                                      \
+    X("fp_fov", g_set.fov, 0, 120) X("fp_stabilize", g_set.stabilize, 0, 1) X("fp_flips", g_set.follow_flips, 0, 1)                      \
+    X("fp_hide_head", g_set.hide_head, 0, 1) X("fp_smoothing", g_set.smoothing, 0, 100) X("fp_head_pitch", g_set.head_pitch, 0, 100)    \
+    X("fp_head_roll", g_set.head_roll, 0, 100) X("fp_bob", g_set.bob, 0, 100) X("fp_off_x", g_set.offset[0], -3, 3)                      \
+    X("fp_off_y", g_set.offset[1], -3, 3) X("fp_off_z", g_set.offset[2], -3, 3) X("fp_rot_p", g_set.rotation[0], -180, 180)              \
+    X("fp_rot_y", g_set.rotation[1], -180, 180) X("fp_rot_r", g_set.rotation[2], -180, 180)
+
+static void load_saved(void) {
+#define LOAD(key, field, lo, hi)                                                                                                         \
+    {                                                                                                                                    \
+        float v = cfg_value(key, (float)(field));                                                                                        \
+        if (v >= (lo) && v <= (hi))                                                                                                      \
+            field = (__typeof__(field))v;                                                                                                \
+    }
+    FP_SAVED(LOAD)
+#undef LOAD
+    g_loaded = 1;
+}
+
+void rs_first_person_save(void) {
+    if (!g_loaded) // before the first tick read them back: the defaults must not overwrite what was kept
+        return;
+#define SAVE(key, field, lo, hi) cfg_value_set(key, (float)(field));
+    FP_SAVED(SAVE)
+#undef SAVE
+}
 int rs_first_person(void) { return g_on; }
 void rs_first_person_set(int on) { g_on = on != 0; }
 void rs_first_person_fill_status(RsFirstPersonStatus *out) {
@@ -360,6 +390,8 @@ static void release(uint64_t ctrl, set_mode_fn set_mode) {
 }
 
 void rs_first_person_tick(uint64_t client) {
+    if (!g_loaded)
+        load_saved();
     int want = g_on && g_world_ready && cfg_enabled("first_person");
     if (!want && !g_active)
         return;

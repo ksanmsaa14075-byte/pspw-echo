@@ -47,7 +47,7 @@ Relocated vtable slots in `SCE_RELRO` hold module offsets in the IDA database (e
 
 - ReSkate's identity checks (TLS block, selector tree, view collection, input helpers, `view_enabled`) are not reproduced: the plugin checks
   the code bytes, the controller and FreeCamera vtables, the vtable slots it calls, and `mode == 0` before taking the camera.
-- Teleport to Freecam (`tp_to_freecam`) needs the skater teleport natives, not located on PS4.
+- Teleport to Freecam (`tp_to_freecam`) uses the TeleportManager call of `skater_teleport.md`.
 - REPLAY EDITOR keyframe smoothing (`Extension/ReplayKeyframes/`) is a separate feature, not ported.
 - The PS4 noclip keeps its own fly speed (PC shares the Freecam speed).
 - IDA has no function defined at `0x6152610` (only the label `rs_free_camera_set_transform`, reached through the FreeCamera vtable);

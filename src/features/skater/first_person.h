@@ -32,6 +32,7 @@ typedef struct {
 
 RsFirstPersonSettings *rs_first_person_settings(void);
 void rs_first_person_reset_settings(void);
+void rs_first_person_save(void); /* menu.ini: only what changed is written; the menu calls it every frame the page is drawn */
 int rs_first_person(void);
 void rs_first_person_set(int on);
 void rs_first_person_fill_status(RsFirstPersonStatus *out);

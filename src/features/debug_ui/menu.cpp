@@ -1207,7 +1207,12 @@ static void draw_skater_page(void) {
         bool block = rs_freecam_block_input() != 0;
         if (toggle_row("Block Input (Enable Controller Support)", "Block player input and use the controller for the Freecam.", block))
             rs_freecam_set_block_input(block ? 1 : 0);
-        not_yet("Teleport to Freecam", "No teleport native found on PS4 yet.");
+        {
+            const bool can = rs_skater_teleport_ready() && rs_freecam_active() && !rs_skater_teleport_pending();
+            const RowButton tp[1] = {{"TELEPORT TO FREECAM", can, false, "Move the skater to the camera and give the camera back. Untested on console."}};
+            if (button_row("tp-freecam", tp, 1) == 0)
+                rs_skater_teleport_to_freecam();
+        }
         const float custom = rs_freecam_fov();
         int fov = (int)((custom > 0 ? custom : rs_freecam_game_fov() > 0 ? rs_freecam_game_fov() : 55.0f) + 0.5f);
         field("Field of view");
@@ -1290,6 +1295,7 @@ static void draw_skater_page(void) {
         }
         if (primary_button("RESET ARM SETTINGS"))
             rs_first_person_reset_settings();
+        rs_first_person_save();
         info_row("Camera", fp.active ? "ours (FreeCamera)" : "game");
         info_row("Local skater", fp.skater ? "seen" : "not seen");
         snprintf(buf, sizeof(buf), "%u", fp.mode);

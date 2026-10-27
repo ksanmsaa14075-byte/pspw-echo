@@ -6,6 +6,7 @@
 #include "features/multiplayer/voice.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/freecam.h"
+#include "features/skater/skater_api.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
 volatile int g_world_ready;
@@ -70,6 +71,7 @@ static void on_client_tick(uint64_t client) {
     freecam_tick(client);
     rs_first_person_tick(client); // every tick: the camera pose is set after each client update
     noclip_tick(client);
+    rs_skater_teleport_tick();
     nametags_tick(client); // after the camera code: the view it projects with is final
     time_of_day_tick();
     fog_tick(); // every tick: a fog value the game rewrites is set again at once

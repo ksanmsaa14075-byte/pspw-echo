@@ -97,6 +97,17 @@ static const struct {
 // near is about far. A flat picture has far = 0: it fits every layout and says nothing. Returns near*1000/far, or -1 if there is no detail.
 static const uint32_t k_blocks[][2] = {{320, 240}, {600, 430}, {700, 560}, {960, 600}, {1000, 500}, {1280, 540}, {1500, 800}, {200, 900}};
 
+// The three colour channels of a pixel as 8-bit values. HDR (A2R10G10B10) packs 10-bit channels across the bytes: comparing bytes read
+// mostly the low bits' noise there (PS4 Pro log of 2026-10-27: no layout ever stood out), so take each channel's top 8 bits.
+static void pixel_channels(const volatile uint8_t *px, uint8_t out[3]) {
+    if (g_attr.format == (int32_t)0x88740000) {
+        uint32_t v = *(const volatile uint32_t *)px;
+        out[0] = (uint8_t)(v >> 22), out[1] = (uint8_t)(v >> 12), out[2] = (uint8_t)(v >> 2);
+        return;
+    }
+    out[0] = px[0], out[1] = px[1], out[2] = px[2];
+}
+
 static int coherence(const uint8_t *buf, const layout *l) {
     uint64_t near_sum = 0, far_sum = 0;
     for (unsigned k = 0; k < sizeof(k_blocks) / sizeof(k_blocks[0]); k++)
@@ -107,10 +118,12 @@ static int coherence(const uint8_t *buf, const layout *l) {
                 for (int i = 0; i < 5; i++)
                     if (o[i] == ~0ull)
                         return -1;
-                const volatile uint8_t *p = buf + o[0];
+                uint8_t p[3];
+                pixel_channels(buf + o[0], p);
                 for (int i = 1; i < 5; i++) {
-                    const volatile uint8_t *q = buf + o[i];
+                    uint8_t q[3];
                     uint64_t d = 0;
+                    pixel_channels(buf + o[i], q);
                     for (int c = 0; c < 3; c++)
                         d += (uint64_t)(p[c] > q[c] ? p[c] - q[c] : q[c] - p[c]);
                     if (i < 3)

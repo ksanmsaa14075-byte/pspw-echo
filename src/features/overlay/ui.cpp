@@ -179,10 +179,13 @@ static void feed_pad(ImGuiIO &io, uint32_t buttons, int lx, int ly) {
     for (const auto &m : k_map)
         io.AddKeyEvent(m.key, (buttons & m.bit) != 0);
     auto axis = [](int v) { return v > 250 ? (float)(v - 250) / 750.f : 0.f; };
-    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickLeft, lx < 0, axis(-lx));
-    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickRight, lx > 0, axis(lx));
-    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickUp, ly < 0, axis(-ly));
-    io.AddKeyAnalogEvent(ImGuiKey_GamepadLStickDown, ly > 0, axis(ly));
+    // down only past the dead zone: a stick resting a few units off centre sent "down" with a zero value, and the menu (IsKeyPressed) moved
+    // or stepped a slider by itself (testers, 2026-10-27)
+    auto stick = [&](ImGuiKey key, int v) { io.AddKeyAnalogEvent(key, axis(v) > 0.f, axis(v)); };
+    stick(ImGuiKey_GamepadLStickLeft, -lx);
+    stick(ImGuiKey_GamepadLStickRight, lx);
+    stick(ImGuiKey_GamepadLStickUp, -ly);
+    stick(ImGuiKey_GamepadLStickDown, ly);
 }
 
 extern "C" uint32_t rs_ui_serial(void) { return g_serial; }

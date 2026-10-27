@@ -34,7 +34,20 @@ typedef struct {
 } RsSimTime;
 void rs_skater_sim_time(RsSimTime *out);
 
-/* Client tick, game thread. */
+/* Boosts while off the board: added once to the velocity (forward along the skater, up in the world), 1..100 / 1..60 m/s as the menu. */
+void rs_skater_boost_now(float forward, float up);
+
+/* Teleport (needs the teleport_request site): the game's TeleportManager, as ReSkate's teleport_local_skater. The request waits on
+ * the game thread until the manager is idle (5 s, then dropped). Heading in radians about world up, 0 faces +Z. */
+int rs_skater_teleport_ready(void);
+int rs_skater_teleport(float x, float y, float z);
+int rs_skater_teleport_heading(float x, float y, float z, float heading);
+int rs_skater_teleport_pending(void);
+/* Teleport to where the freecam is and give the camera back (ReSkate tp_to_freecam); 0 if the freecam is not flying. */
+int rs_skater_teleport_to_freecam(void);
+
+/* Client tick, game thread: every tick sends a waiting teleport; every maintenance period reads the clock settings. */
+void rs_skater_teleport_tick(void);
 void rs_skater_tick(void);
 
 #ifdef __cplusplus
