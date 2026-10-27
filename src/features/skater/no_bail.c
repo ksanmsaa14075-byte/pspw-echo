@@ -23,10 +23,9 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         rs_no_bail_clear_requests(selector);
     uint32_t next = rs_dark_pop_after(selector, current, ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1));
     // ponytail: every selector, not only the local skater's (ReSkate checks the owner); fine offline, add the check with multiplayer
-    // A fall off the board is never 300 on console: it is the move to 504 (off-board) from the air (200, 201) or a grind (4xx). Walking off
-    // from the ground (100, 103) stays possible, that is the player's own dismount.
-    const int fall = next == 504 && (current == 200 || current == 201 || (current >= 400 && current < 500));
-    if ((next == kWipeoutGround || fall) && (cfg_enabled("no_bail") || rs_noclip_flying())) { // ReSkate: flight holds No Bail
+    // Only 300 is held, as ReSkate: a 504 refused from the air kept the skater in state 200 on the ground (jumps, landings and slams broke, 2026-10-27);
+    // the falls are stopped upstream, by the requests and the cause collector cleared around the physics step.
+    if (next == kWipeoutGround && (cfg_enabled("no_bail") || rs_noclip_flying())) { // ReSkate: flight holds No Bail
         if (__sync_add_and_fetch(&g_filtered, 1) <= 5)
             rs_log("OrbiSkate: [+%lu ms] no_bail: wipeout refused, selector 0x%lx stays in state %u", elapsed_ms(),
                    (unsigned long)selector, (unsigned)current);
