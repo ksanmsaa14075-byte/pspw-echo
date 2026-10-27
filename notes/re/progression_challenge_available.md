@@ -83,3 +83,16 @@ available = [ev+24], contest = [ev+25])`, the PC `StartChallenge` thunk's signat
 Logging hooks (`log_challenges`, pass-through): `challenge_start_request_a|b` (`0x20df510` / `0x20df9e0`, 17 bytes
 displaced), `challenge_start_server` (`0x280e6d0`, 20), `challenge_start_server_alt` (`0x20dfce0`, 20). Purpose: see
 which step of request → event → StartChallenge → begin is missing offline.
+
+## Console 2026-10-27 (build of 765f73e): the service exists offline
+
+`challenge start request b: 'S05-MPR-Session-001' series 'Session' contest 0`, then `StartChallenge (server): …
+coop 0 group 0x0 host 3 available 0 contest 0`, still no begin. `rs_challenge_start_event_b` (`0x250ab80`) passes
+`[ev+24]` as available, and the request writes it at that place: the client sent 0. So the hub and the challenges
+service are found offline and the request took the `sub_336CB00` path, not the patched "no service" one (deduced).
+
+`sub_336CB00` renamed `rs_challenge_service_has` (`(service, char **id)` → bool: `[service+0x1c8]`, murmur-like hash of
+the id, lookup in the service's map): its only callers are `rs_challenge_available` and the two start requests.
+Hook (`local_challenges`, site `challenge_service_has`, offset `0x2f6cb00`, 17 bytes displaced, no RIP use;
+32 checked: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 28 4c 8b 05 18 8f ed 08 49 8b 00 48 89 45 d0 48`):
+a local catalog id → 1, else the original. Not tested.

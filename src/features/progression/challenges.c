@@ -12,8 +12,8 @@ typedef void (*delegate_manager_fn)(uint64_t *, const uint64_t *, int);
 typedef void (*challenge_invoke_fn)(uint64_t *, uint64_t *);
 typedef void (*request_create_fn)(uint64_t *, uint64_t);
 typedef void (*error_construct_fn)(uint64_t *, uint32_t, const char *);
-static Detour g_challenge_detour[8];
-static volatile int g_challenge_hook_installed[8];
+static Detour g_challenge_detour[9];
+static volatile int g_challenge_hook_installed[9];
 
 #define RS_MAX_PENDING_CHALLENGES 8
 #define RS_MAX_CHALLENGE_PLAYERS 16
@@ -305,6 +305,18 @@ static uint64_t start_alt_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a
     return ((start_alt_fn)g_challenge_detour[7].StubPtr)(a1, a2, a3, a4, a5, a6);
 }
 
+// rs_challenge_service_has(service, char **id): the challenges service exists offline but knows none of our challenges, so
+// the start requests (which call it directly) sent available = 0 to StartChallenge (console 2026-10-27). Local: 1.
+typedef uint8_t (*service_has_fn)(uint64_t, const char *const *);
+static uint8_t service_has_hook(uint64_t service, const char *const *id) {
+    char name[64] = {0};
+    if (id)
+        read_cstr((uint64_t)*id, name, sizeof(name));
+    if (name[0] && strlen(name) < 63 && local_challenge(name))
+        return 1;
+    return ((service_has_fn)g_challenge_detour[8].StubPtr)(service, id);
+}
+
 void hook_challenge_requests(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xc8  (20 bytes, no RIP use)
     static const uint8_t begin[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
@@ -361,6 +373,12 @@ void hook_challenge_requests(void) {
                          sizeof(server), &g_challenge_hook_installed[6]);
     install_logging_hook("log_challenges", "challenge_start_server_alt", &g_challenge_detour[7], (void *)start_alt_hook, server,
                          sizeof(server), &g_challenge_hook_installed[7]);
+    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x28  (17 bytes, no RIP use)
+    static const uint8_t has[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                    0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x28};
+    if (cfg_enabled("local_challenges"))
+        install_logging_hook("local_challenges", "challenge_service_has", &g_challenge_detour[8], (void *)service_has_hook, has,
+                             sizeof(has), &g_challenge_hook_installed[8]);
     if (cfg_enabled("local_challenges"))
         install_logging_hook("local_challenges", "challenge_available", &g_challenge_detour[3], (void *)challenge_available_hook,
                              available, sizeof(available), &g_challenge_hook_installed[3]);
