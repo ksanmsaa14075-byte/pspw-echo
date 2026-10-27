@@ -37,3 +37,31 @@ begin and its end flow waits for a request that never comes.
 `challenge_available_hook` (`local_challenges`): a local catalog challenge (`available` in `challenges.json`) → `1`,
 else the original. Logs the first 32 answers: `challenge available '<id>': local|native, returned N`. ReSkate's
 `hidden_challenges` switch is not ported.
+
+## Console 2026-10-27 (build of bc340a3): not enough
+
+`challenge available '<id>': local, returned 1` for the map's list, then `challenge select 'S05-MPR-Session-001'` twice,
+still no `challenge begin` / `challenge end`; at the end the game stayed in the challenge (no pause menu, no marker
+left on the map).
+
+## The start requests inline the check — confidence `probable`
+
+ReSkate `native_throwdowns.h`: the client side of a solo start, `challenge_start_request` (PC `0x7f3dd0`,
+`(coordinator unused, String *SeriesId, String *Id, bool contest)`), sends `RequestStartSoloChallenge`
+`{Id, payload, SeriesId, available (its own 0x80a200 check), contest}`; the server realm's `StartChallenge` runs the
+begin request.
+
+PS4 1.29: the only other users of `sub_336CB00` are `sub_24DF510` and `sub_24DF9E0` (renamed
+`rs_challenge_start_request_a` / `_b`, same code, size `0x1fb`), both `(_, char **SeriesId, char **Id, bool contest)`
+with the availability check of `rs_challenge_available` **inlined**, then `{Id, "", SeriesId, available, contest}` sent
+with `sub_24DF710` to `qword_CA64860` (a) or `qword_CA64898` (b). Their caller `sub_24DFBE0`
+(`rs_flow_challenge_start_request`) picks one on a flag read by `sub_2C0EAD0`. So the hook on `rs_challenge_available`
+never sees the start: offline `available` is sent false.
+
+Every "no service" path jumps to `xor ebx, ebx` (`31 db`, IDA `0x24df5d2` / `0x24dfaa2`); the service path does
+`mov ebx, eax` and jumps past it. `ebx` is only read as `mov byte [rbp-38h], bl` (the request's `available`).
+
+Patch (`local_challenges`): `31 db` → `b3 01` (`mov bl, 1`). Sites `challenge_start_unavailable_a|b` (offsets
+`0x20df5b8` / `0x20dfa88`, 32 bytes checked, the instruction at +26): `48 c7 80 70 fb ff ff 00 00 00 00 48 8b 80 70 fb
+ff ff 89 5d a4 48 85 c0 75 8c 31 db 4c 8d 6d c0` (no RIP-relative byte, identical in both). Every challenge the client
+starts is then sent as available, not only the local catalog's (offline there is no other source). Not tested.

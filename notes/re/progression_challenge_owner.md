@@ -75,7 +75,9 @@ ActivityData handle is published into `[owner+0x148]` (uint64) and stored at **`
 `ADDR_CHALLENGES_SELECTED`). Console 2026-10-27: the challenge screen showed "ERR default" once a local challenge was
 selected. Plugin (`name_selected`, right after the native in the hook): `model_field(mgr, [owner+0x150], 1|2)` then
 publish our catalog's `title_key` / `description_key` (ReSkate repairs only the description, whose PC placeholder is the
-id). Not tested.
+id). Console 2026-10-27: the title then read "Bienvenue au camp", with "ERR" above it: the prefab value also leaves the
+kind handle (field 13, `+0x8`, `rs_uint64_type` per the reflected records) at 0. The plugin publishes our catalog's
+kind (`owner+0x60` map, by type name) there too. Not tested.
 
 Not ported: the neighborhood index (`owner+0x100`, inlined insert, see `progression_challenge_catalog_natives.md`), used
 by the per-neighborhood counts and lists.

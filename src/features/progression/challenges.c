@@ -205,6 +205,7 @@ static uint64_t *challenge_end_hook(uint64_t *out, const char *const *id, const 
 // notes/re/progression_challenge_owner.md
 #if defined(ADDR_CHALLENGES_BUCKETS)
 typedef uint8_t (*challenge_select_fn)(uint64_t, const char *const *);
+static uint64_t challenge_map_lookup(uint64_t map, const char *key);
 // The prefab path names the activity "default" (title, field 1 at +0x38; description, field 2 at +0x40): the challenge
 // screen showed "ERR default". As ReSkate's fill_text (update_selected_challenge_progress), our catalog's keys replace them.
 static void name_selected(uint64_t owner, const char *id) {
@@ -225,6 +226,10 @@ static void name_selected(uint64_t owner, const char *id) {
         if (f)
             publish(mgr, f, g_base + ADDR_STRING_TYPE, &text[k]);
     }
+    // The prefab path leaves the kind handle (field 13, +0x8) at 0: the label above the title read "ERR". Our catalog's kind.
+    uint64_t kind = challenge_map_lookup(owner + ADDR_CHALLENGES_KINDS, c->type), f = kind ? field(mgr, activity, 13, ~0u, 0) : 0;
+    if (f)
+        publish(mgr, f, g_base + ADDR_UINT64_TYPE, &kind);
 }
 
 static uint8_t challenge_select_hook(uint64_t owner, const char *const *id) {
@@ -307,6 +312,15 @@ void hook_challenge_requests(void) {
     // push rbp; mov rbp,rsp; push rbx; push rax; mov rbx,rdi; mov rax,fs:0  (21 bytes, no RIP use)
     static const uint8_t available[21] = {0x55, 0x48, 0x89, 0xe5, 0x53, 0x50, 0x48, 0x89, 0xfb, 0x66, 0x66,
                                           0x66, 0x64, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00};
+    // The client's start requests (solo and the other kind, PC challenge_start_request) inline the same check and send its
+    // answer to the server realm, which then never asks to begin: with no service, answer available (mov bl,1).
+    static const uint8_t start_available[] = {0xb3, 0x01};
+    for (int k = 0; k < 2; k++) {
+        const AddrSite *site = find_site(k ? "challenge_start_unavailable_b" : "challenge_start_unavailable_a");
+        if (site)
+            apply_patch(site->name, "local_challenges", g_base + site->offset + 26, site->bytes, site->length, g_base + site->offset,
+                        start_available, sizeof(start_available));
+    }
     if (cfg_enabled("local_challenges"))
         install_logging_hook("local_challenges", "challenge_available", &g_challenge_detour[3], (void *)challenge_available_hook,
                              available, sizeof(available), &g_challenge_hook_installed[3]);
