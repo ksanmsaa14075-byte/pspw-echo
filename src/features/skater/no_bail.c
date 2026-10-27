@@ -31,6 +31,14 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         rs_first_person_note_state(current);
         return current;
     }
+    {   // ponytail: every state change while No Bail is on, to see what a fall off the board is (user report 2026-10-27); drop once it holds
+        static uint32_t s_last;
+        static unsigned s_logged;
+        if (next != s_last && cfg_enabled("no_bail") && s_logged++ < 120)
+            rs_log("OrbiSkate: [+%lu ms] no_bail: state %u -> %u (current %u), selector 0x%lx", elapsed_ms(), (unsigned)s_last, (unsigned)next,
+                   (unsigned)current, (unsigned long)selector);
+        s_last = next;
+    }
     rs_score_hud_note_state(next);
     rs_first_person_note_state(next);
     return next;
