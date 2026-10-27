@@ -220,6 +220,7 @@ static uint32_t g_disp_buf2[RS_UI_W * RS_UI_H]; // CPU path: the panel is conver
 // 8x8 display tile (a 4x4 block of the panel), the 64 pixels of a tile being consecutive in memory, row by row (checked in build_order).
 #define RS_TILE_COUNT ((RS_UI_W * 2 / 8) * (RS_UI_H * 2 / 8))
 static uint32_t g_tile_off[RS_TILE_COUNT];
+static uint8_t g_tile_pix[64]; // dword index in a tile of the pixel (dx, dy) at [dy * 8 + dx], measured on the first tile
 static int panel_scale(void) { return g_layout.valid && g_layout.neo4k && !cfg_enabled("gpu_overlay") ? 2 : 1; }
 static uint32_t ui_x(void) { return RS_UI_X * (uint32_t)panel_scale(); }
 static uint32_t ui_y(void) { return RS_UI_Y * (uint32_t)panel_scale(); }
@@ -244,16 +245,37 @@ static int build_order(void) {
     g_order_n = 0;
     if (panel_scale() == 2) {
         const uint32_t tiles_x = RS_UI_W * 2 / 8, tiles_y = RS_UI_H * 2 / 8;
+        uint64_t first = 0xffffffffull, seen = 0;
+        for (uint32_t k = 0; k < 64; k++) { // the in-tile pixel order: the first tile's 64 offsets are 64 distinct dwords of 256 bytes
+            uint64_t o = pixel_offset(&g_layout, ui_x() + k % 8, ui_y() + k / 8);
+            if (o < first)
+                first = o;
+            g_tile_pix[k] = (uint8_t)o; // provisional: absolute offset, rebased below
+            g_tile_off[k] = (uint32_t)o;
+        }
+        for (uint32_t k = 0; k < 64; k++) {
+            uint64_t d = g_tile_off[k] - first;
+            if (d >= 256 || d % 4 || (seen >> (d / 4) & 1)) {
+                rs_log("OrbiSkate: overlay: first tile is not a 256-byte block of distinct pixels (offset 0x%x from 0x%llx), panel not drawn", g_tile_off[k], (unsigned long long)first);
+                return 0;
+            }
+            seen |= 1ull << (d / 4);
+            g_tile_pix[k] = (uint8_t)(d / 4);
+        }
         for (uint32_t ty = 0; ty < tiles_y; ty++)
             for (uint32_t tx = 0; tx < tiles_x; tx++) {
                 uint32_t x = ui_x() + tx * 8, y = ui_y() + ty * 8;
-                uint64_t off = pixel_offset(&g_layout, x, y);
-                if (off >= 0xffffffffull || pixel_offset(&g_layout, x + 7, y + 7) != off + 252 || pixel_offset(&g_layout, x, y + 1) != off + 32) {
-                    rs_log("OrbiSkate: overlay: tile (%u,%u) is not row by row at offset 0x%llx, panel not drawn", tx, ty, (unsigned long long)off);
+                uint64_t off = pixel_offset(&g_layout, x, y) - g_tile_pix[0] * 4ull;
+                if (off >= 0xffffffffull || pixel_offset(&g_layout, x + 7, y + 7) != off + g_tile_pix[63] * 4ull ||
+                    pixel_offset(&g_layout, x + 3, y + 5) != off + g_tile_pix[43] * 4ull || pixel_offset(&g_layout, x + 6, y + 1) != off + g_tile_pix[14] * 4ull) {
+                    rs_log("OrbiSkate: overlay: tile (%u,%u) differs from the first one at offset 0x%llx, panel not drawn", tx, ty, (unsigned long long)off);
                     return 0;
                 }
                 g_tile_off[ty * tiles_x + tx] = (uint32_t)off;
             }
+        rs_log("OrbiSkate: overlay: in-tile order %u %u %u %u %u %u %u %u / %u %u %u %u %u %u %u %u", g_tile_pix[0], g_tile_pix[1], g_tile_pix[2], g_tile_pix[3],
+               g_tile_pix[4], g_tile_pix[5], g_tile_pix[6], g_tile_pix[7], g_tile_pix[8], g_tile_pix[9], g_tile_pix[10], g_tile_pix[11], g_tile_pix[12],
+               g_tile_pix[13], g_tile_pix[14], g_tile_pix[15]);
         free(g_runs);
         g_runs = NULL;
         g_run_n = 0;
@@ -620,7 +642,7 @@ static void blit(uint8_t *base, const uint32_t *src) {
                 for (uint32_t dy = 0; dy < 8; dy++) {
                     const uint32_t *row = src + (ty * 4 + dy / 2) * RS_UI_W + tx * 4;
                     for (uint32_t dx = 0; dx < 8; dx++)
-                        *dst++ = row[dx / 2];
+                        dst[g_tile_pix[dy * 8 + dx]] = row[dx / 2];
                 }
             }
         return;
