@@ -71,8 +71,10 @@ static int restore(uint64_t group, const char *key, uint64_t type, int kind, con
     return native_set(group, key, type, &boxed);
 }
 
-// "Low camera" (ReSkate's camera height option, first_person_cycle.h): the game's UseHighCam profile option (true = the high camera, R3 flips
-// it) is kept false, so the camera stays low behind the board. Done on the game's own read, like the restore below.
+// "Low camera": the game's camera height button writes UseHighCam (true = the high camera) as the opposite of the height it
+// reads; ReSkate (local_native_settings.cpp replace_camera_height) keeps another height by replacing that write. The game does
+// not read the option back through the getter after a write (no read seen in the console log), so only the write is replaced.
+// The low view itself is the plugin's (features/skater/low_camera.c); this keeps the game's camera low when it has the view.
 static int is_high_cam(const char *key) {
     static const char name[] = "UseHighCam";
     for (size_t i = 0; i < sizeof(name); i++)
@@ -83,14 +85,6 @@ static int is_high_cam(const char *key) {
 
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
-    double high;
-    if (key && cfg_enabled("low_camera") && g_set_installed && is_high_cam(key) && native_value(result, &high) == 1 && high != 0) {
-        SaveDbNativeOption low = {.kind = 1, .value = 0};
-        static volatile uint32_t logged;
-        if (restore(group, key, result->type, 1, &low) && __sync_fetch_and_add(&logged, 1) < 5)
-            rs_log("OrbiSkate: [+%lu ms] native settings: UseHighCam forced low (group %lu)", elapsed_ms(), (unsigned long)group);
-        return native_get(group, key);
-    }
     int location = cloud_location(group);
     SaveDbNativeOption saved;
     double current;
@@ -107,6 +101,15 @@ static const NativeValue *native_get_hook(uint64_t group, const char *key) {
 }
 
 static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, const NativeValue *value) {
+    uint8_t low = 0;
+    const NativeValue low_box = {type, (uint64_t)&low}; // the setter clones the boxed value
+    double high;
+    if (key && cfg_enabled("low_camera") && is_high_cam(key) && native_value(value, &high) == 1 && high != 0) {
+        value = &low_box;
+        static volatile uint32_t low_logged;
+        if (__sync_fetch_and_add(&low_logged, 1) < 5)
+            rs_log("OrbiSkate: [+%lu ms] native settings: UseHighCam write kept low", elapsed_ms());
+    }
     uint8_t changed = native_set(group, key, type, value);
     int location = changed && cfg_enabled("save_db") ? cloud_location(group) : 0;
     SaveDbNativeOption o;

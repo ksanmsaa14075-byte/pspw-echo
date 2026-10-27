@@ -49,8 +49,8 @@ The sites `physics_core_step` (`0x822fd90`) and `skater_motion` (`0x82581d0`) of
   Slide `0x86842f8`: the same with `[rax+0x910]`. Falling `0x867ec9e`: `[r12+0x10]` += acceleration * dt.
   Ground and slide build the motion target from `dt * [rbx+0x10]` (`0x86834c3`, `0x8684418`) and write it to `rig+0x4720`.
 - **skater_motion inlined**: `rs_skater_motion` (`0x86581d0`, PC `0x4776a80`) has one caller (`sub_8677420`); the off-board
-  substates write `rig+0x4720..0x475f` themselves (`0x8683500`, `0x868446a`, `0x8680009`). ReSkate's motion target override
-  therefore has no hook point on PS4: the plugin sets the substate velocity before the original and again after it.
+  substates write `rig+0x4720..0x475f` themselves (`0x8683500`, `0x868446a`, `0x8680009`), then call its tail `sub_8654750`
+  (see "Motion target apply" below, 2026-10-27: that tail is now the hook point).
 - **Rig**: `sub_864A250(rig, core)` (only caller the core ctor) stores `[rbx+0x4630] = rsi` (core). `sub_864AE80` creates the
   skeleton physics (`rs_skeleton_physics_ctor`, vtable `off_C12ACB0`, name "Skeleton") and stores it at `rig+0x2f10`.
   Motion target 4x4 at `rig+0x4720` (`rs_skater_motion` copies 64 bytes there), translation row at `+0x4750`.
@@ -75,7 +75,7 @@ The sites `physics_core_step` (`0x822fd90`) and `skater_motion` (`0x82581d0`) of
 
 ## Differences / not ported
 
-- On the board ReSkate also flies the board (all 32 bodies); the PS4 port is off-board only (board physics layout not checked).
+- Riding: board bodies flown since 2026-10-24 (section below).
 - ReSkate's skater identity checks (player binding, component `+0x628`, teleport byte `+0x7e0`) are not ported: the flight
   follows the first core that passes the layout checks, again after it has not been seen for a second. Fine offline.
 - Ragdoll states (FollowRagdoll and the two others, PC `offboard_ragdoll_states`) are not identified; in them only the bodies
@@ -111,3 +111,41 @@ Noclip now hooks:
 
 Callers: `0x8630440` from `sub_C27530` and `sub_86303E0`; `0x8630740` only from `sub_C27530` (the post hook only acts on the core the
 pre hook saw this tick). `resolve()` accepts the base and the derived core vtables. Confidence: `probable`.
+
+## Motion target apply: ReSkate's skater_motion override (2026-10-27)
+
+Console log before this change: in an unidentified substate (status 4) the skater was launched upward at ~58 m/s (y 200 -> 366)
+while the request was (0,-8,0); on the ground the flight followed the ground. Cause: only body / substate velocities were written,
+the native target (ground follow, depenetration, spring drive) stayed in charge. ReSkate replaces the target translation inside
+`skater_motion` with root + velocity * dt (`noclip_motion_target`).
+
+| Site | IDA | Module | 16 first bytes | Displaced |
+|---|---|---|---|---|
+| `skater_motion_apply` (`sub_8654750(rig)`) | `0x8654750` | `0x8254750` | `48 8b 07 c5 f8 10 87 50 47 00 00 c5 f8 5c 87 70` | 19: `mov rax,[rdi]; vmovups xmm0,[rdi+0x4750]; vsubps xmm0,xmm0,[rdi+0x5870]` (no RIP use; no xref into bytes 1..18) |
+
+Proof (IDA `eboot_129.i64`):
+- `sub_8654750`: `rax=[rig]` (context), `rig+0x5860 = (rig+0x4750 - rig+0x5870) / [ctx+0x17cc]` (linear velocity of the target),
+  `rig+0x5870 = rig+0x4750` (last applied translation), angular part from the rotation rows `+0x4720..+0x4740` into
+  `+0x5880/+0x5890`, then tail call `sub_86549F0(rig)` (the drive). It is PC `skater_motion` without the target copy.
+- 10 callers, each right after writing the target `+0x4720..0x475f`, the inverse rows `+0x4760..0x479f` and `+0x4920..0x495f`:
+  FollowGround `0x86835b2`, Slide `0x8684517`, Falling `0x86800b0`, state +0x310 (`off_C12C308` slot +0x18 = `sub_8681E40`)
+  `0x8682556`, state +0x460 (`off_C12C358` -> `sub_8688150`) `0x8688cf7`, three more substate updates in vtables `0xc12c400`,
+  `0xc12c3a8`, `0xc12c458` (`sub_8680B10` `0x868159d`, `sub_8684C60` `0x868578a`, `sub_8685ED0` `0x8687b5d`; probably the ragdoll
+  trio of PC `offboard_ragdoll_states`, not proven), `sub_8696D20` `0x8696f0d` (vtable `0xc12c158`), `sub_8636680` `0x863758f` (core reset).
+  `rs_skater_motion` (`0x86581d0`) inlines the same tail (`call sub_86549F0` at `0x8658a7c`) and is not covered.
+- Inverse translation row, FollowGround `0x8683541..0x8683597`: `rig+0x4790 = -(t.x*row[0x4760] + t.y*row[0x4770] + t.z*row[0x4780])`;
+  the hook rebuilds it after changing the translation.
+- **Root** (ReSkate `bodies.root`, the entity position): Falling builds its target translation from
+  `([ctx+0x9c0] & 1) ? ctx+0x7c0 : ctx+0x8e0` (`0x867ea23..0x867eae4`: `rsi=ctx+0x20, rdx=ctx+0x140, test dil,1; cmovz rsi,rdx;
+  [rsi+0x7a0]`); FollowGround uses `ctx+0x8e0`, or with bit 0 set `ctx+0x7c0`/`+0x830` by bit 28 (`0x8682cf5..0x8682d41`);
+  `sub_8696D20` uses bit 0 ? `+0x830` : `+0x7c0`. The plugin takes Falling's read. **Weak point**: the meaning of these offsets is not
+  understood; a root over 3 m from `rig+0x5870` is refused and the last applied target anchors instead (logged once a second).
+
+Hook behaviour (`motion_apply_hook`): only for the rig of the core the pre hook saw this tick, flying, dt > 0, still off-board:
+translation = root + request * dt (w kept), inverse row rebuilt, the active Ground/Slide/Falling velocity (+0x10) = request
+(ReSkate `sync_offboard_flight_velocity`; the pre-update write is gone). After the update the skeleton bodies 1..23 get the request
+plus the altitude hold, now on the root height. Riding is unchanged (board bodies 0..8 + skeleton, altitude on board body 0).
+Status substate: 5 = +0x310, 6 = +0x460, 4 = other.
+
+Confidence: `probable` (IDA only, not tested on console). Log lines to check: `noclip: motion target overridden: root (...) last
+target (...)` (root and last target should be within centimetres) and the periodic `noclip: step ... root (...) ... motion overrides N`.

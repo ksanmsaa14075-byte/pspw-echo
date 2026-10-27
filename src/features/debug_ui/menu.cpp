@@ -1215,7 +1215,7 @@ static void draw_skater_page(void) {
             if (button_row("tp-freecam", tp, 1) == 0)
                 rs_skater_teleport_to_freecam();
         }
-        cfg_toggle("Low camera", "Keep the game's camera low behind the board and your feet (ReSkate's camera height, R3 no longer raises it). Untested on console.", "low_camera");
+        cfg_toggle("Low camera", "A camera low behind the board and your feet that follows where you skate (R3 no longer raises the game's camera). First person, Freecam and spectate take over while on. No wall avoidance. Untested on console.", "low_camera");
         const float custom = rs_freecam_fov();
         int fov = (int)((custom > 0 ? custom : rs_freecam_game_fov() > 0 ? rs_freecam_game_fov() : 55.0f) + 0.5f);
         field("Field of view");

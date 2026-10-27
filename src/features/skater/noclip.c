@@ -7,9 +7,10 @@
 // Client tick (game thread): while armed, the flight velocity is built from the view the game shows (view manager pose, as the
 // freecam reads it) and the pad: left stick along the view, R2 / L2 up / down, L3 x4. It is valid 250 ms, as ReSkate's request.
 // One hook, physics_update(core) (core vtable slot +0x50), which runs the active movement controller [core+0x3b0].
-// PS4 difference: the game's skater_motion is inlined in every off-board substate update, so ReSkate's motion target
-// override has no hook point. Instead the active substate's velocity (+0x10, which its update integrates into the motion
-// target) is set before the original runs, and set again with the skeleton body velocities after it.
+// PS4: skater_motion is inlined in every off-board substate update, but each one ends by calling its tail (skater_motion_apply,
+// rig only). That hook does ReSkate's noclip_motion_target: target translation = skater root + flight velocity * dt (the native
+// spring cannot stretch, no stored energy on release), whatever the substate (ground, slide, falling, the two others, ragdolls),
+// and syncs the active substate's velocity. After the update, the skeleton (and, riding, the board) bodies get the velocity.
 // Disarmed (no fresh flight velocity, no boost pending), the hook only counts the call and forwards.
 
 #include "core/common.h"
@@ -26,8 +27,9 @@
 
 typedef void (*core_fn)(uint64_t core);
 
-static Detour g_pre_detour, g_post_detour;
-static volatile int g_post_hooked;
+static Detour g_pre_detour, g_post_detour, g_motion_detour;
+static volatile int g_post_hooked, g_motion_hooked;
+static volatile uint64_t g_motion_overrides;
 static volatile int g_hooked, g_layout_ok, g_armed;
 static volatile float g_speed = 20.0f;
 static volatile float g_vel[3];
@@ -120,8 +122,19 @@ static float *substate_velocity(const Flight *f) {
         g_substate = (uint32_t)i + 1;
         return (float *)(active + ADDR_SUBSTATE_VELOCITY);
     }
-    g_substate = 4;
+    // 5 / 6: the two other embedded substates (their velocity layout is not checked: target override and bodies only), 4: other
+    g_substate = active == f->parent + ADDR_OFFBOARD_STATE_310 && u64_at(active) == g_base + ADDR_OFFBOARD_STATE_310_VTABLE   ? 5
+                 : active == f->parent + ADDR_OFFBOARD_STATE_460 && u64_at(active) == g_base + ADDR_OFFBOARD_STATE_460_VTABLE ? 6
+                                                                                                                              : 4;
     return 0;
+}
+
+// The skater root as the Falling substate reads it for its own target (ReSkate: the entity position). 0 if not finite.
+static int root_position(const Flight *f, float out[3]) {
+    uint32_t flags = *(const volatile uint32_t *)(f->ctx + ADDR_CTX_ROOT_FLAGS);
+    const volatile float *p = (const volatile float *)(f->ctx + ((flags & 1u) ? ADDR_CTX_ROOT_LIVE : ADDR_CTX_ROOT_CACHED));
+    out[0] = p[0], out[1] = p[1], out[2] = p[2];
+    return finite3(out, 1000000.0f);
 }
 
 // The velocity noclip_tick published, if still fresh. 0 when disarmed or stale (ticks stopped, view lost).
@@ -219,7 +232,7 @@ static struct {
 // Before the movement update: the derived core's update runs the choose-state step (this hook), then [core+0x3b0]'s update.
 static void physics_pre_hook(uint64_t core) {
     Flight f;
-    float in[3] = {0, 0, 0}, v[3], *sv;
+    float in[3] = {0, 0, 0};
     int flying = 0, active = 0, riding = 0;
     rs_no_bail_reset_causes(core);
     ((core_fn)g_pre_detour.StubPtr)(core); // the state the update will run is chosen here
@@ -234,14 +247,6 @@ static void physics_pre_hook(uint64_t core) {
             riding = !active && flying && f.board_parts && f.dt > 0.0f;
             if (!active && g_boost_pending) // ReSkate: velocity boosts off the board need walking, falling or gliding
                 g_boost_pending = 0, g_reason = "boost refused: on the board";
-            if (active && flying && f.dt > 0.0f && (sv = substate_velocity(&f)) != 0) {
-                // Before the update: its motion target becomes position + this velocity * dt.
-                v[0] = in[0], v[1] = in[1], v[2] = in[2];
-                if (g_alt_valid)
-                    v[1] += clampf((g_alt - ((const float *)(f.rig + ADDR_RIG_TARGET))[13]) * 12.0f, -8.0f, 8.0f);
-                if (finite3(v, 6000.0f) && finite3(sv, 100000.0f))
-                    sv[0] = v[0], sv[1] = v[1], sv[2] = v[2];
-            }
         }
     }
 
@@ -260,6 +265,43 @@ static void physics_post_hook(uint64_t core) {
         flight_after(&g_step.f, g_step.in, g_step.flying, g_step.active, g_step.riding);
     }
     ((core_fn)g_post_detour.StubPtr)(core);
+}
+
+// ReSkate noclip_skater_motion / noclip_motion_target, on the tail every off-board substate calls with the target it wrote at
+// rig+0x4720: inside the movement update, so g_step holds this tick's flight. Root + velocity * dt replaces the translation (the
+// inverse row is rebuilt from the rotation the substate wrote), then the active substate's velocity is synced to the request.
+static uint64_t motion_apply_hook(uint64_t rig) {
+    if (g_step.core && g_step.active && g_step.flying && g_step.f.dt > 0.0f && rig == g_step.f.rig && offboard(&g_step.f)) {
+        const Flight *f = &g_step.f;
+        volatile float *t = (volatile float *)(rig + ADDR_RIG_TARGET + 0x30), *inv = (volatile float *)(rig + ADDR_RIG_TARGET_INVERSE);
+        const volatile float *last = (const volatile float *)(rig + ADDR_RIG_LAST_TARGET);
+        float root[3], n[3], *sv;
+        int ok = root_position(f, root);
+        // ponytail: the root offset choice (context +0x7c0 / +0x8e0) is read from Falling only; a root over 3 m from the last applied
+        // target is taken as wrong and the last target anchors instead (one-step stretch kept), until the console log confirms the root
+        for (int i = 0; ok && i < 3; i++)
+            if (root[i] - last[i] > 3.0f || last[i] - root[i] > 3.0f)
+                root[0] = last[0], root[1] = last[1], root[2] = last[2], ok = 2;
+        for (int i = 0; ok && i < 3; i++)
+            n[i] = root[i] + g_step.in[i] * f->dt;
+        if (ok && finite3(n, 1000000.0f)) {
+            t[0] = n[0], t[1] = n[1], t[2] = n[2]; // w kept
+            for (int j = 0; j < 4; j++)
+                inv[12 + j] = -(n[0] * inv[j] + n[1] * inv[4 + j] + n[2] * inv[8 + j]);
+            if ((sv = substate_velocity(f)) != 0 && finite3(sv, 100000.0f)) // ReSkate sync_offboard_flight_velocity
+                sv[0] = g_step.in[0], sv[1] = g_step.in[1], sv[2] = g_step.in[2];
+            if (__sync_add_and_fetch(&g_motion_overrides, 1) == 1 || ok == 2) {
+                static uint64_t s_far_ms;
+                if (ok != 2 || elapsed_ms() - s_far_ms >= 1000)
+                    s_far_ms = elapsed_ms(),
+                    rs_log("OrbiSkate: noclip: motion target %s: root (%.2f %.2f %.2f) last target (%.2f %.2f %.2f) substate %u",
+                           ok == 2 ? "anchored on the LAST TARGET (root over 3 m away)" : "overridden", (double)root[0], (double)root[1],
+                           (double)root[2], (double)last[0], (double)last[1], (double)last[2], (unsigned)g_substate);
+            }
+        } else
+            g_reason = "invalid skater root: target left native";
+    }
+    return ((uint64_t(*)(uint64_t))g_motion_detour.StubPtr)(rig);
 }
 
 static void flight_after(const Flight *fp, const float in[3], int flying, int active, int riding) {
@@ -285,12 +327,14 @@ static void flight_after(const Flight *fp, const float in[3], int flying, int ac
     }
     // ReSkate noclip_apply_velocity: altitude hold against gravity drift, then XYZ at +0x70 and dirty bit 8 at +0x60 of
     // each skeleton velocity body (1..23), after the movement-state update.
+    float root[3];
     {
-        float height = ((const float *)(f.rig + ADDR_RIG_TARGET))[13];
-        if (!(height == height) || height > 1000000.0f || height < -1000000.0f) {
+        float height;
+        if (!root_position(&f, root)) {
             g_reason = "invalid flight altitude";
             return;
         }
+        height = root[1];
         v[0] = in[0], v[1] = in[1], v[2] = in[2];
         if (!g_alt_valid || g_alt_riding)
             g_alt = height, g_alt_valid = 1, g_alt_riding = 0;
@@ -300,7 +344,7 @@ static void flight_after(const Flight *fp, const float in[3], int flying, int ac
     }
     if (!finite3(v, 6000.0f))
         return;
-    if ((sv = substate_velocity(&f)) != 0 && finite3(sv, 100000.0f))
+    if ((sv = substate_velocity(&f)) != 0 && finite3(sv, 100000.0f) && !g_motion_hooked) // the motion hook syncs it otherwise
         sv[0] = v[0], sv[1] = v[1], sv[2] = v[2];
     write_bodies(&f, v, 0);
     {   // ponytail: where the skater goes against what was asked, while the flight is wrong on console (user report 2026-10-27); drop once fixed
@@ -309,9 +353,11 @@ static void flight_after(const Flight *fp, const float in[3], int flying, int ac
         if (now - s_pos_ms >= 250) {
             const float *t = (const float *)(f.rig + ADDR_RIG_TARGET + 0x30), *b = (const float *)(f.parts + ADDR_BODY_SIZE + 0x50);
             s_pos_ms = now;
-            rs_log("OrbiSkate: noclip: step v (%.1f %.1f %.1f) dt %.4f substate %u target (%.2f %.2f %.2f) body1 (%.2f %.2f %.2f)", (double)v[0],
-                   (double)v[1], (double)v[2], (double)f.dt, (unsigned)g_substate, (double)t[0], (double)t[1], (double)t[2], (double)b[0],
-                   (double)b[1], (double)b[2]);
+            rs_log("OrbiSkate: noclip: step v (%.1f %.1f %.1f) dt %.4f substate %u target (%.2f %.2f %.2f) root (%.2f %.2f %.2f) body1 "
+                   "(%.2f %.2f %.2f) motion overrides %lu",
+                   (double)v[0], (double)v[1], (double)v[2], (double)f.dt, (unsigned)g_substate, (double)t[0], (double)t[1], (double)t[2],
+                   (double)root[0], (double)root[1], (double)root[2], (double)b[0], (double)b[1], (double)b[2],
+                   (unsigned long)g_motion_overrides);
         }
     }
     if (__sync_add_and_fetch(&g_steps, 1) == 1)
@@ -367,6 +413,15 @@ void hook_noclip(void) {
     if (g_post_hooked) // the pre hook only fills g_step, which only the post hook uses
         install_logging_hook("noclip_hooks", "core_physics_pre", &g_pre_detour, (void *)physics_pre_hook, pre_displaced,
                              sizeof(pre_displaced), &g_hooked);
+    // skater_motion_apply: mov rax,[rdi]; vmovups xmm0,[rdi+0x4750]; vsubps xmm0,xmm0,[rdi+0x5870]  (19 bytes, no RIP use)
+    if (g_hooked) {
+        static const uint8_t motion_displaced[19] = {0x48, 0x8b, 0x07, 0xc5, 0xf8, 0x10, 0x87, 0x50, 0x47, 0x00,
+                                                     0x00, 0xc5, 0xf8, 0x5c, 0x87, 0x70, 0x58, 0x00, 0x00};
+        install_logging_hook("noclip_hooks", "skater_motion_apply", &g_motion_detour, (void *)motion_apply_hook, motion_displaced,
+                             sizeof(motion_displaced), &g_motion_hooked);
+        if (!g_motion_hooked)
+            rs_log("OrbiSkate: noclip: no motion target hook, the flight keeps the native target (bodies only)");
+    }
     g_layout_ok = g_hooked;
     g_reason = g_hooked ? "ready (noclip off)" : "hook install failed";
 }

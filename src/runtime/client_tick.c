@@ -6,6 +6,7 @@
 #include "features/multiplayer/voice.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/freecam.h"
+#include "features/skater/low_camera.h"
 #include "features/skater/skater_api.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
@@ -70,6 +71,7 @@ static void on_client_tick(uint64_t client) {
     spectate_observe(client); // before the Freecam: the view still is the game's camera of the previous tick
     freecam_tick(client);
     rs_first_person_tick(client); // every tick: the camera pose is set after each client update
+    low_camera_tick(client); // after first person: it gives the camera back as soon as first person, Freecam or spectate want it
     noclip_tick(client);
     rs_skater_teleport_tick();
     nametags_tick(client); // after the camera code: the view it projects with is final

@@ -42,10 +42,11 @@ void rs_skater_set_game_speed(float speed) {
 
 void rs_skater_sim_time(RsSimTime *out) { *out = g_sim; }
 
-// Hide HUD: ReSkate writes UISettings +0x4e (DrawEnable) and gives the game's value back. PS4: the field's offset comes from its
-// checked record (0x47), the object through the settings registry (notes/re/skater_hide_hud.md).
+// Hide HUD: ReSkate writes UISettings +0x4e (DrawEnable) and gives the game's value back. PS4: that class is RimeSettings, the
+// one the Rime UI draw path (IDA sub_7E32010) tests at +0x4e each frame; offset from its checked record, object through the
+// settings registry (notes/re/skater_hide_hud.md). The overlay menu is drawn by the plugin, not by Rime, so it stays.
 static volatile int g_hud_hidden;
-#if defined(ADDR_UI_SETTINGS_TYPE)
+#if defined(ADDR_RIME_SETTINGS_TYPE)
 static int g_hud_ready;
 int rs_skater_hud_ready(void) { return g_hud_ready; }
 static void hud_tick(void) {
@@ -59,19 +60,18 @@ static void hud_tick(void) {
         if (!off || off > 0x4f)
             return;
     }
-    uint64_t o = settings_object(g_base + ADDR_UI_SETTINGS_TYPE, &cache);
+    uint64_t o = settings_object(g_base + ADDR_RIME_SETTINGS_TYPE, &cache);
     if (!o || !readable(o, 0x50, NULL, NULL))
         return;
     g_hud_ready = 1;
     volatile uint8_t *draw = (volatile uint8_t *)(o + off);
     if (g_hud_hidden) {
         if (!owned) {
-            original = *draw ? 1 : 0, owned = 1;
-            rs_log("OrbiSkate: [+%lu ms] hide hud: UISettings 0x%lx DrawEnable was %u", elapsed_ms(), (unsigned long)o, (unsigned)original);
-        }
-        if (*draw) {
+            original = *draw ? 1 : 0, owned = 1, *draw = 0;
+            rs_log("OrbiSkate: [+%lu ms] hide hud: RimeSettings 0x%lx DrawEnable was %u, now 0", elapsed_ms(), (unsigned long)o, (unsigned)original);
+        } else if (*draw) {
             static unsigned rewrites;
-            if (owned && rewrites++ < 3)
+            if (rewrites++ < 3)
                 rs_log("OrbiSkate: hide hud: the game wrote DrawEnable back to %u", (unsigned)*draw); // ponytail: diagnostic, drop once Hide HUD is confirmed
             *draw = 0;
         }
@@ -87,33 +87,42 @@ static void hud_tick(void) {}
 int rs_skater_hud_hidden(void) { return g_hud_hidden; }
 void rs_skater_set_hud_hidden(int hidden) { g_hud_hidden = hidden != 0; }
 
-// Teleport. TeleportManager::requestTeleport(manager, transform, 1, transition) (notes/re/skater_teleport.md), called from the client tick
-// like ReSkate's update_position_teleport; the transition is the two zeroed words the game's own callers pass, released afterwards.
+// Teleport. TeleportManager::requestTeleport(manager, transform, mode, transition) (notes/re/skater_teleport.md), called from the client
+// tick like ReSkate's update_position_teleport; the transition is the two zeroed words the game's own callers pass, released afterwards.
+// Mode (manager+96): 1 adds the "Teleport" streaming agent and waits for the world quality there (states 2, 3: the seconds of wait);
+// 0 teleports at once. Near the skater the world is already loaded, so a short hop uses 0; a far one keeps the game's 1.
+// rs_skater_teleport keeps the skater's current heading (local_skater_transform), so neither the skater nor the camera turns.
 #if defined(ADDR_TELEPORT_MANAGER)
-typedef uint32_t (*teleport_fn)(uint64_t manager, const float *transform, int flag, void *transition);
+typedef uint32_t (*teleport_fn)(uint64_t manager, const float *transform, int mode, void *transition);
 typedef void (*release_fn)(void *);
+typedef void (*skater_transform_fn)(float *out);
+#define TP_NEAR_M 100.0f // ponytail: fixed radius; read TeleportDistanceToShowTransitionScreen once its settings object is found
 static float g_tp[16] __attribute__((aligned(16)));
-static volatile int g_tp_pending;
+static volatile int g_tp_pending, g_tp_keep_heading;
 static volatile uint64_t g_tp_at_ms;
+static uint64_t g_tp_watch_ms; // request time while the manager is being watched, 0 otherwise
+static uint32_t g_tp_state;
 
 static int tp_sites(void) { return checked_function("teleport_request") && checked_function("object_release"); }
 int rs_skater_teleport_ready(void) { return tp_sites() != 0; }
-int rs_skater_teleport_pending(void) { return g_tp_pending; }
+int rs_skater_teleport_pending(void) { return g_tp_pending || g_tp_watch_ms; }
 
-int rs_skater_teleport_heading(float x, float y, float z, float heading) {
+static int tp_queue(float x, float y, float z, float heading, int keep) {
     float sh = sinf(heading), ch = cosf(heading);
     const float m[16] = {ch, 0, -sh, 0, 0, 1, 0, 0, sh, 0, ch, 0, x, y, z, 1};
     for (int i = 0; i < 16; i++)
         if (!(m[i] == m[i]) || m[i] > 1e6f || m[i] < -1e6f)
             return 0;
-    if (!tp_sites() || g_tp_pending)
+    if (!tp_sites() || rs_skater_teleport_pending())
         return 0;
     memcpy(g_tp, m, sizeof(m));
+    g_tp_keep_heading = keep;
     g_tp_at_ms = elapsed_ms();
     g_tp_pending = 1;
     return 1;
 }
-int rs_skater_teleport(float x, float y, float z) { return rs_skater_teleport_heading(x, y, z, 0.0f); }
+int rs_skater_teleport_heading(float x, float y, float z, float heading) { return tp_queue(x, y, z, heading, 0); }
+int rs_skater_teleport(float x, float y, float z) { return tp_queue(x, y, z, 0.0f, 1); }
 
 int rs_skater_teleport_to_freecam(void) {
     float at[3];
@@ -123,9 +132,28 @@ int rs_skater_teleport_to_freecam(void) {
     return 1;
 }
 
+// ponytail: diagnostic, logs each manager state (1 TransitionOut, 2 WaitingToCheckQuality, 3 CheckingQuality, 4-5 quality done /
+// TransitionOut, 6 WaitingToRemoveAgent, 7 TransitionIn, 8 WaitingForPlayer, 0 None) with the ms since the request; drop once fast.
+static void tp_watch(void) {
+    if (!g_tp_watch_ms || !readable(g_base + ADDR_TELEPORT_MANAGER, 8, NULL, NULL))
+        return;
+    uint64_t manager = *(const volatile uint64_t *)(g_base + ADDR_TELEPORT_MANAGER);
+    if (!manager || !readable(manager, 4, NULL, NULL))
+        return;
+    uint32_t state = *(const volatile uint32_t *)manager;
+    uint64_t dt = elapsed_ms() - g_tp_watch_ms;
+    if (state != g_tp_state || dt > 15000) {
+        rs_log("OrbiSkate: teleport: manager state %u -> %u at +%lu ms", (unsigned)g_tp_state, (unsigned)state, (unsigned long)dt);
+        g_tp_state = state;
+        if (!state || dt > 15000)
+            g_tp_watch_ms = 0;
+    }
+}
+
 void rs_skater_teleport_tick(void) {
     hud_tick(); // every tick: the game may write DrawEnable back
     uint64_t manager = 0;
+    tp_watch();
     if (!g_tp_pending)
         return;
     if (elapsed_ms() > g_tp_at_ms + 5000) {
@@ -139,12 +167,30 @@ void rs_skater_teleport_tick(void) {
     manager = *(const volatile uint64_t *)(g_base + ADDR_TELEPORT_MANAGER);
     if (!manager || !readable(manager, 0x80, NULL, NULL) || *(const volatile uint32_t *)manager != 0)
         return; // no manager yet, or a teleport is under way
+    // The skater's transform (rows right, up, forward, translation): the game's requestTeleport reads it the same way for its distance.
+    // Without the site (or a local skater, which gives a zero translation) the hop counts as far and keeps the game's mode 1.
+    float cur[16] __attribute__((aligned(16))) = {0};
+    uint64_t st = checked_function("local_skater_transform");
+    if (st)
+        ((skater_transform_fn)st)(cur);
+    int have = st && (cur[12] != 0.0f || cur[13] != 0.0f || cur[14] != 0.0f);
+    float flat = sqrtf(cur[8] * cur[8] + cur[10] * cur[10]);
+    if (have && g_tp_keep_heading && flat > 0.01f) {
+        float sh = cur[8] / flat, ch = cur[10] / flat; // forward = (sin h, 0, cos h), kept upright
+        g_tp[0] = ch, g_tp[2] = -sh, g_tp[8] = sh, g_tp[10] = ch;
+    }
+    float dx = g_tp[12] - cur[12], dy = g_tp[13] - cur[13], dz = g_tp[14] - cur[14];
+    float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+    int mode = have && dist <= TP_NEAR_M ? 0 : 1;
     uint64_t transition[2] __attribute__((aligned(16))) = {0, 0};
-    uint32_t id = ((teleport_fn)fn)(manager, g_tp, 1, transition);
+    g_tp_watch_ms = elapsed_ms(), g_tp_state = 0;
+    uint32_t id = ((teleport_fn)fn)(manager, g_tp, mode, transition);
     ((release_fn)rel)(transition);
     g_tp_pending = 0;
-    rs_log("OrbiSkate: [+%lu ms] teleport: requested (%.2f, %.2f, %.2f), result %u", elapsed_ms(), (double)g_tp[12], (double)g_tp[13],
-           (double)g_tp[14], (unsigned)id);
+    rs_log("OrbiSkate: [+%lu ms] teleport: requested (%.2f, %.2f, %.2f), %.1f m away, mode %d, heading %s, result %u", elapsed_ms(),
+           (double)g_tp[12], (double)g_tp[13], (double)g_tp[14], (double)(have ? dist : -1.0f), mode,
+           have && g_tp_keep_heading ? "kept" : "given", (unsigned)id);
+    tp_watch(); // the immediate path may already be in state 6
 }
 #else
 int rs_skater_teleport_ready(void) { return 0; }
