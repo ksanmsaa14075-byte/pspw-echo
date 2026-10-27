@@ -592,7 +592,9 @@ static void draw_home_page(void) {
     if (home_tile("##no-bail", "NO BAIL", no_bail ? "ON" : "OFF", size, rs_skater_no_bail_ready() != 0, no_bail, "Never wipe out."))
         rs_skater_set_no_bail(no_bail ? 0 : 1);
     place(3);
-    home_tile("##hide-hud", "HIDE HUD", k_not_yet, size, false, false, "Not on PS4 yet.");
+    const bool hud_hidden = rs_skater_hud_hidden() != 0;
+    if (home_tile("##hide-hud", "HIDE HUD", hud_hidden ? "ON" : "OFF", size, true, hud_hidden, "Hide the game's interface. The menu stays."))
+        rs_skater_set_hud_hidden(hud_hidden ? 0 : 1);
     place(4);
     RsFirstPersonStatus fp = {};
     rs_first_person_fill_status(&fp);
@@ -1272,7 +1274,9 @@ static void draw_skater_page(void) {
         ImGui::EndDisabled();
         if (toggle_row("Hide head", "Shrink the skater's head so it does not fill the view.", hide))
             set->hide_head = hide;
-        not_yet("Third person on foot", "Use the game's camera while walking.");
+        bool board_only = set->board_only != 0;
+        if (toggle_row("Third person on foot", "Use the game's camera while walking; first person comes back when you get on the board.", board_only))
+            set->board_only = board_only;
         not_yet("First person in the camera cycle", "R3 on the board: high camera, low camera, first person.");
         note("Nod, tilt and bob are the share of the head's own movement kept.");
         end_card();

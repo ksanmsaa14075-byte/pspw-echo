@@ -5,6 +5,7 @@
 
 #include "core/common.h"
 #include "features/skater/skater_api.h"
+#include "features/boot/engine_settings.h"
 #include "features/skater/freecam.h"
 #include "features/skater/noclip.h"
 #include <math.h>
@@ -40,6 +41,47 @@ void rs_skater_set_game_speed(float speed) {
 }
 
 void rs_skater_sim_time(RsSimTime *out) { *out = g_sim; }
+
+// Hide HUD: ReSkate writes UISettings +0x4e (DrawEnable) and gives the game's value back. PS4: the field's offset comes from its
+// checked record (0x47), the object through the settings registry (notes/re/skater_hide_hud.md).
+static volatile int g_hud_hidden;
+#if defined(ADDR_UI_SETTINGS_TYPE)
+static int g_hud_ready;
+int rs_skater_hud_ready(void) { return g_hud_ready; }
+static void hud_tick(void) {
+    static uint64_t cache;
+    static uint32_t off;
+    static int owned;
+    static uint8_t original;
+    if (!off) {
+        uint64_t rec = checked_function("setting_ui_draw");
+        off = rec ? stall_u32(rec + 8) : 0;
+        if (!off || off > 0x4f)
+            return;
+    }
+    uint64_t o = settings_object(g_base + ADDR_UI_SETTINGS_TYPE, &cache);
+    if (!o || !readable(o, 0x50, NULL, NULL))
+        return;
+    g_hud_ready = 1;
+    volatile uint8_t *draw = (volatile uint8_t *)(o + off);
+    if (g_hud_hidden) {
+        if (!owned) {
+            original = *draw ? 1 : 0, owned = 1;
+            rs_log("OrbiSkate: [+%lu ms] hide hud: UISettings 0x%lx DrawEnable was %u", elapsed_ms(), (unsigned long)o, (unsigned)original);
+        }
+        if (*draw)
+            *draw = 0;
+    } else if (owned) {
+        *draw = original, owned = 0;
+        rs_log("OrbiSkate: [+%lu ms] hide hud: DrawEnable back to %u", elapsed_ms(), (unsigned)original);
+    }
+}
+#else
+int rs_skater_hud_ready(void) { return 0; }
+static void hud_tick(void) {}
+#endif
+int rs_skater_hud_hidden(void) { return g_hud_hidden; }
+void rs_skater_set_hud_hidden(int hidden) { g_hud_hidden = hidden != 0; }
 
 // Teleport. TeleportManager::requestTeleport(manager, transform, 1, transition) (notes/re/skater_teleport.md), called from the client tick
 // like ReSkate's update_position_teleport; the transition is the two zeroed words the game's own callers pass, released afterwards.
@@ -110,6 +152,7 @@ void rs_skater_teleport_tick(void) {}
 
 #if defined(ADDR_SIMULATION_TIME_SETTINGS_TYPE)
 void rs_skater_tick(void) {
+    hud_tick();
     static int state; // 0 unchecked, 1 ready, -1 off
     static uint32_t off_scale, off_fps, off_rate;
     static uint64_t cache;
@@ -152,5 +195,5 @@ void rs_skater_tick(void) {
     g_sim.ready = 1;
 }
 #else
-void rs_skater_tick(void) {}
+void rs_skater_tick(void) { hud_tick(); }
 #endif

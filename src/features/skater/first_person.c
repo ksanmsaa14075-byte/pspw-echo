@@ -11,6 +11,7 @@
 #define FP_DEFAULTS {.stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, .hide_head = 1, .rotation = {-15, 0, 0}} // 15 degrees down: the board in view
 static RsFirstPersonSettings g_set = FP_DEFAULTS;
 static volatile int g_on;
+static volatile uint32_t g_phys_state;
 static char g_status[96] = "off";
 static volatile int g_active, g_skater;
 static volatile unsigned g_mode;
@@ -22,11 +23,29 @@ void rs_first_person_reset_settings(void) {
     rs_first_person_save();
 }
 RsFirstPersonSettings *rs_first_person_settings(void) { return &g_set; }
+void rs_first_person_note_state(uint32_t state) { g_phys_state = state; }
+
+// "Third person on foot" (ReSkate first_person_board_tick): off the board (state 504) for 250 ms hands the camera back, on the board
+// again for 120 ms takes it. Game thread.
+static int on_foot(void) {
+    static int last;
+    static uint64_t since;
+    uint64_t now = elapsed_ms();
+    int foot = g_phys_state == 504;
+    if (foot != last)
+        last = foot, since = now;
+    static int held_foot;
+    if (foot && now - since >= 250)
+        held_foot = 1;
+    else if (!foot && now - since >= 120)
+        held_foot = 0;
+    return held_foot;
+}
 
 // The settings kept in menu.ini: read once on the first tick, written (only what changed) when the menu edits them.
 static volatile int g_loaded;
 #define FP_SAVED(X)                                                                                                                      \
-    X("fp_fov", g_set.fov, 0, 120) X("fp_stabilize", g_set.stabilize, 0, 1) X("fp_flips", g_set.follow_flips, 0, 1)                      \
+    X("fp_fov", g_set.fov, 0, 120) X("fp_stabilize", g_set.stabilize, 0, 1) X("fp_board_only", g_set.board_only, 0, 1) X("fp_flips", g_set.follow_flips, 0, 1)                      \
     X("fp_hide_head", g_set.hide_head, 0, 1) X("fp_smoothing", g_set.smoothing, 0, 100) X("fp_head_pitch", g_set.head_pitch, 0, 100)    \
     X("fp_head_roll", g_set.head_roll, 0, 100) X("fp_bob", g_set.bob, 0, 100) X("fp_off_x", g_set.offset[0], -3, 3)                      \
     X("fp_off_y", g_set.offset[1], -3, 3) X("fp_off_z", g_set.offset[2], -3, 3) X("fp_rot_p", g_set.rotation[0], -180, 180)              \
@@ -392,7 +411,7 @@ static void release(uint64_t ctrl, set_mode_fn set_mode) {
 void rs_first_person_tick(uint64_t client) {
     if (!g_loaded)
         load_saved();
-    int want = g_on && g_world_ready && cfg_enabled("first_person");
+    int want = g_on && g_world_ready && cfg_enabled("first_person") && !(g_set.board_only && on_foot());
     if (!want && !g_active)
         return;
     set_mode_fn set_mode;

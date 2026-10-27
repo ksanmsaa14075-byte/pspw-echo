@@ -12,6 +12,9 @@ extern "C" {
 void rs_dark_pop_before(uint64_t selector, uint32_t current);
 uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen);
 
+/* No Bail: clears the bail and animation requests in the selector's context before the original runs (ReSkate filter_requests). */
+void rs_no_bail_clear_requests(uint64_t selector);
+
 /* For the menu. */
 typedef struct {
     int armed;

@@ -18,6 +18,7 @@ typedef struct {
     float rotation[3];               /* degrees: pitch, yaw, roll (-180..180) */
     int stabilize, follow_flips;     /* "True first person": level horizon, filtered head */
     float smoothing, head_pitch, head_roll, bob;
+    int board_only;                  /* "Third person on foot": the game camera while off the board */
     int hide_head;                   /* shrink the head joint of the drawn pose */
 } RsFirstPersonSettings;
 
@@ -39,6 +40,8 @@ void rs_first_person_fill_status(RsFirstPersonStatus *out);
 
 /* From the skater animation hook (multiplayer/probe.c), after the original, on the thread that ran it. */
 void rs_first_person_on_animation(uint64_t component);
+/* Physics thread, from the no_bail hook: the state the selector chose (504 is off the board). */
+void rs_first_person_note_state(uint32_t state);
 /* Client tick, game thread, every tick. */
 void rs_first_person_tick(uint64_t client);
 

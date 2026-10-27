@@ -37,6 +37,11 @@ void rs_skater_sim_time(RsSimTime *out);
 /* Boosts while off the board: added once to the velocity (forward along the skater, up in the world), 1..100 / 1..60 m/s as the menu. */
 void rs_skater_boost_now(float forward, float up);
 
+/* Hide HUD: UISettings.DrawEnable off (ReSkate set_game_ui_hidden). The game's own value comes back when it is shown again. */
+int rs_skater_hud_ready(void);
+int rs_skater_hud_hidden(void);
+void rs_skater_set_hud_hidden(int hidden);
+
 /* Teleport (needs the teleport_request site): the game's TeleportManager, as ReSkate's teleport_local_skater. The request waits on
  * the game thread until the manager is idle (5 s, then dropped). Heading in radians about world up, 0 faces +Z. */
 int rs_skater_teleport_ready(void);

@@ -6,6 +6,7 @@
 #include "core/common.h"
 #include "features/skater/no_bail.h"
 #include "features/skater/dark_pop.h"
+#include "features/skater/first_person.h"
 
 enum { kWipeoutGround = 300 };
 
@@ -18,6 +19,8 @@ static volatile uint64_t g_filtered;
 
 static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, double x1) {
     rs_dark_pop_before(selector, current);
+    if (cfg_enabled("no_bail") || rs_noclip_flying())
+        rs_no_bail_clear_requests(selector);
     uint32_t next = rs_dark_pop_after(selector, current, ((choose_fn)g_detour.StubPtr)(selector, current, x0, x1));
     // ponytail: every selector, not only the local skater's (ReSkate checks the owner); fine offline, add the check with multiplayer
     if (next == kWipeoutGround && (cfg_enabled("no_bail") || rs_noclip_flying())) { // ReSkate: flight holds No Bail
@@ -25,9 +28,11 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
             rs_log("OrbiSkate: [+%lu ms] no_bail: wipeout refused, selector 0x%lx stays in state %u", elapsed_ms(),
                    (unsigned long)selector, (unsigned)current);
         rs_score_hud_note_state(current);
+        rs_first_person_note_state(current);
         return current;
     }
     rs_score_hud_note_state(next);
+    rs_first_person_note_state(next);
     return next;
 }
 
