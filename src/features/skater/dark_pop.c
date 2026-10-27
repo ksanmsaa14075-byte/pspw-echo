@@ -159,8 +159,11 @@ uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen)
 void rs_no_bail_clear_context(uint64_t ctx) {
     if (!ctx || !readable(ctx, 0x2000, NULL, NULL))
         return;
-    clear_bit(ctx, kBail[0]); // not the whole package: with it the left stick stopped answering (user report 2026-10-27)
-    clear_bit(ctx, kBail[6]);
+    // The bail package without bit 8 of word E (the player's own dismount): the whole package froze the left stick (user report 2026-10-27)
+    // and the two request bits alone left falls (201 -> 504 in the log), so the collision bail words go too.
+    for (size_t i = 0; i < sizeof(kBail) / sizeof(kBail[0]); i++)
+        if (!(kBail[i].word == ADDR_CTX_WORD_E && kBail[i].bit == 8))
+            clear_bit(ctx, kBail[i]);
 }
 
 void rs_no_bail_clear_requests(uint64_t selector) {

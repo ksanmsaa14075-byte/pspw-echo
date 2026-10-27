@@ -27,7 +27,7 @@
 
 typedef void (*core_fn)(uint64_t core);
 
-static Detour g_pre_detour, g_post_detour, g_motion_detour;
+static Detour g_pre_detour, g_post_detour;
 static volatile int g_post_hooked, g_motion_hooked;
 static volatile uint64_t g_motion_overrides;
 static volatile int g_hooked, g_layout_ok, g_armed;
@@ -270,6 +270,17 @@ static void physics_post_hook(uint64_t core) {
 // ReSkate noclip_skater_motion / noclip_motion_target, on the tail every off-board substate calls with the target it wrote at
 // rig+0x4720: inside the movement update, so g_step holds this tick's flight. Root + velocity * dt replaces the translation (the
 // inverse row is rebuilt from the rotation the substate wrote), then the active substate's velocity is synced to the request.
+// The Detour library cannot length-decode the VEX instructions that open the tail (install failed in the log of 2026-10-27), so the hook
+// is built by hand: motion_orig runs the 19 displaced bytes (no RIP use) and jumps back into the game 19 bytes in; the site gets
+// `jmp [rip+0]; hook`. The tail's first 19 bytes are three whole instructions with no branch target inside (notes/re/skater_noclip.md).
+__attribute__((visibility("hidden"))) uint64_t rs_motion_resume;
+__attribute__((naked)) static uint64_t motion_orig(uint64_t rig) {
+    __asm__ volatile(".byte 0x48,0x8b,0x07\n"
+                     ".byte 0xc5,0xf8,0x10,0x87,0x50,0x47,0x00,0x00\n"
+                     ".byte 0xc5,0xf8,0x5c,0x87,0x70,0x58,0x00,0x00\n"
+                     "jmp *rs_motion_resume(%rip)\n");
+}
+
 static uint64_t motion_apply_hook(uint64_t rig) {
     if (g_step.core && g_step.active && g_step.flying && g_step.f.dt > 0.0f && rig == g_step.f.rig && offboard(&g_step.f)) {
         const Flight *f = &g_step.f;
@@ -301,7 +312,7 @@ static uint64_t motion_apply_hook(uint64_t rig) {
         } else
             g_reason = "invalid skater root: target left native";
     }
-    return ((uint64_t(*)(uint64_t))g_motion_detour.StubPtr)(rig);
+    return motion_orig(rig);
 }
 
 static void flight_after(const Flight *fp, const float in[3], int flying, int active, int riding) {
@@ -417,10 +428,19 @@ void hook_noclip(void) {
     if (g_hooked) {
         static const uint8_t motion_displaced[19] = {0x48, 0x8b, 0x07, 0xc5, 0xf8, 0x10, 0x87, 0x50, 0x47, 0x00,
                                                      0x00, 0xc5, 0xf8, 0x5c, 0x87, 0x70, 0x58, 0x00, 0x00};
-        install_logging_hook("noclip_hooks", "skater_motion_apply", &g_motion_detour, (void *)motion_apply_hook, motion_displaced,
-                             sizeof(motion_displaced), &g_motion_hooked);
-        if (!g_motion_hooked)
-            rs_log("OrbiSkate: noclip: no motion target hook, the flight keeps the native target (bodies only)");
+        uint64_t at = checked_function("skater_motion_apply");
+        if (cfg_enabled("noclip_hooks") && at && memcmp((const void *)at, motion_displaced, sizeof(motion_displaced)) == 0) {
+            uint8_t patch[19];
+            memset(patch, 0x90, sizeof(patch));
+            memset(patch + 2, 0, 4);
+            patch[0] = 0xff, patch[1] = 0x25; // jmp [rip+0] then the 8-byte hook address
+            uint64_t hook = (uint64_t)(void *)motion_apply_hook;
+            memcpy(patch + 6, &hook, 8);
+            rs_motion_resume = at + sizeof(motion_displaced);
+            apply_patch("noclip_motion_apply", "noclip_hooks", at, motion_displaced, sizeof(motion_displaced), at, patch, sizeof(patch));
+            g_motion_hooked = memcmp((const void *)at, patch, sizeof(patch)) == 0;
+        }
+        rs_log("OrbiSkate: noclip: motion target hook %s", g_motion_hooked ? "installed (by hand)" : "NOT installed, the flight keeps the native target (bodies only)");
     }
     g_layout_ok = g_hooked;
     g_reason = g_hooked ? "ready (noclip off)" : "hook install failed";

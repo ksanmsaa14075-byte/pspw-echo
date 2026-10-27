@@ -1215,7 +1215,16 @@ static void draw_skater_page(void) {
             if (button_row("tp-freecam", tp, 1) == 0)
                 rs_skater_teleport_to_freecam();
         }
-        cfg_toggle("Low camera", "A camera low behind the board and your feet that follows where you skate (R3 no longer raises the game's camera). First person, Freecam and spectate take over while on. No wall avoidance. Untested on console.", "low_camera");
+        cfg_toggle("Low camera", "The camera sits on the ground behind your skater and follows where you skate. The right stick orbits and tilts it. First person, Freecam and spectate take over while on. No wall avoidance. Untested on console.", "low_camera");
+        {
+            float distance = cfg_value("lc_distance", 2.0f), height = cfg_value("lc_height", 0.15f);
+            field("Low camera distance");
+            if (slider_float("##lc-distance", &distance, 0.8f, 8.0f, "%.1f m", 0.1))
+                cfg_value_set("lc_distance", distance);
+            field("Low camera height");
+            if (slider_float("##lc-height", &height, 0.05f, 2.0f, "%.2f m", 0.05))
+                cfg_value_set("lc_height", height);
+        }
         const float custom = rs_freecam_fov();
         int fov = (int)((custom > 0 ? custom : rs_freecam_game_fov() > 0 ? rs_freecam_game_fov() : 55.0f) + 0.5f);
         field("Field of view");
