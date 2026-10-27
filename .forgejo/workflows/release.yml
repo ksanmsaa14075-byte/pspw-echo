@@ -98,7 +98,8 @@ jobs:
             curl -fsS -H "Authorization: token ${TOKEN}" -F "attachment=@$2" "$API/releases/$1/assets?name=$3" >/dev/null
             echo "uploaded $3 to release $1"
           }
-          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.\n\n' "$VERSION")$(cat changelog.md)"
+          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.' "$VERSION")"
+          BODY="$BODY"$'\n\n'"$(cat changelog.md)" # apart: $(...) drops the trailing newlines
           ID="$(api -X POST \
             -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
               "$GITHUB_REF_NAME" "$VERSION" "$(json_str <<<"$BODY")")" \
