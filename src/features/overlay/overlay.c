@@ -50,6 +50,7 @@ static int32_t voreg_hook(int32_t handle, int32_t start, void *const *addrs, int
 // found by trying the display modes and keeping the one that gives a smooth picture (detect_tiling).
 typedef struct {
     int mode, gpu, valid; // GnmTileMode, GnmGpuMode
+    int neo4k;            // PS4 Pro 4K display buffer: the GPU address library alone misplaces whole tiles, see pixel_offset
     GpaSurfaceContext ctx;
     uint32_t pitch;
     uint64_t size;
@@ -73,12 +74,29 @@ static int layout_init(layout *l, int mode, int gpu) {
     if (sceGpaComputeSurfaceInfo(&si, &tp) != GPA_ERR_OK || sceGpaInitSurfaceContext(&l->ctx, si.surfacesize, &tp) != GPA_ERR_OK)
         return 0;
     l->mode = mode, l->gpu = gpu, l->pitch = si.pitch, l->size = si.surfacesize, l->valid = 1;
+    l->neo4k = mode == GNM_TM_DISPLAY_2D_THIN && gpu == GNM_GPU_NEO && g_attr.width == 3840;
     return 1;
 }
 
 // Byte offset of the pixel in the buffer, or ~0 outside it.
+//
+// PS4 Pro, 3840x2160, display 2D thin read the Neo way: found by solving a raw dump of the buffer (ppl_logs/display_dump.raw, 2026-10-27), then
+// checked by redrawing the dump (the picture, HUD text included, comes out clean). Two permutations of the address library's answer, both along x:
+// the 8x8 micro tiles of every group of four columns come in the order 0, 2, 3, 1; and in the rows of 32 pixels whose index is 1 or 2 (mod 4)
+// the 32-pixel blocks swap in pairs. Not validated on a 1080p Neo buffer, where the plain layout is kept.
+static uint32_t neo4k_x(uint32_t x, uint32_t y) {
+    static const uint8_t k_order[4] = {0, 2, 3, 1};
+    uint32_t row = (y >> 5) & 3;
+    if (row == 1 || row == 2)
+        x ^= 32;
+    uint32_t tile = x >> 3;
+    return (((tile & ~3u) + k_order[tile & 3]) << 3) | (x & 7);
+}
+
 static uint64_t pixel_offset(const layout *l, uint32_t x, uint32_t y) {
     uint64_t off = 0, bits = 0;
+    if (l->neo4k)
+        x = neo4k_x(x, y);
     if (sceGpaComputeSurfaceCoord(&off, &bits, &l->ctx, x, y, 0, 0) != GPA_ERR_OK || off + 4 > l->size)
         return ~0ull;
     return off;
@@ -100,7 +118,7 @@ static const uint32_t k_blocks[][2] = {{320, 240}, {600, 430}, {700, 560}, {960,
 // The three colour channels of a pixel as 8-bit values. HDR (A2R10G10B10) packs 10-bit channels across the bytes: comparing bytes read
 // mostly the low bits' noise there (PS4 Pro log of 2026-10-27: no layout ever stood out), so take each channel's top 8 bits.
 static void pixel_channels(const volatile uint8_t *px, uint8_t out[3]) {
-    if (g_attr.format == (int32_t)0x88740000) {
+    if (g_attr.format == (int32_t)0x88740000 || g_attr.format == (int32_t)0x88000000) {
         uint32_t v = *(const volatile uint32_t *)px;
         out[0] = (uint8_t)(v >> 22), out[1] = (uint8_t)(v >> 12), out[2] = (uint8_t)(v >> 2);
         return;
@@ -844,7 +862,6 @@ static void *overlay_thread(void *arg) {
     if (rc2 != 0)
         return NULL;
     uint32_t flips = 0, shown = 0, tries = 0, gpu_tries = 0;
-    int dumped = 0;
     uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
     uint64_t rate_t0 = sceKernelGetProcessTime();
     uint32_t rate_flips = 0;
@@ -875,25 +892,10 @@ static void *overlay_thread(void *arg) {
                 const int neo = sceKernelIsNeoMode() == 1;
                 if (layout_init(&g_layout, g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN, neo))
                     g_layout_gen++;
-                if (neo)
-                    g_detected = 0; // that guess is only validated on a base PS4: let the picture choose
+                if (neo && !g_layout.neo4k)
+                    g_detected = 0; // that guess is only validated on a base PS4: let the picture choose (the 4K layout is solved, pixel_offset)
                 rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
-            } else if (!g_detected && g_attr.tmode != 1 && flips >= 900 && !dumped && g_attr.width > 1920 && overlay_menu_open()) { // opened in a scene with detail (the first dump caught a loading screen)
-                // ponytail: no candidate layout reads the 4K picture on a Pro (2026-10-27); one raw dump to work the layout out offline, drop once known
-                dumped = 1;
-                int32_t fd = sceKernelOpen("/data/OrbiSkate/display_dump.raw", RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
-                size_t total = (size_t)g_attr.pixelPitch * g_attr.height * 4, done = 0;
-                while (fd >= 0 && done < total) {
-                    int64_t w = sceKernelWrite(fd, g_buffers[cur] + done, total - done > (1u << 20) ? (1u << 20) : total - done);
-                    if (w <= 0)
-                        break;
-                    done += (size_t)w;
-                }
-                if (fd >= 0)
-                    sceKernelClose(fd);
-                rs_log("OrbiSkate: overlay: raw display dump %zu of %zu bytes (fd %d), %ux%u pitch %u format 0x%x", done, total, fd, g_attr.width,
-                       g_attr.height, g_attr.pixelPitch, (unsigned)g_attr.format);
             } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 120) { // check it once the picture has detail
                 tries++;
                 g_detected = detect_tiling(g_buffers[cur]);
