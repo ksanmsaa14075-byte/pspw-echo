@@ -71,6 +71,7 @@ void rs_no_bail_reset_causes(uint64_t core) {
         return;
     memset((void *)(causes + 0x28), 0, 0xb0);
     *(volatile uint32_t *)(causes + 0xe0) = 0;
+    rs_no_bail_clear_context(ctx); // the requests the physics step raised after the selector ran, before the animation publishes them
 }
 #else
 void rs_no_bail_reset_causes(uint64_t core) { (void)core; }

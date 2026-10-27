@@ -156,12 +156,17 @@ uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen)
 
 // ReSkate filter_requests, before the selector runs: the explicit bail request (PC +0x13c4 bit 15) and the animation's (+0x13d4 bit 27) go,
 // so the native ground / air / walking transitions still run and only a result of 300 has to be held (no_bail.c).
-void rs_no_bail_clear_requests(uint64_t selector) {
-    uint64_t ctx = 0;
-    if (!read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx) || !ctx || !readable(ctx, 0x2000, NULL, NULL))
+void rs_no_bail_clear_context(uint64_t ctx) {
+    if (!ctx || !readable(ctx, 0x2000, NULL, NULL))
         return;
     clear_bit(ctx, kBail[0]); // not the whole package: with it the left stick stopped answering (user report 2026-10-27)
     clear_bit(ctx, kBail[6]);
+}
+
+void rs_no_bail_clear_requests(uint64_t selector) {
+    uint64_t ctx = 0;
+    if (read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx))
+        rs_no_bail_clear_context(ctx);
 }
 
 void rs_dark_pop_status(RsDarkPopStatus *out) {
@@ -174,4 +179,5 @@ void rs_dark_pop_before(uint64_t selector, uint32_t current) { (void)selector, (
 uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen) { return (void)selector, (void)current, chosen; }
 void rs_dark_pop_status(RsDarkPopStatus *out) { memset(out, 0, sizeof(*out)); }
 void rs_no_bail_clear_requests(uint64_t selector) { (void)selector; }
+void rs_no_bail_clear_context(uint64_t ctx) { (void)ctx; }
 #endif
