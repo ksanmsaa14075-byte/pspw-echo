@@ -222,6 +222,61 @@ static void matrix_quat(const float *m, float q[4]) {
     }
 }
 
+// Every other skater-category shape of the world (the rig's bodies, the board's): LocalSkater (bit 26) or CharacterProxy (bit 28) in their
+// categories. The capsule alone did not let the flight through buildings (console log of 2026-10-27), the others are the likely blockers.
+// The histogram of the categories found is logged once, to refine this list. Game thread.
+#define GHOST_MAX 256
+static struct {
+    uint32_t index, in, with;
+} s_others[GHOST_MAX];
+static int s_others_n;
+
+static int shape_allocated(uint64_t st, uint32_t i) {
+    uint64_t bits = rd64(st + ADDR_PHYS_SHAPE_ALLOCATED);
+    return bits && ((rd8(bits + (i >> 3)) >> (i & 7)) & 1);
+}
+
+static void ghost_others(const handle *capsule, int on) {
+    uint64_t st = state_of(capsule->world);
+    uint64_t ins = rd64(st + ADDR_PHYS_SHAPE_IN), withs = rd64(st + ADDR_PHYS_SHAPE_WITH);
+    if (!ins || !withs)
+        return;
+    if (on) {
+        uint32_t first = rd32(st + ADDR_PHYS_FILTER_FIRST), end = rd32(st + ADDR_PHYS_FILTER_END), hist_in[12] = {0}, hist_n[12] = {0}, kinds = 0;
+        s_others_n = 0;
+        for (uint32_t i = first; i < end && i < 100000; i++) {
+            if (!shape_allocated(st, i))
+                continue;
+            uint32_t in = rd32(ins + 4ull * i), with = rd32(withs + 4ull * i);
+            uint32_t k = 0;
+            while (k < kinds && hist_in[k] != in)
+                k++;
+            if (k == kinds && kinds < 12)
+                hist_in[kinds++] = in;
+            if (k < kinds)
+                hist_n[k]++;
+            if (i == capsule->index || !(in & ((1u << 26) | (1u << 28))) || s_others_n == GHOST_MAX)
+                continue;
+            s_others[s_others_n].index = i, s_others[s_others_n].in = in, s_others[s_others_n].with = with;
+            s_others_n++;
+            handle h = {capsule->world, i, 0};
+            set_mask(&h, ADDR_PHYS_SHAPE_WITH, 0);
+        }
+        rs_log("OrbiSkate: noclip: %d other skater-category shapes cleared (filter range %u..%u)", s_others_n, first, end);
+        for (uint32_t k = 0; k < kinds; k++)
+            rs_log("OrbiSkate: noclip:   shapes with categories 0x%x: %u", hist_in[k], hist_n[k]);
+    } else {
+        for (int k = 0; k < s_others_n; k++) {
+            uint32_t i = s_others[k].index;
+            if (shape_allocated(st, i) && rd32(ins + 4ull * i) == s_others[k].in) {
+                handle h = {capsule->world, i, 0};
+                set_mask(&h, ADDR_PHYS_SHAPE_WITH, s_others[k].with);
+            }
+        }
+        s_others_n = 0;
+    }
+}
+
 // The skater core's capsule shape: handle {world +0xa80, index +0xa88, generation +0xa8c} (rs_skater_core_set_party_collision, IDA 0xc25c10).
 void rs_core_ghost(uint64_t core, int on) {
     static uint64_t s_core;
@@ -240,6 +295,7 @@ void rs_core_ghost(uint64_t core, int on) {
         s_core = core, s_shape = h;
         s_in = rd32(rd64(st + ADDR_PHYS_SHAPE_IN) + 4ull * h.index), s_with = rd32(rd64(st + ADDR_PHYS_SHAPE_WITH) + 4ull * h.index);
         rs_log("OrbiSkate: noclip: capsule shape %u masks in 0x%x with 0x%x cleared", h.index, s_in, s_with);
+        ghost_others(&h, 1);
     }
     if (on && s_core == core && s_shape.index == h.index && s_shape.generation == h.generation) {
         set_mask(&h, ADDR_PHYS_SHAPE_IN, 0);
@@ -247,6 +303,7 @@ void rs_core_ghost(uint64_t core, int on) {
     } else if (!on || s_core == core) {
         if (s_shape.index == h.index && s_shape.generation == h.generation && s_shape.world == h.world)
             set_mask(&h, ADDR_PHYS_SHAPE_IN, s_in), set_mask(&h, ADDR_PHYS_SHAPE_WITH, s_with);
+        ghost_others(&h, 0);
         s_core = 0;
         rs_log("OrbiSkate: noclip: capsule masks restored");
     }

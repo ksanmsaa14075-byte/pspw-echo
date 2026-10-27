@@ -103,7 +103,8 @@ static void give_back(set_mode_fn set_mode) {
 void low_camera_tick(uint64_t client) {
     float root[16];
     int want = cfg_enabled("low_camera") && g_world_ready && !rs_first_person() && !rs_freecam_requested() && !rs_freecam_active() &&
-               spectate_slot() < 0 && pose_sync_local_root(root);
+               spectate_slot() < 0 && !(cfg_enabled("low_camera_board") && rs_first_person_on_foot()) &&
+               pose_sync_local_root(root);
     if (!want && !g_owned)
         return;
     set_mode_fn set_mode;

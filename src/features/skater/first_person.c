@@ -27,7 +27,7 @@ void rs_first_person_note_state(uint32_t state) { g_phys_state = state; }
 
 // "Third person on foot" (ReSkate first_person_board_tick): off the board (state 504) for 250 ms hands the camera back, on the board
 // again for 120 ms takes it. Game thread.
-static int on_foot(void) {
+int rs_first_person_on_foot(void) {
     static int last;
     static uint64_t since;
     uint64_t now = elapsed_ms();
@@ -411,7 +411,7 @@ static void release(uint64_t ctrl, set_mode_fn set_mode) {
 void rs_first_person_tick(uint64_t client) {
     if (!g_loaded)
         load_saved();
-    int want = g_on && g_world_ready && cfg_enabled("first_person") && !(g_set.board_only && on_foot());
+    int want = g_on && g_world_ready && cfg_enabled("first_person") && !(g_set.board_only && rs_first_person_on_foot());
     if (!want && !g_active)
         return;
     set_mode_fn set_mode;

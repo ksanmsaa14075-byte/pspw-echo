@@ -844,6 +844,7 @@ static void *overlay_thread(void *arg) {
     if (rc2 != 0)
         return NULL;
     uint32_t flips = 0, shown = 0, tries = 0, gpu_tries = 0;
+    int dumped = 0;
     uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
     uint64_t rate_t0 = sceKernelGetProcessTime();
     uint32_t rate_flips = 0;
@@ -878,6 +879,21 @@ static void *overlay_thread(void *arg) {
                     g_detected = 0; // that guess is only validated on a base PS4: let the picture choose
                 rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
+            } else if (!g_detected && g_attr.tmode != 1 && flips >= 900 && !dumped && g_attr.width > 1920) {
+                // ponytail: no candidate layout reads the 4K picture on a Pro (2026-10-27); one raw dump to work the layout out offline, drop once known
+                dumped = 1;
+                int32_t fd = sceKernelOpen("/data/OrbiSkate/display_dump.raw", RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+                size_t total = (size_t)g_attr.pixelPitch * g_attr.height * 4, done = 0;
+                while (fd >= 0 && done < total) {
+                    int64_t w = sceKernelWrite(fd, g_buffers[cur] + done, total - done > (1u << 20) ? (1u << 20) : total - done);
+                    if (w <= 0)
+                        break;
+                    done += (size_t)w;
+                }
+                if (fd >= 0)
+                    sceKernelClose(fd);
+                rs_log("OrbiSkate: overlay: raw display dump %zu of %zu bytes (fd %d), %ux%u pitch %u format 0x%x", done, total, fd, g_attr.width,
+                       g_attr.height, g_attr.pixelPitch, (unsigned)g_attr.format);
             } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 120) { // check it once the picture has detail
                 tries++;
                 g_detected = detect_tiling(g_buffers[cur]);

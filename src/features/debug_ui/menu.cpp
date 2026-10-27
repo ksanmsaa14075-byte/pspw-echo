@@ -1216,6 +1216,7 @@ static void draw_skater_page(void) {
                 rs_skater_teleport_to_freecam();
         }
         cfg_toggle("Low camera", "The camera sits on the ground behind your skater and follows where you skate. First person, Freecam and spectate take over while on. No wall avoidance. Untested on console.", "low_camera");
+        cfg_toggle("Low camera only on the board", "The low camera is only taken while the board is equipped; on foot the game's camera stays.", "low_camera_board");
         {
             float distance = cfg_value("lc_distance", 2.0f), height = cfg_value("lc_height", 0.15f);
             field("Low camera distance");
