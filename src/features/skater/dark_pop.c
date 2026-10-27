@@ -169,6 +169,12 @@ void rs_no_bail_clear_context(uint64_t ctx) {
     }
 }
 
+// The player's own dismount request (word E bit 8), kept by the clears above: a 504 chosen without it is a fall, not the player stepping off.
+int rs_no_bail_dismounting(uint64_t selector) {
+    uint64_t ctx = 0;
+    return read_u64(selector + ADDR_SELECTOR_CONTEXT, &ctx) && ctx && readable(ctx, 0x2000, NULL, NULL) && test_bit(ctx, (CtxBit){ADDR_CTX_WORD_E, 8});
+}
+
 void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) {
     uint64_t ctx = 0;
     g_airborne = current >= kAir && current < kWipeout;
@@ -187,4 +193,5 @@ uint32_t rs_dark_pop_after(uint64_t selector, uint32_t current, uint32_t chosen)
 void rs_dark_pop_status(RsDarkPopStatus *out) { memset(out, 0, sizeof(*out)); }
 void rs_no_bail_clear_requests(uint64_t selector, uint32_t current) { (void)selector, (void)current; }
 void rs_no_bail_clear_context(uint64_t ctx) { (void)ctx; }
+int rs_no_bail_dismounting(uint64_t selector) { return (void)selector, 0; }
 #endif

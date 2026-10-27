@@ -33,6 +33,14 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         rs_first_person_note_state(current);
         return current;
     }
+    // A fall in the air or on landing (200/201 -> 504) without the player's dismount: the landing of a good run (100), or the air state kept.
+    if (next == 504 && (current == 200 || current == 201) && cfg_enabled("no_bail") && !rs_no_bail_dismounting(selector)) {
+        uint32_t held = current == 201 ? 100 : current;
+        rs_log("OrbiSkate: [+%lu ms] no_bail: fall %u -> 504 held as %u", elapsed_ms(), (unsigned)current, (unsigned)held);
+        rs_score_hud_note_state(held);
+        rs_first_person_note_state(held);
+        return held;
+    }
     {   // ponytail: every state change while No Bail is on, to see what a fall off the board is (user report 2026-10-27); drop once it holds
         static uint32_t s_last;
         static unsigned s_logged;
