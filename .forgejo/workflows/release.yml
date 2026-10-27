@@ -82,6 +82,9 @@ jobs:
           NOTES="$(git log --no-merges -n 40 --pretty='- %s' "$PREVIOUS"..HEAD)"
           bash scripts/release/manifest.sh "$VERSION" 1.29 build/1.29/orbiskate.prx "$URL" "$NOTES" > updates.txt
           cat updates.txt
+          # The release's changelog: every commit since the previous version (the manifest keeps the 40 newest).
+          { printf '## Changes since %s\n\n' "$PREVIOUS"; git log --no-merges --pretty='- %s (%h)' "$PREVIOUS"..HEAD; } > changelog.md
+          cat changelog.md
 
       - name: Create the release and refresh the update channel
         env:
@@ -95,7 +98,7 @@ jobs:
             curl -fsS -H "Authorization: token ${TOKEN}" -F "attachment=@$2" "$API/releases/$1/assets?name=$3" >/dev/null
             echo "uploaded $3 to release $1"
           }
-          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.\n' "$VERSION")"
+          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.\n\n' "$VERSION")$(cat changelog.md)"
           ID="$(api -X POST \
             -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
               "$GITHUB_REF_NAME" "$VERSION" "$(json_str <<<"$BODY")")" \
