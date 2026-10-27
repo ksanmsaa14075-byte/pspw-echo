@@ -33,9 +33,9 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         rs_first_person_note_state(current);
         return current;
     }
-    // A fall in the air or on landing (200/201 -> 504) without the player's dismount: the landing of a good run (100), or the air state kept.
+    // A fall in the air or on landing (200/201 -> 504) without the player's dismount: the landing of a good run (100); from the air, the landing state.
     if (next == 504 && (current == 200 || current == 201) && cfg_enabled("no_bail") && !rs_no_bail_dismounting(selector)) {
-        uint32_t held = current == 201 ? 100 : current;
+        uint32_t held = current == 201 ? 100 : 201; // a hard impact from the air lands (201) instead of staying in 200 inside the ground (fall from the sky, 2026-10-27)
         rs_log("OrbiSkate: [+%lu ms] no_bail: fall %u -> 504 held as %u", elapsed_ms(), (unsigned)current, (unsigned)held);
         rs_score_hud_note_state(held);
         rs_first_person_note_state(held);

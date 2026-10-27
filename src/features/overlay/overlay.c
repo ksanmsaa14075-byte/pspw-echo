@@ -879,7 +879,7 @@ static void *overlay_thread(void *arg) {
                     g_detected = 0; // that guess is only validated on a base PS4: let the picture choose
                 rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
-            } else if (!g_detected && g_attr.tmode != 1 && flips >= 900 && !dumped && g_attr.width > 1920) {
+            } else if (!g_detected && g_attr.tmode != 1 && flips >= 900 && !dumped && g_attr.width > 1920 && overlay_menu_open()) { // opened in a scene with detail (the first dump caught a loading screen)
                 // ponytail: no candidate layout reads the 4K picture on a Pro (2026-10-27); one raw dump to work the layout out offline, drop once known
                 dumped = 1;
                 int32_t fd = sceKernelOpen("/data/OrbiSkate/display_dump.raw", RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);

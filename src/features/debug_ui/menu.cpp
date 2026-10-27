@@ -1218,14 +1218,14 @@ static void draw_skater_page(void) {
         cfg_toggle("Low camera", "The camera sits on the ground behind your skater and follows where you skate. First person, Freecam and spectate take over while on. No wall avoidance. Untested on console.", "low_camera");
         cfg_toggle("Low camera only on the board", "The low camera is only taken while the board is equipped; on foot the game's camera stays.", "low_camera_board");
         {
-            float distance = cfg_value("lc_distance", 2.0f), height = cfg_value("lc_height", 0.15f);
+            float distance = cfg_value("lc_distance", 1.2f), height = cfg_value("lc_height", 0.2f);
             field("Low camera distance");
-            if (slider_float("##lc-distance", &distance, 0.8f, 8.0f, "%.1f m", 0.1))
+            if (slider_float("##lc-distance", &distance, 0.6f, 8.0f, "%.1f m", 0.1))
                 cfg_value_set("lc_distance", distance);
             field("Low camera height");
             if (slider_float("##lc-height", &height, 0.05f, 2.0f, "%.2f m", 0.05))
                 cfg_value_set("lc_height", height);
-            float pitch = cfg_value("lc_pitch", 8.0f);
+            float pitch = cfg_value("lc_pitch", 4.0f);
             field("Low camera tilt");
             if (slider_float("##lc-pitch", &pitch, -45.0f, 45.0f, "%.0f deg", 1.0))
                 cfg_value_set("lc_pitch", pitch);
