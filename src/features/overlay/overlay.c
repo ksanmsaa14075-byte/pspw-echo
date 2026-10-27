@@ -108,34 +108,37 @@ static void pixel_channels(const volatile uint8_t *px, uint8_t out[3]) {
     out[0] = px[0], out[1] = px[1], out[2] = px[2];
 }
 
+// "near" samples cross the 8x8 micro-tile edges (x|7 -> x|7 + 1, y|7 -> y|7 + 1): every tiled mode agrees inside a tile, so neighbours inside
+// one told the candidates apart badly (PS4 Pro log of 2026-10-27: 0.116 against 0.120). Across the edge only the layout that also puts the
+// tiles in the right place reads a continuous picture; the others read two unrelated tiles.
+static uint64_t pixel_diff(const uint8_t *buf, uint64_t a, uint64_t b) {
+    uint8_t p[3], q[3];
+    uint64_t d = 0;
+    pixel_channels(buf + a, p);
+    pixel_channels(buf + b, q);
+    for (int c = 0; c < 3; c++)
+        d += (uint64_t)(p[c] > q[c] ? p[c] - q[c] : q[c] - p[c]);
+    return d;
+}
+
 static int coherence(const uint8_t *buf, const layout *l) {
     uint64_t near_sum = 0, far_sum = 0;
     for (unsigned k = 0; k < sizeof(k_blocks) / sizeof(k_blocks[0]); k++)
         for (uint32_t y = k_blocks[k][1]; y < k_blocks[k][1] + 40; y++)
             for (uint32_t x = k_blocks[k][0]; x < k_blocks[k][0] + 40; x++) {
-                uint64_t o[5] = {pixel_offset(l, x, y), pixel_offset(l, x + 1, y), pixel_offset(l, x, y + 1), pixel_offset(l, x + 24, y),
-                                 pixel_offset(l, x, y + 24)};
-                for (int i = 0; i < 5; i++)
+                uint32_t xe = x | 7, ye = y | 7;
+                uint64_t o[8] = {pixel_offset(l, xe, y), pixel_offset(l, xe + 1, y), pixel_offset(l, x, ye), pixel_offset(l, x, ye + 1),
+                                 pixel_offset(l, x, y), pixel_offset(l, x + 24, y), pixel_offset(l, x, y + 24), 0};
+                for (int i = 0; i < 7; i++)
                     if (o[i] == ~0ull)
                         return -1;
-                uint8_t p[3];
-                pixel_channels(buf + o[0], p);
-                for (int i = 1; i < 5; i++) {
-                    uint8_t q[3];
-                    uint64_t d = 0;
-                    pixel_channels(buf + o[i], q);
-                    for (int c = 0; c < 3; c++)
-                        d += (uint64_t)(p[c] > q[c] ? p[c] - q[c] : q[c] - p[c]);
-                    if (i < 3)
-                        near_sum += d;
-                    else
-                        far_sum += d;
-                }
+                near_sum += pixel_diff(buf, o[0], o[1]) + pixel_diff(buf, o[2], o[3]);
+                far_sum += pixel_diff(buf, o[4], o[5]) + pixel_diff(buf, o[4], o[6]);
             }
     return far_sum < 20000 ? -1 : (int)(near_sum * 1000 / far_sum);
 }
 
-// Picks the layout that reads the picture best; accepted once the same one wins twice in a row, clearly (under 0.5 and under 0.7 of the next).
+// Picks the layout that reads the picture best; accepted once the same one wins twice in a row, clearly (under 0.8 and under 0.8 of the next).
 static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
     static int last_mode = -1, last_gpu = -1;
     int best = 100000, second = 100000, best_mode = -1, best_gpu = -1;
@@ -162,7 +165,7 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
             } else if (c < second)
                 second = c;
         }
-    int clear = best_mode >= 0 && best < 500 && best * 10 < second * 7;
+    int clear = best_mode >= 0 && best < 800 && best * 10 < second * 8;
     int same = clear && best_mode == last_mode && best_gpu == last_gpu;
     last_mode = clear ? best_mode : -1, last_gpu = clear ? best_gpu : -1;
     if (same) {
@@ -875,7 +878,7 @@ static void *overlay_thread(void *arg) {
                     g_detected = 0; // that guess is only validated on a base PS4: let the picture choose
                 rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
-            } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 20) { // check it once the picture has detail
+            } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 120) { // check it once the picture has detail
                 tries++;
                 g_detected = detect_tiling(g_buffers[cur]);
             }
