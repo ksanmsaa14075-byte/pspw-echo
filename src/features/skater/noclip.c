@@ -300,6 +300,17 @@ static void flight_after(const Flight *fp, const float in[3], int flying, int ac
     if ((sv = substate_velocity(&f)) != 0 && finite3(sv, 100000.0f))
         sv[0] = v[0], sv[1] = v[1], sv[2] = v[2];
     write_bodies(&f, v, 0);
+    {   // ponytail: where the skater goes against what was asked, while the flight is wrong on console (user report 2026-10-27); drop once fixed
+        static uint64_t s_pos_ms;
+        uint64_t now = elapsed_ms();
+        if (now - s_pos_ms >= 250) {
+            const float *t = (const float *)(f.rig + ADDR_RIG_TARGET + 0x30), *b = (const float *)(f.parts + ADDR_BODY_SIZE + 0x50);
+            s_pos_ms = now;
+            rs_log("OrbiSkate: noclip: step v (%.1f %.1f %.1f) dt %.4f substate %u target (%.2f %.2f %.2f) body1 (%.2f %.2f %.2f)", (double)v[0],
+                   (double)v[1], (double)v[2], (double)f.dt, (unsigned)g_substate, (double)t[0], (double)t[1], (double)t[2], (double)b[0],
+                   (double)b[1], (double)b[2]);
+        }
+    }
     if (__sync_add_and_fetch(&g_steps, 1) == 1)
         rs_log("OrbiSkate: [+%lu ms] noclip: first flight step, core 0x%lx substate %u v=(%.1f, %.1f, %.1f)", elapsed_ms(),
                (unsigned long)f.core, (unsigned)g_substate, (double)v[0], (double)v[1], (double)v[2]);
