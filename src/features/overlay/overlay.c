@@ -87,7 +87,10 @@ static uint64_t pixel_offset(const layout *l, uint32_t x, uint32_t y) {
 static const struct {
     int mode;
     const char *name;
-} k_modes[] = {{GNM_TM_DISPLAY_LINEAR_ALIGNED, "linear-aligned"}, {GNM_TM_DISPLAY_1D_THIN, "1d-thin"}, {GNM_TM_DISPLAY_2D_THIN, "2d-thin"}};
+} k_modes[] = {{GNM_TM_DISPLAY_LINEAR_ALIGNED, "linear-aligned"}, {GNM_TM_DISPLAY_1D_THIN, "1d-thin"}, {GNM_TM_DISPLAY_2D_THIN, "2d-thin"},
+               // PS4 Pro (testers' photo of 2026-10-27): display 2D thin read the Neo way still scrambled the panel's small blocks
+               {GNM_TM_DISPLAY_THIN_PRT, "thin-prt"}, {GNM_TM_DISPLAY_2D_THIN_PRT, "2d-thin-prt"}, {GNM_TM_THIN_1D_THIN, "thin 1d-thin"},
+               {GNM_TM_THIN_2D_THIN, "thin 2d-thin"}};
 
 // Coherence of the picture read through a layout: the sum of differences between a pixel and its right and lower neighbours (near), against
 // the same with pixels 24 away (far). A correct layout reads a picture, so near is much smaller than far; a wrong one reads scrambled memory,
@@ -224,14 +227,39 @@ static int build_order(void) {
     return 1;
 }
 
+// HDR on (A2R10G10B10, BT.2020 PQ: testers' logs of 2026-10-27, nothing was drawn): an sRGB 8-bit value as a 10-bit PQ code,
+// white at 200 nits. ponytail: no BT.709 -> BT.2020 primaries matrix, the panel's colours are a little more saturated.
+static const uint16_t k_srgb_to_pq[256] = {
+    0, 51, 69, 82, 91, 100, 107, 113, 119, 124, 129, 133, 138, 142, 147, 151,
+    155, 159, 164, 168, 172, 176, 179, 183, 187, 191, 195, 198, 202, 205, 209, 212,
+    216, 219, 222, 226, 229, 232, 236, 239, 242, 245, 248, 251, 254, 257, 260, 263,
+    266, 269, 272, 274, 277, 280, 283, 285, 288, 291, 293, 296, 298, 301, 304, 306,
+    309, 311, 314, 316, 318, 321, 323, 326, 328, 330, 333, 335, 337, 339, 342, 344,
+    346, 348, 350, 353, 355, 357, 359, 361, 363, 365, 367, 369, 371, 373, 375, 377,
+    379, 381, 383, 385, 387, 389, 391, 393, 395, 396, 398, 400, 402, 404, 406, 407,
+    409, 411, 413, 414, 416, 418, 420, 421, 423, 425, 426, 428, 430, 431, 433, 435,
+    436, 438, 439, 441, 443, 444, 446, 447, 449, 450, 452, 454, 455, 457, 458, 460,
+    461, 463, 464, 466, 467, 468, 470, 471, 473, 474, 476, 477, 478, 480, 481, 483,
+    484, 485, 487, 488, 490, 491, 492, 494, 495, 496, 498, 499, 500, 501, 503, 504,
+    505, 507, 508, 509, 510, 512, 513, 514, 515, 517, 518, 519, 520, 522, 523, 524,
+    525, 526, 528, 529, 530, 531, 532, 533, 535, 536, 537, 538, 539, 540, 542, 543,
+    544, 545, 546, 547, 548, 549, 550, 552, 553, 554, 555, 556, 557, 558, 559, 560,
+    561, 562, 563, 564, 566, 567, 568, 569, 570, 571, 572, 573, 574, 575, 576, 577,
+    578, 579, 580, 581, 582, 583, 584, 585, 586, 587, 588, 589, 590, 591, 591, 592,
+};
+
 // One RGBA8 pixel (R in the lowest byte) in the pixel format of the display buffer.
 static inline uint32_t to_display(uint32_t p) {
     uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
     if (g_attr.format == (int32_t)0x88000000) // A2R10G10B10 (the yellow of 0xffff0000 showed it): R bits 29:20, G 19:10, B 9:0
         return 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
+    if (g_attr.format == (int32_t)0x88740000) // the same bits, PQ coded
+        return 3u << 30 | (uint32_t)k_srgb_to_pq[r] << 20 | (uint32_t)k_srgb_to_pq[g] << 10 | k_srgb_to_pq[b];
     return 0xff000000u | r << 16 | g << 8 | b; // A8R8G8B8
 }
-static int format_handled(void) { return g_attr.format == (int32_t)0x88000000 || g_attr.format == (int32_t)0x80000000; }
+static int format_handled(void) {
+    return g_attr.format == (int32_t)0x88000000 || g_attr.format == (int32_t)0x88740000 || g_attr.format == (int32_t)0x80000000;
+}
 
 // The panel image in the pixel format of the display buffer (cached memory, off the critical path); 0 if the format is not handled.
 static int convert(const uint32_t *img) {
@@ -830,6 +858,8 @@ static void *overlay_thread(void *arg) {
                 const int neo = sceKernelIsNeoMode() == 1;
                 if (layout_init(&g_layout, g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN, neo))
                     g_layout_gen++;
+                if (neo)
+                    g_detected = 0; // that guess is only validated on a base PS4: let the picture choose
                 rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
             } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 20) { // check it once the picture has detail
