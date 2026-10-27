@@ -149,7 +149,7 @@ match the version, publishes the release `v<version>` with `orbiskate.prx` and `
 the assets of the `update` channel release. Both the manifest a console reads and the build it names are release assets;
 nothing is committed to the tree, and no other repository has to be pushed to.
 
-The workflow needs a `RELEASER_TOKEN` secret: a personal access token (`write:repository`) created on
+The workflow needs a `ORBISKATE_TOKEN` secret: a personal access token (`write:repository`) created on
 `Settings → Applications`. Whoever owns the token is the author of the release, so a personal one puts a real name on it
 where the automatic Actions token would show `Ghost`. Without it the workflow stops before creating anything.
 
