@@ -2097,10 +2097,19 @@ static float prompt(ImDrawList *draw, ImVec2 at, Glyph a, int b, const char *lab
     return x + px(4) + s_bold->CalcTextSizeA(px(14), FLT_MAX, 0, label).x - at.x;
 }
 
+static volatile int s_requested_page = -1;
+
+extern "C" void debug_ui_menu_request_page(const char *name) {
+    for (int i = 0; i < PAGE_COUNT; i++)
+        if (!strcmp(k_page_names[i], name))
+            s_requested_page = i;
+}
+
 extern "C" void debug_ui_menu_draw(int just_opened) {
     s_want_close = 0;
     if (just_opened) {
-        s_page = PAGE_HOME;
+        s_page = s_requested_page >= 0 ? s_requested_page : PAGE_HOME;
+        s_requested_page = -1;
         s_shoulders_armed = 0;
         s_focus_pending = 1;
     }

@@ -7,6 +7,7 @@
 #include <orbis/Pad.h>
 
 #include "features/online/chat.h"
+#include "features/debug_ui/menu.h"
 
 // L3+R3 (both sticks pressed) toggles the overlay menu (BO2 parity of Ex's notes: notes/re/overlay_00_plan.md). Both pad reads of the game are hooked through their
 // GOT slot; while the menu is open, and 350 ms after it closes, the game receives a pad with nothing pressed.
@@ -234,6 +235,14 @@ int overlay_pad_chat_scroll(void) { return __sync_lock_test_and_set(&g_chat_scro
 
 int overlay_menu_open(void) { return g_open; }
 
+void overlay_menu_open_page(const char *name) {
+    if (g_open || !g_world_ready)
+        return;
+    debug_ui_menu_request_page(name);
+    g_open = 1;
+    rs_log("OrbiSkate: [+%lu ms] overlay: menu OPEN on %s (pause tab)", elapsed_ms(), name);
+}
+
 void overlay_pad_right(int *rx, int *ry) { *rx = g_rx, *ry = g_ry; }
 
 // The menu asked to close (Circle on its rail, the X button).
@@ -357,6 +366,7 @@ void hook_overlay_pad(void) {
 
 #else
 int overlay_menu_open(void) { return 0; }
+void overlay_menu_open_page(const char *name) {}
 uint32_t overlay_pad_raw(void) { return 0; }
 void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 void overlay_menu_close(void) {}

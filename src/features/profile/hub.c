@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/overlay/overlay.h"
 
 // local_hub=1: ReSkate Extension/UI/NativeMenu/native_hub.cpp (update_hub), with the parts of native_menu_data.cpp's
 // Context it needs. The pause menu's Hub lists live-service tiles (Store, skate.Pass, bounties, missions, crew bounties)
@@ -646,6 +647,28 @@ static void replace_store(Value core) {
                elapsed_ms(), store, n);
 }
 
+// The page each of our tabs opens in the overlay menu (ReSkate draws these pages with its overlay): the tab being selected
+// opens it, Circle closes it back onto the pause menu. Edge triggered, so closing it does not open it again.
+static uint32_t g_watch_key;
+
+static void watch_tabs(Value core) {
+    if (size_of(core.type) != MENU_CORE_SIZE)
+        return;
+    Value list = PATH(core, MENU_CONTENT, MENU_ITEMS);
+    uint32_t count = array_count(list), selected = rd32(address(PATH(core, MENU_CONTENT, MENU_TARGET_INDEX)));
+    uint64_t data = g_err ? 0 : rd64(address(list));
+    if (!data || selected >= count)
+        return;
+    uint32_t key = tab_key(data, selected);
+    if (key == g_watch_key)
+        return;
+    g_watch_key = key;
+    static const char *const page[MENU_OWN_TABS] = {"ONLINE", "ADDONS", "MODS"};
+    for (uint32_t slot = 0; slot < MENU_OWN_TABS; slot++)
+        if (key == MENU_KEY_TABS + slot * 0x100)
+            overlay_menu_open_page(page[slot]);
+}
+
 void hook_hub(void) {
     if (!cfg_enabled("local_hub")) {
         rs_log("OrbiSkate: local_hub disabled (local_hub=0)");
@@ -675,6 +698,8 @@ void update_hub(void) {
         for_roots(MENU_CORE, log_pause_tabs);
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
+    if (cfg_enabled("hide_shop_tab"))
+        for_roots(MENU_CORE, watch_tabs);
 #if defined(ADDR_TEXTURE_REGISTRY)
     if (cfg_enabled("texture_probe") && !g_textures_logged)
         probe_textures();
