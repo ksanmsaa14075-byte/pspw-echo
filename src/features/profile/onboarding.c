@@ -19,6 +19,17 @@ static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, u
     read_cstr(wrapper ? stall_u64((uint64_t)wrapper) : 0, id, sizeof(id));
     if (!mgr || !id[0] || (handle >> 32) == 0)
         return;
+    // Bisect (2026-10-28): the game opens its pause menu at spawn when the saved onboardings are replayed; skip_onb_<i>
+    // leaves set i of this list out of the replay.
+    static const char *const sets[] = {"Ent_Intro_Q01_Set", "StoreOnboardingSet", "CRASOnboardingSet", "Ent_Intro_Q02_Set",
+                                       "QuestSelectionOnboardingSet", "SecondQuestCompletedOnboardingSet", "RankUp_1_OnboardingSet",
+                                       "RankUpOnboardingSet", "TattooOnboardingSet", "Speedline_Modal_OnboardingSet"};
+    for (unsigned k = 0; k < sizeof(sets) / sizeof(sets[0]); k++) {
+        char key[16];
+        snprintf(key, sizeof(key), "skip_onb_%u", k);
+        if (strcmp(id, sets[k]) == 0 && cfg_enabled(key))
+            return;
+    }
     uint32_t revision = 0;
     int n = save_db_play_events(events, SAVE_DB_MAX_EVENTS, &revision);
     uint64_t apply = checked_function("apply_onboarding");
