@@ -644,6 +644,74 @@ static void dump_value(Value v, unsigned shown, unsigned rec, const char *label)
     }
 }
 
+static uint32_t page_namespace(void) {
+    uint32_t ns = 5381;
+    for (const char *c = "OrbiSkate.Pages"; *c; c++)
+        ns = ns * 33 ^ (uint8_t)*c;
+    return ns;
+}
+
+// The model a Presenter ({blueprint, Ref{record, handle}}) points at.
+static Value presenter_data(Value presenter) {
+    Value none = {0, 0};
+    uint64_t at = address(presenter), handle = at ? rd64(at + 16) : 0, type = handle ? type_of(handle) : 0;
+    if (g_err || !type)
+        return fail("presenter has no data"), none;
+    Value data = {handle, type};
+    return data;
+}
+
+// A model of our own with the bytes of `source` (the engine copies it the typed way, as for the Hub's style).
+static Value clone_model(Value source) {
+    static uint64_t serial;
+    Value none = {0, 0};
+    uint64_t at = address(source), size = size_of(source.type);
+    if (g_err || !at || size > 2048)
+        return fail("model clone differs"), none;
+    Value model = {g_create(g_mgr, source.type, PAGE_ID + 0x1000 + ++serial, page_namespace(), 0, 2), source.type};
+    if (!address(model))
+        return fail("model create failed"), none;
+    uint8_t bytes[2048];
+    memcpy(bytes, (const void *)at, size);
+    g_publish(g_mgr, model.handle, model.type, bytes);
+    init_text(model, 0);
+    return model;
+}
+
+// The page's body: the first sub-tab of Social's tab list is a HorizontalPartition whose left column is a VerticalPartition
+// holding a Label_Widget and a list. Three models of our own mirror it: the label says `text`, the list is dropped.
+// Shared child models of Social are only read, never written.
+static void native_body(Value page, Value social_page, const char *text) {
+    Value social_items = PATH(social_page, MENU_CONTENT, MENU_ITEMS);
+    Value tab_list = presenter_data(PATH(element(social_items, 0), MENU_CONTENT));
+    Value sub = PATH(tab_list, 0x7c220060u, MENU_ITEMS);
+    Value sub_widget = PATH(element(sub, 0), MENU_CONTENT);
+    Value h_src = presenter_data(sub_widget);
+    Value left = PATH(h_src, PARTITION_LEFT);
+    Value v_src = presenter_data(left);
+    Value label = PATH(v_src, 0xd7b53526u);
+    Value l_src = presenter_data(label);
+    if (g_err)
+        return;
+    uint64_t bp_h = rd64(address(sub_widget)), bp_v = rd64(address(left)), bp_l = rd64(address(label));
+    if (!bp_h || !bp_v || !bp_l)
+        return fail("Social body blueprints differ");
+    Value l = clone_model(l_src), v = clone_model(v_src), h = clone_model(h_src);
+    if (g_err)
+        return;
+    uint64_t name = (uint64_t)text; // the publish copies it
+    set(PATH(l, TEXT_FIELD), &name, 8);
+    uint8_t plain = 1; // user text, not a localization key
+    set(PATH(l, 0x042924a4u), &plain, 1);
+    Widget none = {0, {0, 0}};
+    Widget wl = {bp_l, {0, l.handle}}, wv = {bp_v, {0, v.handle}}, wh = {bp_h, {0, h.handle}};
+    set(PATH(v, 0xd7b53526u), &wl, sizeof(wl));
+    set(PATH(v, 0xcb57674fu), &none, sizeof(none));
+    set(PATH(h, PARTITION_LEFT), &wv, sizeof(wv));
+    set(PATH(h, PARTITION_RIGHT), &none, sizeof(none));
+    set(PATH(element(PATH(page, MENU_CONTENT, MENU_ITEMS), 0), MENU_CONTENT), &wh, sizeof(wh));
+}
+
 static void own_page(Value tab_item, Value social_item, const char *title) {
     static uint64_t serial;
     uint64_t page_type = schema_type(PAGE_SCHEMA, PAGE_SIZE);
@@ -652,10 +720,7 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     if (g_err || !page_type || !blueprint || !handle || type_of(handle) != page_type)
         return fail("Social page differs");
     Value social = {handle, page_type};
-    uint32_t ns = 5381;
-    for (const char *c = "OrbiSkate.Pages"; *c; c++)
-        ns = ns * 33 ^ (uint8_t)*c;
-    Value page = {g_create(g_mgr, page_type, PAGE_ID + ++serial, ns, 0, 2), page_type};
+    Value page = {g_create(g_mgr, page_type, PAGE_ID + ++serial, page_namespace(), 0, 2), page_type};
     uint64_t source = address(social);
     if (!address(page) || !source)
         return fail("page create failed");
@@ -667,7 +732,18 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     set(PATH(page, PAGE_TITLE, TEXT_FIELD), &name, 8);
     Value body = PATH(page, MENU_CONTENT, MENU_ITEMS);
     uint32_t n = array_count(body);
-    for (uint32_t i = 0; i < n && !g_err; i++) {
+    int native = 0;
+    if (cfg_enabled("native_body") && !g_err) {
+        native_body(page, social, title);
+        if (g_err) { // the page keeps Social's body, cleared below
+            rs_log("OrbiSkate: pause tabs: native body of '%s' failed: %s", title, g_err);
+            g_err = NULL;
+        } else {
+            native = 1;
+            rs_log("OrbiSkate: pause tabs: page '%s' has a native label body", title);
+        }
+    }
+    for (uint32_t i = native; i < n && !g_err; i++) { // item 0 holds the native body when it was built
         Widget none = {0, {0, 0}};
         set(PATH(element(body, i), MENU_CONTENT), &none, sizeof(none));
     }
@@ -851,7 +927,7 @@ void update_hub(void) {
         for_roots(MENU_CORE, log_pause_tabs);
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
-    if (cfg_enabled("hide_shop_tab"))
+    if (cfg_enabled("hide_shop_tab") && cfg_enabled("tab_overlay"))
         for_roots(MENU_CORE, watch_tabs);
 #if defined(ADDR_TEXTURE_REGISTRY)
     if (cfg_enabled("texture_probe") && !g_textures_logged)
