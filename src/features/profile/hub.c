@@ -864,6 +864,15 @@ static void replace_store(Value core) {
             if (g_err)
                 rs_log("OrbiSkate: tree stopped: %s", g_err);
             g_err = NULL; // the dump is best effort
+            // The other native pages (Hub, the third tab): looking for a LabelButton_Widget to borrow as a button blueprint.
+            for (uint32_t i = 1; i <= 2 && !g_err; i++) {
+                g_dump_lines = 0;
+                rs_log("OrbiSkate: tree of tab %u:", i);
+                dump_value(PATH(element(list, i), MENU_CONTENT), 0, 0, "tab.content");
+                if (g_err)
+                    rs_log("OrbiSkate: tree stopped: %s", g_err);
+                g_err = NULL;
+            }
         }
     }
     if (cfg_enabled("own_pages") && !g_err) {

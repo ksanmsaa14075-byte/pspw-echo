@@ -19,7 +19,7 @@
 #define TR_FILES 16      // FILE* tracked at once (tick thread only)
 
 enum { TR_OPEN = 1, TR_CLOSE, TR_WRITE, TR_UNLINK, TR_RENAME, TR_FOPEN, TR_FWRITE, TR_FCLOSE };
-enum { TR_CAPTURE_START = 20, TR_SCREENSHOT };
+enum { TR_CAPTURE_START = 20, TR_SCREENSHOT, TR_CAPTURE_SETTINGS, TR_CAPTURE_STOP };
 
 typedef struct {
     volatile uint32_t seq; // 0 while being written, event index + 1 when complete
@@ -27,7 +27,8 @@ typedef struct {
     int64_t fd;   // fd, or FILE* for the stdio events
     int64_t arg;  // flags, result, or byte count
     int64_t aux;  // third argument of the capture entry points
-    uint64_t frames[6]; // code pointers found on the stack of the hooked game function (TR_CAPTURE_START/SCREENSHOT)
+    uint64_t frames[6]; // code pointers found on the stack of the hooked game function (TR_CAPTURE_*)
+    uint64_t dump[16];  // the capture request message, copied while the hook runs (TR_SCREENSHOT)
     char path[TR_PATH];
     char path2[TR_PATH];
 } TrEvent;
@@ -262,13 +263,17 @@ static int32_t tr_fclose(void *file) {
 // The stub is published after install_logging_hook returns; that is safe here because these functions only become
 // reachable once the capture component exists (sub_1F22450, after plugin load), and the log prints the service slot.
 
-static Detour g_start_detour, g_shot_detour;
-static volatile int g_start_installed, g_shot_installed;
+static Detour g_start_detour, g_shot_detour, g_settings_detour, g_stop_detour;
+static volatile int g_start_installed, g_shot_installed, g_settings_installed, g_stop_installed;
 // Referenced from the trampolines' asm only, so `used` keeps them (and tr_note_call) in the object.
 static void *g_start_target __attribute__((used));
 static void *g_shot_target __attribute__((used));
+static void *g_settings_target __attribute__((used));
+static void *g_stop_target __attribute__((used));
 static uintptr_t g_start_sp __attribute__((used)); // rsp at entry: [sp] is the caller's return address
 static uintptr_t g_shot_sp __attribute__((used));
+static uintptr_t g_settings_sp __attribute__((used));
+static uintptr_t g_stop_sp __attribute__((used));
 
 // Called with all argument registers already saved. `sp` points at the caller's return address, so scanning upwards
 // walks the caller's frame: the first few game-code pointers found there are the call chain that reached the capture.
@@ -285,6 +290,18 @@ static void tr_note_call(uint32_t kind, int64_t a1, int64_t a2, int64_t a3, uint
     e->arg = a2;
     e->aux = a3;
     e->path[0] = e->path2[0] = '\0';
+    memset(e->dump, 0, sizeof(e->dump));
+    if (kind == TR_SCREENSHOT) {
+        // sub_1FAB180 reads its request as msg = **(a2+16), payload offset at msg+16; copying the message here, while the
+        // router still owns it, is what a later synthetic video request has to reproduce.
+        const void *p = NULL, *msg = NULL;
+        if (readable((uintptr_t)a2 + 16, 8, NULL, NULL))
+            p = *(const void *const *)(uintptr_t)(a2 + 16);
+        if (p && readable((uintptr_t)p, 8, NULL, NULL))
+            msg = *(const void *const *)p;
+        if (msg && readable((uintptr_t)msg, sizeof(e->dump), NULL, NULL))
+            memcpy(e->dump, msg, sizeof(e->dump));
+    }
     void *end = NULL;
     if (readable(sp, 8, NULL, &end)) { // one page query, then scan up to the end of that region
         size_t words = ((uintptr_t)end - sp) / 8;
@@ -328,6 +345,14 @@ __attribute__((naked, used)) static void tr_capture_start_entry(void) {
 
 __attribute__((naked, used)) static void tr_screenshot_entry(void) {
     __asm__ volatile(TR_ENTRY("g_shot_sp", "g_shot_target", "21"));
+}
+
+__attribute__((naked, used)) static void tr_settings_entry(void) {
+    __asm__ volatile(TR_ENTRY("g_settings_sp", "g_settings_target", "22"));
+}
+
+__attribute__((naked, used)) static void tr_stop_entry(void) {
+    __asm__ volatile(TR_ENTRY("g_stop_sp", "g_stop_target", "23"));
 }
 
 // --- printed side (client tick) --------------------------------------------------------------------------------
@@ -442,10 +467,13 @@ static void on_event(const TrEvent *e) {
         break;
     }
     case TR_CAPTURE_START:
-    case TR_SCREENSHOT: {
-        const char *what = e->kind == TR_CAPTURE_START ? "dingo capture start" : "dingo screenshot";
-        tr_log("%s a1=0x%lx a2=0x%lx a3=0x%lx", what, (unsigned long)e->fd, (unsigned long)e->arg,
-               (unsigned long)e->aux);
+    case TR_SCREENSHOT:
+    case TR_CAPTURE_SETTINGS:
+    case TR_CAPTURE_STOP: {
+        static const char *const names[] = {"dingo capture start", "dingo screenshot", "dingo capture settings",
+                                            "dingo capture stop"};
+        tr_log("%s a1=0x%lx a2=0x%lx a3=0x%lx", names[e->kind - TR_CAPTURE_START], (unsigned long)e->fd,
+               (unsigned long)e->arg, (unsigned long)e->aux);
         char back[200];
         int n = 0;
         back[0] = '\0';
@@ -453,6 +481,15 @@ static void on_event(const TrEvent *e) {
             n += snprintf(back + n, sizeof(back) - (size_t)n, "%s0x%lx", i ? " " : "",
                           (unsigned long)e->frames[i]);
         tr_log("  back %s", back);
+        if (e->kind == TR_SCREENSHOT && e->dump[0]) {
+            char msg[400];
+            int m = 0;
+            msg[0] = '\0';
+            for (size_t i = 0; i < sizeof(e->dump) / sizeof(e->dump[0]); i++)
+                m += snprintf(msg + m, sizeof(msg) - (size_t)m, "%s%016lx", i % 4 ? " " : (i ? "\n    " : ""),
+                              (unsigned long)e->dump[i]);
+            tr_log("  request message:\n    %s", msg);
+        }
         break;
     }
     }
@@ -484,15 +521,29 @@ void hook_export_trace(void) {
            service ? "" : " (not created)");
     static const uint8_t prologue[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
                                          0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec,
-                                         0x58, 0x01, 0x00, 0x00};
+                                         0x58, 0x01, 0x00, 0x00}; // sub rsp,0x158
+    static const uint8_t settings_prologue[15] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41,
+                                                  0x56, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x20};
+    static const uint8_t stop_prologue[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
+                                              0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec,
+                                              0x08, 0x01, 0x00, 0x00}; // sub rsp,0x108
     install_logging_hook("trace_export", "dingo_capture_start", &g_start_detour, (void *)tr_capture_start_entry,
                          prologue, sizeof(prologue), &g_start_installed);
     install_logging_hook("trace_export", "dingo_screenshot", &g_shot_detour, (void *)tr_screenshot_entry,
                          prologue, sizeof(prologue), &g_shot_installed);
+    // The other two methods of the same component: settings (start/stop options) and stop (retrieve the file).
+    install_logging_hook("trace_export", "dingo_capture_settings", &g_settings_detour, (void *)tr_settings_entry,
+                         settings_prologue, sizeof(settings_prologue), &g_settings_installed);
+    install_logging_hook("trace_export", "dingo_capture_stop", &g_stop_detour, (void *)tr_stop_entry, stop_prologue,
+                         sizeof(stop_prologue), &g_stop_installed);
     if (g_start_installed)
         g_start_target = g_start_detour.StubPtr; // published here: nothing can call these before the component exists
     if (g_shot_installed)
         g_shot_target = g_shot_detour.StubPtr;
+    if (g_settings_installed)
+        g_settings_target = g_settings_detour.StubPtr;
+    if (g_stop_installed)
+        g_stop_target = g_stop_detour.StubPtr;
 }
 
 // Client tick: drain the ring and print one line per open/close/unlink/rename (writes are summed per fd).
