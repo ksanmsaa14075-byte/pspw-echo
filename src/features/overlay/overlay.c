@@ -442,6 +442,16 @@ static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, i
                 if (*cell == 1)
                     continue;
                 const uint64_t base = *cell - 2;
+                if (scale == 1 && tx >= x0 && ty >= y0 && tx + 8 <= x1 && ty + 8 <= y1 && base + 256 <= g_layout.size) {
+                    // inside the sheet (the common case): no division, no bounds test; a panel is ~1M pixels, ~40 ms the slow way
+                    const uint32_t *row = src + (ty - y0) * stride + (tx - x0);
+                    for (int i = 0; i < 64; i++) {
+                        const uint32_t p = row[(i >> 3) * stride + (i & 7)];
+                        if (p >> 24)
+                            *(volatile uint32_t *)(buf + base + g_intra[i]) = to_display(p);
+                    }
+                    continue;
+                }
                 for (int i = 0; i < 64; i++) {
                     const int X = tx + (i & 7), Y = ty + (i >> 3);
                     if (X < x0 || X >= x1 || Y < y0 || Y >= y1)
