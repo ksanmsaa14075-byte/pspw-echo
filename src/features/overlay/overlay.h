@@ -16,6 +16,7 @@ int overlay_grab_frame(const void *buf, uint8_t *dst, int dw, int dh);
 int overlay_menu_open(void);
 // Opens the menu on the page `name` (debug_ui k_page_names) as the combo would; ignored when it is open or no level is up.
 void overlay_menu_open_page(const char *name);
+void overlay_page_set(int slot); // the pause menu page to draw (0 Multiplayer, 1 Mod Options, 2 Mod Manager), -1: none
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, sticks -1000..1000
 uint32_t overlay_pad_raw(void); // the real pad's buttons as last read by the game, menu open or not
 void hook_overlay_pad(void);

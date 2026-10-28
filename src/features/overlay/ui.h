@@ -33,6 +33,14 @@ const uint32_t *rs_ui_labels(const char *const *text, int n, int *width);
 #define RS_CHAT_FONT 20.f
 const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width);
 
+// A page of the game's pause menu, Multiplayer (slot 0), Mod Options (1) or Mod Manager (2), drawn under the game's own title the way
+// ReSkate's overlay draws it (hub_page.cpp): an RS_PAGE_W x RS_PAGE_H image that starts RS_PAGE_Y lines down a 1080-line screen,
+// transparent where nothing is drawn. `step` moves the page's own tab (-1, +1). Same thread as rs_ui_frame.
+#define RS_PAGE_W 1920
+#define RS_PAGE_Y 270
+#define RS_PAGE_H 740
+const uint32_t *rs_ui_page(int slot, int step, int online);
+
 #ifdef __cplusplus
 }
 #endif

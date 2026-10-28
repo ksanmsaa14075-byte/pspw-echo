@@ -962,8 +962,10 @@ static void replace_store(Value core) {
 
 // The page each of our tabs opens in the overlay menu (ReSkate draws these pages with its overlay): the tab being selected
 // opens it, Circle closes it back onto the pause menu. Edge triggered, so closing it does not open it again.
-static uint32_t g_watch_key;
 
+static int g_page_seen; // the pause menu core was visited this tick
+
+// The pause menu's selected tab: when it is one of ours, the overlay draws that page under the game's title.
 static void watch_tabs(Value core) {
     if (size_of(core.type) != MENU_CORE_SIZE)
         return;
@@ -972,14 +974,13 @@ static void watch_tabs(Value core) {
     uint64_t data = g_err ? 0 : rd64(address(list));
     if (!data || selected >= count)
         return;
+    g_page_seen = 1;
     uint32_t key = tab_key(data, selected);
-    if (key == g_watch_key)
-        return;
-    g_watch_key = key;
-    static const char *const page[MENU_OWN_TABS] = {"ONLINE", "ADDONS", "MODS"};
-    for (uint32_t slot = 0; slot < MENU_OWN_TABS; slot++)
-        if (key == MENU_KEY_TABS + slot * 0x100)
-            overlay_menu_open_page(page[slot]);
+    int slot = -1;
+    for (uint32_t i = 0; i < MENU_OWN_TABS; i++)
+        if (key == MENU_KEY_TABS + i * 0x100)
+            slot = (int)i;
+    overlay_page_set(slot);
 }
 
 void hook_hub(void) {
@@ -1011,8 +1012,12 @@ void update_hub(void) {
         for_roots(MENU_CORE, log_pause_tabs);
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
-    if (cfg_enabled("hide_shop_tab") && cfg_enabled("tab_overlay"))
+    if (cfg_enabled("hide_shop_tab") && cfg_enabled("hub_pages")) {
+        g_page_seen = 0;
         for_roots(MENU_CORE, watch_tabs);
+        if (!g_page_seen)
+            overlay_page_set(-1);
+    }
 #if defined(ADDR_TEXTURE_REGISTRY)
     if (cfg_enabled("texture_probe") && !g_textures_logged)
         probe_textures();

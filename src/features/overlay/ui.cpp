@@ -15,6 +15,7 @@
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
 static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];  // nametag labels, one row of RS_LABEL_H pixels each
+static uint32_t g_page[RS_PAGE_W * RS_PAGE_H];                   // pause-menu page, transparent where nothing is drawn
 static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H];    // chat panel, one row of RS_CHAT_H pixels each
 static uint32_t *g_dst = g_stage; // what the rasterizer draws into, g_dst_w wide and g_dst_h high
 static int g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
@@ -321,6 +322,103 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     return g_chat;
+}
+
+
+// ---- pause-menu pages (Multiplayer, Mod Options, Mod Manager) ----
+// ReSkate's layout (Extension/UI/Overlay/hub_page.cpp): the game keeps the frame (top bar, title, Back), this is drawn under the title:
+// the page's own tabs at 286, the body from 385. The overlay writes pixels without reading the screen, so the panels are opaque.
+static const char *const k_page_tabs0[] = {"SERVER BROWSER", "HOST LOBBY"};
+static const char *const k_page_tabs1[] = {"MAPS", "WORLD", "PARKS", "PLAYER", "ONLINE", "VISUALS", "BINDS"};
+static int g_page_tab[3];
+
+extern "C" const uint32_t *rs_ui_page(int slot, int step, int online) {
+    ensure_ready();
+    static const char *const *const tabs[3] = {k_page_tabs0, k_page_tabs1, nullptr};
+    static const int tab_count[3] = {2, 7, 0};
+    slot = clampi(slot, 0, 2);
+    if (tab_count[slot])
+        g_page_tab[slot] = clampi(g_page_tab[slot] + step, 0, tab_count[slot] - 1);
+    const int tab = g_page_tab[slot];
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2((float)RS_PAGE_W, (float)RS_PAGE_H);
+    io.DeltaTime = 1.f / 60.f;
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
+    ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
+    auto Y = [](float y) { return y - (float)RS_PAGE_Y; };
+    auto rect = [&](float x0, float y0, float x1, float y1, ImU32 c, float r = 0.f) {
+        dl->AddRectFilled(ImVec2(x0, Y(y0)), ImVec2(x1, Y(y1)), c, r);
+    };
+    auto text = [&](ImFont *f, float px, float x, float y, ImU32 c, const char *t) { dl->AddText(f, px, ImVec2(x, Y(y)), c, t); };
+    auto width = [&](ImFont *f, float px, const char *t) { return f->CalcTextSizeA(px, FLT_MAX, 0.f, t).x; };
+    const ImU32 white = IM_COL32(245, 245, 245, 255), dark = IM_COL32(28, 28, 30, 255), panel = IM_COL32(22, 22, 24, 255),
+                grey = IM_COL32(150, 152, 158, 255), blue = IM_COL32(30, 110, 230, 255), sticky = IM_COL32(120, 114, 80, 255),
+                ink = IM_COL32(20, 20, 22, 255);
+    // The page's own tabs.
+    float x = 70.f;
+    for (int i = 0; i < tab_count[slot]; i++) {
+        const float w = width(bold, 24.f, tabs[slot][i]) + 44.f;
+        const bool on = i == tab;
+        rect(x, 286.f, x + w, 328.f, on ? white : dark);
+        if (on)
+            rect(x, 324.f, x + w, 328.f, blue);
+        text(bold, 24.f, x + 22.f, 292.f, on ? ink : white, tabs[slot][i]);
+        x += w + 8.f;
+    }
+    if (slot == 0 && tab == 0) { // server browser
+        rect(40.f, 395.f, 495.f, 445.f, white);
+        text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search name or map");
+        static const char *const chips[] = {"ALL", "SERVERS", "LOBBIES", "FAVORITES", "FRIENDS", "HIDE FULL", "MY MAP"};
+        float cx = 510.f;
+        for (int i = 0; i < 7; i++) {
+            const float w = width(bold, 20.f, chips[i]) + 28.f;
+            rect(cx, 395.f, cx + w, 445.f, i == 0 ? white : dark);
+            text(bold, 20.f, cx + 14.f, 408.f, i == 0 ? ink : white, chips[i]);
+            cx += w + 6.f;
+        }
+        rect(1655.f, 395.f, 1880.f, 445.f, sticky);
+        text(bold, 22.f, 1688.f, 408.f, white, "REFRESH");
+        text(body, 16.f, 56.f, 470.f, grey, "NAME");
+        text(body, 16.f, 680.f, 470.f, grey, "MAP");
+        text(body, 16.f, 1090.f, 470.f, grey, "SKATERS");
+        rect(40.f, 490.f, 1170.f, 980.f, panel);
+        const char *msg = online ? "No sessions found." : "Offline: the online server is not connected.";
+        text(body, 24.f, 40.f + (1130.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
+        rect(1195.f, 460.f, 1880.f, 1000.f, panel);
+        text(bold, 28.f, 1220.f, 480.f, white, "No session selected");
+        rect(1220.f, 830.f, 1860.f, 872.f, IM_COL32(60, 60, 64, 255));
+        text(bold, 20.f, 1220.f + (640.f - width(bold, 20.f, "ADD TO FAVORITES")) * 0.5f, 840.f, white, "ADD TO FAVORITES");
+        rect(1220.f, 884.f, 1860.f, 926.f, IM_COL32(60, 60, 64, 255));
+        text(bold, 20.f, 1220.f + (640.f - width(bold, 20.f, "JOIN BY CODE")) * 0.5f, 894.f, white, "JOIN BY CODE");
+    } else if (slot == 1 && tab == 0) { // maps
+        text(bold, 26.f, 40.f, 372.f, white, "FIND YOUR SPOT");
+        static const char *const maps[] = {"Isle of Grom", "San Vansterdam", "Stadium 1", "Stadium 2", "Super Ultra Mega Resort"};
+        for (int i = 0; i < 5; i++) {
+            const float mx = 40.f + (float)i * 335.f;
+            rect(mx, 410.f, mx + 320.f, 600.f, IM_COL32(48, 52, 58, 255));
+            rect(mx, 600.f, mx + 320.f, 650.f, dark);
+            text(bold, 22.f, mx + 12.f, 612.f, white, maps[i]);
+        }
+        text(bold, 26.f, 40.f, 690.f, white, "CUSTOM MAPS");
+        text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
+    } else if (slot == 2) { // mod manager
+        rect(40.f, 395.f, 495.f, 445.f, white);
+        text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search mods");
+        rect(40.f, 490.f, 1880.f, 980.f, panel);
+        const char *msg = "No mods found.";
+        text(body, 24.f, 40.f + (1840.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
+    } else {
+        text(bold, 26.f, 40.f, 400.f, white, tabs[slot][tab]);
+        text(body, 22.f, 40.f, 450.f, grey, "Not ported yet.");
+    }
+    ImGui::Render();
+    memset(g_page, 0, sizeof(g_page));
+    g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
+    render(ImGui::GetDrawData());
+    g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
+    return g_page;
 }
 
 extern "C" const uint32_t *rs_ui_frame(void) {

@@ -12,6 +12,7 @@
 
 #include "features/multiplayer/nametags.h"
 #include "features/online/chat.h"
+#include "features/overlay/overlay.h"
 #include "features/overlay/ui.h"
 #include "features/replay/video_export.h"
 
@@ -594,6 +595,55 @@ static void draw_chat(uint8_t *buf) {
     }
 }
 
+// ---- pause-menu pages (features/profile/hub.c), drawn with the menu closed ----
+// Multiplayer, Mod Options and Mod Manager: the game's page keeps its frame, the ui thread renders the page under the title
+// (rs_ui_page) into one of two sheets and the flip thread writes the drawn pixels, as for the chat. L2 / R2 move the page's own tab.
+typedef struct {
+    uint32_t px[RS_PAGE_W * RS_PAGE_H];
+} page_sheet;
+static page_sheet g_page_sheets[2];
+static page_sheet *volatile g_page_front;
+static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pause menu is closed or on another tab)
+
+void overlay_page_set(int slot) { g_page_slot = slot; }
+
+// Ui thread, menu closed.
+static void page_ui(void) {
+    static int shown_slot = -2;
+    static uint32_t last_buttons;
+    static uint64_t last_us;
+    const int slot = g_page_slot;
+    if (slot < 0) {
+        __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
+        shown_slot = -2;
+        return;
+    }
+    uint32_t buttons;
+    int lx, ly;
+    overlay_pad_state(&buttons, &lx, &ly);
+    // ORBIS_PAD_BUTTON_L2 0x100, R2 0x200
+    const uint32_t press = buttons & ~last_buttons;
+    last_buttons = buttons;
+    const int step = ((press & 0x200u) ? 1 : 0) - ((press & 0x100u) ? 1 : 0);
+    const uint64_t now = sceKernelGetProcessTime();
+    if (!step && slot == shown_slot && now - last_us < 250000u)
+        return;
+    last_us = now;
+    shown_slot = slot;
+    page_sheet *back = g_page_front == &g_page_sheets[0] ? &g_page_sheets[1] : &g_page_sheets[0];
+    memcpy(back->px, rs_ui_page(slot, step, cfg_enabled("online")), sizeof(back->px));
+    __atomic_store_n(&g_page_front, back, __ATOMIC_RELEASE);
+}
+
+// Overlay thread, after a flip.
+static void draw_page(uint8_t *buf) {
+    const page_sheet *sh = __atomic_load_n(&g_page_front, __ATOMIC_ACQUIRE);
+    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+        return;
+    tag_tiles();
+    write_sheet(buf, sh->px, RS_PAGE_W, 0, RS_PAGE_Y * sheet_scale(), RS_PAGE_W, RS_PAGE_H);
+}
+
 // ---- frame grab (features/replay/video_export.c) ----
 // The replay export records 960x540, half of the 1920x1080 display: an output pixel is the 2x2 box average of the display
 // pixels at twice its coordinates, and an 8x8 display tile holds a 4x4 block of them (8 and 2 both divide the tile size).
@@ -732,6 +782,7 @@ static void *ui_thread(void *arg) {
             if (!overlay_menu_open() && !g_gpu_mem_ok) { // ponytail: no nametags or chat on the GPU path (its panel frame runs ImGui on the overlay thread)
                 tags_ui();
                 chat_ui();
+                page_ui();
             }
             sceKernelUsleep(20 * 1000);
             continue;
@@ -1036,6 +1087,7 @@ static void *overlay_thread(void *arg) {
                 draw_ui(g_buffers[cur]);
             draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
             draw_chat(g_buffers[cur]); // the same, at the bottom right
+            draw_page(g_buffers[cur]); // the pause menu's Multiplayer / Mod Options / Mod Manager page, when one is selected
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)
                 worst_us = dt;
