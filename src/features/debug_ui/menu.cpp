@@ -771,6 +771,72 @@ static const char *error_text(const char *code) {
     return code;
 }
 
+// FRIENDS list, refreshed while a page that shows it is open.
+static void friends_poll(void) {
+    static double s_friends_at = -100.0;
+    if (ImGui::GetTime() - s_friends_at > 10.0) {
+        online_request_friends();
+        s_friends_at = ImGui::GetTime();
+    }
+}
+
+// STATUS > FRIENDS (linked only): friends with REMOVE, incoming requests with ACCEPT / DECLINE, sent ones with CANCEL.
+static void draw_friends_card(void) {
+    friends_poll();
+    OnlineFriend list[ONLINE_FRIENDS_MAX];
+    const int n = online_friends(list, ONLINE_FRIENDS_MAX);
+    begin_card("FRIENDS", "Add players from SESSION > PLAYERS");
+    if (n == 0)
+        note("No friend yet.");
+    for (int i = 0; i < n; i++) {
+        const OnlineFriend &f = list[i];
+        char id[24];
+        snprintf(id, sizeof(id), "friend%u", f.id);
+        const char *who = f.name[0] ? f.name : "Player";
+        if (f.status == ONLINE_FRIEND_INCOMING) {
+            info_row(who, "wants to be your friend");
+            const RowButton b[2] = {{"ACCEPT", true, false, "Become friends."}, {"DECLINE", true, false, "Refuse the request."}};
+            const int p = button_row(id, b, 2);
+            if (p == 0)
+                online_request_friend_add(f.id);
+            if (p == 1)
+                online_request_friend_remove(f.id);
+        } else {
+            info_row(who, f.status == ONLINE_FRIEND_YES ? "friend" : "request sent");
+            const RowButton b = {f.status == ONLINE_FRIEND_YES ? "REMOVE" : "CANCEL REQUEST", true, false, nullptr};
+            if (button_row(id, &b, 1) == 0)
+                online_request_friend_remove(f.id);
+        }
+    }
+    end_card();
+}
+
+// STATUS > YOUR TAG: only for a content creator's account. Colour stepper over presets, hide switch.
+static void draw_tag_card(void) {
+    char tag[16], color[8];
+    int hidden = 0;
+    if (!online_my_tag(tag, color, &hidden))
+        return;
+    static const struct { const char *name, *rgb; } k_presets[] = {
+        {"Default", ""},       {"Gold", "FFC83C"},  {"Red", "FF6464"},  {"Orange", "FF9A3C"},
+        {"Green", "7BE08A"},   {"Blue", "5EC8FF"},  {"Violet", "B478FF"}, {"Pink", "FF74C6"}};
+    const int count = (int)(sizeof(k_presets) / sizeof(k_presets[0]));
+    int cur = 0;
+    for (int i = 0; i < count; i++)
+        if (!strcasecmp(k_presets[i].rgb, color))
+            cur = i;
+    begin_card("YOUR TAG", "Content creator badge");
+    info_row("Colour", k_presets[cur].name);
+    const RowButton b[2] = {{"< PREVIOUS", true, false, "Previous colour."}, {"NEXT >", true, false, "Next colour."}};
+    const int p = button_row("tag-colour", b, 2);
+    if (p >= 0)
+        online_request_my_tag(k_presets[(cur + (p ? 1 : count - 1)) % count].rgb, hidden);
+    bool hide = hidden != 0;
+    if (toggle_row("Hide my badge", "Other players see you without the content creator badge.", hide))
+        online_request_my_tag(color, hide);
+    end_card();
+}
+
 static void draw_session_card(int state) {
     OnlineSession cur;
     const bool in = online_current(&cur) != 0;
@@ -812,6 +878,9 @@ static void draw_session_card(int state) {
         online_request_members();
         s_members_at = ImGui::GetTime();
     }
+    friends_poll();
+    OnlineFriend friends[ONLINE_FRIENDS_MAX];
+    const int friend_count = online_friends(friends, ONLINE_FRIENDS_MAX);
     begin_card("SESSION PLAYERS", text);
     if (count == 0)
         note("Loading the players...");
@@ -840,6 +909,23 @@ static void draw_session_card(int state) {
                 s_ban_armed = -1;
             } else {
                 s_ban_armed = m.slot;
+            }
+        }
+        if (!self && m.account_id) { // friend button: ADD / ACCEPT / CANCEL REQUEST / REMOVE by the cached status
+            int status = -1;
+            for (int j = 0; j < friend_count; j++)
+                if (friends[j].id == m.account_id)
+                    status = friends[j].status;
+            const char *label = status < 0 ? "ADD FRIEND" : status == ONLINE_FRIEND_INCOMING ? "ACCEPT FRIEND"
+                                : status == ONLINE_FRIEND_OUTGOING ? "CANCEL FRIEND REQUEST" : "REMOVE FRIEND";
+            const RowButton b = {label, true, false, nullptr};
+            char bid[24];
+            snprintf(bid, sizeof(bid), "fr%d", m.slot);
+            if (button_row(bid, &b, 1) == 0) {
+                if (status < 0 || status == ONLINE_FRIEND_INCOMING)
+                    online_request_friend_add(m.account_id);
+                else
+                    online_request_friend_remove(m.account_id);
             }
         }
     }
@@ -1035,14 +1121,17 @@ static void code_join_followup(int state) {
 }
 
 static void draw_players_card(void);
+static int s_bind_capturing = -1; // SETTINGS > CONTROLS: the bind waiting for its buttons, -1 none
 
 // ReSkate splits its multiplayer menu the same way: the connection on one side, the sessions on the other.
 static void draw_online_page(void) {
     static const char *const k_tabs[] = {"STATUS", "SESSION", "VOICE"};
     const bool on = cfg_enabled("online") != 0;
     const bool typing = on && keyboard_running();
-    const int tab = category_tabs(k_tabs, 3);
     const int state = online_state();
+    // SESSION and VOICE exist only once the console is linked (paired, or already in or joining a session).
+    const bool linked = on && (state == ONLINE_LOGGED_IN || state == ONLINE_JOINING || state == ONLINE_IN_SESSION);
+    const int tab = category_tabs(k_tabs, linked ? 3 : 1);
     const char *code = on ? online_pairing_code() : nullptr;
     if (tab == 0) {
         begin_card("CONNECTION", "OrbiSkateBackend");
@@ -1073,8 +1162,12 @@ static void draw_online_page(void) {
                    "nametag_dots");
         info_row("Player collision", remote_collision_status());
         end_card();
+        if (linked) {
+            draw_friends_card();
+            draw_tag_card();
+        }
     } else if (tab == 2) {
-        // ReSkate's VOICE SETTINGS. The plugin only has the on / off switch and a status: no distance, volume, mute or push-to-talk yet.
+        // ReSkate's VOICE SETTINGS, minus the lobby switch. Untested on console.
         begin_card("VOICE SETTINGS", "Untested on console");
         if (!on) {
             note("Turn Online on (STATUS) to use voice chat.");
@@ -1083,10 +1176,65 @@ static void draw_online_page(void) {
             if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
                 voice_set_enabled(voice);
             info_row("Status", voice_status());
-            note("Voice is untested on console. The volume follows the distance to each player; the microphone opens by itself when you speak "
-                 "(no volume, mute or push-to-talk setting yet). Who is talking shows on SESSION > PLAYERS.");
+            bool ptt = voice_setting(VOICE_PTT) != 0;
+            if (toggle_row("Push to talk", "On: the microphone is open only while the Push to talk bind is held. Off: it opens when you speak. Untested on console.", ptt))
+                voice_setting_set(VOICE_PTT, ptt);
+            if (ptt) {
+                char bind[48];
+                overlay_pad_mask_name(overlay_pad_bind_mask(OVERLAY_BIND_PTT), bind, sizeof(bind));
+                info_row("Talk bind", bind);
+                if (!overlay_pad_bind_mask(OVERLAY_BIND_PTT))
+                    warn("No bind yet: set Push to talk in SETTINGS > CONTROLS, or nobody will hear you.");
+            }
+            bool muted = voice_self_muted() != 0;
+            if (toggle_row("Mute microphone", "Nothing you say is sent. Can also be toggled with a bind (SETTINGS > CONTROLS), this boot only.", muted))
+                voice_self_mute_set(muted);
+            bool prox = voice_setting(VOICE_PROXIMITY) != 0;
+            if (toggle_row("Proximity voice", "On: players fade out with distance. Off: you hear everyone at the same volume.", prox))
+                voice_setting_set(VOICE_PROXIMITY, prox);
+            int v;
+            if (prox) {
+                v = voice_setting(VOICE_DISTANCE);
+                field("Voice distance", "Silent past this distance; full volume within 10 m.");
+                if (stepper("##voice-distance", &v, 10, 100, "%d m", 5.0))
+                    voice_setting_set(VOICE_DISTANCE, v);
+            }
+            v = voice_setting(VOICE_OUT_VOL);
+            field("Listening volume", "How loud the other players are.");
+            if (stepper("##voice-out", &v, 0, 200, "%d%%", 5.0))
+                voice_setting_set(VOICE_OUT_VOL, v);
+            v = voice_setting(VOICE_MIC_VOL);
+            field("Microphone volume", "Gain on your microphone before it is sent (also moves the speaking threshold).");
+            if (stepper("##voice-mic", &v, 0, 200, "%d%%", 5.0))
+                voice_setting_set(VOICE_MIC_VOL, v);
+            note("Voice is untested on console. Who is talking shows on SESSION > PLAYERS.");
         }
         end_card();
+        if (on && online_state() == ONLINE_IN_SESSION) {
+            begin_card("PLAYERS", "Mute and volume, until the session ends");
+            bool any = false;
+            for (int slot = 0; slot < 8; slot++) {
+                if (slot == online_slot() || !pose_sync_slot_status(slot)[0])
+                    continue;
+                any = true;
+                char who[33], label[64], id[24];
+                if (online_slot_name(slot, who, sizeof(who)) <= 0)
+                    snprintf(who, sizeof(who), "Slot %d", slot);
+                snprintf(label, sizeof(label), "Mute %.30s", who);
+                bool mute = voice_peer_muted(slot) != 0;
+                if (toggle_row(label, "Silence this player for you only.", mute))
+                    voice_peer_mute_set(slot, mute);
+                int pct = voice_peer_volume(slot);
+                snprintf(label, sizeof(label), "%.30s", who);
+                snprintf(id, sizeof(id), "##voice-peer-%d", slot);
+                field(label, "This player's volume, on top of the listening volume.");
+                if (stepper(id, &pct, 0, 200, "%d%%", 5.0))
+                    voice_peer_volume_set(slot, pct);
+            }
+            if (!any)
+                note("Nobody else is in the session.");
+            end_card();
+        }
     } else {
         if (!on) {
             note("Turn Online on (STATUS) to create or join a session.");
@@ -1659,7 +1807,7 @@ static void draw_settings_page(void) {
         if (combo_mode < 0)
             combo_mode = (int)cfg_value("menu_combo_mode", 0);
         uint32_t cap_mask = 0;
-        const int cap = overlay_pad_combo_capture_poll(&cap_mask);
+        const int cap = s_bind_capturing >= 0 ? 0 : overlay_pad_combo_capture_poll(&cap_mask); // a bind capture owns the poll
         if (cap == 2) { // pressed together, released: kept
             cfg_value_set("menu_combo_custom", (float)cap_mask);
             cfg_value_set("menu_combo_mode", 2.0f);
@@ -1669,7 +1817,7 @@ static void draw_settings_page(void) {
             combo_mode = combo_before;
             combo_capturing = false;
         }
-        if (!combo_capturing && choice_row("Open the menu with", "Press to change. Closing the menu uses the same buttons.", combo_mode, k_combo_names, 3)) {
+        if (!combo_capturing && s_bind_capturing < 0 && choice_row("Open the menu with", "Press to change. Closing the menu uses the same buttons.", combo_mode, k_combo_names, 3)) {
             if (combo_mode == 2) {
                 combo_before = (int)cfg_value("menu_combo_mode", 0); // the saved mode, restored on cancel
                 combo_capturing = true;
@@ -1691,8 +1839,44 @@ static void draw_settings_page(void) {
         info_row("Circle", "Back to HOME, then close");
         info_row("Right stick", "Scroll");
         end_card();
-        begin_card("BINDS", nullptr);
-        not_yet("Controller binds", "Freecam, noclip and boosts on a controller combo.");
+        begin_card("BINDS", "Two buttons or more, pressed together");
+        static const struct {
+            int id;
+            const char *label, *hint;
+        } k_binds[] = {{OVERLAY_BIND_PTT, "Push to talk", "Open the microphone while held (VOICE > Push to talk). Untested on console."},
+                       {OVERLAY_BIND_VOICE_MUTE, "Toggle voice mute", "Mute or unmute your microphone."},
+                       {OVERLAY_BIND_NAMETAGS, "Toggle nametags", "Nametags on or off."},
+                       {OVERLAY_BIND_NAMETAG_DOTS, "Toggle nametag dots", "Nametag dots on or off."}};
+        static const char *const k_clash[] = {"", "That is the menu combo.", "That is the chat scroll (L1 + R1).", "Another bind uses it."};
+        static int clash = 0;
+        uint32_t bind_mask = 0;
+        const int bcap = s_bind_capturing >= 0 ? overlay_pad_combo_capture_poll(&bind_mask) : 0;
+        if (bcap == 2) {
+            clash = overlay_pad_bind_set(s_bind_capturing, bind_mask);
+            s_bind_capturing = -1;
+        } else if (bcap == 3) {
+            s_bind_capturing = -1;
+        }
+        for (const auto &b : k_binds) {
+            char name[48];
+            overlay_pad_mask_name(overlay_pad_bind_mask(b.id), name, sizeof(name));
+            const char *names[1] = {s_bind_capturing == b.id ? "Press the buttons..." : name};
+            int index = 0;
+            if (choice_row(b.label, b.hint, index, names, 1) && s_bind_capturing < 0 && !combo_capturing) {
+                s_bind_capturing = b.id;
+                clash = 0;
+                overlay_pad_combo_capture_start();
+            }
+        }
+        if (s_bind_capturing >= 0)
+            ImGui::TextUnformatted("Press two or more buttons together, then release them (5 s, Circle alone cancels).");
+        else if (clash)
+            warn(k_clash[clash]);
+        const RowButton clear = {"CLEAR ALL BINDS", s_bind_capturing < 0, false, "Unbind every bind above."};
+        if (button_row("binds-clear", &clear, 1) == 0)
+            for (const auto &b : k_binds)
+                overlay_pad_bind_set(b.id, 0);
+        note("Binds do nothing while the menu is open. Defaults: none.");
         end_card();
     }
     if (tab == 1) {

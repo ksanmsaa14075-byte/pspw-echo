@@ -25,6 +25,8 @@ type accountRow struct {
 	Hash   []byte
 	Banned bool
 	Tag    string
+	Color  string
+	Hidden bool
 }
 
 func openStore(path string) (*Store, error) {
@@ -57,7 +59,13 @@ func openStore(path string) (*Store, error) {
 			account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
 			host INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
 			PRIMARY KEY (account, host)
-		) WITHOUT ROWID;`)
+		) WITHOUT ROWID;
+		CREATE TABLE IF NOT EXISTS friend_requests (
+			from_acc INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			to_acc INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+			PRIMARY KEY (from_acc, to_acc)
+		) WITHOUT ROWID;
+		CREATE INDEX IF NOT EXISTS friend_requests_to ON friend_requests(to_acc);`)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +74,16 @@ func openStore(path string) (*Store, error) {
 	db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = 'tag'`).Scan(&has)
 	if has == 0 {
 		_, err = db.Exec(`ALTER TABLE accounts ADD COLUMN tag TEXT NOT NULL DEFAULT ''`)
+	}
+	// Migration: creator tag style.
+	for col, ddl := range map[string]string{
+		"tag_color":  `ALTER TABLE accounts ADD COLUMN tag_color TEXT NOT NULL DEFAULT ''`,
+		"tag_hidden": `ALTER TABLE accounts ADD COLUMN tag_hidden INTEGER NOT NULL DEFAULT 0`,
+	} {
+		db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('accounts') WHERE name = ?`, col).Scan(&has)
+		if has == 0 && err == nil {
+			_, err = db.Exec(ddl)
+		}
 	}
 	return &Store{db}, err
 }
@@ -100,7 +118,10 @@ func (s *Store) searchAccounts(q string) ([]adminRow, error) {
 
 // setTag reports false when the account does not exist.
 func (s *Store) setTag(id uint32, tag string) (bool, error) {
-	r, err := s.db.Exec(`UPDATE accounts SET tag = ? WHERE id = ?`, tag, id)
+	// Losing the creator tag also clears its style.
+	r, err := s.db.Exec(`UPDATE accounts SET tag = ?1,
+		tag_color = CASE WHEN ?1 = 'creator' THEN tag_color ELSE '' END,
+		tag_hidden = CASE WHEN ?1 = 'creator' THEN tag_hidden ELSE 0 END WHERE id = ?2`, tag, id)
 	if err != nil {
 		return false, err
 	}
@@ -151,8 +172,8 @@ func (s *Store) createAccount(name string, salt, hash []byte) (uint32, error) {
 
 func (s *Store) accountByName(name string) (*accountRow, error) {
 	var a accountRow
-	err := s.db.QueryRow(`SELECT id, name, salt, hash, banned, tag FROM accounts WHERE name = ?`, name).
-		Scan(&a.ID, &a.Name, &a.Salt, &a.Hash, &a.Banned, &a.Tag)
+	err := s.db.QueryRow(`SELECT id, name, salt, hash, banned, tag, tag_color, tag_hidden FROM accounts WHERE name = ?`, name).
+		Scan(&a.ID, &a.Name, &a.Salt, &a.Hash, &a.Banned, &a.Tag, &a.Color, &a.Hidden)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -216,6 +237,81 @@ func (s *Store) favorites(account uint32) ([]Account, error) {
 			return nil, err
 		}
 		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// tagStyle returns the account's tag and creator style straight from the database.
+func (s *Store) tagStyle(id uint32) (tag, color string, hidden bool) {
+	s.db.QueryRow(`SELECT tag, tag_color, tag_hidden FROM accounts WHERE id = ?`, id).Scan(&tag, &color, &hidden)
+	return
+}
+
+// setTagStyle reports false when the account is not a creator.
+func (s *Store) setTagStyle(id uint32, color string, hidden bool) (bool, error) {
+	r, err := s.db.Exec(`UPDATE accounts SET tag_color = ?, tag_hidden = ? WHERE id = ? AND tag = 'creator'`, color, hidden, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := r.RowsAffected()
+	return n == 1, nil
+}
+
+const maxFriends = 100
+
+var errFriendsFull = errors.New("friends full")
+
+// requestFriend stores "from asked to" and reports the resulting status ("pending" or "friends").
+// ok is false when `to` does not exist.
+func (s *Store) requestFriend(from, to uint32) (status string, ok bool, err error) {
+	var one int
+	if s.db.QueryRow(`SELECT 1 FROM accounts WHERE id = ?`, to).Scan(&one) != nil {
+		return "", false, nil
+	}
+	var n int
+	s.db.QueryRow(`SELECT COUNT(*) FROM (SELECT to_acc FROM friend_requests WHERE from_acc = ?1
+		UNION SELECT from_acc FROM friend_requests WHERE to_acc = ?1)`, from).Scan(&n)
+	if n >= maxFriends && s.db.QueryRow(`SELECT 1 FROM friend_requests WHERE (from_acc = ?1 AND to_acc = ?2) OR (from_acc = ?2 AND to_acc = ?1)`, from, to).Scan(&one) != nil {
+		return "", true, errFriendsFull
+	}
+	if _, err = s.db.Exec(`INSERT OR IGNORE INTO friend_requests (from_acc, to_acc) VALUES (?, ?)`, from, to); err != nil {
+		return "", true, err
+	}
+	status = "pending"
+	if s.db.QueryRow(`SELECT 1 FROM friend_requests WHERE from_acc = ? AND to_acc = ?`, to, from).Scan(&one) == nil {
+		status = "friends"
+	}
+	return status, true, nil
+}
+
+// removeFriend deletes the friendship, or cancels/declines a request, in both directions.
+func (s *Store) removeFriend(a, b uint32) {
+	s.db.Exec(`DELETE FROM friend_requests WHERE (from_acc = ?1 AND to_acc = ?2) OR (from_acc = ?2 AND to_acc = ?1)`, a, b)
+}
+
+type friendRow struct {
+	ID     uint32 `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+func (s *Store) friends(account uint32) ([]friendRow, error) {
+	rows, err := s.db.Query(`SELECT a.id, a.name,
+			CASE WHEN r.from_acc = ?1 THEN CASE WHEN EXISTS (SELECT 1 FROM friend_requests x WHERE x.from_acc = r.to_acc AND x.to_acc = ?1) THEN 'friends' ELSE 'outgoing' END
+			ELSE CASE WHEN EXISTS (SELECT 1 FROM friend_requests x WHERE x.from_acc = ?1 AND x.to_acc = r.from_acc) THEN 'friends' ELSE 'incoming' END END
+		FROM friend_requests r JOIN accounts a ON a.id = CASE WHEN r.from_acc = ?1 THEN r.to_acc ELSE r.from_acc END
+		WHERE r.from_acc = ?1 OR r.to_acc = ?1 GROUP BY a.id ORDER BY a.name LIMIT ?2`, account, maxFriends)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []friendRow{}
+	for rows.Next() {
+		var f friendRow
+		if err := rows.Scan(&f.ID, &f.Name, &f.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
 	}
 	return out, rows.Err()
 }

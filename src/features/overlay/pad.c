@@ -64,15 +64,87 @@ void overlay_pad_combo_set(int mode, uint32_t custom) { g_combo = combo_resolve(
 uint32_t overlay_pad_combo_mask(void) { return combo_get(); }
 
 // "L3 + R3" for the notification and the menu.
-void overlay_pad_combo_name(char *out, size_t size) {
-    const uint32_t m = combo_get();
+void overlay_pad_combo_name(char *out, size_t size) { overlay_pad_mask_name(combo_get(), out, size); }
+
+// "L1 + CIRCLE"; "Not set" for 0.
+void overlay_pad_mask_name(uint32_t m, char *out, size_t size) {
     size_t len = 0;
     out[0] = 0;
     for (size_t i = 0; i < sizeof(k_pad_names) / sizeof(k_pad_names[0]); i++)
         if ((m & k_pad_names[i].bit) && len < size)
             len += (size_t)snprintf(out + len, size - len, len ? " + %s" : "%s", k_pad_names[i].name);
-    if (len >= size)
+    if (!m)
+        snprintf(out, size, "Not set");
+    else if (len >= size)
         out[size - 1] = 0;
+}
+
+// Named binds (SETTINGS > CONTROLS > BINDS): a mask of two buttons or more per id, kept in menu.ini as bind_<name>, 0 = unbound. Set with
+// the capture above. Evaluated in the pad hook for every connected handle (the game reads two); ignored while the menu is open or a
+// capture runs. Nothing is hidden from the game: the masks must not be contained in the menu combo or L1+R1 (see bind_set).
+static const char *const k_bind_keys[OVERLAY_BIND_COUNT] = {"bind_ptt", "bind_voice_mute", "bind_nametags", "bind_nametag_dots"};
+static volatile uint32_t g_bind_mask[OVERLAY_BIND_COUNT];
+static volatile uint32_t g_bind_held, g_bind_pressed; // one bit per id
+static int g_bind_loaded;
+
+static void bind_load(void) {
+    if (g_bind_loaded)
+        return;
+    g_bind_loaded = 1;
+    for (int i = 0; i < OVERLAY_BIND_COUNT; i++) {
+        const uint32_t m = (uint32_t)cfg_value(k_bind_keys[i], 0) & RS_PAD_CAPTURABLE;
+        g_bind_mask[i] = __builtin_popcount(m) >= 2 ? m : 0;
+    }
+}
+
+uint32_t overlay_pad_bind_mask(int id) {
+    bind_load();
+    return id >= 0 && id < OVERLAY_BIND_COUNT ? g_bind_mask[id] : 0;
+}
+
+// 0 kept; 1 clashes with the menu combo, 2 with the chat scroll (L1+R1), 3 with another bind or `id` is wrong. mask 0 clears.
+int overlay_pad_bind_set(int id, uint32_t mask) {
+    bind_load();
+    if (id < 0 || id >= OVERLAY_BIND_COUNT)
+        return 3;
+    mask &= RS_PAD_CAPTURABLE;
+    if (mask) {
+        const uint32_t c = combo_get();
+        if ((mask & c) == c || (mask & c) == mask)
+            return 1;
+        if ((mask & 0xC00u) == 0xC00u)
+            return 2;
+        for (int j = 0; j < OVERLAY_BIND_COUNT; j++)
+            if (j != id && g_bind_mask[j] && ((mask & g_bind_mask[j]) == g_bind_mask[j] || (mask & g_bind_mask[j]) == mask))
+                return 3;
+    }
+    g_bind_mask[id] = mask;
+    cfg_value_set(k_bind_keys[id], (float)mask);
+    return 0;
+}
+
+int overlay_pad_bind_held(int id) { return id >= 0 && id < OVERLAY_BIND_COUNT && (g_bind_held >> id & 1); }
+
+// 1 once per press (any thread; one consumer per id).
+int overlay_pad_bind_pressed(int id) {
+    if (id < 0 || id >= OVERLAY_BIND_COUNT)
+        return 0;
+    return (__sync_fetch_and_and(&g_bind_pressed, ~(1u << id)) >> id & 1) != 0;
+}
+
+static void bind_step(int32_t handle, const OrbisPadData *d, int block) {
+    static uint32_t cur[8]; // per handle: an idle one must not fake releases
+    bind_load();
+    uint32_t now = 0, all = 0;
+    for (int i = 0; i < OVERLAY_BIND_COUNT && d->connected && !block; i++)
+        if (g_bind_mask[i] && (d->buttons & g_bind_mask[i]) == g_bind_mask[i])
+            now |= 1u << i;
+    uint32_t *c = &cur[(uint32_t)handle & 7];
+    __sync_fetch_and_or(&g_bind_pressed, now & ~*c);
+    *c = now;
+    for (int h = 0; h < 8; h++)
+        all |= cur[h];
+    g_bind_held = all;
 }
 
 // Capture of a custom combo: 0 idle, 1 waiting for every button to be released (the press that started it), 2 listening,
@@ -209,6 +281,7 @@ static void process(int32_t handle, OrbisPadData *d) {
     static uint32_t dpad_prev[8]; // per handle: the game reads two, an idle one must not fake releases
     const int scroll_mod = d->connected && (d->buttons & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)) == (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1) &&
                            chat_enabled();
+    bind_step(handle, d, g_open || capturing);
     uint32_t *prev = &dpad_prev[(uint32_t)handle & 7];
     const uint32_t dpad = scroll_mod ? d->buttons & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN) : 0;
     if (dpad & ~*prev & ORBIS_PAD_BUTTON_UP)
@@ -292,6 +365,11 @@ void overlay_pad_capture(int on) {}
 void overlay_pad_combo_set(int mode, uint32_t custom) {}
 uint32_t overlay_pad_combo_mask(void) { return 0x6u; }
 void overlay_pad_combo_name(char *out, size_t size) { snprintf(out, size, "L3 + R3"); }
+void overlay_pad_mask_name(uint32_t m, char *out, size_t size) { snprintf(out, size, "Not set"); }
+uint32_t overlay_pad_bind_mask(int id) { return 0; }
+int overlay_pad_bind_set(int id, uint32_t mask) { return 3; }
+int overlay_pad_bind_held(int id) { return 0; }
+int overlay_pad_bind_pressed(int id) { return 0; }
 void overlay_pad_combo_capture_start(void) {}
 int overlay_pad_combo_capture_poll(uint32_t *mask) { return 0; }
 int overlay_pad_chat_press(void) { return 0; }

@@ -227,10 +227,18 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
         const char *nm = us ? us + 1 : text[i];
         const char *tab = strchr(nm, '\t'), *name_end = tab ? tab : nm + strlen(nm);
         const char *detail = tab ? tab + 1 : "";
-        const size_t rl = (size_t)(role_end - role);
-        const ImU32 rcol = rl == 4 && !strncmp(role, "HOST", 4)    ? IM_COL32(0x5e, 0xc8, 0xff, 255)  // host: blue
-                           : rl == 15 && !strncmp(role, "CONTENT", 7) ? IM_COL32(0xff, 0xc8, 0x3c, 255) // content creator: gold
-                                                                       : IM_COL32(190, 192, 198, 255);   // player: grey
+        // A creator's custom colour rides after the role as "\x1eRRGGBB" (nametags.c): the badge text stops at it.
+        const char *rc = (const char *)memchr(role, '\x1e', (size_t)(role_end - role));
+        const size_t rl = (size_t)((rc ? rc : role_end) - role);
+        ImU32 rcol = rl == 4 && !strncmp(role, "HOST", 4)    ? IM_COL32(0x5e, 0xc8, 0xff, 255)  // host: blue
+                     : rl == 15 && !strncmp(role, "CONTENT", 7) ? IM_COL32(0xff, 0xc8, 0x3c, 255) // content creator: gold
+                     : rl == 6 && !strncmp(role, "FRIEND", 6) ? IM_COL32(0x7b, 0xe0, 0x8a, 255)  // friend: green (ReSkate nametag_friend)
+                                                                 : IM_COL32(190, 192, 198, 255);   // player: grey
+        if (rc && role_end - rc == 7) {
+            const unsigned long v = strtoul(rc + 1, nullptr, 16);
+            rcol = IM_COL32((v >> 16) & 255, (v >> 8) & 255, v & 255, 255);
+        }
+        role_end = rc ? rc : role_end;
         const float role_px = name_px * 0.6f;
         ImVec2 rsz = rl ? bold->CalcTextSizeA(role_px, FLT_MAX, 0.f, role, role_end) : ImVec2(0.f, 0.f);
         const float badge_w = rl ? rsz.x + 12.f : 0.f;

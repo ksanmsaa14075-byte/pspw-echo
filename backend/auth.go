@@ -20,6 +20,9 @@ type Account struct {
 	ID   uint32 `json:"id"`
 	Name string `json:"name"`
 	Tag  string `json:"tag"` // "" or "creator"
+	// Creator tag style; only filled by login and /v1/me (the token cache does not carry it).
+	TagColor  string `json:"tag_color"`
+	TagHidden bool   `json:"tag_hidden"`
 }
 
 var (
@@ -121,7 +124,7 @@ func (a *Auth) Login(name, pw string) (string, Account, error) {
 		return "", Account{}, errBanned
 	}
 	a.store.touchLogin(row.ID)
-	acc := Account{ID: row.ID, Name: row.Name, Tag: row.Tag}
+	acc := Account{ID: row.ID, Name: row.Name, Tag: row.Tag, TagColor: row.Color, TagHidden: row.Hidden}
 	tok, err := a.issue(acc)
 	return tok, acc, err
 }

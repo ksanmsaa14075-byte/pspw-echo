@@ -31,6 +31,10 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `POST /v1/sessions/join-by-code` `{code, password?}` | Bearer | same reply as join; `session.code` is 6 symbols (alphabet without 0/O/1/I), unique among open sessions; `404 no_session` |
 | `GET /v1/favorites` | Bearer | `{favorites: [{id, name, session_id}]}` (`session_id` 0 = not hosting); session entries gain `host_id` and `code` |
 | `POST`/`DELETE /v1/favorites/{host_account_id}` | Bearer | `{ok}`; `404 no_account` on unknown account; stored in SQLite |
+| `GET /v1/friends` | Bearer | `{friends: [{id, name, status}]}`, status `friends`, `incoming` or `outgoing`; max 100 entries per account |
+| `POST /v1/friends/{account_id}` | Bearer | `{status: "pending"\|"friends"}` (friends once both asked); `404 no_account`, `400 self`, `400 friends_full` |
+| `DELETE /v1/friends/{account_id}` | Bearer | `{ok}`: removes the friendship or cancels/declines a request |
+| `POST /v1/me/tag` `{color: "RRGGBB", hidden}` | Bearer, creator | `{ok}`; `403 not_creator`, `400 bad_color`. `/v1/me` and login gain `tag_color`, `tag_hidden`; session members gain `id` and `tag_color`; hidden: member `tag` and `tag_color` are `""`. Removing the creator tag clears the style |
 | `POST /v1/sessions/{id}/close` | Bearer, host | relay EVENT 4 to everyone, session removed |
 | `POST /v1/sessions/{id}/map` `{destination, name?}` | Bearer, host | the map the host is on (travel destination id, shown name); relay EVENT 5 to the guests, who read `session.destination` back and travel there |
 | `GET /` | none | the web page (single file `page.html`, CSP by hash, no external asset) |

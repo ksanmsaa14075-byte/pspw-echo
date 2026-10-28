@@ -38,3 +38,12 @@ int overlay_pad_chat_press(void);
 void overlay_pad_chat_capture(int on);
 // Scrolling of the chat history: L1+R1 held, D-pad up (+1, older) / down (-1, newer) pressed; returns the steps since the last call.
 int overlay_pad_chat_scroll(void);
+// Named binds (two buttons or more each, saved as bind_<name> in menu.ini, 0 = unbound). Set with the combo capture above.
+// Held / pressed are false while the menu is open. bind_set: 0 kept, 1 clashes with the menu combo, 2 with L1+R1 (chat scroll),
+// 3 with another bind; mask 0 clears.
+enum { OVERLAY_BIND_PTT, OVERLAY_BIND_VOICE_MUTE, OVERLAY_BIND_NAMETAGS, OVERLAY_BIND_NAMETAG_DOTS, OVERLAY_BIND_COUNT };
+uint32_t overlay_pad_bind_mask(int id);
+int overlay_pad_bind_set(int id, uint32_t mask);
+int overlay_pad_bind_held(int id);    // any thread
+int overlay_pad_bind_pressed(int id); // 1 once per press; one consumer per id
+void overlay_pad_mask_name(uint32_t mask, char *out, size_t size); // "L1 + CIRCLE", "Not set" for 0

@@ -22,6 +22,10 @@ typedef struct {
 
 static char s_token[64];
 static char s_account[33]; // the linked account's name (GET /v1/me, device poll), "" until known
+static void cmd_lock(void);
+static void cmd_unlock(void);
+static char s_my_tag[16], s_my_color[8]; // GET /v1/me: "creator" or "", its colour "RRGGBB" or ""
+static int s_my_hidden;
 
 // First `"key":"value"` of a flat JSON reply, copied to out. The backend never escapes the fields read here.
 static int json_str(const char *json, const char *key, char *out, size_t cap) {
@@ -113,7 +117,7 @@ static void save_token(const char *token) {
 
 // Asks the server whether the token still works. 1 yes, 0 no (token forgotten), -1 server unreachable (token kept).
 static int validate_token(void) {
-    static char reply[256];
+    static char reply[384];
     if (!s_token[0])
         return 0;
     int st = http_json(0, "/v1/me", NULL, s_token, reply, sizeof(reply));
@@ -121,6 +125,12 @@ static int validate_token(void) {
     if (st == 200) {
         if (!json_str(reply, "name", s_account, sizeof(s_account)))
             s_account[0] = 0;
+        cmd_lock();
+        s_my_tag[0] = s_my_color[0] = 0;
+        json_str(reply, "tag", s_my_tag, sizeof(s_my_tag));
+        json_str(reply, "tag_color", s_my_color, sizeof(s_my_color));
+        s_my_hidden = strstr(reply, "\"tag_hidden\":true") != NULL;
+        cmd_unlock();
         return 1;
     }
     if (st != 401)
@@ -772,6 +782,10 @@ static int pair(void) {
 }
 
 static void drain_favorites(void);
+static void drain_friends(void);
+static void fetch_friends(void);
+static void post_my_tag(void);
+static volatile int s_friends_req, s_tag_req;
 
 static void *online_thread(void *arg) {
     // The plugin patches game code while the game boots on its own threads: no network (TLS handshake, DNS, new threads) in
@@ -828,6 +842,19 @@ static void *online_thread(void *arg) {
             }
         handle_command();
         drain_favorites();
+        if (s_state == ONLINE_LOGGED_IN || s_state == ONLINE_IN_SESSION) {
+            static int was_in_session;
+            if (s_state == ONLINE_IN_SESSION && !was_in_session)
+                s_friends_req = 1; // fetched on join
+            was_in_session = s_state == ONLINE_IN_SESSION;
+            drain_friends();
+            if (s_tag_req)
+                post_my_tag();
+            if (s_friends_req) {
+                s_friends_req = 0;
+                fetch_friends();
+            }
+        }
         if (s_list_req) {
             if (s_state == ONLINE_OFFLINE && s_token[0])
                 connect_backend();
@@ -997,7 +1024,19 @@ int online_slot_label(int slot, char *out, size_t cap) {
     OnlineMember m;
     if (!slot_lookup(slot, &m))
         return copy_out(out, cap, ""), 0;
-    return copy_out(out, cap, m.host ? "HOST" : !strcmp(m.tag, "creator") ? "CONTENT CREATOR" : "PLAYER");
+    return copy_out(out, cap, m.host ? "HOST" : !strcmp(m.tag, "creator") ? "CONTENT CREATOR"
+                                  : online_is_friend(m.account_id) ? "FRIEND" : "PLAYER");
+}
+int online_slot_color(int slot, uint32_t *rgb) {
+    OnlineMember m;
+    char *end;
+    if (!slot_lookup(slot, &m) || strlen(m.tag_color) != 6)
+        return 0;
+    unsigned long v = strtoul(m.tag_color, &end, 16);
+    if (*end)
+        return 0;
+    *rgb = (uint32_t)v;
+    return 1;
 }
 
 const char *online_ended(void) { return s_state == ONLINE_IN_SESSION ? NULL : s_ended; }
@@ -1022,7 +1061,7 @@ static void fetch_members(void) {
     long v;
     for (const char *p = strchr(list, '{'); p && n < ONLINE_MEMBERS_MAX; p = strchr(p, '{')) {
         const char *e = strchr(p, '}');
-        char obj[200];
+        char obj[280];
         if (!e || (size_t)(e - p) >= sizeof(obj))
             break;
         memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
@@ -1033,6 +1072,9 @@ static void fetch_members(void) {
         m->slot = (int)v;
         json_str(obj, "name", m->name, sizeof(m->name));
         json_str(obj, "tag", m->tag, sizeof(m->tag));
+        json_str(obj, "tag_color", m->tag_color, sizeof(m->tag_color));
+        if (json_num(obj, "id", &v))
+            m->account_id = (uint32_t)v;
         m->host = strstr(obj, "\"host\":true") != NULL;
         m->connected = strstr(obj, "\"connected\":true") != NULL;
         if (e[1] == ']') // end of the members array: the session object may follow
@@ -1109,6 +1151,155 @@ static void drain_favorites(void) {
         const int st = api_call(on ? 1 : 2, path, on ? "{}" : NULL);
         rs_log("OrbiSkate: online: %s host %lu -> HTTP %d", on ? "favorite" : "unfavorite", (unsigned long)id, st);
     }
+}
+
+// ---- friends: cache, queued add / remove / answer, own creator tag ----------------------------------------------
+
+static OnlineFriend s_friends[ONLINE_FRIENDS_MAX];
+static int s_friend_count;
+#define FRQ_MAX 8
+static struct { uint32_t id; int add; } s_frq[FRQ_MAX]; // add 1: POST (request or accept), 0: DELETE (remove, decline, cancel)
+static int s_frq_head, s_frq_tail;
+static struct { char color[8]; int hidden; } s_tagq;
+
+void online_request_friends(void) {
+    if (!cfg_enabled("online"))
+        return;
+    ensure_thread();
+    s_friends_req = 1;
+}
+
+int online_friends(OnlineFriend *out, int max) {
+    cmd_lock();
+    int n = s_friend_count < max ? s_friend_count : max;
+    memcpy(out, s_friends, (size_t)n * sizeof(*out));
+    cmd_unlock();
+    return n;
+}
+
+int online_is_friend(uint32_t account_id) {
+    int r = 0;
+    if (!account_id)
+        return 0;
+    cmd_lock();
+    for (int i = 0; i < s_friend_count; i++)
+        r |= s_friends[i].id == account_id && s_friends[i].status == ONLINE_FRIEND_YES;
+    cmd_unlock();
+    return r;
+}
+
+static void friend_request(uint32_t id, int add) {
+    if (!cfg_enabled("online") || !id)
+        return;
+    ensure_thread();
+    cmd_lock();
+    if (((s_frq_tail + 1) % FRQ_MAX) != s_frq_head) { // full: dropped, the next refresh shows the truth
+        s_frq[s_frq_tail].id = id;
+        s_frq[s_frq_tail].add = add;
+        s_frq_tail = (s_frq_tail + 1) % FRQ_MAX;
+    }
+    cmd_unlock();
+}
+void online_request_friend_add(uint32_t account_id) { friend_request(account_id, 1); }
+void online_request_friend_remove(uint32_t account_id) { friend_request(account_id, 0); }
+
+// GET /v1/friends -> {"friends":[{id, name, status}]}: flat objects.
+static void fetch_friends(void) {
+    OnlineFriend rows[ONLINE_FRIENDS_MAX];
+    int n = 0;
+    if (api_call(0, "/v1/friends", NULL) / 100 != 2)
+        return;
+    const char *arr = strchr(s_reply, '[');
+    for (const char *p = arr ? strchr(arr, '{') : NULL; p && n < ONLINE_FRIENDS_MAX; p = strchr(p + 1, '{')) {
+        const char *e = strchr(p, '}');
+        char obj[160], st[16];
+        long v;
+        if (!e || (size_t)(e - p) >= sizeof(obj))
+            break;
+        memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
+        if (json_num(obj, "id", &v)) {
+            OnlineFriend *f = &rows[n++];
+            memset(f, 0, sizeof(*f));
+            f->id = (uint32_t)v;
+            json_str(obj, "name", f->name, sizeof(f->name));
+            st[0] = 0;
+            json_str(obj, "status", st, sizeof(st));
+            f->status = !strcmp(st, "incoming") ? ONLINE_FRIEND_INCOMING : !strcmp(st, "outgoing") ? ONLINE_FRIEND_OUTGOING
+                                                                                                      : ONLINE_FRIEND_YES;
+        }
+        p = e;
+    }
+    cmd_lock();
+    memcpy(s_friends, rows, (size_t)n * sizeof(rows[0]));
+    s_friend_count = n;
+    cmd_unlock();
+}
+
+static void drain_friends(void) {
+    int any = 0;
+    for (;;) {
+        cmd_lock();
+        if (s_frq_head == s_frq_tail) {
+            cmd_unlock();
+            break;
+        }
+        const uint32_t id = s_frq[s_frq_head].id;
+        const int add = s_frq[s_frq_head].add;
+        s_frq_head = (s_frq_head + 1) % FRQ_MAX;
+        cmd_unlock();
+        char path[48];
+        snprintf(path, sizeof(path), "/v1/friends/%lu", (unsigned long)id);
+        const int st = api_call(add ? 1 : 2, path, add ? "{}" : NULL);
+        rs_log("OrbiSkate: online: friend %s %lu -> HTTP %d", add ? "add" : "remove", (unsigned long)id, st);
+        any = 1;
+    }
+    if (any)
+        s_friends_req = 1;
+}
+
+int online_my_tag(char *tag, char *color, int *hidden) {
+    cmd_lock();
+    if (tag)
+        snprintf(tag, 16, "%s", s_my_tag);
+    if (color)
+        snprintf(color, 8, "%s", s_my_color);
+    if (hidden)
+        *hidden = s_my_hidden;
+    int creator = !strcmp(s_my_tag, "creator");
+    cmd_unlock();
+    return creator;
+}
+
+// color: "RRGGBB" or "" (default). Applied locally at once, the server confirms (403 not_creator rolls back on the next /v1/me).
+void online_request_my_tag(const char *color, int hidden) {
+    if (!cfg_enabled("online") || !color || (color[0] && strlen(color) != 6))
+        return;
+    for (const char *c = color; *c; c++)
+        if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'f') || (*c >= 'A' && *c <= 'F')))
+            return;
+    ensure_thread();
+    cmd_lock();
+    snprintf(s_my_color, sizeof(s_my_color), "%s", color);
+    s_my_hidden = hidden != 0;
+    snprintf(s_tagq.color, sizeof(s_tagq.color), "%s", color);
+    s_tagq.hidden = hidden != 0;
+    cmd_unlock();
+    s_tag_req = 1;
+}
+
+static void post_my_tag(void) {
+    char body[64], color[8];
+    int hidden;
+    s_tag_req = 0;
+    cmd_lock();
+    memcpy(color, s_tagq.color, sizeof(color));
+    hidden = s_tagq.hidden;
+    cmd_unlock();
+    snprintf(body, sizeof(body), "{\"color\":\"%s\",\"hidden\":%s}", color, hidden ? "true" : "false");
+    const int st = api_call(1, "/v1/me/tag", body);
+    rs_log("OrbiSkate: online: my tag %s%s -> HTTP %d", color, hidden ? " hidden" : "", st);
+    if (st / 100 == 2 && s_state == ONLINE_IN_SESSION)
+        s_members_req = 1; // others see the new colour
 }
 
 static void host_command(int kind, uint32_t id) {

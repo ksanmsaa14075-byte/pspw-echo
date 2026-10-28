@@ -349,8 +349,9 @@ type MemberInfo struct {
 	Name      string `json:"name"`
 	Host      bool   `json:"host"`
 	Connected bool   `json:"connected"` // said hello on the relay
-	ID        uint32 `json:"-"`
-	Tag       string `json:"tag"` // account tag: "" or "creator"
+	ID        uint32 `json:"id"`        // account id
+	Tag       string `json:"tag"`       // account tag: "" or "creator"; "" when the creator hides it
+	TagColor  string `json:"tag_color"`
 }
 
 // Members lists the players of a session the caller is in.

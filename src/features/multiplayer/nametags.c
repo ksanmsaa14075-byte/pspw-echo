@@ -93,11 +93,14 @@ void nametags_tick(uint64_t client) {
                 if (dist > RS_TAG_RANGE) { // too far for a name: a dot on the head
                     f.dot[s] = (uint8_t)dots;
                 } else {
-                    char name[33], role[16];
+                    char name[33], role[24];
                     if (online_slot_name(s, name, sizeof(name)) <= 0)
                         member_name(s, name, sizeof(name)); // also asks the net thread for the list
                     if (online_slot_label(s, role, sizeof(role)) <= 0)
                         snprintf(role, sizeof(role), "PLAYER");
+                    uint32_t rgb;
+                    if (!strcmp(role, "CONTENT CREATOR") && online_slot_color(s, &rgb)) // custom badge colour: "\x1eRRGGBB"
+                        snprintf(role + 15, sizeof(role) - 15, "\x1e%06X", (unsigned)(rgb & 0xffffff));
                     // role, name, then the distance (ui.cpp rs_ui_labels)
                     snprintf(f.label[s], sizeof(f.label[s]), "%s\x1f%s\t%d m", role, name, (int)dist);
                 }

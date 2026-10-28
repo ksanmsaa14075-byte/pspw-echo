@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,9 @@ import (
 //	POST /v1/login    {name, password}                   -> {token, account}
 //	POST /v1/logout                                      (Bearer token)
 //	GET  /v1/me                                          -> {id, name}
+//	POST /v1/me/tag {color, hidden}                      creator only: tag style; 403 not_creator, 400 bad_color
+//	GET  /v1/friends                                     -> {friends: [{id, name, status: friends|incoming|outgoing}]}
+//	POST /v1/friends/{account_id}                        -> {status: pending|friends}; DELETE same -> {ok}
 //	GET  /v1/sessions                                    -> [{id, name, map, capacity, players, locked, host}]
 //	POST /v1/sessions {name, capacity, map?, password?}  -> {session, slot, relay: {host, port, ticket}}
 //	POST /v1/sessions/{id}/join {password?}              -> same
@@ -45,6 +49,8 @@ import (
 //	POST /v1/admin/accounts/{id}/ban {banned}            (admin)
 //	GET  /healthz
 const maxBody = 4096
+
+var colorRe = regexp.MustCompile(`^[0-9A-Fa-f]{6}$`)
 
 type API struct {
 	cfg         Config
@@ -262,8 +268,65 @@ func (a *API) Handler() http.Handler {
 		return nil
 	}))
 	mux.HandleFunc("GET /v1/me", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
-		acc.Tag = a.auth.store.tags([]uint32{acc.ID})[acc.ID] // fresh: the token cache may be a minute old
+		acc.Tag, acc.TagColor, acc.TagHidden = a.auth.store.tagStyle(acc.ID) // fresh: the token cache may be a minute old
 		reply(w, 200, acc)
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/me/tag", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		var b struct {
+			Color  string
+			Hidden bool
+		}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		if tag, _, _ := a.auth.store.tagStyle(acc.ID); tag != "creator" {
+			return &apiError{http.StatusForbidden, "not_creator"}
+		}
+		if !colorRe.MatchString(b.Color) {
+			return &apiError{http.StatusBadRequest, "bad_color"}
+		}
+		if _, err := a.auth.store.setTagStyle(acc.ID, strings.ToUpper(b.Color), b.Hidden); err != nil {
+			return err
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("GET /v1/friends", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		rows, err := a.auth.store.friends(acc.ID)
+		if err != nil {
+			return err
+		}
+		reply(w, 200, map[string]any{"friends": rows})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/friends/{id}", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		other, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+		if err != nil {
+			return &apiError{http.StatusNotFound, "no_account"}
+		}
+		if uint32(other) == acc.ID {
+			return &apiError{http.StatusBadRequest, "self"}
+		}
+		status, ok, err := a.auth.store.requestFriend(acc.ID, uint32(other))
+		switch {
+		case errors.Is(err, errFriendsFull):
+			return &apiError{http.StatusBadRequest, "friends_full"}
+		case err != nil:
+			return err
+		case !ok:
+			return &apiError{http.StatusNotFound, "no_account"}
+		}
+		reply(w, 200, map[string]string{"status": status})
+		return nil
+	}))
+	mux.HandleFunc("DELETE /v1/friends/{id}", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		other, err := strconv.ParseUint(r.PathValue("id"), 10, 32)
+		if err != nil {
+			return &apiError{http.StatusNotFound, "no_account"}
+		}
+		a.auth.store.removeFriend(acc.ID, uint32(other))
+		reply(w, 200, map[string]bool{"ok": true})
 		return nil
 	}))
 	mux.HandleFunc("GET /v1/sessions", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, _ Account, _ string) error {
@@ -336,13 +399,11 @@ func (a *API) Handler() http.Handler {
 		if err != nil {
 			return err
 		}
-		ids := make([]uint32, len(members))
-		for i, m := range members {
-			ids[i] = m.ID
-		}
-		tags := a.auth.store.tags(ids)
 		for i := range members {
-			members[i].Tag = tags[members[i].ID]
+			tag, color, hidden := a.auth.store.tagStyle(members[i].ID)
+			if !hidden {
+				members[i].Tag, members[i].TagColor = tag, color
+			}
 		}
 		reply(w, 200, map[string]any{"session": info, "members": members})
 		return nil

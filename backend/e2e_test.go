@@ -20,12 +20,13 @@ import (
 
 // A real API and relay on loopback, driven like a client does.
 type rig struct {
-	t    *testing.T
-	api  *httptest.Server
-	hub  *Hub
-	port int
-	dev  *Devices
-	caps int
+	t     *testing.T
+	api   *httptest.Server
+	hub   *Hub
+	port  int
+	dev   *Devices
+	caps  int
+	store *Store
 }
 
 func newRig(t *testing.T) *rig {
@@ -57,7 +58,7 @@ func newRig(t *testing.T) *rig {
 	a := newAPI(cfg, newAuth(store, 30), hub, relay.port)
 	api := httptest.NewServer(a.Handler())
 	t.Cleanup(func() { api.Close(); relay.Close(); store.Close() })
-	return &rig{t: t, api: api, hub: hub, port: relay.port, dev: a.devices}
+	return &rig{t: t, api: api, hub: hub, port: relay.port, dev: a.devices, store: store}
 }
 
 type resp struct {
@@ -564,3 +565,93 @@ func TestNamesTagsAdmin(t *testing.T) {
 		t.Fatalf("unbanned login: %d", s)
 	}
 }
+
+func TestFriendsAndCreatorStyle(t *testing.T) {
+	t.Setenv("ADMIN_ACCOUNTS", "bossy")
+	r := newRig(t)
+	boss, a, b := r.register("bossy"), r.register("alice"), r.register("bobby")
+	id := func(tok string) string { return itoa(int(r.call("GET", "/v1/me", nil, tok).body["id"].(float64))) }
+	aid, bid := id(a), id(b)
+	status := func(tok, path, method string) (int, any) {
+		res := r.call(method, path, nil, tok)
+		return res.status, res.body["status"]
+	}
+	if s, _ := status(a, "/v1/friends/"+aid, "POST"); s != 400 {
+		t.Fatalf("self: %d", s)
+	}
+	if s, _ := status(a, "/v1/friends/999", "POST"); s != 404 {
+		t.Fatalf("unknown: %d", s)
+	}
+	if s, st := status(a, "/v1/friends/"+bid, "POST"); s != 200 || st != "pending" {
+		t.Fatalf("request: %d %v", s, st)
+	}
+	if res := r.call("GET", "/v1/friends", nil, a); !strings.Contains(string(res.raw), `"status":"outgoing"`) {
+		t.Fatalf("outgoing: %s", res.raw)
+	}
+	if res := r.call("GET", "/v1/friends", nil, b); !strings.Contains(string(res.raw), `"status":"incoming"`) || !strings.Contains(string(res.raw), `"name":"alice"`) {
+		t.Fatalf("incoming: %s", res.raw)
+	}
+	if s, st := status(b, "/v1/friends/"+aid, "POST"); s != 200 || st != "friends" {
+		t.Fatalf("accept: %d %v", s, st)
+	}
+	for _, tok := range []string{a, b} {
+		if res := r.call("GET", "/v1/friends", nil, tok); !strings.Contains(string(res.raw), `"status":"friends"`) || strings.Count(string(res.raw), `"id"`) != 1 {
+			t.Fatalf("friends: %s", res.raw)
+		}
+	}
+	r.call("DELETE", "/v1/friends/"+bid, nil, a)
+	if res := r.call("GET", "/v1/friends", nil, b); string(res.raw) != "{\"friends\":[]}" {
+		t.Fatalf("removed: %s", res.raw)
+	}
+	// decline an incoming request
+	r.call("POST", "/v1/friends/"+bid, nil, a)
+	r.call("DELETE", "/v1/friends/"+aid, nil, b)
+	if res := r.call("GET", "/v1/friends", nil, a); strings.Contains(string(res.raw), "bobby") {
+		t.Fatalf("declined: %s", res.raw)
+	}
+	// limit: 100 entries, the 101st is refused
+	store := r.store
+	for i := 0; i < maxFriends; i++ {
+		store.db.Exec(`INSERT INTO accounts (name, salt, hash, created, last_login) VALUES (?, x'00', x'00', 0, 0)`, "fill"+itoa(i))
+	}
+	store.db.Exec(`INSERT INTO friend_requests (from_acc, to_acc) SELECT (SELECT id FROM accounts WHERE name = 'alice'), id FROM accounts WHERE name LIKE 'fill%'`)
+	if res := r.call("POST", "/v1/friends/"+bid, nil, a); res.status != 400 || res.body["error"] != "friends_full" {
+		t.Fatalf("limit: %d %s", res.status, res.raw)
+	}
+
+	// creator style
+	if res := r.call("POST", "/v1/me/tag", map[string]any{"color": "FF8800"}, a); res.status != 403 || res.body["error"] != "not_creator" {
+		t.Fatalf("not creator: %d %s", res.status, res.raw)
+	}
+	r.call("POST", "/v1/admin/accounts/"+aid+"/tag", map[string]string{"tag": "creator"}, boss)
+	if res := r.call("POST", "/v1/me/tag", map[string]any{"color": "FF88"}, a); res.status != 400 || res.body["error"] != "bad_color" {
+		t.Fatalf("bad color: %d %s", res.status, res.raw)
+	}
+	if res := r.call("POST", "/v1/me/tag", map[string]any{"color": "ff8800"}, a); res.status != 200 {
+		t.Fatalf("set color: %d %s", res.status, res.raw)
+	}
+	if me := r.call("GET", "/v1/me", nil, a); me.body["tag_color"] != "FF8800" || me.body["tag_hidden"] != false {
+		t.Fatalf("me: %s", me.raw)
+	}
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Room", "capacity": 4}, a)
+	sid := itoa(int(made.body["session"].(map[string]any)["id"].(float64)))
+	mem := func() map[string]any {
+		return r.call("GET", "/v1/sessions/"+sid, nil, a).body["members"].([]any)[0].(map[string]any)
+	}
+	if m := mem(); m["tag"] != "creator" || m["tag_color"] != "FF8800" || m["id"] != float64(mustAtoi(aid)) {
+		t.Fatalf("member: %v", m)
+	}
+	r.call("POST", "/v1/me/tag", map[string]any{"color": "FF8800", "hidden": true}, a)
+	if m := mem(); m["tag"] != "" || m["tag_color"] != "" {
+		t.Fatalf("hidden member: %v", m)
+	}
+	if me := r.call("GET", "/v1/me", nil, a); me.body["tag"] != "creator" || me.body["tag_hidden"] != true {
+		t.Fatalf("me hidden: %s", me.raw)
+	}
+	r.call("POST", "/v1/admin/accounts/"+aid+"/tag", map[string]string{"tag": ""}, boss)
+	if me := r.call("GET", "/v1/me", nil, a); me.body["tag_color"] != "" || me.body["tag_hidden"] != false {
+		t.Fatalf("style not cleared: %s", me.raw)
+	}
+}
+
+func mustAtoi(s string) int { n, _ := strconv.Atoi(s); return n }

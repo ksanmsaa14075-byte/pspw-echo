@@ -59,6 +59,8 @@ typedef struct {
     char name[33];
     int host, connected;
     char tag[16]; // "" or "creator" (content creator badge)
+    char tag_color[8]; // "RRGGBB" custom badge colour of a creator, "" for the default
+    uint32_t account_id;
 } OnlineMember;
 #define ONLINE_MEMBERS_MAX 32
 int online_current(OnlineSession *out);
@@ -70,6 +72,9 @@ int online_members(OnlineMember *out, int max);
 // "creator", else "PLAYER"; 0 and "" when the slot is not a known member.
 int online_slot_name(int slot, char *out, size_t cap);
 int online_slot_label(int slot, char *out, size_t cap);
+// The creator's custom badge colour (0xRRGGBB) of the slot: 1 if set, else 0 (*rgb untouched). Label priority is
+// HOST > CONTENT CREATOR > FRIEND (the member's account is a friend with status friends) > PLAYER.
+int online_slot_color(int slot, uint32_t *rgb);
 void online_request_kick(int slot);
 void online_request_close(void);
 // Bans (host only): ban = kick + the player cannot come back; online_bans() is refreshed on online_request_bans() and after
@@ -94,3 +99,23 @@ int online_is_host(void);
 const char *online_account_name(void); // the linked account's name, "" until the backend said (not a PSN name)
 const char *online_ended(void);      // why the last session ended (kicked, closed), NULL in a session or if left on purpose
 const char *online_last_error(void); // server error code of the last failed join / create / host action ("wrong_password"...)
+
+// Friends (GET /v1/friends, fetched on session join and on online_request_friends()). Add, remove, accept, decline and cancel
+// are queued for the net thread; the list is refreshed after each. add on an incoming request accepts it, remove on an
+// incoming one declines it (on an outgoing one, cancels it).
+enum { ONLINE_FRIEND_YES, ONLINE_FRIEND_INCOMING, ONLINE_FRIEND_OUTGOING };
+typedef struct {
+    uint32_t id;
+    char name[33];
+    int status; // ONLINE_FRIEND_*
+} OnlineFriend;
+#define ONLINE_FRIENDS_MAX 32
+void online_request_friends(void);
+int online_friends(OnlineFriend *out, int max);
+int online_is_friend(uint32_t account_id); // 1 only for status friends
+void online_request_friend_add(uint32_t account_id);
+void online_request_friend_remove(uint32_t account_id);
+// Own badge (content creators): online_my_tag() fills tag (cap 16: "creator" or ""), color (cap 8: "RRGGBB" or ""), hidden and
+// returns 1 if the account is a creator. online_request_my_tag(color, hidden): POST /v1/me/tag; color "" = default.
+int online_my_tag(char *tag, char *color, int *hidden);
+void online_request_my_tag(const char *color, int hidden);

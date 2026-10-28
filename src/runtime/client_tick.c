@@ -4,6 +4,7 @@
 #include "features/multiplayer/nametags.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
+#include "features/overlay/overlay.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/freecam.h"
 #include "features/skater/low_camera.h"
@@ -66,6 +67,10 @@ static void on_client_tick(uint64_t client) {
     pose_sync_tick();
     chat_tick(); // after pose_sync_tick: the chat lines of the datagrams it has just taken, and the session's own
     voice_tick();
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_NAMETAGS)) // binds (SETTINGS > CONTROLS); the voice mute is read in voice_tick
+        cfg_set("nametags", !cfg_enabled("nametags"));
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_NAMETAG_DOTS))
+        cfg_set("nametag_dots", !cfg_enabled("nametag_dots"));
     remote_collision_tick(); // after pose_sync_tick: the remote skaters of this tick exist
     rs_score_hud_tick();
     spectate_observe(client); // before the Freecam: the view still is the game's camera of the previous tick
