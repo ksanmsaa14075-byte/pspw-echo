@@ -106,6 +106,24 @@ void update_population(void) {
         ok = checked_function("population_enable_traffic") && checked_function("population_enable_pedestrians");
         if (!ok)
             rs_log("OrbiSkate: population: natives MISMATCH, nothing written");
+        // population_off_base (console 2026-10-29, notes/re/world_population.md): on a PS4 Slim or Fat the server realm still spawns its
+        // 75 cars and 300 pedestrians, which never reach the client, but their sounds (whistles, skateboards) can be heard. The game
+        // turns the switches on through the two natives only: their store (`mov [rax+0x150/0x151], cl`, 6 bytes at +0x16) is NOPed,
+        // so the switches stay at their initial 0. The PS4 Pro (neo mode) and the PS5 keep the game's own behaviour.
+        const int neo = sceKernelIsNeoMode() == 1;
+        rs_log("OrbiSkate: population: console %s", neo ? "PS4 Pro / PS5 (neo mode)" : "PS4 Slim / Fat");
+        if (ok && !neo && !write) {
+            static const uint8_t store_traffic[6] = {0x88, 0x88, 0x50, 0x01, 0x00, 0x00};
+            static const uint8_t store_peds[6] = {0x88, 0x88, 0x51, 0x01, 0x00, 0x00};
+            static const uint8_t nops6[6] = {0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+            const AddrSite *t = find_site("population_enable_traffic"), *p = find_site("population_enable_pedestrians");
+            if (t && p) {
+                apply_patch("population_off_base traffic", "population_off_base", g_base + t->offset + 22, store_traffic,
+                            sizeof(store_traffic), g_base + t->offset + 22, nops6, sizeof(nops6));
+                apply_patch("population_off_base pedestrians", "population_off_base", g_base + p->offset + 22, store_peds,
+                            sizeof(store_peds), g_base + p->offset + 22, nops6, sizeof(nops6));
+            }
+        }
 #if defined(ADDR_GHOST_RELEVANCE_SEND)
         // The server sends a ghost to a connection only if the ghost's 320-bit relevance mask has the connection's player
         // bit ([conn+0x660]+0xd9c). The 75 cars and 300 pedestrians never get it offline (none reach the client). Drop the

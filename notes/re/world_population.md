@@ -136,3 +136,13 @@ Not validated on console.
 Run of 714cded: still no cars nor pedestrians. User found EA's patch notes: "Moving vehicles and pedestrians have been
 disabled on PlayStation 4 and Xbox One to aid performance on these platforms." Disabled on purpose by EA, not an offline
 bug. `population=0`, `population_all_ghosts=0`; work dropped.
+
+## Run of 2026-10-29 and `population_off_base` — `probable`, nothing tested on a Slim/Fat yet
+
+`population_probe` (read only) at +56.8 s: both realms `traffic 1 pedestrians 1` set by the game; server realm 75 cars and 300
+pedestrians (real entities, positions across the city), client realm 0 and no ghost reaches it (four censuses, `+0x7c80 = 0`). The
+user hears whistles and skateboard noises at San Van: deduced to come from the invisible server pedestrians, not proven.
+Fix on a PS4 Slim/Fat (`sceKernelIsNeoMode() != 1`), `population_off_base=1`: the 6-byte store `88 88 50 01 00 00` /
+`88 88 51 01 00 00` at +22 of `population_enable_traffic` / `_pedestrians` (bytes checked by `apply_patch`) becomes NOPs, so the
+switches stay at 0 and the server never spawns. Pro and PS5 (neo mode) keep the game's behaviour. The log line
+`population: console PS4 Slim / Fat` or `PS4 Pro / PS5 (neo mode)` says which was detected.
