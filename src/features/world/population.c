@@ -97,7 +97,9 @@ static void log_living_world(void) {
 void update_population(void) {
     static int checked, ok;
     static unsigned long ready_ms;
-    if (!cfg_enabled("population"))
+    // population_probe: the observation alone (logs, census), nothing written; population=1 also turns the switches on.
+    const int write = cfg_enabled("population");
+    if (!write && !cfg_enabled("population_probe"))
         return;
     if (!checked) {
         checked = 1;
@@ -175,7 +177,7 @@ void update_population(void) {
                 probe_pending_ghosts(g_base + ADDR_CLIENT_GHOST_MANAGER);
             }
         }
-        if (!m || wait || (stall_u8(m + ADDR_POPULATION_TRAFFIC) == 1 && stall_u8(m + ADDR_POPULATION_TRAFFIC + 1) == 1))
+        if (!write || !m || wait || (stall_u8(m + ADDR_POPULATION_TRAFFIC) == 1 && stall_u8(m + ADDR_POPULATION_TRAFFIC + 1) == 1))
             continue;
         *(volatile uint8_t *)(m + ADDR_POPULATION_TRAFFIC) = 1;
         *(volatile uint8_t *)(m + ADDR_POPULATION_TRAFFIC + 1) = 1;
