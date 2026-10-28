@@ -8,7 +8,7 @@
   <a href="https://git.lbxmb.fr/interverti/orbiskate/actions"><img src="https://img.shields.io/badge/build-Forgejo%20CI-609926?logo=forgejo&logoColor=white" alt="Build"></a>
   <img src="https://img.shields.io/badge/platform-PS4%20%7C%20GoldHEN-0070d1?logo=playstation&logoColor=white" alt="Platform">
   <img src="https://img.shields.io/badge/game-1.29-0a8aff" alt="Game update">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
+  <a href="https://git.lbxmb.fr/interverti/orbiskate/src/branch/main/LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License"></a>
   <img src="https://img.shields.io/badge/status-open%20beta-orange" alt="Status">
 </p>
 
@@ -18,7 +18,7 @@
   <a href="#installation">Installation</a> ·
   <a href="#playing">Playing</a> ·
   <a href="#building">Building</a> ·
-  <a href="docs/readme/fr/readme.md">🇫🇷 Français</a>
+  <a href="https://git.lbxmb.fr/interverti/orbiskate/src/branch/main/docs/readme/fr/readme.md">🇫🇷 Français</a>
 </p>
 
 OrbiSkate is a GoldHEN plugin (`.prx`) that ports the features of
@@ -71,7 +71,7 @@ Each phase starts only once the previous one works on a console.
   - **1.25**: no longer developed, may be unstable.
 
   The plugin checks the game's bytes before every patch and turns a feature off if they do not match.
-- The console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
+- Keep the console disconnected from PSN while testing. The plugin never contacts EA or PSN servers.
 
 ## PS4 Installation using GoldHEN
 
@@ -190,12 +190,12 @@ engineering, the Go backend, the PC mod tools, the documentation and bug reports
 
 - Repository and issue tracker: <https://git.lbxmb.fr/interverti/orbiskate/issues>
 - Open an issue before a large change; keep pull requests to one feature at a time and say what you tested on console.
-- Reverse-engineering notes live in [`notes/re/`](notes/re/); the working method is described in [`CLAUDE.md`](CLAUDE.md).
+- Reverse-engineering notes live in [`notes/re/`](https://git.lbxmb.fr/interverti/orbiskate/src/branch/main/notes/re/); the working method is described in [`CLAUDE.md`](https://git.lbxmb.fr/interverti/orbiskate/src/branch/main/CLAUDE.md).
 
 ## Credits and license
 
 OrbiSkate is derived from [ReSkate](https://github.com/Dingo-Shenanigans/ReSkate) by Dingo Shenanigans and is released
-under the [GPL-3.0](LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain),
+under the [GPL-3.0](https://git.lbxmb.fr/interverti/orbiskate/src/branch/main/LICENSE). Built with the [OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain),
 the [GoldHEN Plugins SDK](https://github.com/GoldHEN/GoldHEN_Plugins_SDK) and [Dear ImGui](https://github.com/ocornut/imgui).
 
 ### People
