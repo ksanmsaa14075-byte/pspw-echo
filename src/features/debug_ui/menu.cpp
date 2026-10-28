@@ -47,6 +47,7 @@ extern const unsigned char rs_font_brush[], rs_font_brush_end[];
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <type_traits>
 
 using Controller::Input::BUTTON_L1;

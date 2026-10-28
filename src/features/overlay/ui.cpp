@@ -10,6 +10,7 @@
 #include "features/debug_ui/skate_theme.h" // Ex's skate. colours, header-only
 #include "imgui.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
