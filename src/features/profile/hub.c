@@ -568,6 +568,62 @@ static void replace_store(Value core) {
                n, copy ? ", Store copy last" : "");
 }
 
+// ---- UI texture registry probe (native_menu_data.cpp with_texture_assets), texture_probe ----
+// Read-only: walks the registry's hash table (node: key, asset, next) and logs whether the tab art ReSkate uses is there.
+// Assets are told by their name (pointer at +0x18), the registry's type check is not ported yet (notes/re/ui_texture_registry.md).
+#if defined(ADDR_TEXTURE_REGISTRY)
+static int g_textures_logged;
+
+static int name_is(uint64_t text, const char *want) {
+    char got[160];
+    read_cstr(text, got, sizeof(got));
+    return strcasecmp(got, want) == 0;
+}
+
+static void probe_textures(void) {
+    static const char *const want[] = {
+        "UI/Textures/Icons/HUB/img_Icon_SocialDefault_512",
+        "UI/Textures/Icons/HUB/img_Icon_SocialFocused_512",
+        "UI/Textures/Skatepedia/img_Skatepedia_SkateTricks_Idle_1024",
+        "UI/Textures/Skatepedia/img_Skatepedia_SkateTricks_Focused_1024",
+    };
+    uint64_t mgr = stall_u64(g_base + ADDR_TEXTURE_REGISTRY);
+    if (!mgr || mgr == ~0ull)
+        return;
+    uint64_t table = stall_u64(mgr + 0x98);
+    uint64_t buckets = stall_u32(mgr + 0xa0);
+    if (!table || table == ~0ull || !buckets || buckets > 65536)
+        return;
+    g_textures_logged = 1;
+    unsigned nodes = 0, shown = 0;
+    uint64_t found[4] = {0}, vtable = 0;
+    for (uint64_t i = 0; i < buckets && nodes < 40000; i++) {
+        for (uint64_t node = stall_u64(table + i * 8); node && node != ~0ull && nodes < 40000; node = stall_u64(node + 16)) {
+            nodes++;
+            uint64_t asset = stall_u64(node + 8), name = asset && asset != ~0ull ? stall_u64(asset + 0x18) : 0;
+            if (!name || name == ~0ull)
+                continue;
+            for (int k = 0; k < 4; k++)
+                if (!found[k] && name_is(name, want[k])) {
+                    found[k] = asset;
+                    vtable = stall_u64(asset);
+                }
+            if (shown < 3) {
+                char got[96];
+                read_cstr(name, got, sizeof(got));
+                rs_log("OrbiSkate: textures sample: asset=%llx vtable=%llx name=%s", (unsigned long long)asset,
+                       (unsigned long long)stall_u64(asset), got);
+                shown++;
+            }
+        }
+    }
+    rs_log("OrbiSkate: [+%lu ms] textures: registry=%llx buckets=%llu nodes=%u | social %s/%s, tricks %s/%s, vtable(base+)=%llx",
+           elapsed_ms(), (unsigned long long)mgr, (unsigned long long)buckets, nodes, found[0] ? "yes" : "no",
+           found[1] ? "yes" : "no", found[2] ? "yes" : "no", found[3] ? "yes" : "no",
+           vtable ? (unsigned long long)(vtable - g_base) : 0ull);
+}
+#endif
+
 void hook_hub(void) {
     if (!cfg_enabled("local_hub")) {
         rs_log("OrbiSkate: local_hub disabled (local_hub=0)");
@@ -597,6 +653,10 @@ void update_hub(void) {
         for_roots(MENU_CORE, log_pause_tabs);
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
+#if defined(ADDR_TEXTURE_REGISTRY)
+    if (cfg_enabled("texture_probe") && !g_textures_logged)
+        probe_textures();
+#endif
     g_list_type = schema_type(TILE_LIST_SCHEMA, TILE_LIST_SIZE);
     if (!g_list_type)
         return; // the Hub has not loaded yet

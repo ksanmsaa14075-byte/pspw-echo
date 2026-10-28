@@ -545,6 +545,8 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // ADDR_PLAYER_INFO_CAVE instead of an inline hook.
 #define ADDR_UI_MANAGER 0xc62e2d0ull
 #define ADDR_UI_MODEL 0x138
+// UI texture registry (notes/re/ui_texture_registry.md, `à vérifier`): global pointer set by sub_7EF8550; mutex +0x188, bucket table +0x98, bucket count +0xa0.
+#define ADDR_TEXTURE_REGISTRY 0xc9b8bb8ull
 #define ADDR_PLAYER_INFO_TYPE 0xc699ff8ull
 #define ADDR_STRING_TYPE 0xc8b68b8ull
 #define ADDR_UINT64_TYPE 0xc8b5c78ull // rs_uint64_type (notes/re/progression_challenge_catalog_natives.md, reflected records)
