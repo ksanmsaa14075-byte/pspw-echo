@@ -728,9 +728,10 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     if (!address(page) || !source)
         return fail("page create failed");
     // A fresh page, as ReSkate builds it: only the fields we need come from Social's (its Ref, the Back action, the title,
-    // the body stack and two flags); the rest (tab navigation, the cross-play footer, ...) stays empty.
+    // the body stack and two flags); the rest (tab navigation, the cross-play footer, ...) keeps the model's defaults.
     static const uint32_t kept[] = {0x22705a14u, 0x10810f0bu, 0x3781b603u, MENU_CONTENT, 0xe1d821a3u, 0x616cb924u};
-    uint8_t bytes[PAGE_SIZE] = {0};
+    uint8_t bytes[PAGE_SIZE];
+    memcpy(bytes, (const void *)address(page), sizeof(bytes)); // the created model's own defaults, not zeros
     for (unsigned i = 0; i < sizeof(kept) / sizeof(kept[0]) && !g_err; i++) {
         Value f = field(social, kept[i]);
         uint64_t fat = address(f), off = fat - source, sz = size_of(f.type);
