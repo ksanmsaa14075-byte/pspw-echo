@@ -367,10 +367,18 @@ static creation g_made[8];
 static volatile unsigned g_made_n;
 static volatile int g_spawning; // our own creations are not the game's
 
+static uint64_t local_entity(void);
+
+// The game makes more skaters than the ring holds (its own puppets: 16 distinct animated components in the logs): the next slot is never the
+// local skater's, whose creation every remote skater is made from (a peer joining after 8 other creations was "not seen", user logs 2026-10-28).
 void pose_sync_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) {
     if (g_spawning)
         return;
-    creation *c = &g_made[__sync_fetch_and_add(&g_made_n, 1) & 7];
+    uint64_t le = local_entity();
+    unsigned n = __sync_fetch_and_add(&g_made_n, 1);
+    for (int i = 0; i < 8 && g_made[n & 7].entity == le && le; i++)
+        n = __sync_fetch_and_add(&g_made_n, 1);
+    creation *c = &g_made[n & 7];
     c->entity = 0;
     c->parent = rd64(desc + 0x10);
     for (int i = 0; i < 6; i++)

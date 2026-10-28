@@ -75,7 +75,10 @@ static volatile int g_spawning;
 void remote_board_note_creation(uint64_t entity, uint64_t desc, const uint64_t *params) {
     if (g_spawning || rd64(entity) != g_base + ADDR_MP_BOARD_ENTITY_VTABLE)
         return;
+    uint64_t lb = remote_board_local(); // the local board's creation is never evicted (the game makes puppet boards too)
     unsigned n = __sync_fetch_and_add(&g_made_n, 1);
+    for (int i = 0; i < 4 && lb && g_made[n & 3].entity == lb; i++)
+        n = __sync_fetch_and_add(&g_made_n, 1);
     creation *c = &g_made[n & 3];
     c->entity = 0;
     c->blueprint = rd64((uint64_t)params);
