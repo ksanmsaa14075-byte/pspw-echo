@@ -461,6 +461,71 @@ static void log_pause_tabs(Value core) {
     }
 }
 
+// ---- UI texture registry (native_menu_data.cpp with_texture_assets), notes/re/ui_texture_registry.md ----
+// Image assets are told by their name (pointer at +0x18). ponytail: read-only walk without the registry's lock (the 1.29 lock
+// function is not ported) and without the asset type check; every read is a safe read. Add the lock if a crash shows in it.
+#if defined(ADDR_TEXTURE_REGISTRY)
+static int name_is(uint64_t text, const char *want) {
+    char got[160];
+    read_cstr(text, got, sizeof(got));
+    return strcasecmp(got, want) == 0;
+}
+
+// Fills out[i] with the asset named names[i] (0: not loaded); returns how many were found. *nodes: assets walked.
+static int texture_find(const char *const *names, int n, uint64_t *out, unsigned *nodes) {
+    int found = 0;
+    unsigned walked = 0;
+    for (int k = 0; k < n; k++)
+        out[k] = 0;
+    uint64_t mgr = stall_u64(g_base + ADDR_TEXTURE_REGISTRY);
+    uint64_t table = mgr && mgr != ~0ull ? stall_u64(mgr + 0x98) : 0;
+    uint64_t buckets = table && table != ~0ull ? stall_u32(mgr + 0xa0) : 0;
+    if (!buckets || buckets > 65536)
+        return 0;
+    for (uint64_t i = 0; i < buckets && walked < 40000 && found < n; i++)
+        for (uint64_t node = stall_u64(table + i * 8); node && node != ~0ull && walked < 40000; node = stall_u64(node + 16)) {
+            walked++;
+            uint64_t asset = stall_u64(node + 8), name = asset && asset != ~0ull ? stall_u64(asset + 0x18) : 0;
+            if (!name || name == ~0ull)
+                continue;
+            for (int k = 0; k < n; k++)
+                if (!out[k] && name_is(name, names[k])) {
+                    out[k] = asset;
+                    found++;
+                }
+        }
+    if (nodes)
+        *nodes = walked;
+    return found;
+}
+
+// The art ReSkate gives its tabs (native_menu.cpp idle_icons / focused_icons).
+static const char *const TAB_ICON_SOCIAL[2] = {"UI/Textures/Icons/HUB/img_Icon_SocialDefault_512",
+                                               "UI/Textures/Icons/HUB/img_Icon_SocialFocused_512"};
+static const char *const TAB_ICON_TRICKS[2] = {"UI/Textures/Skatepedia/img_Skatepedia_SkateTricks_Idle_1024",
+                                               "UI/Textures/Skatepedia/img_Skatepedia_SkateTricks_Focused_1024"};
+
+static int g_textures_logged; // 1: all four found, stop
+static unsigned g_textures_nodes, g_textures_runs;
+
+// texture_probe: logs the registry's state while the tab art is not all loaded yet (it loads with the pause menu).
+static void probe_textures(void) {
+    const char *const names[4] = {TAB_ICON_SOCIAL[0], TAB_ICON_SOCIAL[1], TAB_ICON_TRICKS[0], TAB_ICON_TRICKS[1]};
+    uint64_t asset[4];
+    unsigned nodes = 0;
+    int found = texture_find(names, 4, asset, &nodes);
+    g_textures_runs++;
+    if (found == 4)
+        g_textures_logged = 1;
+    else if (!nodes || nodes == g_textures_nodes || g_textures_runs > 40) // nothing new loaded since the last run: stay quiet
+        return;
+    g_textures_nodes = nodes;
+    rs_log("OrbiSkate: [+%lu ms] textures: nodes=%u | social %s/%s, tricks %s/%s, vtable(base+)=%llx", elapsed_ms(), nodes,
+           asset[0] ? "yes" : "no", asset[1] ? "yes" : "no", asset[2] ? "yes" : "no", asset[3] ? "yes" : "no",
+           asset[0] ? (unsigned long long)(stall_u64(asset[0]) - g_base) : 0ull);
+}
+#endif
+
 // ---- Store tab -> Mod Options (native_menu.cpp insert / trim_store), hide_shop_tab ----
 // ReSkate has no store: the Store item is taken out and its place is taken by our own tab, appended last (the pause menu
 // needs >= 5 items). ponytail: the new item is a copy of Social's, so its page is Social's until an owned page exists.
@@ -563,74 +628,23 @@ static void replace_store(Value core) {
             }
         }
     }
+#if defined(ADDR_TEXTURE_REGISTRY)
+    // ReSkate's art for the tab (Skatepedia SkateTricks), when both images are loaded; else the Hub's stay.
+    uint64_t art[2];
+    if (!g_err && texture_find(TAB_ICON_TRICKS, 2, art, NULL) == 2) {
+        static const uint32_t icon[2] = {0xd4f0f044, 0xbc92d1fa};
+        for (int k = 0; k < 2 && !g_err; k++) {
+            Value dst = PATH(item, MENU_TAB_DATA, icon[k]);
+            if (dst.type && size_of(dst.type) == 8)
+                set(dst, &art[k], 8);
+        }
+        rs_log("OrbiSkate: pause tabs: Mod Options icons = Skatepedia SkateTricks");
+    }
+#endif
     if (!g_err)
         rs_log("OrbiSkate: [+%lu ms] pause tabs: Store (index %d) replaced by Mod Options, %u items%s", elapsed_ms(), store,
                n, copy ? ", Store copy last" : "");
 }
-
-// ---- UI texture registry probe (native_menu_data.cpp with_texture_assets), texture_probe ----
-// Read-only: walks the registry's hash table (node: key, asset, next) and logs whether the tab art ReSkate uses is there.
-// Assets are told by their name (pointer at +0x18), the registry's type check is not ported yet (notes/re/ui_texture_registry.md).
-#if defined(ADDR_TEXTURE_REGISTRY)
-static int g_textures_logged; // 1: all four found, stop
-static unsigned g_textures_nodes, g_textures_runs;
-
-static int name_is(uint64_t text, const char *want) {
-    char got[160];
-    read_cstr(text, got, sizeof(got));
-    return strcasecmp(got, want) == 0;
-}
-
-static void probe_textures(void) {
-    static const char *const want[] = {
-        "UI/Textures/Icons/HUB/img_Icon_SocialDefault_512",
-        "UI/Textures/Icons/HUB/img_Icon_SocialFocused_512",
-        "UI/Textures/Skatepedia/img_Skatepedia_SkateTricks_Idle_1024",
-        "UI/Textures/Skatepedia/img_Skatepedia_SkateTricks_Focused_1024",
-    };
-    uint64_t mgr = stall_u64(g_base + ADDR_TEXTURE_REGISTRY);
-    if (!mgr || mgr == ~0ull)
-        return;
-    uint64_t table = stall_u64(mgr + 0x98);
-    uint64_t buckets = stall_u32(mgr + 0xa0);
-    if (!table || table == ~0ull || !buckets || buckets > 65536)
-        return;
-    unsigned nodes = 0, shown = 0;
-    uint64_t found[4] = {0}, vtable = 0;
-    for (uint64_t i = 0; i < buckets && nodes < 40000; i++) {
-        for (uint64_t node = stall_u64(table + i * 8); node && node != ~0ull && nodes < 40000; node = stall_u64(node + 16)) {
-            nodes++;
-            uint64_t asset = stall_u64(node + 8), name = asset && asset != ~0ull ? stall_u64(asset + 0x18) : 0;
-            if (!name || name == ~0ull)
-                continue;
-            for (int k = 0; k < 4; k++)
-                if (!found[k] && name_is(name, want[k])) {
-                    found[k] = asset;
-                    vtable = stall_u64(asset);
-                }
-            if (shown < 3 && !g_textures_runs) {
-                char got[96];
-                read_cstr(name, got, sizeof(got));
-                rs_log("OrbiSkate: textures sample: asset=%llx vtable=%llx name=%s", (unsigned long long)asset,
-                       (unsigned long long)stall_u64(asset), got);
-                shown++;
-            }
-        }
-    }
-    g_textures_runs++;
-    if (found[0] && found[1] && found[2] && found[3])
-        g_textures_logged = 1;
-    else if (nodes == g_textures_nodes || g_textures_runs > 40) { // nothing new loaded since the last run: stay quiet
-        g_textures_nodes = nodes;
-        return;
-    }
-    g_textures_nodes = nodes;
-    rs_log("OrbiSkate: [+%lu ms] textures: registry=%llx buckets=%llu nodes=%u | social %s/%s, tricks %s/%s, vtable(base+)=%llx",
-           elapsed_ms(), (unsigned long long)mgr, (unsigned long long)buckets, nodes, found[0] ? "yes" : "no",
-           found[1] ? "yes" : "no", found[2] ? "yes" : "no", found[3] ? "yes" : "no",
-           vtable ? (unsigned long long)(vtable - g_base) : 0ull);
-}
-#endif
 
 void hook_hub(void) {
     if (!cfg_enabled("local_hub")) {

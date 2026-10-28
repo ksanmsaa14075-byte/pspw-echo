@@ -3,7 +3,7 @@
 - Reference: `Extension/UI/NativeMenu/native_menu_data.cpp` (`with_texture_assets`, `publish_tab_icons`), PC
   `addr::native_menu::texture_registry` (`0x775dfe8`), initializer PC `0x4313cb0`, lookup PC `0x4313bc0`.
 - Tool: IDA 9.4, `tools/ida/eboot_129.i64` (offset `addr.h` = IDA ea − `0x400000`).
-- Confidence: `à vérifier`. Found by shape only; nothing is written to the game, only read by the `texture_probe` log.
+- Confidence: `probable`. Console 2026-10-28: the registry holds `UI/Textures/...` image assets (vtable `base+0xbcf8f88`), the four ReSkate tab icons are found once the pause menu has loaded them. The icon write itself is untested.
 
 ## Candidate
 
