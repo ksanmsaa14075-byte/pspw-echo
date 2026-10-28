@@ -419,7 +419,8 @@ static void align_column(Value root) {
 #define MENU_STACK_STRIDE 1424
 #define MENU_KEY_OFFSET 0x568
 #define MENU_COMPANION_INDEX 0x55511280u
-#define MENU_KEY_MOD_OPTIONS 0x52534d50u // "RSMP", ReSkate's our_key
+#define MENU_KEY_TABS 0x52534d50u // "RSMP", ReSkate's our_key: Multiplayer, +0x100 Mod Options, +0x200 Mod Manager
+#define MENU_OWN_TABS 3
 #define MENU_MAX_TABS 16
 
 static int g_tabs_logged;
@@ -526,12 +527,9 @@ static void probe_textures(void) {
 }
 #endif
 
-// ---- Store tab -> Mod Options (native_menu.cpp insert / trim_store), hide_shop_tab ----
-// ReSkate has no store: the Store item is taken out and its place is taken by our own tab, appended last (the pause menu
-// needs >= 5 items). ponytail: the new item is a copy of Social's, so its page is Social's until an owned page exists.
-
-static uint32_t g_store_key;
-static uint64_t g_store_copy_since; // a copy of the Store item was left last at this time (ms); 0: none
+// ---- Store tab -> Multiplayer, Mod Options, Mod Manager (native_menu.cpp insert), hide_shop_tab ----
+// ReSkate has no store: the Store item is taken out and ReSkate's three tabs are appended last (the pause menu needs >= 5
+// items). ponytail: each new item is a copy of Social's, so its page is Social's until an owned page exists.
 
 // The engine deep-copies the elements synchronously: {u32 count, u32 capacity} then the items.
 static void set_items(Value list, const uint8_t *items, uint32_t n) {
@@ -554,30 +552,11 @@ static void replace_store(Value core) {
     if (!data || size_of(rd64(rd64(list.type) + 0x30)) != MENU_STACK_STRIDE)
         return fail("pause tab stride differs");
     const uint8_t *items = (const uint8_t *)data;
-    Value target = PATH(core, MENU_CONTENT, MENU_TARGET_INDEX);
-    Value companion = PATH(core, MENU_CONTENT, MENU_COMPANION_INDEX);
-    int32_t selected = (int32_t)rd32(address(target));
-
-    // Drops the Store copy left last, a few frames after the stack saw it there.
-    if (g_store_copy_since && elapsed_ms() >= g_store_copy_since + 50) {
-        g_store_copy_since = 0;
-        // by key, as ReSkate: the engine's own copy of the item is not byte for byte the one written
-        if (count >= 6 && tab_key(data, count - 1) == g_store_key) {
-            if (selected == (int32_t)count - 1) {
-                int32_t previous = (int32_t)count - 2;
-                set(target, &previous, 4);
-                set(companion, &previous, 4);
-            }
-            set_items(list, items, count - 1);
-            rs_log("OrbiSkate: [+%lu ms] pause tabs: Store copy dropped (selected %d)", elapsed_ms(), selected);
-        }
-        return;
-    }
 
     int store = -1, social = -1, hub = -1;
     for (uint32_t i = 0; i < count && !g_err; i++) {
         char label[40];
-        if (tab_key(data, i) == MENU_KEY_MOD_OPTIONS)
+        if (tab_key(data, i) == MENU_KEY_TABS)
             return; // already in
         tab_label(list, i, label, sizeof(label));
         if (strcmp(label, "ID_MENU_STORE") == 0)
@@ -590,36 +569,50 @@ static void replace_store(Value core) {
     if (g_err || store < 0 || social < 0)
         return;
 
+    // The Store's art, read before the Store item leaves the stack: the Mod Manager takes it (ReSkate's removed_store).
+    static const uint32_t icon3[3] = {0xd4f0f044, 0xbc92d1fa, 0xa3c18619};
+    static uint8_t store_art[3][256];
+    unsigned store_art_size[3] = {0, 0, 0};
+    Value store_item = element(list, (uint32_t)store);
+    for (int k = 0; k < 3 && !g_err; k++) {
+        Value src = PATH(store_item, MENU_TAB_DATA, icon3[k]);
+        uint64_t at = address(src);
+        if (at && size_of(src.type) <= 256) {
+            store_art_size[k] = size_of(src.type);
+            memcpy(store_art[k], (const void *)at, store_art_size[k]);
+        }
+    }
+
     static uint8_t out[MENU_MAX_TABS * MENU_STACK_STRIDE];
     uint32_t n = 0;
     for (uint32_t i = 0; i < count; i++)
         if ((int)i != store)
             memcpy(out + (size_t)n++ * MENU_STACK_STRIDE, items + (size_t)i * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
-    uint32_t mod = n++;
-    memcpy(out + (size_t)mod * MENU_STACK_STRIDE, items + (size_t)social * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
-    uint32_t key = MENU_KEY_MOD_OPTIONS;
-    memcpy(out + (size_t)mod * MENU_STACK_STRIDE + MENU_KEY_OFFSET, &key, 4);
-    // The stack shows the page of the tab now at the selected index only if its length changes too: keep a Store copy last.
-    int copy = selected >= store;
-    if (copy) {
-        g_store_key = tab_key(data, (uint32_t)store);
-        memcpy(out + (size_t)n++ * MENU_STACK_STRIDE, items + (size_t)store * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
+    // ReSkate's three tabs, in its order (native_menu_view.h missing_tabs): each a copy of Social's item with its own key.
+    // The stack goes from 5 to 7 items, so its length changes and it shows the new tab's page by itself: no Store copy last.
+    static const char *const title[MENU_OWN_TABS] = {"MULTIPLAYER", "MOD OPTIONS", "MOD MANAGER"};
+    uint32_t first = n;
+    for (uint32_t slot = 0; slot < MENU_OWN_TABS; slot++) {
+        memcpy(out + (size_t)n * MENU_STACK_STRIDE, items + (size_t)social * MENU_STACK_STRIDE, MENU_STACK_STRIDE);
+        uint32_t key = MENU_KEY_TABS + slot * 0x100;
+        memcpy(out + (size_t)n++ * MENU_STACK_STRIDE + MENU_KEY_OFFSET, &key, 4);
     }
     set_items(list, out, n);
     if (g_err)
         return;
-    if (copy)
-        g_store_copy_since = elapsed_ms() ? elapsed_ms() : 1;
 
-    // Title and icons, read back from the stack the engine now holds.
-    Value item = element(list, mod);
-    uint64_t title = (uint64_t)"MOD OPTIONS"; // the publish copies it
-    set(PATH(item, MENU_TAB_DATA, MENU_TAB_LABEL, TEXT_FIELD), &title, 8);
+    // Titles and icons, read back from the stack the engine now holds.
+    Value tab[MENU_OWN_TABS];
+    for (uint32_t slot = 0; slot < MENU_OWN_TABS && !g_err; slot++) {
+        tab[slot] = element(list, first + slot);
+        uint64_t text = (uint64_t)title[slot]; // the publish copies it
+        set(PATH(tab[slot], MENU_TAB_DATA, MENU_TAB_LABEL, TEXT_FIELD), &text, 8);
+    }
+    // Multiplayer keeps the Social item's own icons; Mod Options starts from the Hub's, Mod Manager from the Store's.
     if (hub >= 0) {
         Value from = element(list, (uint32_t)(hub < store ? hub : hub - 1));
         for (int k = 0; k < 3 && !g_err; k++) {
-            static const uint32_t icon[3] = {0xd4f0f044, 0xbc92d1fa, 0xa3c18619};
-            Value src = PATH(from, MENU_TAB_DATA, icon[k]), dst = PATH(item, MENU_TAB_DATA, icon[k]);
+            Value src = PATH(from, MENU_TAB_DATA, icon3[k]), dst = PATH(tab[1], MENU_TAB_DATA, icon3[k]);
             uint64_t at = address(src);
             if (at && src.type == dst.type && size_of(src.type) <= 256) {
                 uint8_t bytes[256];
@@ -628,22 +621,29 @@ static void replace_store(Value core) {
             }
         }
     }
+    for (int k = 0; k < 3 && !g_err; k++) {
+        Value dst = PATH(tab[2], MENU_TAB_DATA, icon3[k]);
+        if (store_art_size[k] && size_of(dst.type) == store_art_size[k])
+            set(dst, store_art[k], store_art_size[k]);
+    }
 #if defined(ADDR_TEXTURE_REGISTRY)
-    // ReSkate's art for the tab (Skatepedia SkateTricks), when both images are loaded; else the Hub's stay.
-    uint64_t art[2];
-    if (!g_err && texture_find(TAB_ICON_TRICKS, 2, art, NULL) == 2) {
-        static const uint32_t icon[2] = {0xd4f0f044, 0xbc92d1fa};
+    // ReSkate's art (native_menu.cpp idle_icons / focused_icons), when both images are loaded; else the above stays.
+    static const char *const *const tab_art[2] = {TAB_ICON_SOCIAL, TAB_ICON_TRICKS}; // Multiplayer, Mod Options
+    for (int slot = 0; slot < 2 && !g_err; slot++) {
+        uint64_t art[2];
+        if (texture_find(tab_art[slot], 2, art, NULL) != 2)
+            continue;
         for (int k = 0; k < 2 && !g_err; k++) {
-            Value dst = PATH(item, MENU_TAB_DATA, icon[k]);
+            Value dst = PATH(tab[slot], MENU_TAB_DATA, icon3[k]);
             if (dst.type && size_of(dst.type) == 8)
                 set(dst, &art[k], 8);
         }
-        rs_log("OrbiSkate: pause tabs: Mod Options icons = Skatepedia SkateTricks");
+        rs_log("OrbiSkate: pause tabs: %s icons = ReSkate's", title[slot]);
     }
 #endif
     if (!g_err)
-        rs_log("OrbiSkate: [+%lu ms] pause tabs: Store (index %d) replaced by Mod Options, %u items%s", elapsed_ms(), store,
-               n, copy ? ", Store copy last" : "");
+        rs_log("OrbiSkate: [+%lu ms] pause tabs: Store (index %d) replaced by Multiplayer, Mod Options, Mod Manager, %u items",
+               elapsed_ms(), store, n);
 }
 
 void hook_hub(void) {

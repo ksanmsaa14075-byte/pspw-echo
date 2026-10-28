@@ -37,3 +37,10 @@ Store is at index 3, Social last. Removing Store alone leaves 4 items (< 5): one
 with key `0x52534d50` appended last (stack stays at 5), label "MOD OPTIONS", Hub's icons (`0xd4f0f044`, `0xbc92d1fa`, `0xa3c18619`).
 If `selected >= store index`, a Store copy is left last for >= 50 ms (length change, `trim_store`), then dropped.
 Known limit: the page is Social's (no owned `Page_Widget` yet).
+
+## Three tabs (2026-10-28) — `probable`, nothing tested
+
+`replace_store` now appends ReSkate's three tabs after removing the Store: Multiplayer (key `0x52534d50`, Social art from the
+texture registry), Mod Options (`+0x100`, Skatepedia SkateTricks), Mod Manager (`+0x200`, the Store's own icon fields read
+before it leaves the stack). The stack goes 5 -> 7 items, so its length changes by itself and the Store copy of the earlier
+build is gone. Each page is still Social's (`ui_texture_registry.md` for the art).
