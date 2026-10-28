@@ -102,7 +102,7 @@ skater (freecam, vue à la première personne, noclip, etc.), la map, l'heure et
 3. Créez une session (elle prend la map où vous êtes) ou rejoignez-en une depuis le navigateur de sessions.
 
 Le journal de la session et les messages des autres joueurs s'affichent en bas à droite ; le **touchpad** ouvre le clavier du système
-pour parler. Maintenez **L1+R1** et appuyez sur **D-pad haut / bas** pour remonter dans les 100 dernières lignes (le jeu ne reçoit aucune touche pendant ce temps). Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**.
+pour parler. Maintenez **L1+R1** et appuyez sur **D-pad haut / bas** pour remonter dans les 100 dernières lignes (le jeu ne reçoit aucune touche pendant ce temps). Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**. Dans une session, **INVITE** à côté d'un ami (STATUS > FRIENDS) lui envoie une notification et un bouton **JOIN** sur SESSION > INVITES.
 Les joueurs ne se percutent que si les deux ont activé la collision de groupe (**SETTINGS > GAMEPLAY > Skater collision** dans le menu OrbiSkate).
 
 ### 60 fps (éditeur de replay désactivé)

@@ -31,6 +31,8 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `POST /v1/sessions/join-by-code` `{code, password?}` | Bearer | same reply as join; `session.code` is 6 symbols (alphabet without 0/O/1/I), unique among open sessions; `404 no_session` |
 | `GET /v1/favorites` | Bearer | `{favorites: [{id, name, session_id}]}` (`session_id` 0 = not hosting); session entries gain `host_id` and `code` |
 | `POST`/`DELETE /v1/favorites/{host_account_id}` | Bearer | `{ok}`; `404 no_account` on unknown account; stored in SQLite |
+| `POST /v1/sessions/{id}/invite` `{account_id}` | Bearer, member | `{ok}`; target must be an accepted friend. `403 not_member`, `400 self`, `404 no_account`, `400 not_friend`, `403 banned_from_session`, `409 already_in`, `429 rate_limited` (10/min per caller); re-inviting the same (caller, target, session) refreshes the pending one. Never reveals the password |
+| `GET /v1/invites` | Bearer | `{invites: [{id, from, session_id, session}]}`: pending invites, each returned once then removed; in memory, 5 min TTL, max 10 per target, dropped when the session is gone |
 | `GET /v1/friends` | Bearer | `{friends: [{id, name, status}]}`, status `friends`, `incoming` or `outgoing`; max 100 entries per account |
 | `POST /v1/friends/{account_id}` | Bearer | `{status: "pending"\|"friends"}` (friends once both asked); `404 no_account`, `400 self`, `400 friends_full` |
 | `DELETE /v1/friends/{account_id}` | Bearer | `{ok}`: removes the friendship or cancels/declines a request |

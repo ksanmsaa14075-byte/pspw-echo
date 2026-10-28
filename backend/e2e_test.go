@@ -655,3 +655,76 @@ func TestFriendsAndCreatorStyle(t *testing.T) {
 }
 
 func mustAtoi(s string) int { n, _ := strconv.Atoi(s); return n }
+
+func TestInvites(t *testing.T) {
+	r := newRig(t)
+	clock := time.Now()
+	r.hub.now = func() time.Time { return clock }
+	a, b, c := r.register("alice"), r.register("bobby"), r.register("carol")
+	id := func(tok string) uint32 { return uint32(r.call("GET", "/v1/me", nil, tok).body["id"].(float64)) }
+	aid, bid, cid := id(a), id(b), id(c)
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Alice's session", "capacity": 4, "password": "pw"}, a)
+	sid := itoa(int(made.body["session"].(map[string]any)["id"].(float64)))
+	inv := func(tok string, target uint32) resp {
+		return r.call("POST", "/v1/sessions/"+sid+"/invite", map[string]uint32{"account_id": target}, tok)
+	}
+	want := func(res resp, status int, code string) {
+		t.Helper()
+		if res.status != status || (code != "" && res.body["error"] != code) {
+			t.Fatalf("want %d %s, got %d %s", status, code, res.status, res.raw)
+		}
+	}
+	want(inv(b, aid), 403, "not_member")
+	want(inv(a, aid), 400, "self")
+	want(inv(a, 9999), 404, "no_account")
+	want(inv(a, bid), 400, "not_friend")
+	r.call("POST", "/v1/friends/"+itoa(int(bid)), nil, a)
+	want(inv(a, bid), 400, "not_friend") // only requested, not accepted
+	r.call("POST", "/v1/friends/"+itoa(int(aid)), nil, b)
+	want(inv(a, bid), 200, "")
+	want(inv(a, bid), 200, "") // refresh, still one pending
+	got := r.call("GET", "/v1/invites", nil, b)
+	if string(got.raw) != `{"invites":[{"id":2,"from":"alice","session_id":`+sid+`,"session":"Alice's session"}]}`+"\n" &&
+		string(got.raw) != `{"invites":[{"id":2,"from":"alice","session_id":`+sid+`,"session":"Alice's session"}]}` {
+		t.Fatalf("invites: %s", got.raw)
+	}
+	if got := r.call("GET", "/v1/invites", nil, b); strings.Contains(string(got.raw), "alice") {
+		t.Fatalf("delivered twice: %s", got.raw)
+	}
+	// TTL
+	want(inv(a, bid), 200, "")
+	clock = clock.Add(inviteTTL + time.Second)
+	if got := r.call("GET", "/v1/invites", nil, b); strings.Contains(string(got.raw), "alice") {
+		t.Fatalf("expired invite delivered: %s", got.raw)
+	}
+	// session gone -> dropped
+	want(inv(a, bid), 200, "")
+	// already in; password never leaks
+	if j := r.call("POST", "/v1/sessions/"+sid+"/join", map[string]string{"password": "pw"}, b); j.status != 200 {
+		t.Fatalf("join: %s", j.raw)
+	}
+	want(inv(a, bid), 409, "already_in")
+	if raw := r.call("GET", "/v1/invites", nil, b).raw; strings.Contains(string(raw), "pw") {
+		t.Fatalf("leak: %s", raw)
+	}
+	r.call("POST", "/v1/sessions/"+sid+"/leave", nil, b)
+	// banned
+	r.call("POST", "/v1/sessions/"+sid+"/join", map[string]string{"password": "pw"}, b)
+	r.call("POST", "/v1/sessions/"+sid+"/ban", map[string]int{"slot": 1}, a)
+	want(inv(a, bid), 403, "banned_from_session")
+	// rate limit: 10 per minute, then free again
+	r.call("POST", "/v1/friends/"+itoa(int(cid)), nil, a)
+	r.call("POST", "/v1/friends/"+itoa(int(aid)), nil, c)
+	clock = clock.Add(time.Minute)
+	for i := 0; i < 10; i++ {
+		want(inv(a, cid), 200, "")
+	}
+	want(inv(a, cid), 429, "rate_limited")
+	clock = clock.Add(time.Minute)
+	want(inv(a, cid), 200, "")
+	// session closed -> invites dropped
+	r.call("POST", "/v1/sessions/"+sid+"/close", nil, a)
+	if got := r.call("GET", "/v1/invites", nil, c); string(got.raw) != "{\"invites\":[]}\n" && string(got.raw) != "{\"invites\":[]}" {
+		t.Fatalf("closed session invites: %s", got.raw)
+	}
+}

@@ -705,6 +705,7 @@ static int s_kick_armed = -1;    // slot whose kick waits for a second press
 static int s_ban_armed = -1;     // same for the ban (Square)
 static bool s_fav_only, s_my_map_only;
 static char s_join_code[8];      // typed on "JOIN WITH A CODE"
+static int s_invite_join;        // the follow-up below is for an invite JOIN (session id in s_join_id), not a code
 static int s_code_join;          // 0 idle, 1 code join sent, 2 seen joining: a wrong_password answer then asks for the password
 
 static void wipe(char *text, size_t size) {
@@ -769,6 +770,14 @@ static const char *error_text(const char *code) {
         return "The server has no room for another session.";
     if (!strcmp(code, "not_host"))
         return "Only the host can do that.";
+    if (!strcmp(code, "not_member"))
+        return "Join a session first.";
+    if (!strcmp(code, "not_friend"))
+        return "You can only invite your friends.";
+    if (!strcmp(code, "already_in"))
+        return "That player is already in your session.";
+    if (!strcmp(code, "rate_limited"))
+        return "Too many invites, wait a moment.";
     return code;
 }
 
@@ -789,6 +798,9 @@ static void draw_friends_card(void) {
     begin_card("FRIENDS", "Add players from SESSION > PLAYERS");
     if (n == 0)
         note("No friend yet.");
+    if (online_state() == ONLINE_IN_SESSION)
+        if (const char *e = error_text(online_last_error()))
+            warn(e);
     for (int i = 0; i < n; i++) {
         const OnlineFriend &f = list[i];
         char id[24];
@@ -804,9 +816,14 @@ static void draw_friends_card(void) {
                 online_request_friend_remove(f.id);
         } else {
             info_row(who, f.status == ONLINE_FRIEND_YES ? "friend" : "request sent");
-            const RowButton b = {f.status == ONLINE_FRIEND_YES ? "REMOVE" : "CANCEL REQUEST", true, false, nullptr};
-            if (button_row(id, &b, 1) == 0)
+            const bool invitable = f.status == ONLINE_FRIEND_YES && online_state() == ONLINE_IN_SESSION;
+            const RowButton b[2] = {{f.status == ONLINE_FRIEND_YES ? "REMOVE" : "CANCEL REQUEST", true, false, nullptr},
+                                    {"INVITE", true, false, "Invite this friend to your session."}};
+            const int p = button_row(id, b, invitable ? 2 : 1);
+            if (p == 0)
                 online_request_friend_remove(f.id);
+            if (p == 1)
+                online_request_invite(f.id);
         }
     }
     end_card();
@@ -1100,7 +1117,29 @@ static void draw_code_card(int state) {
     if (list_row("join-code", s_join_code[0] ? s_join_code : "(none)", "Cross: edit", false, editable))
         open_keyboard(IME_FOR_CODE, "Session code", s_join_code, 8);
     if (primary_button("JOIN##code", editable && strlen(s_join_code) == 6, "Join the session with that code."))
-        s_code_join = online_request_join_code(s_join_code, "") ? 1 : 0;
+        s_invite_join = 0, s_code_join = online_request_join_code(s_join_code, "") ? 1 : 0;
+    end_card();
+}
+
+// SESSION > INVITES (not in a session): the invites received this boot, newest first. JOIN uses the password flow below.
+static void draw_invites_card(int state) {
+    OnlineInvite inv[ONLINE_INVITES_MAX];
+    const int n = online_recent_invites(inv, ONLINE_INVITES_MAX);
+    if (n == 0)
+        return;
+    begin_card("INVITES", "From your friends");
+    for (int i = 0; i < n; i++) {
+        char id[24], text[100];
+        snprintf(id, sizeof(id), "invite%u", inv[i].id);
+        snprintf(text, sizeof(text), "%s", inv[i].session[0] ? inv[i].session : "Session");
+        info_row(inv[i].from[0] ? inv[i].from : "Player", text);
+        const RowButton b = {"JOIN", state != ONLINE_JOINING, false, "Join the session you were invited to."};
+        if (button_row(id, &b, 1) == 0) {
+            s_join_id = inv[i].session_id;
+            s_invite_join = online_request_join(s_join_id, "") ? 1 : 0;
+            s_code_join = s_invite_join;
+        }
+    }
     end_card();
 }
 
@@ -1117,7 +1156,7 @@ static void code_join_followup(int state) {
         s_code_join = 0;
         const char *e = online_last_error();
         if (e && !strcmp(e, "wrong_password"))
-            open_keyboard(IME_FOR_CODE_PASSWORD, "Session password", "", 64);
+            open_keyboard(s_invite_join ? IME_FOR_JOIN : IME_FOR_CODE_PASSWORD, "Session password", "", 64);
     }
 }
 
@@ -1254,6 +1293,7 @@ static void draw_online_page(void) {
                 if (const char *ended = online_ended())
                     warn(ended);
                 draw_host_card(state);
+                draw_invites_card(state);
                 draw_code_card(state);
                 draw_browser_card(state);
             }

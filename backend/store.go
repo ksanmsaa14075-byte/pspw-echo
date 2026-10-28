@@ -315,3 +315,13 @@ func (s *Store) friends(account uint32) ([]friendRow, error) {
 	}
 	return out, rows.Err()
 }
+
+// friendState: exists is false for an unknown account; friends is true when both sides asked.
+func (s *Store) friendState(a, b uint32) (exists, friends bool) {
+	var one int
+	if s.db.QueryRow(`SELECT 1 FROM accounts WHERE id = ?`, b).Scan(&one) != nil {
+		return false, false
+	}
+	return true, s.db.QueryRow(`SELECT 1 FROM friend_requests x JOIN friend_requests y ON x.from_acc = y.to_acc AND x.to_acc = y.from_acc
+		WHERE x.from_acc = ? AND x.to_acc = ?`, a, b).Scan(&one) == nil
+}

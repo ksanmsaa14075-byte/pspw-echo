@@ -115,6 +115,17 @@ int online_friends(OnlineFriend *out, int max);
 int online_is_friend(uint32_t account_id); // 1 only for status friends
 void online_request_friend_add(uint32_t account_id);
 void online_request_friend_remove(uint32_t account_id);
+// Invites: online_request_invite(friend's account id) invites them to the current session (POST /v1/sessions/{id}/invite; the
+// error, if any, is in online_last_error(): not_member, not_friend, already_in, rate_limited...). The net thread polls
+// GET /v1/invites every ~8 s while linked, shows a toast for each and keeps the last ones, newest first.
+typedef struct {
+    uint32_t id, session_id;
+    char from[33];
+    char session[49];
+} OnlineInvite;
+#define ONLINE_INVITES_MAX 4
+void online_request_invite(uint32_t account_id);
+int online_recent_invites(OnlineInvite *out, int max);
 // Own badge (content creators): online_my_tag() fills tag (cap 16: "creator" or ""), color (cap 8: "RRGGBB" or ""), hidden and
 // returns 1 if the account is a creator. online_request_my_tag(color, hidden): POST /v1/me/tag; color "" = default.
 int online_my_tag(char *tag, char *color, int *hidden);

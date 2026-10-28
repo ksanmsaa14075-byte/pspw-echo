@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "plugin/notify.h"
 
 #include <stdbool.h> // orbis/Http.h uses bool
 
@@ -783,6 +784,8 @@ static int pair(void) {
 
 static void drain_favorites(void);
 static void drain_friends(void);
+static void drain_invites(void);
+static void poll_invites(void);
 static void fetch_friends(void);
 static void post_my_tag(void);
 static volatile int s_friends_req, s_tag_req;
@@ -848,6 +851,8 @@ static void *online_thread(void *arg) {
                 s_friends_req = 1; // fetched on join
             was_in_session = s_state == ONLINE_IN_SESSION;
             drain_friends();
+            drain_invites();
+            poll_invites();
             if (s_tag_req)
                 post_my_tag();
             if (s_friends_req) {
@@ -1255,6 +1260,97 @@ static void drain_friends(void) {
     }
     if (any)
         s_friends_req = 1;
+}
+
+// ---- invites: POST /v1/sessions/{id}/invite, poll GET /v1/invites (each pending invite comes back once) ----------
+
+#define INVQ_MAX 4
+static uint32_t s_invq[INVQ_MAX];
+static int s_invq_head, s_invq_tail;
+static OnlineInvite s_invites[ONLINE_INVITES_MAX]; // newest first
+static int s_invite_count;
+
+void online_request_invite(uint32_t account_id) {
+    if (!cfg_enabled("online") || !account_id)
+        return;
+    ensure_thread();
+    cmd_lock();
+    if (((s_invq_tail + 1) % INVQ_MAX) != s_invq_head) { // full: dropped, tap again
+        s_invq[s_invq_tail] = account_id;
+        s_invq_tail = (s_invq_tail + 1) % INVQ_MAX;
+    }
+    cmd_unlock();
+}
+
+int online_recent_invites(OnlineInvite *out, int max) {
+    cmd_lock();
+    int n = s_invite_count < max ? s_invite_count : max;
+    memcpy(out, s_invites, (size_t)n * sizeof(*out));
+    cmd_unlock();
+    return n;
+}
+
+static void drain_invites(void) {
+    for (;;) {
+        cmd_lock();
+        if (s_invq_head == s_invq_tail) {
+            cmd_unlock();
+            return;
+        }
+        const uint32_t id = s_invq[s_invq_head];
+        s_invq_head = (s_invq_head + 1) % INVQ_MAX;
+        cmd_unlock();
+        if (s_state != ONLINE_IN_SESSION)
+            continue;
+        char path[64], body[40];
+        snprintf(path, sizeof(path), "/v1/sessions/%lu/invite", (unsigned long)s_session);
+        snprintf(body, sizeof(body), "{\"account_id\":%lu}", (unsigned long)id);
+        const int st = api_call(1, path, body);
+        rs_log("OrbiSkate: online: invite %lu -> HTTP %d", (unsigned long)id, st);
+        s_error[0] = 0;
+        if (st / 100 != 2 && !json_str(s_reply, "error", s_error, sizeof(s_error)))
+            snprintf(s_error, sizeof(s_error), st ? "http_%d" : "unreachable", st);
+    }
+}
+
+#define INVITE_POLL_US 8000000ull
+static void poll_invites(void) {
+    static uint64_t last;
+    const uint64_t now = sceKernelGetProcessTime();
+    if (last && now - last < INVITE_POLL_US)
+        return;
+    last = now;
+    if (api_call(0, "/v1/invites", NULL) / 100 != 2)
+        return;
+    const char *arr = strchr(s_reply, '[');
+    int seen = 0;
+    for (const char *p = arr ? strchr(arr, '{') : NULL; p && seen < 8; p = strchr(p + 1, '{'), seen++) {
+        const char *e = strchr(p, '}');
+        char obj[256], text[128];
+        long v;
+        OnlineInvite inv;
+        if (!e || (size_t)(e - p) >= sizeof(obj))
+            break;
+        memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
+        p = e;
+        memset(&inv, 0, sizeof(inv));
+        if (!json_num(obj, "session_id", &v))
+            continue;
+        inv.session_id = (uint32_t)v;
+        if (json_num(obj, "id", &v))
+            inv.id = (uint32_t)v;
+        json_str(obj, "from", inv.from, sizeof(inv.from));
+        json_str(obj, "session", inv.session, sizeof(inv.session));
+        cmd_lock();
+        memmove(&s_invites[1], &s_invites[0], (ONLINE_INVITES_MAX - 1) * sizeof(s_invites[0]));
+        s_invites[0] = inv;
+        if (s_invite_count < ONLINE_INVITES_MAX)
+            s_invite_count++;
+        cmd_unlock();
+        snprintf(text, sizeof(text), "%.32s invited you to %.48s, use the OrbiSkate menu to join", inv.from, inv.session);
+        rs_notify(text); // only queues the toast: fine from this thread
+        rs_log("OrbiSkate: online: invite %lu from %s to session %lu", (unsigned long)inv.id, inv.from, (unsigned long)inv.session_id);
+    }
 }
 
 int online_my_tag(char *tag, char *color, int *hidden) {

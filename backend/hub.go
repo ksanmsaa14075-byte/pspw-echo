@@ -126,13 +126,19 @@ type Hub struct {
 	byCode map[string]uint32 // join code -> session id
 	peers  sync.Map          // peer id (uint32) -> *Peer
 
+	now     func() time.Time // injectable clock (invites)
+	invMu   sync.Mutex
+	invites map[uint32][]invite    // target account -> pending invites, oldest first
+	invSent map[uint32][]time.Time // caller account -> recent invite times (rate limit)
+	invNext uint32
+
 	listMu   sync.Mutex
 	listAt   time.Time
 	listJSON []byte
 }
 
 func newHub(cfg Config, key []byte) *Hub {
-	return &Hub{cfg: cfg, key: key, byID: map[uint32]*Session{}, byCode: map[string]uint32{}, byAccount: map[uint32]struct {
+	return &Hub{cfg: cfg, key: key, now: time.Now, invites: map[uint32][]invite{}, invSent: map[uint32][]time.Time{}, byID: map[uint32]*Session{}, byCode: map[string]uint32{}, byAccount: map[uint32]struct {
 		sid  uint32
 		slot int
 	}{}}
@@ -638,3 +644,97 @@ func (h *Hub) Counts() (sessions, players int) {
 }
 
 func base64RawURL(b []byte) string { return b64.EncodeToString(b) }
+
+const (
+	inviteTTL         = 5 * time.Minute
+	invitesPerMin     = 10
+	maxPendingInvites = 10
+)
+
+type invite struct {
+	id, from, sid uint32
+	fromName      string
+	at            time.Time
+}
+
+type InviteInfo struct {
+	ID      uint32 `json:"id"`
+	From    string `json:"from"`
+	Session uint32 `json:"session_id"`
+	Name    string `json:"session"`
+}
+
+// Invite queues an invite from a session member to target. check validates the target (self / no_account / not_friend);
+// it runs after the membership test so non-members learn nothing. In memory only, lost on restart.
+func (h *Hub) Invite(acc Account, id, target uint32, check func() error) error {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	s := h.byID[id]
+	if s == nil {
+		return &apiError{http.StatusNotFound, "no_session"}
+	}
+	if at, ok := h.byAccount[acc.ID]; !ok || at.sid != id {
+		return &apiError{http.StatusForbidden, "not_member"}
+	}
+	if err := check(); err != nil {
+		return err
+	}
+	s.mu.RLock()
+	in := false
+	for _, m := range s.members {
+		in = in || m != nil && m.account == target
+	}
+	_, banned := s.banned[target]
+	banned = banned || s.kicked[target]
+	s.mu.RUnlock()
+	if banned {
+		return &apiError{http.StatusForbidden, "banned_from_session"}
+	}
+	if in {
+		return &apiError{http.StatusConflict, "already_in"}
+	}
+	now := h.now()
+	h.invMu.Lock()
+	defer h.invMu.Unlock()
+	sent := h.invSent[acc.ID][:0]
+	for _, t := range h.invSent[acc.ID] {
+		if now.Sub(t) < time.Minute {
+			sent = append(sent, t)
+		}
+	}
+	if len(sent) >= invitesPerMin {
+		h.invSent[acc.ID] = sent
+		return &apiError{http.StatusTooManyRequests, "rate_limited"}
+	}
+	h.invSent[acc.ID] = append(sent, now)
+	h.invNext++
+	list := h.invites[target][:0:0]
+	for _, v := range h.invites[target] {
+		if now.Sub(v.at) < inviteTTL && !(v.from == acc.ID && v.sid == id) {
+			list = append(list, v)
+		}
+	}
+	list = append(list, invite{h.invNext, acc.ID, id, acc.Name, now})
+	if len(list) > maxPendingInvites {
+		list = list[len(list)-maxPendingInvites:]
+	}
+	h.invites[target] = list
+	return nil
+}
+
+// TakeInvites returns and removes the caller's live invites (not expired, session still open).
+func (h *Hub) TakeInvites(account uint32) []InviteInfo {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	h.invMu.Lock()
+	defer h.invMu.Unlock()
+	now := h.now()
+	out := []InviteInfo{}
+	for _, v := range h.invites[account] {
+		if s := h.byID[v.sid]; s != nil && now.Sub(v.at) < inviteTTL {
+			out = append(out, InviteInfo{v.id, v.fromName, v.sid, s.name})
+		}
+	}
+	delete(h.invites, account)
+	return out
+}

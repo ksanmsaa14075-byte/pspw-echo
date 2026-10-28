@@ -33,6 +33,7 @@ import (
 //	POST /v1/sessions/{id}/kick {slot, ban?}             (host only; the player cannot join this session again)
 //	POST /v1/sessions/{id}/ban {slot}                    (host only; kick + listed in bans, "banned_from_session" on join)
 //	GET  /v1/sessions/{id}/bans                          -> {bans: [{account_id, name}]} (host only)
+//	POST /v1/sessions/{id}/invite {account_id}           (members; target = accepted friend) -> {ok}; GET /v1/invites -> {invites: [{id, from, session_id, session}]} (once each, 5 min, memory only)
 //	POST /v1/sessions/{id}/unban {account_id}            (host only)
 //	GET  /v1/favorites                                   -> {favorites: [{id, name, session_id}]} (session_id 0: not hosting)
 //	POST /v1/favorites/{host_account_id}, DELETE same    -> {ok}
@@ -474,6 +475,40 @@ func (a *API) Handler() http.Handler {
 			return err
 		}
 		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/invite", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		var b struct {
+			AccountID uint32 `json:"account_id"`
+		}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		err = a.hub.Invite(acc, id, b.AccountID, func() error {
+			if b.AccountID == acc.ID {
+				return &apiError{http.StatusBadRequest, "self"}
+			}
+			exists, friends := a.auth.store.friendState(acc.ID, b.AccountID)
+			if !exists {
+				return &apiError{http.StatusNotFound, "no_account"}
+			}
+			if !friends {
+				return &apiError{http.StatusBadRequest, "not_friend"}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("GET /v1/invites", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		reply(w, 200, map[string]any{"invites": a.hub.TakeInvites(acc.ID)})
 		return nil
 	}))
 	mux.HandleFunc("GET /v1/favorites", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
