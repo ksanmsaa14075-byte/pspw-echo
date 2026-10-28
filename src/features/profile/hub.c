@@ -578,6 +578,55 @@ static void init_text(Value v, unsigned depth) {
     }
 }
 
+// ---- Page tree probe (page_probe): what the game's Social page is made of, to build native rows from the same parts ----
+static unsigned g_dump_lines;
+
+static void dump_value(Value v, unsigned depth, const char *label) {
+    if (g_err || depth > 9 || g_dump_lines > 420)
+        return;
+    unsigned k = kind(v.type), sz = size_of(v.type);
+    uint64_t at = address(v);
+    char pad[24];
+    unsigned ind = depth < 11 ? depth * 2 : 22;
+    memset(pad, ' ', ind), pad[ind] = 0;
+    uint64_t meta = rd64(v.type);
+    char extra[120] = "";
+    if (k == 7 && at)
+        read_cstr(rd64(at), extra, sizeof(extra));
+    else if (k == 3 && at && rd64(at)) {
+        char name[110];
+        read_cstr(rd64(rd64(at) + 0x18), name, sizeof(name));
+        snprintf(extra, sizeof(extra), "asset %llx '%s'", (unsigned long long)rd64(at), name);
+    }
+    g_dump_lines++;
+    rs_log("OrbiSkate: tree %s%s %08x kind=%u size=%u %s", pad, label, rd32(meta), k, sz, extra);
+    if (k == 2) {
+        uint64_t fields = rd64(meta + 0x60);
+        unsigned count = rd16(meta + 0x2a);
+        for (unsigned i = 0; i < count && i < 128 && !g_err; i++) {
+            uint64_t entry = fields + i * 24ull;
+            char l[24];
+            snprintf(l, sizeof(l), "f%08x", rd32(entry));
+            dump_value(field(v, rd32(entry)), depth + 1, l);
+        }
+        // A Widget is {blueprint, Ref{record, handle}}: follow the data model it points at.
+        if (sz == 24 && at && rd64(at + 16)) {
+            uint64_t h = rd64(at + 16), t = type_of(h);
+            if (t) {
+                Value d = {h, t};
+                dump_value(d, depth + 1, "->data");
+            }
+        }
+    } else if (k == 4) {
+        uint32_t n = array_count(v);
+        for (uint32_t i = 0; i < n && i < 6 && !g_err; i++) {
+            char l[24];
+            snprintf(l, sizeof(l), "[%u/%u]", i, n);
+            dump_value(element(v, i), depth + 1, l);
+        }
+    }
+}
+
 static void own_page(Value tab_item, Value social_item, const char *title) {
     static uint64_t serial;
     uint64_t page_type = schema_type(PAGE_SCHEMA, PAGE_SIZE);
@@ -712,6 +761,16 @@ static void replace_store(Value core) {
         rs_log("OrbiSkate: pause tabs: %s icons = ReSkate's", title[slot]);
     }
 #endif
+    if (cfg_enabled("page_probe") && !g_err) {
+        static int dumped;
+        if (!dumped++) {
+            Value social_item = element(list, (uint32_t)(social < store ? social : social - 1));
+            Value item = social_item;
+            g_dump_lines = 0;
+            dump_value(PATH(item, MENU_CONTENT), 0, "social.content");
+            g_err = NULL; // the dump is best effort
+        }
+    }
     if (cfg_enabled("own_pages") && !g_err) {
         Value social_item = element(list, (uint32_t)(social < store ? social : social - 1));
         for (uint32_t slot = 0; slot < MENU_OWN_TABS && !g_err; slot++)
