@@ -727,8 +727,19 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     uint64_t source = address(social);
     if (!address(page) || !source)
         return fail("page create failed");
-    uint8_t bytes[PAGE_SIZE];
-    memcpy(bytes, (const void *)source, sizeof(bytes));
+    // A fresh page, as ReSkate builds it: only the fields we need come from Social's (its Ref, the Back action, the title,
+    // the body stack and two flags); the rest (tab navigation, the cross-play footer, ...) stays empty.
+    static const uint32_t kept[] = {0x22705a14u, 0x10810f0bu, 0x3781b603u, MENU_CONTENT, 0xe1d821a3u, 0x616cb924u};
+    uint8_t bytes[PAGE_SIZE] = {0};
+    for (unsigned i = 0; i < sizeof(kept) / sizeof(kept[0]) && !g_err; i++) {
+        Value f = field(social, kept[i]);
+        uint64_t fat = address(f), off = fat - source, sz = size_of(f.type);
+        if (fat < source || off + sz > PAGE_SIZE)
+            return fail("page field out of range");
+        memcpy(bytes + off, (const void *)fat, sz);
+    }
+    if (g_err)
+        return;
     g_publish(g_mgr, page.handle, page.type, bytes);
     init_text(page, 0);
     uint64_t name = (uint64_t)title; // the publish copies it
@@ -749,12 +760,6 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     for (uint32_t i = native; i < n && !g_err; i++) { // item 0 holds the native body when it was built
         Widget none = {0, {0, 0}};
         set(PATH(element(body, i), MENU_CONTENT), &none, sizeof(none));
-    }
-    // Social's footer text (ID_CROSSPLAY_ENABLED, in an anchored presenter at page field 0x02a54e13): hidden in our copy.
-    Value anchor = PATH(page, 0x02a54e13u, MENU_ITEMS);
-    for (uint32_t i = 0, k = g_err ? 0 : array_count(anchor); i < k && !g_err; i++) {
-        Widget none = {0, {0, 0}};
-        set(PATH(element(anchor, i), MENU_CONTENT), &none, sizeof(none));
     }
     if (g_err)
         return;
