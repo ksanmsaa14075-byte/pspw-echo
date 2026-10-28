@@ -750,6 +750,12 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
         Widget none = {0, {0, 0}};
         set(PATH(element(body, i), MENU_CONTENT), &none, sizeof(none));
     }
+    // Social's footer text (ID_CROSSPLAY_ENABLED, in an anchored presenter at page field 0x02a54e13): hidden in our copy.
+    Value anchor = PATH(page, 0x02a54e13u, MENU_ITEMS);
+    for (uint32_t i = 0, k = g_err ? 0 : array_count(anchor); i < k && !g_err; i++) {
+        Widget none = {0, {0, 0}};
+        set(PATH(element(anchor, i), MENU_CONTENT), &none, sizeof(none));
+    }
     if (g_err)
         return;
     Widget w = {blueprint, {0, page.handle}};
