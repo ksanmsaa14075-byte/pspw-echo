@@ -889,6 +889,17 @@ static void replace_store(Value core) {
                         uint64_t at = address(f), h = at && size_of(child) == 16 ? rd64(at + 8) : 0, t = h ? type_of(h) : 0;
                         rs_log("OrbiSkate:   f%08x kind %u size %u%s type %08x", rd32(entry), kind(child), size_of(child),
                                t ? " ref ->" : "", t ? rd32(rd64(t)) : 0);
+                        if (kind(child) == 2 && rd32(entry) != MENU_CONTENT && rd32(entry) != 0x3781b603u) {
+                            char l[24];
+                            snprintf(l, sizeof(l), "pf%08x", rd32(entry));
+                            g_dump_lines = 0;
+                            dump_value(f, 0, 0, l);
+                        } else if (t) {
+                            Value d = {h, t};
+                            g_dump_lines = 0;
+                            dump_value(d, 0, 0, "refmodel");
+                        }
+                        g_err = NULL;
                     }
                 }
                 g_err = NULL;
