@@ -3,3 +3,4 @@
 
 void hook_hub(void);
 void update_hub(void);
+void update_hub_page(void); // every tick: which of our pause tabs is selected

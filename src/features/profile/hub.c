@@ -981,6 +981,18 @@ void hook_hub(void) {
         g_record = NULL;
 }
 
+// Every client tick (not with the 0.5 s maintenance): the page must show as soon as the tab is selected.
+void update_hub_page(void) {
+    if (!g_record || !cfg_enabled("hide_shop_tab") || !cfg_enabled("hub_pages"))
+        return;
+    uint64_t ui = stall_u64(g_base + ADDR_UI_MANAGER);
+    g_mgr = ui && ui != ~0ull ? stall_u64(ui + ADDR_UI_MODEL) : 0;
+    if (!g_mgr || g_mgr == ~0ull)
+        return;
+    g_err = NULL;
+    for_roots(MENU_CORE, watch_tabs);
+}
+
 // Client tick (maintenance). ponytail: no model write lock (ReSkate holds it), as neighborhoods.c; a full registry scan
 // each time, about every 0.5 s: a hub rebuilt by the game shows its tiles until the next scan.
 void update_hub(void) {
@@ -996,9 +1008,6 @@ void update_hub(void) {
         for_roots(MENU_CORE, log_pause_tabs);
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
-    if (cfg_enabled("hide_shop_tab") && cfg_enabled("hub_pages")) {
-        for_roots(MENU_CORE, watch_tabs);
-    }
 #if defined(ADDR_TEXTURE_REGISTRY)
     if (cfg_enabled("texture_probe") && !g_textures_logged)
         probe_textures();
@@ -1018,4 +1027,5 @@ void update_hub(void) {
 #else
 void hook_hub(void) { rs_log("OrbiSkate: local_hub: no address for this game version"); }
 void update_hub(void) {}
+void update_hub_page(void) {}
 #endif

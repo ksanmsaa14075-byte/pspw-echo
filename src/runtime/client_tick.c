@@ -81,6 +81,7 @@ static void on_client_tick(uint64_t client) {
     rs_skater_teleport_tick();
     nametags_tick(client); // after the camera code: the view it projects with is final
     time_of_day_tick();
+    update_hub_page();
     fog_tick(); // every tick: a fog value the game rewrites is set again at once
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);

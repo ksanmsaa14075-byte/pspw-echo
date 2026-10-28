@@ -655,9 +655,7 @@ static void page_ui(void) {
         shown_slot = -2;
         return;
     }
-    uint32_t buttons;
-    int lx, ly;
-    overlay_pad_state(&buttons, &lx, &ly);
+    const uint32_t buttons = overlay_pad_page_buttons();
     // ORBIS_PAD_BUTTON_L2 0x100, R2 0x200
     const uint32_t press = buttons & ~last_buttons;
     last_buttons = buttons;

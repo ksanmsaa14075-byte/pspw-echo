@@ -22,6 +22,7 @@ static pad_read_fn g_orig_read;
 static pad_state_fn g_orig_state;
 static volatile int g_open;
 static volatile uint64_t g_eat_until;
+static volatile uint32_t g_page_pressed; // buttons seen down since the pause-menu page last asked (menu closed)
 static volatile uint32_t g_buttons, g_pressed; // g_pressed: every button seen down since the menu last read the pad
 static volatile int g_lx, g_ly, g_rx, g_ry;
 // Freecam (features/skater/freecam.c): the raw pad, kept whether or not the menu is open; g_capture gives the game an idle pad.
@@ -243,6 +244,8 @@ void overlay_menu_open_page(const char *name) {
     rs_log("OrbiSkate: [+%lu ms] overlay: menu OPEN on %s (pause tab)", elapsed_ms(), name);
 }
 
+uint32_t overlay_pad_page_buttons(void) { return __sync_fetch_and_and(&g_page_pressed, 0); }
+
 void overlay_pad_right(int *rx, int *ry) { *rx = g_rx, *ry = g_ry; }
 
 // The menu asked to close (Circle on its rail, the X button).
@@ -281,6 +284,8 @@ static void process(int32_t handle, OrbisPadData *d) {
     const uint32_t want = combo_get();
     int combo = !capturing && (d->buttons & want) == want;
     g_raw = d->buttons;
+    if (d->connected)
+        __sync_fetch_and_or(&g_page_pressed, d->buttons);
     int chat_down = d->connected && (d->buttons & RS_PAD_CHAT) != 0; // a pad that is not connected must not open the keyboard
     if (chat_down && !chat_held && g_chat_rearm)
         g_chat_press = 1;
@@ -369,6 +374,7 @@ int overlay_menu_open(void) { return 0; }
 void overlay_menu_open_page(const char *name) {}
 uint32_t overlay_pad_raw(void) { return 0; }
 void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
+uint32_t overlay_pad_page_buttons(void) { return 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void overlay_pad_capture(int on) {}
