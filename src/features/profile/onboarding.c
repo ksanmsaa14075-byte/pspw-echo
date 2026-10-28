@@ -43,7 +43,7 @@ static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, u
     for (int s = 0; apply && s < 2; s++) {
         char event[128];
         snprintf(event, sizeof(event), "%s%s", id, s ? ":complete" : ":start");
-        if (!s && completed && strcmp(id, "QuestSelectionOnboardingSet") != 0) // a finished set is replayed as complete only: ":start" presents it (test 2026-10-28: the pause menu opened by itself)
+        if (0 && !s && completed) // a finished set is replayed as complete only: ":start" presents it (test 2026-10-28: the pause menu opened by itself)
             continue;
         for (int i = 0; i < n; i++)
             if (strcmp(events[i].id, event) == 0 && events[i].count > 0) {
