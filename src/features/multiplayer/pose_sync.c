@@ -6,6 +6,7 @@
 #include "features/multiplayer/session_objects.h"
 #include "features/multiplayer/voice.h"
 #include "features/online/chat.h"
+#include "features/online/reliable.h"
 
 #if defined(ADDR_MP_SKATER_COMPONENT_VTABLE)
 
@@ -702,17 +703,23 @@ void pose_sync_tick(void) {
     static uint32_t rx_datagrams, rx_bytes, rx_other, rx_bad;
     uint8_t buf[1500];
     int src;
-    if (!sync_on()) { // this loop is the relay socket's only reader: the chat still needs it with the pose sync off
-        if (chat_enabled())
-            for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++)
-                if (buf[0] == RS_CHAT_MAGIC)
-                    chat_receive(src, buf, (size_t)n);
+    if (!sync_on()) { // this loop is the relay socket's only reader: the chat and the reliable layer still need it with the pose sync off
+        for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++)
+            if (buf[0] == RS_CHAT_MAGIC && chat_enabled())
+                chat_receive(src, buf, (size_t)n);
+            else if (buf[0] == RS_REL_MAGIC)
+                reliable_receive(src, buf, (size_t)n);
+        reliable_tick(sceKernelGetProcessTime() / 1000u);
         return;
     }
     for (int i = 0, n; i < 64 && (n = online_recv(&src, buf, sizeof(buf))) > 0; i++) {
         rx_datagrams++, rx_bytes += (uint32_t)n;
         if (buf[0] == RS_CHAT_MAGIC) {
             chat_receive(src, buf, (size_t)n);
+            continue;
+        }
+        if (buf[0] == RS_REL_MAGIC) {
+            reliable_receive(src, buf, (size_t)n);
             continue;
         }
         if (buf[0] == RS_BOARD_MAGIC) {
@@ -752,6 +759,7 @@ void pose_sync_tick(void) {
     remote_tick();
     remote_cosmetics_tick();
     uint64_t now = sceKernelGetProcessTime();
+    reliable_tick(now / 1000u);
     if (now - log_us < 5000000u)
         return;
     log_us = now;

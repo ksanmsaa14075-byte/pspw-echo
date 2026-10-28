@@ -202,13 +202,13 @@ and a fiche; confidence of what is claimed below is `à vérifier` until done.
 | Local begin/end answers + save | `local_challenge_runtime` | **have, but never reached** (solo broken: step 0) |
 | StartChallenge hook + signature | `start_challenge` `0x593d2b0` | **have** (`0x2c0e6d0`, log-only), signature confirmed |
 | Client start request call | `challenge_start_request` `0x7f3dd0` | **have** (`0x20df510`/`0x20df9e0`), call convention seen, never called by the plugin |
-| Game `String` build/destroy | `string_assign` `0x1587620`, `string_destroy` `0x1586050`, `empty_string` | **loc** (strings used by the start request args) |
-| Append u32 to a native array | `array_append_u32` `0x67c920` | **loc** (or: allocate a new array ourselves) |
-| Event type lookup + construct/destroy | `type_construct` `0x3dd73a0`, `type_destroy` `0x3dd7500`, `event_allocator` `0x72f6e78`, type objects captured at first send | **loc** (the plugin already knows `rs_dispatch`, `rs_challenge_dispatch` `0x516c3a0` with a different role; do not confuse) |
-| Event send (client -> local server, route 5) | `send_event` `0x733250` | **loc** (the hash `0xb1163054` event type is data, but sending is code; look from the `rs_challenge_dispatch` neighbours or from `rs_challenge_start_request_a`'s `sub_24DF710`, which is a *send* of the start event to `qword_CA64860`) |
-| Capture of the local player's attempt / slam | hook on `send_event` | **loc** (same function) |
-| Sender attribution for injected events | player-id natives hooks (`player_id_by_name`, `player_id`, `find_player_by_*`, `player_name`, `player_persona_id`) | **loc, hardest**: 5-6 expression natives, plus the ordered queue logic and `handled_events` graph hashes (probably identical hashes: they are data) |
-| Virtual participant notification | `participants_changed` `0x810e30`, `set_participants`, `order_participants` | **loc**, needed so the activity shows/handles the extra players |
+| Game `String` build/destroy | `string_assign` `0x1587620`, `string_destroy` `0x1586050`, `empty_string` | **FOUND 2026-10-28**: `rs_string_assign` `0x16eab20`, destroy = inline `rs_allocator_of`+`rs_free` (`coop_event_type_construct.md` 4) |
+| Append u32 to a native array | `array_append_u32` `0x67c920` | **not found**; write it in the plugin (layout known, leak the old block) (`coop_challenge_start.md`) |
+| Event type lookup + construct/destroy | `type_construct` `0x3dd73a0`, `type_destroy` `0x3dd7500`, `event_allocator` `0x72f6e78`, type objects captured at first send | **FOUND**: lookup by hash `rs_type_find_in_system` `0x77cee60` over registry `qword_CD7EE20[1..3007]`; construct/destroy = inline recipe with `rs_allocate` `0x16d5520`, `rs_free` `0x16d5b60`, allocator = `qword_C8BBED0` (`coop_event_type_construct.md`) |
+| Event send (client -> local server, route 5) | `send_event` `0x733250` | **FOUND**: `rs_send_networked_event` `0x2339790` (offset `0x1f39790`), same `{&type, value, &route, eid}` args (`coop_send_networked_event.md`), `probable` |
+| Capture of the local player's attempt / slam | hook on `send_event` | **FOUND**: detour the same function (18-byte clean prologue), filter record hash `**(*args[0])` |
+| Sender attribution for injected events | player-id natives hooks (`player_id_by_name`, `player_id`, `find_player_by_*`, `player_name`, `player_persona_id`) | **natives FOUND** (`0x258d820`, `0x258e080`, `0x254df20`, `0x258d8e0`, `0x2525950`; the first two have a single hookable impl), `player_persona_id` not found; graph hashes `à vérifier` by a 1.29 log (`coop_sender_attribution.md`) |
+| Virtual participant notification | `participants_changed` `0x810e30`, `set_participants`, `order_participants` | `set_participants` `0x24dd290`, `order_participants` `0x24dde80` found; `participants_changed` **not found** (possibly not needed to start) |
 | Player info for UI rows | `player_info` `0x793080`, `service_player_info` `0x6d9780` | **loc**, comfort (names on the end screen) |
 | Coop objective row | `ActivitiesChallengeStartConfigDataModel` `IsCoop` publish | **loc**, comfort; model helpers exist |
 | Celebration placement | `CoopChallengeCelebrationRuleData` graph `0x4234de87` | optional, **loc** |
@@ -275,3 +275,14 @@ Not in this plan: 1.30, a backend-side challenge authority, rewards, leaderboard
 - Are virtual ids `0x300 + slot` free on PS4 (native offline player ids seen: host 3)? To read from the participants array log in T1.
 - Party semantic: ReSkate only invites party members; OrbiSkate has no party. Proposal: invite session members within range and with
   the co-op toggle on; the invitee always keeps the right to opt out.
+
+## 7. IDA study 2026-10-28 (single agent, `eboot_129.i64`): result
+
+Fiches: `re/coop_send_networked_event.md`, `re/coop_event_type_construct.md`, `re/coop_challenge_start.md`, `re/coop_sender_attribution.md`. Renamed in IDA:
+`rs_send_networked_event` `0x2339790`, `rs_type_find_in_system` `0x77cee60`, `rs_networked_event_deserialize` `0x232f140`, `rs_allocate` `0x16d5520`, `rs_free` `0x16d5b60`, `rs_allocator_of` `0x16c9110`.
+
+- The earlier "no generic send native" (`re/throwdowns_network_event.md`) is superseded: the generic native is `rs_send_networked_event` (the only one of the 9 wrapper-builders that takes the type from its operands).
+- The four challenge event hashes appear **nowhere** in the eboot (every segment searched): they are EBX types, only reachable through that native (send) and through the type registry (construct).
+- Real path (all pieces located, `probable`): hook `rs_send_networked_event` to capture the local attempt/slam; replay with `lookup type -> construct -> fill arrays -> rs_send_networked_event`; hook `rs_player_id` / `rs_player_id_by_name` for attribution; hook `rs_challenge_start_server` to append ids (own append helper). What is **still unproven** and needs console logs (T1/T2): handler graph hashes on 1.29, that the server accepts participant ids without a native player, and that the server resolves the sender only through the id natives.
+- Remaining open items: `array_append_u32`, `participants_changed`, `player_persona_id`, the class behind vtable `+352` (not needed), `IsCoop` model publish.
+- Degraded fallback (if T2 shows the server rejects virtual ids or the sender cannot be faked): **parallel solo**. Each console runs the challenge alone (solo works first), the plugin sends the local criteria progress (from the hooked `AttemptFinishedForCriteria` payload: progress at `+4`, max at `+8` of each 0x14-byte CriteriaData) over the existing UDP relay, and draws teammates' progress in the overlay. Needs only the send hook (already located); no replay, no attribution, no shared team total.
