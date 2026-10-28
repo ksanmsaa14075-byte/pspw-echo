@@ -876,6 +876,23 @@ static void replace_store(Value core) {
             if (g_err)
                 rs_log("OrbiSkate: tree stopped: %s", g_err);
             g_err = NULL;
+            // Social's page fields, Refs included (the dump skips them): the footer prompts may hang off one.
+            {
+                Value page = presenter_data(PATH(item, MENU_CONTENT));
+                if (!g_err) {
+                    uint64_t meta = rd64(page.type), fields = rd64(meta + 0x60);
+                    unsigned count = rd16(meta + 0x2a);
+                    rs_log("OrbiSkate: social page: %u fields", count);
+                    for (unsigned i = 0; i < count && i < 128; i++) {
+                        uint64_t entry = fields + i * 24ull, child = rd64(entry + 16);
+                        Value f = field(page, rd32(entry));
+                        uint64_t at = address(f), h = at && size_of(child) == 16 ? rd64(at + 8) : 0, t = h ? type_of(h) : 0;
+                        rs_log("OrbiSkate:   f%08x kind %u size %u%s type %08x", rd32(entry), kind(child), size_of(child),
+                               t ? " ref ->" : "", t ? rd32(rd64(t)) : 0);
+                    }
+                }
+                g_err = NULL;
+            }
             // The other native pages (Hub, the third tab): looking for a LabelButton_Widget to borrow as a button blueprint.
             for (uint32_t i = 1; i <= 2 && !g_err; i++) {
                 g_dump_lines = 0;
