@@ -57,6 +57,49 @@ void hook_user_value_save(void) {
                          displaced, sizeof(displaced), &g_user_save_hook_installed);
 }
 
+// log_user_get=1: read-only log of the user values the game reads (rs_user_value_get), once per key and service: where the game looks for
+// DisableFTUE and what it finds there (console 2026-10-28: the game starts the quest tutorial at spawn although DisableFTUE is saved true).
+typedef uint64_t (*user_value_get_fn)(uint64_t, uint64_t, const char *const *, uint64_t *, uint32_t);
+static Detour g_user_get_detour;
+static volatile int g_user_get_hook_installed;
+
+static uint64_t user_value_get_hook(uint64_t out, uint64_t service, const char *const *key, uint64_t *value, uint32_t type) {
+    static char seen[160][48];
+    static volatile int count;
+    uint64_t rc = ((user_value_get_fn)g_user_get_detour.StubPtr)(out, service, key, value, type);
+    uint64_t key_text = 0;
+    char name[48];
+    if (!read_u64((uintptr_t)key, &key_text))
+        return rc;
+    read_cstr(key_text, name, sizeof(name));
+    int svc = -1;
+    for (int i = 0; i < SAVE_DB_USER_SERVICES; i++)
+        if (service && g_user_services[i] == service)
+            svc = i;
+    char tag[56];
+    snprintf(tag, sizeof(tag), "%d:%s", svc, name);
+    for (int i = 0; i < count; i++)
+        if (strcmp(seen[i], tag) == 0)
+            return rc;
+    if (count >= 160)
+        return rc;
+    snprintf(seen[count], sizeof(seen[count]), "%s", tag);
+    __sync_fetch_and_add(&count, 1);
+    uint64_t obj = 0;
+    int found = value && read_u64((uintptr_t)value, &obj) && obj && readable(obj + ADDR_USER_VALUE_TYPE, 0x18, NULL, NULL);
+    rs_log("OrbiSkate: [+%lu ms] user value read '%s' type %u service %d: %s%s", elapsed_ms(), name, type, svc,
+           found ? "found" : "not found", found && type == 4 ? (stall_u8(obj + ADDR_USER_VALUE_PAYLOAD) ? " (true)" : " (false)") : "");
+    return rc;
+}
+
+void hook_user_value_get(void) {
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x58  (17 bytes, no RIP use)
+    static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                          0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x58};
+    install_logging_hook("log_user_get", "user_value_get", &g_user_get_detour, (void *)user_value_get_hook, displaced,
+                         sizeof(displaced), &g_user_get_hook_installed);
+}
+
 // Game thread (client tick). Finds the three user value services, then gives each one its saved values once, through
 // the typed setters (rs_user_set_*), with an empty callback: the game stores them in its pending map as if the player
 // had just set them, and the save hook sees them unchanged.
@@ -125,5 +168,6 @@ void hydrate_user_values(void) {
 }
 #else
 void hook_user_value_save(void) { rs_log("OrbiSkate: local_user_values: no address for this game version"); }
+void hook_user_value_get(void) {}
 void hydrate_user_values(void) {}
 #endif
