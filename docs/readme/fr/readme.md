@@ -51,7 +51,7 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
 | Leurs planches | ✅ Marche sur console |
 | Objets posés dans une session, partagés par tous | ✅ Marche sur console |
 | Nametags (nom et distance au-dessus de chaque joueur) | ✅ Marche sur console |
-| Chat texte et journal de session (en bas à droite, le touchpad sert à taper) | 🧪 Écrit, pas encore testé |
+| Chat texte et journal de session (en bas à droite, le touchpad sert à taper) | ✅ Marche sur console |
 | Carte PLAYERS dans le menu | ✅ Marche sur console |
 | Design de leurs planches et mouvement du deck (16 os) | ✅ Marche sur console |
 | Tout le monde sur la map de l'hôte | ✅ Marche sur console |
@@ -91,7 +91,7 @@ Une phase ne commence que lorsque la précédente fonctionne sur console.
 
 ### Le menu
 
-Appuyez sur **L3 + R3** en jeu pour ouvrir le menu OrbiSkate (une notification le rappelle au démarrage). On y trouve les outils du
+Appuyez sur **L3 + R3** en jeu (modifiable dans Réglages > Contrôles : L2 + flèche droite ou votre propre combinaison) pour ouvrir le menu OrbiSkate (une notification le rappelle au démarrage). On y trouve les outils du
 skater (freecam, vue à la première personne, noclip, etc.), la map, l'heure et la météo, et la page **ONLINE**.
 
 ### En ligne
@@ -102,7 +102,7 @@ skater (freecam, vue à la première personne, noclip, etc.), la map, l'heure et
 3. Créez une session (elle prend la map où vous êtes) ou rejoignez-en une depuis le navigateur de sessions.
 
 Le journal de la session et les messages des autres joueurs s'affichent en bas à droite ; le **touchpad** ouvre le clavier du système
-pour parler. Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**.
+pour parler. Maintenez **L1+R1** et appuyez sur **D-pad haut / bas** pour remonter dans les 100 dernières lignes (le jeu ne reçoit aucune touche pendant ce temps). Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**.
 Les joueurs ne se percutent que si les deux ont activé la collision de groupe (**SETTINGS > GAMEPLAY > Skater collision** dans le menu OrbiSkate).
 
 ### 60 fps (éditeur de replay désactivé)

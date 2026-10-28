@@ -91,7 +91,7 @@ Each phase starts only once the previous one works on a console.
 
 ### The menu
 
-Press **L3 + R3** in game to open the OrbiSkate menu (a notification reminds you at start-up). It holds the skater tools (freecam,
+Press **L3 + R3** in game (changeable in Settings > Controls: L2 + D-pad right or your own button combo) to open the OrbiSkate menu (a notification reminds you at start-up). It holds the skater tools (freecam,
 first person, noclip and more), the map, time and weather, and the **ONLINE** page.
 
 ### Online
@@ -102,7 +102,7 @@ first person, noclip and more), the map, time and weather, and the **ONLINE** pa
 3. Host a session (it takes the map you are on) or join one from the session browser.
 
 The session's log and the other players' messages show in the bottom-right corner; **touchpad** opens the system keyboard to
-say something. Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page.
+say something. Hold **L1+R1** and press **D-pad up / down** to scroll back through the last 100 lines (the game gets no input meanwhile). Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page.
 Players collide only if both have party collision on (**SETTINGS > GAMEPLAY > Skater collision** in the OrbiSkate menu).
 
 ### Settings

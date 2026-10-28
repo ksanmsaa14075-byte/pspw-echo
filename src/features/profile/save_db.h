@@ -106,6 +106,9 @@ typedef struct {
 } SaveDbRipScore;
 // Copies the saved RIP score. Returns -1 while loading, 0 without a saved row, else 1.
 int save_db_rip_score(SaveDbRipScore *out);
+// Sets the RIP score (memory now, flushed to the database by the save thread). 0 if refused: the bounds are the
+// table's (0 <= score <= cap <= 1e9, cap >= 1, 1 <= level <= 10000). The next publish_rip_score tick pushes it to the game.
+int save_db_set_rip_score(int64_t score, int64_t cap, int32_t level);
 
 // Entitlements (table entitlements, ReSkate Store::entitlement). Granted by unlock_bus_stops (ReSkate's progression
 // busstop command). Thread-safe, in memory.

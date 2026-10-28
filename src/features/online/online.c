@@ -21,6 +21,7 @@ typedef struct {
 } rs_sockaddr_in;
 
 static char s_token[64];
+static char s_account[33]; // the linked account's name (GET /v1/me, device poll), "" until known
 
 // First `"key":"value"` of a flat JSON reply, copied to out. The backend never escapes the fields read here.
 static int json_str(const char *json, const char *key, char *out, size_t cap) {
@@ -39,6 +40,7 @@ static int json_str(const char *json, const char *key, char *out, size_t cap) {
 }
 
 // One JSON request. Returns the HTTP status (0 on a transport failure); the reply body is in out (NUL-terminated).
+// post: 0 GET, 1 POST (JSON body), 2 DELETE.
 static int http_json(int post, const char *path, const char *body, const char *token, char *out, size_t cap) {
     char url[160];
     snprintf(url, sizeof(url), "%s%s", RS_ONLINE_URL, path);
@@ -56,10 +58,10 @@ static int http_json(int post, const char *path, const char *body, const char *t
     sceHttpSetSendTimeOut(tmpl, ONLINE_TIMEOUT_US);
     ((int32_t (*)(int32_t, uint32_t))sceHttpSetRecvTimeOut)(tmpl, ONLINE_TIMEOUT_US); // see core/download.c
     conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
-    req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, post ? ORBIS_METHOD_POST : ORBIS_METHOD_GET, url, blen) : -1;
+    req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, post == 2 ? ORBIS_METHOD_DELETE : post ? ORBIS_METHOD_POST : ORBIS_METHOD_GET, url, blen) : -1;
     if (req >= 0) {
         char auth[96];
-        if (post)
+        if (post == 1)
             sceHttpAddRequestHeader(req, "Content-Type", "application/json", 0);
         if (token) {
             snprintf(auth, sizeof(auth), "Bearer %s", token);
@@ -116,11 +118,15 @@ static int validate_token(void) {
         return 0;
     int st = http_json(0, "/v1/me", NULL, s_token, reply, sizeof(reply));
     rs_log("OrbiSkate: online: token check -> HTTP %d", st);
-    if (st == 200)
+    if (st == 200) {
+        if (!json_str(reply, "name", s_account, sizeof(s_account)))
+            s_account[0] = 0;
         return 1;
+    }
     if (st != 401)
         return -1;
     s_token[0] = 0;
+    s_account[0] = 0;
     save_token("");
     return 0;
 }
@@ -206,7 +212,8 @@ static uint8_t s_present[32]; // bit per slot, written by the net thread only
 
 // Commands from the game thread: latest wins, taken by the net thread.
 static struct {
-    int kind; // 0 none, 1 create, 2 join, 3 leave, 4 kick (id = slot), 5 close
+    int kind; // 0 none, 1 create, 2 join, 3 leave, 4 kick (id = slot), 5 close, 6 join by code (name = code), 7 ban (id = slot),
+              // 8 unban (id = account), 9 favorite (id = host), 10 unfavorite
     char name[49], map[129], pass[65];
     int capacity;
     uint32_t id;
@@ -235,6 +242,9 @@ static char s_error[32];
 static void fetch_members(void);
 static void host_command(int kind, uint32_t slot);
 static void post_map(void);
+static void fetch_favorites(void);
+static void fetch_bans(void);
+static volatile int s_bans_req;
 // The host's map to publish: its own slot, so a create / leave / kick in s_cmd is never overwritten by it.
 static struct {
     char destination[65], name[65];
@@ -306,6 +316,20 @@ int online_request_join(uint32_t id, const char *password) {
     return 1;
 }
 
+// Join by the 6-character code of a session (any case; the backend finds it whether or not it is listed).
+int online_request_join_code(const char *code, const char *password) {
+    password = password ? password : "";
+    if (!cfg_enabled("online") || !code || !*code || strlen(code) > 8 || !json_safe(code) || !json_safe(password) || strlen(password) > 64)
+        return 0;
+    ensure_thread();
+    cmd_lock();
+    s_cmd.kind = 6;
+    snprintf(s_cmd.name, sizeof(s_cmd.name), "%s", code);
+    snprintf(s_cmd.pass, sizeof(s_cmd.pass), "%s", password);
+    cmd_unlock();
+    return 1;
+}
+
 void online_request_leave(void) {
     cmd_lock();
     s_cmd.kind = 3;
@@ -342,7 +366,7 @@ int online_recv(int *src_slot, void *buf, size_t cap) {
 
 // ---- net thread ------------------------------------------------------------------------------------------------
 
-static char s_reply[2048];
+static char s_reply[8192]; // a full session list (16 entries) or 32 favorites
 
 // 401 means the token is gone (expired, revoked): forget it and go back offline, the player pairs again.
 static int api_call(int post, const char *path, const char *body) {
@@ -392,7 +416,7 @@ static int relay_open(const char *reply) {
     const char *session = strstr(reply, "\"session\":{");
     char host[96], ticket_b64[64];
     uint8_t hello[8 + 29];
-    long port = 0, slot = 0, sid = 0;
+    long port = 0, slot = 0, sid = 0, sid2 = 0;
     uint32_t addr;
     if (!relay || !session || !json_str(relay, "host", host, sizeof(host)) || !json_num(relay, "port", &port) ||
         !json_str(relay, "ticket", ticket_b64, sizeof(ticket_b64)) || !json_num(session, "id", &sid) ||
@@ -432,6 +456,9 @@ static int relay_open(const char *reply) {
             json_str(session, "map", s_current.map, sizeof(s_current.map));
             json_str(session, "host", s_current.host, sizeof(s_current.host));
             json_str(session, "destination", s_current.destination, sizeof(s_current.destination));
+            json_str(session, "code", s_current.code, sizeof(s_current.code));
+            if (json_num(session, "host_id", &sid2))
+                s_current.host_id = (uint32_t)sid2;
             s_current.capacity = ack[3];
             s_current.locked = strstr(session, "\"locked\":true") != NULL;
             cmd_unlock();
@@ -488,6 +515,69 @@ int online_sessions(OnlineSession *out, int max, int *refreshing) {
     return n;
 }
 
+// GET /v1/favorites -> {"favorites":[{id (host), name, session_id}]}: flat objects. Only the ids are kept.
+static uint32_t s_fav[ONLINE_FAV_MAX];
+static int s_fav_count;
+
+static void fetch_favorites(void) {
+    uint32_t ids[ONLINE_FAV_MAX];
+    int n = 0;
+    if (api_call(0, "/v1/favorites", NULL) / 100 != 2)
+        return;
+    const char *arr = strchr(s_reply, '[');
+    for (const char *p = arr ? strchr(arr, '{') : NULL; p && n < ONLINE_FAV_MAX; p = strchr(p + 1, '{')) {
+        const char *e = strchr(p, '}');
+        char obj[160];
+        long v;
+        if (!e || (size_t)(e - p) >= sizeof(obj))
+            break;
+        memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
+        if (json_num(obj, "id", &v))
+            ids[n++] = (uint32_t)v;
+        p = e;
+    }
+    cmd_lock();
+    memcpy(s_fav, ids, (size_t)n * sizeof(ids[0]));
+    s_fav_count = n;
+    cmd_unlock();
+}
+
+int online_favorite(uint32_t host_id) {
+    int r = 0;
+    cmd_lock();
+    for (int i = 0; i < s_fav_count; i++)
+        r |= s_fav[i] == host_id;
+    cmd_unlock();
+    return r;
+}
+
+// Favorite taps wait here (not in s_cmd, whose single slot would keep only the last) until the net thread sends them.
+#define FAVQ_MAX 8
+static struct { uint32_t id; int on; } s_favq[FAVQ_MAX];
+static int s_favq_head, s_favq_tail;
+
+// Updated at once for the menu; the next list refresh confirms it with the server's answer.
+void online_request_favorite(uint32_t host_id, int on) {
+    if (!cfg_enabled("online") || !host_id)
+        return;
+    ensure_thread();
+    cmd_lock();
+    int at = -1;
+    for (int i = 0; i < s_fav_count; i++)
+        if (s_fav[i] == host_id)
+            at = i;
+    if (on && at < 0 && s_fav_count < ONLINE_FAV_MAX)
+        s_fav[s_fav_count++] = host_id;
+    else if (!on && at >= 0)
+        s_fav[at] = s_fav[--s_fav_count];
+    if (((s_favq_tail + 1) % FAVQ_MAX) != s_favq_head) { // full: the tap is dropped, the next refresh shows the truth
+        s_favq[s_favq_tail].id = host_id;
+        s_favq[s_favq_tail].on = on;
+        s_favq_tail = (s_favq_tail + 1) % FAVQ_MAX;
+    }
+    cmd_unlock();
+}
+
 // GET /v1/sessions -> [{id, name, map, capacity, players, locked, host}, ...]: flat objects, no nesting.
 static void fetch_list(void) {
     OnlineSession list[ONLINE_LIST_MAX];
@@ -512,6 +602,11 @@ static void fetch_list(void) {
         json_str(obj, "name", o->name, sizeof(o->name));
         json_str(obj, "map", o->map, sizeof(o->map));
         json_str(obj, "host", o->host, sizeof(o->host));
+        json_str(obj, "code", o->code, sizeof(o->code));
+        json_str(obj, "destination", o->destination, sizeof(o->destination));
+        json_str(obj, "names", o->names, sizeof(o->names));
+        if (json_num(obj, "host_id", &v))
+            o->host_id = (uint32_t)v;
         if (json_num(obj, "players", &v))
             o->players = (int)v;
         if (json_num(obj, "capacity", &v))
@@ -524,6 +619,7 @@ static void fetch_list(void) {
     memcpy(s_list, list, (size_t)n * sizeof(list[0]));
     s_list_count = n;
     cmd_unlock();
+    fetch_favorites();
 }
 
 static void handle_command(void) {
@@ -543,7 +639,7 @@ static void handle_command(void) {
         leave_session();
         return;
     }
-    if (c.kind >= 4) {
+    if (c.kind != 1 && c.kind != 2 && c.kind != 6) {
         host_command(c.kind, c.id);
         return;
     }
@@ -560,12 +656,15 @@ static void handle_command(void) {
         snprintf(body, sizeof(body), "{\"name\":\"%s\",\"capacity\":%d,\"map\":\"%s\",\"password\":\"%s\"}", c.name,
                  c.capacity, c.map, c.pass);
         st = api_call(1, "/v1/sessions", body);
+    } else if (c.kind == 6) {
+        snprintf(body, sizeof(body), "{\"code\":\"%s\",\"password\":\"%s\"}", c.name, c.pass);
+        st = api_call(1, "/v1/sessions/join-by-code", body);
     } else {
         snprintf(path, sizeof(path), "/v1/sessions/%lu/join", (unsigned long)c.id);
         snprintf(body, sizeof(body), "{\"password\":\"%s\"}", c.pass);
         st = api_call(1, path, body);
     }
-    rs_log("OrbiSkate: online: %s -> HTTP %d", c.kind == 1 ? "create session" : "join session", st);
+    rs_log("OrbiSkate: online: %s -> HTTP %d", c.kind == 1 ? "create session" : c.kind == 6 ? "join by code" : "join session", st);
     if (st / 100 != 2 && !json_str(s_reply, "error", s_error, sizeof(s_error)))
         snprintf(s_error, sizeof(s_error), st ? "http_%d" : "unreachable", st);
     if (st / 100 != 2 || !relay_open(s_reply)) {
@@ -656,6 +755,8 @@ static int pair(void) {
         st = http_json(1, "/v1/device/poll", body, NULL, reply, sizeof(reply));
         if (st == 200 && json_str(reply, "token", s_token, sizeof(s_token))) {
             save_token(s_token);
+            if (!json_str(strstr(reply, "\"account\"") ? strstr(reply, "\"account\"") : reply, "name", s_account, sizeof(s_account)))
+                s_account[0] = 0;
             s_code[0] = 0;
             s_state = ONLINE_LOGGED_IN;
             rs_log("OrbiSkate: online: paired, logged in");
@@ -717,13 +818,14 @@ static void *online_thread(void *arg) {
                 pair();
         }
         // A create or join with no token (or a rejected one): show the pairing code first; the request waits and runs once paired.
-        if (s_state == ONLINE_OFFLINE && !s_token[0] && (s_cmd.kind == 1 || s_cmd.kind == 2))
+        if (s_state == ONLINE_OFFLINE && !s_token[0] && (s_cmd.kind == 1 || s_cmd.kind == 2 || s_cmd.kind == 6))
             if (!pair()) { // code expired or server unreachable: drop the request instead of asking again
                 cmd_lock();
                 s_cmd.kind = 0;
                 cmd_unlock();
             }
         handle_command();
+        drain_favorites();
         if (s_list_req) {
             if (s_state == ONLINE_OFFLINE && s_token[0])
                 connect_backend();
@@ -733,6 +835,10 @@ static void *online_thread(void *arg) {
         }
         if (s_state == ONLINE_IN_SESSION && s_map_req)
             post_map();
+        if (s_state == ONLINE_IN_SESSION && s_bans_req) {
+            s_bans_req = 0;
+            fetch_bans();
+        }
         if (s_state == ONLINE_IN_SESSION && s_members_req) {
             s_members_req = 0;
             fetch_members();
@@ -773,6 +879,70 @@ void online_request_kick(int slot) {
     s_cmd.id = (uint32_t)slot;
     cmd_unlock();
 }
+void online_request_ban(int slot) {
+    if (slot < 0 || slot > 255)
+        return;
+    cmd_lock();
+    s_cmd.kind = 7;
+    s_cmd.id = (uint32_t)slot;
+    cmd_unlock();
+}
+void online_request_unban(uint32_t account_id) {
+    cmd_lock();
+    s_cmd.kind = 8;
+    s_cmd.id = account_id;
+    cmd_unlock();
+}
+void online_request_bans(void) { s_bans_req = 1; }
+
+static OnlineBan s_bans[ONLINE_BANS_MAX];
+static int s_ban_count;
+
+int online_bans(OnlineBan *out, int max) {
+    if (s_state != ONLINE_IN_SESSION)
+        return 0;
+    cmd_lock();
+    int n = s_ban_count < max ? s_ban_count : max;
+    memcpy(out, s_bans, (size_t)n * sizeof(*out));
+    cmd_unlock();
+    return n;
+}
+
+// GET /v1/sessions/{id}/bans -> {"bans":[{account_id, name}]} (host only: 403 for a guest leaves the list empty).
+static void fetch_bans(void) {
+    char path[48];
+    OnlineBan rows[ONLINE_BANS_MAX];
+    int n = 0;
+    snprintf(path, sizeof(path), "/v1/sessions/%lu/bans", (unsigned long)s_session);
+    int st = api_call(0, path, NULL);
+    if (st == 200) {
+        const char *arr = strchr(s_reply, '[');
+        for (const char *p = arr ? strchr(arr, '{') : NULL; p && n < ONLINE_BANS_MAX; p = strchr(p + 1, '{')) {
+            const char *e = strchr(p, '}');
+            char obj[160];
+            long v;
+            if (!e || (size_t)(e - p) >= sizeof(obj))
+                break;
+            memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
+            if (!json_num(obj, "account_id", &v))
+                continue;
+            memset(&rows[n], 0, sizeof(rows[n]));
+            rows[n].account_id = (uint32_t)v;
+            json_str(obj, "name", rows[n].name, sizeof(rows[n].name));
+            n++;
+            p = e;
+        }
+    } else if (st / 100 == 2 || st == 403) {
+        n = 0;
+    } else {
+        return; // transport failure: keep the last list
+    }
+    cmd_lock();
+    memcpy(s_bans, rows, (size_t)n * sizeof(rows[0]));
+    s_ban_count = n;
+    cmd_unlock();
+}
+
 void online_request_close(void) {
     cmd_lock();
     s_cmd.kind = 5;
@@ -798,6 +968,36 @@ int online_members(OnlineMember *out, int max) {
     return n;
 }
 
+static int slot_lookup(int slot, OnlineMember *m) {
+    OnlineMember all[ONLINE_MEMBERS_MAX];
+    int n = online_members(all, ONLINE_MEMBERS_MAX);
+    for (int i = 0; i < n; i++)
+        if (all[i].slot == slot) {
+            *m = all[i];
+            return 1;
+        }
+    return 0;
+}
+static int copy_out(char *out, size_t cap, const char *s) {
+    if (!out || !cap)
+        return 0;
+    size_t n = strlen(s);
+    if (n >= cap)
+        n = cap - 1;
+    memcpy(out, s, n), out[n] = 0;
+    return (int)n;
+}
+int online_slot_name(int slot, char *out, size_t cap) {
+    OnlineMember m;
+    return copy_out(out, cap, slot_lookup(slot, &m) ? m.name : "");
+}
+int online_slot_label(int slot, char *out, size_t cap) {
+    OnlineMember m;
+    if (!slot_lookup(slot, &m))
+        return copy_out(out, cap, ""), 0;
+    return copy_out(out, cap, m.host ? "HOST" : !strcmp(m.tag, "creator") ? "CONTENT CREATOR" : "PLAYER");
+}
+
 const char *online_ended(void) { return s_state == ONLINE_IN_SESSION ? NULL : s_ended; }
 const char *online_last_error(void) { return s_error[0] ? s_error : NULL; }
 
@@ -820,7 +1020,7 @@ static void fetch_members(void) {
     long v;
     for (const char *p = strchr(list, '{'); p && n < ONLINE_MEMBERS_MAX; p = strchr(p, '{')) {
         const char *e = strchr(p, '}');
-        char obj[160];
+        char obj[200];
         if (!e || (size_t)(e - p) >= sizeof(obj))
             break;
         memcpy(obj, p, (size_t)(e - p)), obj[e - p] = 0;
@@ -830,6 +1030,7 @@ static void fetch_members(void) {
         memset(m, 0, sizeof(*m));
         m->slot = (int)v;
         json_str(obj, "name", m->name, sizeof(m->name));
+        json_str(obj, "tag", m->tag, sizeof(m->tag));
         m->host = strstr(obj, "\"host\":true") != NULL;
         m->connected = strstr(obj, "\"connected\":true") != NULL;
         if (e[1] == ']') // end of the members array: the session object may follow
@@ -846,6 +1047,8 @@ static void fetch_members(void) {
     }
     cmd_unlock();
 }
+
+const char *online_account_name(void) { return s_account; }
 
 int online_is_host(void) {
     int slot = online_slot(), host = -1;
@@ -888,14 +1091,35 @@ static void post_map(void) {
     cmd_unlock();
 }
 
-static void host_command(int kind, uint32_t slot) {
-    char path[64], body[32];
+static void drain_favorites(void) {
+    for (;;) {
+        cmd_lock();
+        if (s_favq_head == s_favq_tail) {
+            cmd_unlock();
+            return;
+        }
+        const uint32_t id = s_favq[s_favq_head].id;
+        const int on = s_favq[s_favq_head].on;
+        s_favq_head = (s_favq_head + 1) % FAVQ_MAX;
+        cmd_unlock();
+        char path[48];
+        snprintf(path, sizeof(path), "/v1/favorites/%lu", (unsigned long)id);
+        const int st = api_call(on ? 1 : 2, path, on ? "{}" : NULL);
+        rs_log("OrbiSkate: online: %s host %lu -> HTTP %d", on ? "favorite" : "unfavorite", (unsigned long)id, st);
+    }
+}
+
+static void host_command(int kind, uint32_t id) {
+    char path[64], body[40];
+    const char *what;
+    int st;
     if (s_state != ONLINE_IN_SESSION)
         return;
-    snprintf(path, sizeof(path), "/v1/sessions/%lu/%s", (unsigned long)s_session, kind == 4 ? "kick" : "close");
-    snprintf(body, sizeof(body), "{\"slot\":%lu}", (unsigned long)slot);
-    int st = api_call(1, path, kind == 4 ? body : "");
-    rs_log("OrbiSkate: online: %s %lu -> HTTP %d", kind == 4 ? "kick slot" : "close session", (unsigned long)slot, st);
+    what = kind == 4 ? "kick" : kind == 7 ? "ban" : kind == 8 ? "unban" : "close";
+    snprintf(path, sizeof(path), "/v1/sessions/%lu/%s", (unsigned long)s_session, what);
+    snprintf(body, sizeof(body), kind == 8 ? "{\"account_id\":%lu}" : "{\"slot\":%lu}", (unsigned long)id);
+    st = api_call(1, path, kind == 5 ? "" : body);
+    rs_log("OrbiSkate: online: %s %lu -> HTTP %d", what, (unsigned long)id, st);
     s_error[0] = 0;
     if (st / 100 != 2 && !json_str(s_reply, "error", s_error, sizeof(s_error)))
         snprintf(s_error, sizeof(s_error), "http_%d", st);
@@ -904,5 +1128,7 @@ static void host_command(int kind, uint32_t slot) {
         relay_close();
     } else {
         s_members_req = 1;
+        if (kind == 7 || kind == 8)
+            s_bans_req = 1;
     }
 }

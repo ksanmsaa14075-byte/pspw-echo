@@ -14,7 +14,10 @@ extern "C" {
 typedef struct {
     // Label anchor (its bottom centre) in screen heights from the centre: x right (-aspect..aspect), y up (-1..1).
     float x[NAMETAG_SLOTS], y[NAMETAG_SLOTS];
-    char label[NAMETAG_SLOTS][48]; // "" = not shown
+    char label[NAMETAG_SLOTS][64]; // "" = not shown; "ROLE\x1fname\tdistance" (ui.cpp rs_ui_labels draws ROLE as a coloured badge)
+    // nametag_dots: 1 = a dot on the head (too far for a name), x/y as above; 2 = off screen, x/y only give the direction from the
+    // centre (the overlay pushes the dot out to the edge). 0 = none.
+    uint8_t dot[NAMETAG_SLOTS];
     uint64_t at_us;                // when the tick made it
 } NametagFrame;
 

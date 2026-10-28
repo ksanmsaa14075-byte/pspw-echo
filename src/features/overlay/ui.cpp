@@ -222,17 +222,34 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
         width[i] = 0;
         if (!text[i] || !text[i][0])
             continue;
-        const char *tab = strchr(text[i], '\t'), *name_end = tab ? tab : text[i] + strlen(text[i]);
+        // "ROLE\x1fname\tdistance": the role is a coloured badge before the name (ReSkate role_badge.h colours).
+        const char *us = strchr(text[i], '\x1f'), *role = us ? text[i] : "", *role_end = us ? us : text[i];
+        const char *nm = us ? us + 1 : text[i];
+        const char *tab = strchr(nm, '\t'), *name_end = tab ? tab : nm + strlen(nm);
         const char *detail = tab ? tab + 1 : "";
-        ImVec2 name = bold->CalcTextSizeA(name_px, FLT_MAX, 0.f, text[i], name_end);
+        const size_t rl = (size_t)(role_end - role);
+        const ImU32 rcol = rl == 4 && !strncmp(role, "HOST", 4)    ? IM_COL32(0x5e, 0xc8, 0xff, 255)  // host: blue
+                           : rl == 15 && !strncmp(role, "CONTENT", 7) ? IM_COL32(0xff, 0xc8, 0x3c, 255) // content creator: gold
+                                                                       : IM_COL32(190, 192, 198, 255);   // player: grey
+        const float role_px = name_px * 0.6f;
+        ImVec2 rsz = rl ? bold->CalcTextSizeA(role_px, FLT_MAX, 0.f, role, role_end) : ImVec2(0.f, 0.f);
+        const float badge_w = rl ? rsz.x + 12.f : 0.f;
+        ImVec2 name = bold->CalcTextSizeA(name_px, FLT_MAX, 0.f, nm, name_end);
         ImVec2 dist = detail[0] ? body->CalcTextSizeA(detail_px, FLT_MAX, 0.f, detail) : ImVec2(0.f, 0.f);
-        float w = pad * 2.f + name.x + (detail[0] ? gap + dist.x : 0.f);
+        float w = pad * 2.f + (rl ? badge_w + gap : 0.f) + name.x + (detail[0] ? gap + dist.x : 0.f);
         w = w > (float)RS_UI_W ? (float)RS_UI_W : w;
         float y = (float)(i * RS_LABEL_H) + top;
         dl->AddRectFilled(ImVec2(0.f, y), ImVec2(w, y + h), IM_COL32(26, 26, 26, 255), h * 0.5f);
-        dl->AddText(bold, name_px, ImVec2(pad, y + (h - name.y) * 0.5f), IM_COL32(245, 245, 245, 255), text[i], name_end);
+        float nx = pad;
+        if (rl) {
+            const float bh = rsz.y + 4.f, by = y + (h - bh) * 0.5f;
+            dl->AddRectFilled(ImVec2(pad - 4.f, by), ImVec2(pad - 4.f + badge_w, by + bh), rcol, bh * 0.3f);
+            dl->AddText(bold, role_px, ImVec2(pad + 2.f, by + 2.f), IM_COL32(18, 18, 22, 255), role, role_end);
+            nx = pad - 4.f + badge_w + gap;
+        }
+        dl->AddText(bold, name_px, ImVec2(nx, y + (h - name.y) * 0.5f), IM_COL32(245, 245, 245, 255), nm, name_end);
         if (detail[0])
-            dl->AddText(body, detail_px, ImVec2(pad + name.x + gap, y + (h - dist.y) * 0.5f), IM_COL32(150, 152, 158, 255), detail);
+            dl->AddText(body, detail_px, ImVec2(nx + name.x + gap, y + (h - dist.y) * 0.5f), IM_COL32(150, 152, 158, 255), detail);
         width[i] = clampi((int)w + 1, 0, RS_UI_W);
     }
     ImGui::Render();

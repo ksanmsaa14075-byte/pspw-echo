@@ -34,7 +34,10 @@ attr_public uint32_t g_pluginVersion = RS_VERSION_HEX;
 static void notify_loaded(void) {
     logo_start();
     rs_notify("OrbiSkate " RS_VERSION "\nMade by interverti and Ex");
-    rs_notify("L3+R3 to open the OrbiSkate menu");
+    char combo[48], text[96];
+    overlay_pad_combo_name(combo, sizeof(combo));
+    snprintf(text, sizeof(text), "%s to open the OrbiSkate menu", combo);
+    rs_notify(text);
 }
 
 static volatile int g_plugin_inited = 0;

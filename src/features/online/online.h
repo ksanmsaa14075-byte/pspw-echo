@@ -25,6 +25,7 @@ const char *online_pairing_code(void); // NULL outside ONLINE_PAIRING
 // sends and receives never block. Follow a request with online_state() / online_slot().
 int online_request_create(const char *name, int capacity, const char *map, const char *password); // 0 if refused
 int online_request_join(uint32_t session_id, const char *password);
+int online_request_join_code(const char *code, const char *password); // POST /v1/sessions/join-by-code
 void online_request_leave(void);
 
 // Session catalog (GET /v1/sessions): online_request_list() asks the net thread for it, online_sessions() copies the last one.
@@ -33,6 +34,9 @@ typedef struct {
     char name[49], map[65], host[33];
     char destination[65]; // the host's current travel destination id (online_request_map), "" until it says
     int players, capacity, locked;
+    char code[8];     // the 6-character join code (online_request_join_code)
+    uint32_t host_id; // the host's account id (favorites)
+    char names[256];  // the players' account names, comma-joined, host first ("alice,bob")
 } OnlineSession;
 #define ONLINE_LIST_MAX 16
 void online_request_list(void);
@@ -54,16 +58,39 @@ typedef struct {
     int slot;
     char name[33];
     int host, connected;
+    char tag[16]; // "" or "creator" (content creator badge)
 } OnlineMember;
 #define ONLINE_MEMBERS_MAX 32
 int online_current(OnlineSession *out);
 void online_request_members(void);
 int online_members(OnlineMember *out, int max);
+// Per-slot lookups from the members (kept fresh by the relay's join / leave events, no menu needed). Thread-safe: they copy
+// into the caller's buffer (cap >= 1) and return the length written. A slot not known yet gives "" (name) / 0 (label).
+// online_slot_name: the account name. online_slot_label: "HOST" for the host (wins), else "CONTENT CREATOR" if tag is
+// "creator", else "PLAYER"; 0 and "" when the slot is not a known member.
+int online_slot_name(int slot, char *out, size_t cap);
+int online_slot_label(int slot, char *out, size_t cap);
 void online_request_kick(int slot);
 void online_request_close(void);
+// Bans (host only): ban = kick + the player cannot come back; online_bans() is refreshed on online_request_bans() and after
+// a ban / unban.
+typedef struct {
+    uint32_t account_id;
+    char name[33];
+} OnlineBan;
+#define ONLINE_BANS_MAX 16
+void online_request_ban(int slot);
+void online_request_unban(uint32_t account_id);
+void online_request_bans(void);
+int online_bans(OnlineBan *out, int max);
+// Favorite hosts (GET /v1/favorites, refreshed with the session list).
+#define ONLINE_FAV_MAX 32
+int online_favorite(uint32_t host_id);
+void online_request_favorite(uint32_t host_id, int on);
 // The map the host is on (host only): POST /v1/sessions/{id}/map, then online_current().destination; guests are told
 // by the relay (EVENT 5) and read it back with the members. online_is_host(): 1 host, 0 guest, -1 not known yet.
 void online_request_map(const char *destination, const char *name);
 int online_is_host(void);
+const char *online_account_name(void); // the linked account's name, "" until the backend said (not a PSN name)
 const char *online_ended(void);      // why the last session ended (kicked, closed), NULL in a session or if left on purpose
 const char *online_last_error(void); // server error code of the last failed join / create / host action ("wrong_password"...)

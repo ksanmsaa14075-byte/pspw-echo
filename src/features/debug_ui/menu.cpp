@@ -249,6 +249,29 @@ static bool toggle_row(const char *label, const char *hint, bool &value, bool av
     return clicked;
 }
 
+// A tall row that cycles through `count` named options when pressed. Returns true when it changed `index`.
+static bool choice_row(const char *label, const char *hint, int &index, const char *const *names, int count) {
+    ImGui::PushID(label);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x, height = px(54);
+    const bool clicked = ImGui::Selectable("##choice", false, ImGuiSelectableFlags_None, ImVec2(width, height));
+    const bool focused = item_focused();
+    if (clicked)
+        index = (index + 1) % count;
+    if (focused)
+        s_hint = hint;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 end(at.x + width, at.y + height);
+    console_frame(draw, at, end, focused, false);
+    const ImVec2 text = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, label);
+    draw->AddText(s_bold, px(17), ImVec2(at.x + px(18), at.y + (height - text.y) * .5f), paper, label);
+    const char *state = names[index];
+    const ImVec2 size = s_bold->CalcTextSizeA(px(17), FLT_MAX, 0, state);
+    draw->AddText(s_bold, px(17), ImVec2(end.x - px(24) - size.x, at.y + (height - size.y) * .5f), focused ? paper : blue, state);
+    ImGui::PopID();
+    return clicked;
+}
+
 // A row ReSkate has and the PS4 not yet: greyed, "NOT YET" at its end.
 static void not_yet(const char *label, const char *hint) {
     bool off = false;
@@ -668,15 +691,20 @@ static void draw_home_page(void) {
 // ReSkate's multiplayer pages (Extension/UI/Overlay/multiplayer_lobbies.cpp, multiplayer_menu.cpp host_page,
 // multiplayer_session.cpp session_page) on one page: the session we are in and its players, or the host form and the browser.
 // Text (name, passwords) comes from the system keyboard (features/online/ime.c).
-enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN };
+enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD };
 static int s_ime_for;
 static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
 static int s_host_capacity = 8;
 static bool s_host_locked;
+static bool s_host_name_typed; // the player typed a name: the account's default stops following
 static uint32_t s_join_id; // the locked session the password is for
 static bool s_hide_full, s_hide_locked;
 static int s_map_filter, s_sort; // 0 every map; sort: most players, name, map
 static int s_kick_armed = -1;    // slot whose kick waits for a second press
+static int s_ban_armed = -1;     // same for the ban (Square)
+static bool s_fav_only, s_my_map_only;
+static char s_join_code[8];      // typed on "JOIN WITH A CODE"
+static int s_code_join;          // 0 idle, 1 code join sent, 2 seen joining: a wrong_password answer then asks for the password
 
 static void wipe(char *text, size_t size) {
     volatile char *p = text;
@@ -701,11 +729,18 @@ static bool keyboard_running(void) {
         return true;
     if (r == IME_DONE) {
         if (s_ime_for == IME_FOR_NAME && text[0])
-            snprintf(s_host_name, sizeof(s_host_name), "%s", text);
+            snprintf(s_host_name, sizeof(s_host_name), "%s", text), s_host_name_typed = true;
         else if (s_ime_for == IME_FOR_PASSWORD)
             snprintf(s_host_pass, sizeof(s_host_pass), "%s", text);
         else if (s_ime_for == IME_FOR_JOIN && text[0])
             online_request_join(s_join_id, text);
+        else if (s_ime_for == IME_FOR_CODE) {
+            snprintf(s_join_code, sizeof(s_join_code), "%.6s", text);
+            for (char *c = s_join_code; *c; c++)
+                if (*c >= 'a' && *c <= 'z')
+                    *c = (char)(*c - 'a' + 'A');
+        } else if (s_ime_for == IME_FOR_CODE_PASSWORD && text[0])
+            s_code_join = online_request_join_code(s_join_code, text) ? 1 : 0;
     }
     wipe(text, sizeof(text));
     s_ime_for = IME_FOR_NONE;
@@ -721,8 +756,10 @@ static const char *error_text(const char *code) {
         return "That session is full.";
     if (!strcmp(code, "kicked"))
         return "The host removed you from that session.";
+    if (!strcmp(code, "banned_from_session"))
+        return "The host banned you from that session.";
     if (!strcmp(code, "no_session"))
-        return "That session is no longer open.";
+        return "No open session has that code, or it is no longer open.";
     if (!strcmp(code, "bad_session"))
         return "The server refused the session settings.";
     if (!strcmp(code, "name_not_allowed"))
@@ -756,6 +793,8 @@ static void draw_session_card(int state) {
     snprintf(text, sizeof(text), "%d / %d", count, cur.capacity);
     info_row("Players", text);
     info_row("Password", cur.locked ? "Required" : "None");
+    if (hosting && cur.code[0])
+        info_row("Join code", cur.code);
     if (const char *e = error_text(online_last_error()))
         warn(e);
     const RowButton buttons[2] = {{"LEAVE SESSION", true, false, hosting ? "Leave; the next player becomes the host." : "Leave the session."},
@@ -779,11 +818,14 @@ static void draw_session_card(int state) {
     for (int i = 0; i < count; i++) {
         const OnlineMember &m = members[i];
         const bool self = m.slot == me, can_kick = hosting && !self && !m.host;
-        char id[24], side[48];
+        char id[24], side[80];
         snprintf(id, sizeof(id), "member%d", m.slot);
         snprintf(side, sizeof(side), "%s%s%s", m.host ? "HOST" : "", self ? (m.host ? "  YOU" : "YOU") : "",
-                 !m.connected ? "  connecting" : can_kick ? (s_kick_armed == m.slot ? "  Cross again: kick" : "  Cross: kick") : "");
+                 !m.connected ? "  connecting"
+                 : can_kick   ? (s_kick_armed == m.slot ? "  Cross again: kick" : s_ban_armed == m.slot ? "  Square again: ban" : "  Cross: kick  Square: ban")
+                              : "");
         if (list_row(id, m.name[0] ? m.name : "Player", side, self, can_kick)) {
+            s_ban_armed = -1;
             if (s_kick_armed == m.slot) {
                 online_request_kick(m.slot);
                 s_kick_armed = -1;
@@ -791,14 +833,45 @@ static void draw_session_card(int state) {
                 s_kick_armed = m.slot;
             }
         }
+        if (can_kick && item_focused() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false)) {
+            s_kick_armed = -1;
+            if (s_ban_armed == m.slot) {
+                online_request_ban(m.slot);
+                s_ban_armed = -1;
+            } else {
+                s_ban_armed = m.slot;
+            }
+        }
     }
     if (hosting)
-        note("A removed player cannot join this session again.");
+        note("A kicked player cannot join this session again. A banned one is listed below and can be allowed back.");
     end_card();
+
+    if (hosting) { // the host's BANS list: Cross lifts a ban
+        static double s_bans_at = -100.0;
+        if (ImGui::GetTime() - s_bans_at > 10.0) {
+            online_request_bans();
+            s_bans_at = ImGui::GetTime();
+        }
+        OnlineBan bans[ONLINE_BANS_MAX];
+        const int ban_count = online_bans(bans, ONLINE_BANS_MAX);
+        begin_card("BANS", nullptr);
+        if (ban_count == 0)
+            note("No banned player.");
+        for (int i = 0; i < ban_count; i++) {
+            char id[24];
+            snprintf(id, sizeof(id), "ban%u", bans[i].account_id);
+            if (list_row(id, bans[i].name[0] ? bans[i].name : "Player", "Cross: unban", false, true))
+                online_request_unban(bans[i].account_id);
+        }
+        end_card();
+    }
 }
 
 static void draw_host_card(int state) {
     begin_card("HOST A SESSION", nullptr);
+    if (!s_host_name_typed && online_account_name()[0])
+        snprintf(s_host_name, sizeof(s_host_name), "%s's session", online_account_name());
     const bool editable = state != ONLINE_JOINING && state != ONLINE_CONNECTING;
     field("Name", "Cross opens the keyboard.");
     if (list_row("host-name", s_host_name, "Cross: edit", false, editable))
@@ -823,7 +896,7 @@ static void draw_host_card(int state) {
     const bool ready = editable && s_host_name[0] && (!s_host_locked || s_host_pass[0]);
     if (primary_button("CREATE SESSION", ready, "Host this session on OrbiSkateBackend.")) {
         online_request_create(s_host_name, s_host_capacity, map, s_host_locked ? s_host_pass : "");
-        s_kick_armed = -1;
+        s_kick_armed = s_ban_armed = -1;
     }
     if (s_host_locked && !s_host_pass[0])
         note("Enter a password or turn off Require password.");
@@ -853,10 +926,14 @@ static void draw_browser_card(int state) {
     }
     s_map_filter = s_map_filter > map_count ? 0 : s_map_filter;
     int rows[ONLINE_LIST_MAX], shown = 0;
+    const int here = session_map_here(); // MY MAP: the sessions on the map we are on
     for (int i = 0; i < count; i++) {
         const OnlineSession &s = list[i];
+        const bool on_my_map = here >= 0 && (s.destination[0] ? !strcmp(s.destination, travel_destination_id(here))
+                                                              : !strcmp(s.map, travel_destination_name(here)));
         if ((s_hide_full && s.players >= s.capacity) || (s_hide_locked && s.locked) ||
-            (s_map_filter && strcmp(s.map, maps[s_map_filter - 1])))
+            (s_map_filter && strcmp(s.map, maps[s_map_filter - 1])) || (s_fav_only && !online_favorite(s.host_id)) ||
+            (s_my_map_only && !on_my_map))
             continue;
         rows[shown++] = i;
     }
@@ -886,6 +963,8 @@ static void draw_browser_card(int state) {
     slider_int("##session-map", &s_map_filter, 0, map_count, map_label);
     toggle_row("Hide full", "Leave out the sessions with no free place.", s_hide_full);
     toggle_row("Hide locked", "Leave out the sessions that need a password.", s_hide_locked);
+    toggle_row("Favorites only", "Only the sessions of the hosts you starred (Square on a session).", s_fav_only);
+    toggle_row("My map only", "Only the sessions on the map you are on now.", s_my_map_only, here >= 0, "Not on a travel map.");
     if (primary_button("REFRESH##sessions", !refreshing, "Ask OrbiSkateBackend for the open sessions again.")) {
         online_request_list();
         s_listed_at = ImGui::GetTime();
@@ -901,9 +980,17 @@ static void draw_browser_card(int state) {
         char id[24], side[120];
         snprintf(id, sizeof(id), "session%u", s.id);
         const bool full = s.players >= s.capacity;
-        snprintf(side, sizeof(side), "%s%s%s  %d / %d%s", s.host, s.map[0] ? "  " : "", s.map, s.players, s.capacity,
-                 full ? "  FULL" : s.locked ? "  PASSWORD" : "");
-        if (list_row(id, s.name[0] ? s.name : "Session", side, false, !full && state != ONLINE_JOINING)) {
+        snprintf(side, sizeof(side), "%s%s%s%s  %d / %d%s", online_favorite(s.host_id) ? "* " : "", s.host, s.map[0] ? "  " : "", s.map,
+                 s.players, s.capacity, full ? "  FULL" : s.locked ? "  PASSWORD" : "");
+        const bool pressed = list_row(id, s.name[0] ? s.name : "Session", side, false, !full && state != ONLINE_JOINING);
+        if (s.names[0]) {
+            char who[270];
+            snprintf(who, sizeof(who), "Players: %s", s.names);
+            note(who);
+        }
+        if (item_focused() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false))
+            online_request_favorite(s.host_id, !online_favorite(s.host_id));
+        if (pressed) {
             if (s.locked) {
                 s_join_id = s.id;
                 open_keyboard(IME_FOR_JOIN, "Session password", "", 64);
@@ -912,55 +999,118 @@ static void draw_browser_card(int state) {
             }
         }
     }
+    if (shown)
+        note("Square on a session stars its host (*).");
     end_card();
 }
 
+// JOIN WITH A CODE: the 6-character code of a session (its host reads it on their SESSION page). The password is asked
+// only when the server answers wrong_password.
+static void draw_code_card(int state) {
+    begin_card("JOIN WITH A CODE", nullptr);
+    const bool editable = state != ONLINE_JOINING && state != ONLINE_CONNECTING;
+    field("Code", "Cross opens the keyboard.");
+    if (list_row("join-code", s_join_code[0] ? s_join_code : "(none)", "Cross: edit", false, editable))
+        open_keyboard(IME_FOR_CODE, "Session code", s_join_code, 8);
+    if (primary_button("JOIN##code", editable && strlen(s_join_code) == 6, "Join the session with that code."))
+        s_code_join = online_request_join_code(s_join_code, "") ? 1 : 0;
+    end_card();
+}
+
+// After a code join: a wrong_password answer opens the password keyboard once; anything else ends the follow-up.
+// ponytail: if the join fails faster than one menu frame, JOINING is never seen and no prompt comes; press JOIN again.
+static void code_join_followup(int state) {
+    if (!s_code_join)
+        return;
+    if (state == ONLINE_JOINING) {
+        s_code_join = 2;
+        return;
+    }
+    if (s_code_join == 2) {
+        s_code_join = 0;
+        const char *e = online_last_error();
+        if (e && !strcmp(e, "wrong_password"))
+            open_keyboard(IME_FOR_CODE_PASSWORD, "Session password", "", 64);
+    }
+}
+
+static void draw_players_card(void);
+
+// ReSkate splits its multiplayer menu the same way: the connection on one side, the sessions on the other.
 static void draw_online_page(void) {
-    begin_card("CONNECTION", "OrbiSkateBackend");
-    // The net thread does the disconnect / reconnect; online_start() only starts it (no socket on the game thread).
-    if (cfg_toggle("Online", "Off: no connection to OrbiSkateBackend, no sessions, the game plays offline.", "online") &&
-        cfg_enabled("online"))
-        online_start();
+    static const char *const k_tabs[] = {"STATUS", "SESSION", "VOICE"};
     const bool on = cfg_enabled("online") != 0;
-    int state = online_state();
-    static const char *const k_states[] = {"Not connected", "Linked", "Joining a session", "In a session", "Pairing", "Connecting"};
-    info_row("Status", !on ? "Offline" : k_states[state >= 0 && state <= ONLINE_CONNECTING ? state : 0]);
-    if (on) {
-        info_row("Backend", RS_ONLINE_RELAY_HOST);
+    const bool typing = on && keyboard_running();
+    const int tab = category_tabs(k_tabs, 3);
+    const int state = online_state();
+    const char *code = on ? online_pairing_code() : nullptr;
+    if (tab == 0) {
+        begin_card("CONNECTION", "OrbiSkateBackend");
+        // The net thread does the disconnect / reconnect; online_start() only starts it (no socket on the game thread).
+        if (cfg_toggle("Online", "Off: no connection to OrbiSkateBackend, no sessions, the game plays offline.", "online") &&
+            cfg_enabled("online"))
+            online_start();
+        static const char *const k_states[] = {"Not connected", "Linked", "Joining a session", "In a session", "Pairing", "Connecting"};
+        info_row("Status", !on ? "Offline" : k_states[state >= 0 && state <= ONLINE_CONNECTING ? state : 0]);
+        if (on) {
+            info_row("Backend", RS_ONLINE_RELAY_HOST);
+            if (online_account_name()[0])
+                info_row("Account", online_account_name());
+            if (code) {
+                info_row("Link code", code);
+                note("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
+            }
+        } else
+            note("The game keeps playing offline. Turn Online on to create or join a session.");
+        end_card();
+        if (!on)
+            return end_tabs();
+        begin_card("OPTIONS", "Seen by the players around you");
         cfg_toggle("Nametags", "Each player's name and distance over their skater, with the menu closed.", "nametags");
         cfg_toggle("Text chat", "The session's log and the players' messages in the bottom-right corner; the touchpad opens the system keyboard.",
                    "chat");
-        bool voice = voice_enabled() != 0;
-        if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
-            voice_set_enabled(voice);
-        info_row("Voice", voice_status());
+        cfg_toggle("Nametag dots", "Players too far for a name, or off screen, show as a dot (at the screen's edge when off screen).",
+                   "nametag_dots");
         info_row("Player collision", remote_collision_status());
-    } else
-        note("The game keeps playing offline. Turn Online on to create or join a session.");
-    end_card();
-    if (!on)
-        return;
-    if (keyboard_running()) {
-        note("Type on the system keyboard, then confirm.");
-        return;
-    }
-    if (s_ime_for < 0)
-        warn("The system keyboard did not open (see the log).");
-
-    const char *code = online_pairing_code();
-    if (code) {
-        begin_card("SESSION", "OrbiSkateBackend");
-        info_row("Link code", code);
-        note("Type it on api.orbiskate.interverti.fr while logged in. Waiting...");
         end_card();
-    } else if (state == ONLINE_IN_SESSION || state == ONLINE_JOINING) {
-        draw_session_card(state);
+    } else if (tab == 2) {
+        // ReSkate's VOICE SETTINGS. The plugin only has the on / off switch and a status: no distance, volume, mute or push-to-talk yet.
+        begin_card("VOICE SETTINGS", "Untested on console");
+        if (!on) {
+            note("Turn Online on (STATUS) to use voice chat.");
+        } else {
+            bool voice = voice_enabled() != 0;
+            if (toggle_row("Voice chat", "Talk to the players near you through the headset microphone (this boot). Untested on console.", voice))
+                voice_set_enabled(voice);
+            info_row("Status", voice_status());
+            note("Voice is untested on console. The volume follows the distance to each player; the microphone opens by itself when you speak "
+                 "(no volume, mute or push-to-talk setting yet). Who is talking shows on SESSION > PLAYERS.");
+        }
+        end_card();
     } else {
-        if (const char *ended = online_ended())
-            warn(ended);
-        draw_host_card(state);
-        draw_browser_card(state);
+        if (!on) {
+            note("Turn Online on (STATUS) to create or join a session.");
+        } else if (typing) {
+            note("Type on the system keyboard, then confirm.");
+        } else if (code) {
+            note("Link this console first: the code is on STATUS.");
+        } else {
+            if (s_ime_for < 0)
+                warn("The system keyboard did not open (see the log).");
+            code_join_followup(state);
+            if (state == ONLINE_IN_SESSION || state == ONLINE_JOINING) {
+                draw_session_card(state);
+                draw_players_card();
+            } else {
+                if (const char *ended = online_ended())
+                    warn(ended);
+                draw_host_card(state);
+                draw_code_card(state);
+                draw_browser_card(state);
+            }
+        }
     }
+    end_tabs();
 }
 
 // In a session: one row a slot of the 8 the pose sync follows (no names: the relay only gives slots).
@@ -971,7 +1121,11 @@ static void draw_players_card(void) {
     for (int s = 0; s < 8; s++) {
         char label[16];
         const char *status = pose_sync_slot_status(s);
-        snprintf(label, sizeof(label), "Slot %d", s);
+        char who[33];
+        if (online_slot_name(s, who, sizeof(who)) > 0)
+            snprintf(label, sizeof(label), "%.15s", who);
+        else
+            snprintf(label, sizeof(label), "Slot %d", s);
         info_row(label, !status[0] ? "absent" : voice_peer_talking(s) ? "talking" : status);
         if (status[0] && s != online_slot()) {
             const bool on = spectate_slot() == s;
@@ -1169,7 +1323,7 @@ static void draw_progress_page(void) {
         begin_card("DISTRICT LEVELS", nullptr);
         cfg_toggle("Keep all districts maxed", "Hold every district at its top level (unlock_neighborhoods).", "unlock_neighborhoods");
         end_card();
-        begin_card("RIP SCORE", "Read only for now");
+        begin_card("RIP SCORE", "Applied to the game within a second; saved locally");
         if (!save_db_ready()) {
             note("Save not ready.");
         } else {
@@ -1180,13 +1334,22 @@ static void draw_progress_page(void) {
             else if (rc == 0)
                 note("No saved RIP score.");
             else {
-                char buf[96];
-                snprintf(buf, sizeof(buf), "%lld", (long long)rip.score);
-                info_row("Score", buf);
-                snprintf(buf, sizeof(buf), "%lld", (long long)rip.cap);
-                info_row("Cap", buf);
-                snprintf(buf, sizeof(buf), "%d", rip.level);
-                info_row("Level", buf);
+                static int s_edit[3], s_loaded; // score, cap, level; seeded once from the save
+                if (!s_loaded) {
+                    s_loaded = 1;
+                    s_edit[0] = (int)rip.score, s_edit[1] = (int)rip.cap, s_edit[2] = rip.level;
+                }
+                field("Score");
+                slider_int("##rip-score", &s_edit[0], 0, s_edit[1], "%d");
+                field("Cap");
+                slider_int("##rip-cap", &s_edit[1], 1, 1000000000, "%d");
+                field("Level");
+                slider_int("##rip-level", &s_edit[2], 1, 10000, "%d");
+                if (s_edit[0] > s_edit[1])
+                    s_edit[0] = s_edit[1];
+                if (primary_button("APPLY##rip", true, "Save this RIP score and publish it to the game.") &&
+                    !save_db_set_rip_score(s_edit[0], s_edit[1], s_edit[2]))
+                    s_loaded = 0; // refused: reseed from the saved value
             }
         }
         end_card();
@@ -1490,7 +1653,39 @@ static void draw_settings_page(void) {
     char buf[96];
     if (tab == 0) {
         begin_card("MENU", nullptr);
-        info_row("L3 + R3", "Open the menu");
+        static const char *const k_combo_names[] = {"L3 + R3", "L2 + RIGHT", "CUSTOM: choose your keybind"};
+        static int combo_mode = -1, combo_before = 0;
+        static bool combo_capturing = false;
+        if (combo_mode < 0)
+            combo_mode = (int)cfg_value("menu_combo_mode", 0);
+        uint32_t cap_mask = 0;
+        const int cap = overlay_pad_combo_capture_poll(&cap_mask);
+        if (cap == 2) { // pressed together, released: kept
+            cfg_value_set("menu_combo_custom", (float)cap_mask);
+            cfg_value_set("menu_combo_mode", 2.0f);
+            overlay_pad_combo_set(2, cap_mask);
+            combo_capturing = false;
+        } else if (cap == 3) { // timeout or Circle: back to what it was
+            combo_mode = combo_before;
+            combo_capturing = false;
+        }
+        if (!combo_capturing && choice_row("Open the menu with", "Press to change. Closing the menu uses the same buttons.", combo_mode, k_combo_names, 3)) {
+            if (combo_mode == 2) {
+                combo_before = (int)cfg_value("menu_combo_mode", 0); // the saved mode, restored on cancel
+                combo_capturing = true;
+                overlay_pad_combo_capture_start();
+            } else {
+                cfg_value_set("menu_combo_mode", (float)combo_mode);
+                overlay_pad_combo_set(combo_mode, 0);
+            }
+        } else if (combo_capturing) {
+            ImGui::TextUnformatted("Press two or more buttons together, then release them (5 s, Circle alone cancels).");
+        }
+        {
+            char combo[48];
+            overlay_pad_combo_name(combo, sizeof(combo));
+            info_row(combo, "Open and close the menu");
+        }
         info_row("L1 / R1", "Pages");
         info_row("L2 / R2", "Sections");
         info_row("Circle", "Back to HOME, then close");
@@ -1600,7 +1795,6 @@ static void draw_page_body(void) {
         break;
     case PAGE_ONLINE:
         draw_online_page();
-        draw_players_card();
         break;
     case PAGE_PROGRESS:
         draw_progress_page();

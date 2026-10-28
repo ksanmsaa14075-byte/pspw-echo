@@ -390,7 +390,7 @@ static void tag_tiles(void) {
 
 // Ui thread, menu closed: renders the labels again when they change (at most 5 times a second).
 static void tags_ui(void) {
-    static char shown[RS_LABEL_ROWS][48];
+    static char shown[RS_LABEL_ROWS][64];
     static uint64_t last_us;
     NametagFrame f;
     if (!nametags_frame(&f)) {
@@ -439,6 +439,8 @@ static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, i
         }
 }
 
+#define RS_DOT_SIZE 12
+
 // Overlay thread, after a flip: each label centred over its anchor, its bottom on it.
 static void draw_tags(uint8_t *buf) {
     const tag_sheet *sh = __atomic_load_n(&g_tag_front, __ATOMIC_ACQUIRE);
@@ -447,6 +449,30 @@ static void draw_tags(uint8_t *buf) {
         return;
     tag_tiles();
     int W = (int)g_attr.width, H = (int)g_attr.height;
+    // nametag_dots: a filled disc with a dark outline (ReSkate outlined_dot), on the head or pushed out to the screen's edge.
+    static uint32_t dot_px[RS_DOT_SIZE * RS_DOT_SIZE];
+    if (!dot_px[RS_DOT_SIZE * RS_DOT_SIZE / 2 + RS_DOT_SIZE / 2])
+        for (int y = 0; y < RS_DOT_SIZE; y++)
+            for (int x = 0; x < RS_DOT_SIZE; x++) {
+                float r2 = (x - 5.5f) * (x - 5.5f) + (y - 5.5f) * (y - 5.5f);
+                dot_px[y * RS_DOT_SIZE + x] = r2 <= 16.0f ? 0xFFFFFFFFu : r2 <= 30.0f ? 0xFF000000u : 0;
+            }
+    for (int s = 0; s < NAMETAG_SLOTS; s++) {
+        if (!f.dot[s])
+            continue;
+        float fx = f.x[s], fy = -f.y[s]; // pixels go down
+        int k = sheet_scale();
+        if (f.dot[s] == 2) {
+            float hx = (float)W * 0.5f - 28.0f * (float)k, hy = (float)H * 0.5f - 28.0f * (float)k;
+            float ax = fabsf(fx), ay = fabsf(fy);
+            float sc = fminf(ax > 1e-6f ? hx / ax : 1e30f, ay > 1e-6f ? hy / ay : 1e30f);
+            fx *= sc, fy *= sc; // pixels from the centre
+        } else {
+            fx *= (float)H * 0.5f, fy *= (float)H * 0.5f;
+        }
+        write_sheet(buf, dot_px, RS_DOT_SIZE, W / 2 + (int)fx - RS_DOT_SIZE * k / 2, H / 2 + (int)fy - RS_DOT_SIZE * k / 2, RS_DOT_SIZE,
+                    RS_DOT_SIZE);
+    }
     for (int s = 0; s < RS_LABEL_ROWS; s++) {
         int w = sh->width[s];
         if (!f.label[s][0] || w <= 0)
@@ -475,10 +501,40 @@ static void chat_ui(void) {
     static ChatLine shown[RS_CHAT_ROWS];
     static int shown_count;
     static uint64_t last_us;
+    // Scrolled back (L1+R1 + D-pad): `off` lines older than the newest, the view anchored while new ones arrive, back to the newest
+    // 8 s after the last step. The last row is the "N newer" indicator.
+    static int off;
+    static uint64_t scroll_us;
+    static unsigned last_written;
+    static ChatLine hist[RS_CHAT_KEEP];
+    static uint64_t hist_at[RS_CHAT_KEEP];
     ChatLine rows[RS_CHAT_ROWS];
     uint64_t at[RS_CHAT_ROWS];
-    int n = chat_rows(rows, at, RS_CHAT_ROWS);
+    unsigned written;
     uint64_t now = sceKernelGetProcessTime();
+    const int total = chat_history(hist, hist_at, RS_CHAT_KEEP, &written), step = overlay_pad_chat_scroll();
+    if (off > 0)
+        off += (int)(written - last_written);
+    last_written = written;
+    if (step)
+        off += step, scroll_us = now;
+    if (off > 0 && now - scroll_us > 8000000u)
+        off = 0;
+    off = off > total - (RS_CHAT_ROWS - 1) ? total - (RS_CHAT_ROWS - 1) : off;
+    off = off < 0 ? 0 : off;
+    int n;
+    if (off > 0) {
+        n = RS_CHAT_ROWS - 1;
+        memcpy(rows, hist + total - off - n, (size_t)n * sizeof(rows[0]));
+        memset(&rows[n], 0, sizeof(rows[n]));
+        snprintf(rows[n].text, sizeof(rows[n].text), "Scrolled up, %d newer", off);
+        rows[n].colour = RS_CHAT_COLOUR;
+        n++;
+        for (int i = 0; i < n; i++)
+            at[i] = now; // fully lit, no fade
+    } else {
+        n = chat_rows(rows, at, RS_CHAT_ROWS);
+    }
     int fading = 0;
     for (int i = 0; i < n; i++)
         fading |= now - at[i] >= RS_CHAT_HOLD_US;

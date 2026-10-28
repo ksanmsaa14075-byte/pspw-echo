@@ -38,6 +38,7 @@ static struct {
     {"mp_host_map", 1},
     // Nametags: names over the remote skaters (menu ONLINE > CONNECTION). Reads only; drawn by the overlay with the menu closed.
     {"nametags", 1},
+    {"nametag_dots", 1}, // far and off-screen players as dots (ReSkate nametag_dots)
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
     // (features/online/chat.c). Nothing shows outside a session, and the touchpad does nothing then.
     {"chat", 1},

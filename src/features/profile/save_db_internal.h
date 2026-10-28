@@ -55,6 +55,7 @@ void flush_challenge_progress(sqlite3 *db);
 void load_quests(sqlite3 *db);
 void flush_quests(sqlite3 *db);
 void load_rip_score(sqlite3 *db);
+void flush_rip_score(sqlite3 *db);
 void load_entitlements(sqlite3 *db);
 void flush_entitlements(sqlite3 *db);
 void load_native_options(sqlite3 *db);

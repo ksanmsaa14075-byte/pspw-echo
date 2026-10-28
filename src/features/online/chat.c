@@ -13,7 +13,6 @@
 #include "features/online/chat.h"
 #include "features/online/ime.h"
 
-#define RS_CHAT_KEEP 16 // lines kept, the ones on screen are the newest of them
 
 typedef struct {
     volatile uint32_t seq; // odd while written
@@ -163,6 +162,28 @@ int chat_rows(ChatLine *out, uint64_t *at_us, int max) {
         uint64_t at = at_us[i];
         out[i] = out[n - 1 - i], at_us[i] = at_us[n - 1 - i];
         out[n - 1 - i] = line, at_us[n - 1 - i] = at;
+    }
+    return n;
+}
+
+int chat_history(ChatLine *out, uint64_t *at_us, int max, unsigned *written) {
+    unsigned total = chat_enabled() ? __atomic_load_n(&g_written, __ATOMIC_ACQUIRE) : 0;
+    *written = total;
+    unsigned first = total > RS_CHAT_KEEP ? total - RS_CHAT_KEEP : 0;
+    if (max > 0 && total - first > (unsigned)max)
+        first = total - (unsigned)max;
+    int n = 0;
+    for (unsigned i = first; i < total && n < max; i++) {
+        const chat_entry *e = &g_feed[i % RS_CHAT_KEEP];
+        uint32_t seq = __atomic_load_n(&e->seq, __ATOMIC_ACQUIRE);
+        if (seq & 1)
+            continue;
+        ChatLine line = e->line;
+        uint64_t at = e->at_us;
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&e->seq, __ATOMIC_ACQUIRE) != seq || !line.text[0])
+            continue;
+        out[n] = line, at_us[n] = at, n++;
     }
     return n;
 }

@@ -508,6 +508,7 @@ static void *save_thread(void *arg) {
         flush_loadouts(db);
         flush_challenge_progress(db);
         flush_quests(db);
+        flush_rip_score(db);
         flush_entitlements(db);
         flush_native_options(db);
         flush_placements(objects_db);

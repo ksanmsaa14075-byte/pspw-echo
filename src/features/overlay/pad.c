@@ -6,9 +6,12 @@
 
 #include <orbis/Pad.h>
 
+#include "features/online/chat.h"
+
 // L3+R3 (both sticks pressed) toggles the overlay menu (BO2 parity of Ex's notes: notes/re/overlay_00_plan.md). Both pad reads of the game are hooked through their
 // GOT slot; while the menu is open, and 350 ms after it closes, the game receives a pad with nothing pressed.
-#define RS_PAD_COMBO (ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3)
+// The combo is chosen in SETTINGS > CONTROLS: mode 0 L3+R3, 1 L2+D-pad right, 2 a custom mask (two buttons or more), kept in menu.ini
+// (menu_combo_mode, menu_combo_custom).
 #define RS_PAD_CHAT ORBIS_PAD_BUTTON_TOUCH_PAD // the game leaves it alone: a press is for the chat's keyboard
 #define RS_PAD_DEBOUNCE_US 350000u
 
@@ -33,6 +36,110 @@ void overlay_pad_flight(OverlayPadFlight *out) {
 
 static volatile uint32_t g_raw;
 
+static volatile uint32_t g_combo; // 0: not resolved yet
+static const struct {
+    uint32_t bit;
+    const char *name;
+} k_pad_names[] = {{0x2, "L3"}, {0x4, "R3"}, {0x8, "OPTIONS"}, {0x10, "UP"}, {0x20, "RIGHT"}, {0x40, "DOWN"}, {0x80, "LEFT"},
+                   {0x100, "L2"}, {0x200, "R2"}, {0x400, "L1"}, {0x800, "R1"}, {0x1000, "TRIANGLE"}, {0x2000, "CIRCLE"},
+                   {0x4000, "CROSS"}, {0x8000, "SQUARE"}};
+#define RS_PAD_CAPTURABLE 0xFFFEu // every button above (the touchpad is the chat's)
+
+static uint32_t combo_resolve(int mode, uint32_t custom) {
+    custom &= RS_PAD_CAPTURABLE;
+    if (mode == 2 && __builtin_popcount(custom) >= 2)
+        return custom;
+    return mode == 1 ? 0x120u : 0x6u; // L2+D-pad right, else L3+R3 (also a custom mask that is not a combo)
+}
+
+static uint32_t combo_get(void) {
+    if (!g_combo)
+        g_combo = combo_resolve((int)cfg_value("menu_combo_mode", 0), (uint32_t)cfg_value("menu_combo_custom", 0));
+    return g_combo;
+}
+
+// The menu changed the choice (it keeps the numbers in menu.ini itself).
+void overlay_pad_combo_set(int mode, uint32_t custom) { g_combo = combo_resolve(mode, custom); }
+
+uint32_t overlay_pad_combo_mask(void) { return combo_get(); }
+
+// "L3 + R3" for the notification and the menu.
+void overlay_pad_combo_name(char *out, size_t size) {
+    const uint32_t m = combo_get();
+    size_t len = 0;
+    out[0] = 0;
+    for (size_t i = 0; i < sizeof(k_pad_names) / sizeof(k_pad_names[0]); i++)
+        if ((m & k_pad_names[i].bit) && len < size)
+            len += (size_t)snprintf(out + len, size - len, len ? " + %s" : "%s", k_pad_names[i].name);
+    if (len >= size)
+        out[size - 1] = 0;
+}
+
+// Capture of a custom combo: 0 idle, 1 waiting for every button to be released (the press that started it), 2 listening,
+// 3 done (mask in g_cap_mask), 4 cancelled. The buttons are eaten for the game and the menu meanwhile.
+#define RS_CAPTURE_MS 5000u
+static volatile int g_cap_state;
+static volatile uint32_t g_cap_mask;
+static volatile uint64_t g_cap_start;
+
+void overlay_pad_combo_capture_start(void) {
+    __sync_fetch_and_and(&g_pressed, 0);
+    g_cap_start = sceKernelGetProcessTime();
+    g_cap_state = 1;
+}
+
+// 0 nothing, 1 capturing, 2 done (*mask set), 3 cancelled (timeout, or Circle alone). Done and cancelled are reported once.
+int overlay_pad_combo_capture_poll(uint32_t *mask) {
+    int st = g_cap_state;
+    if (st == 1 || st == 2)
+        return 1;
+    if (st == 3 || st == 4) {
+        *mask = g_cap_mask;
+        g_cap_state = 0;
+        return st == 3 ? 2 : 3;
+    }
+    return 0;
+}
+
+// Called for each pad read while capturing. `d->buttons` is still the real one.
+static void capture_step(int32_t handle, const OrbisPadData *d, uint64_t now) {
+    static int32_t cap_handle = -1;
+    static uint32_t acc;
+    static int state_seen;
+    if (g_cap_state != state_seen) { // a new state: forget the previous handle
+        state_seen = g_cap_state;
+        cap_handle = -1, acc = 0;
+    }
+    if (now - g_cap_start > RS_CAPTURE_MS * 1000ull) {
+        g_cap_mask = 0, g_cap_state = 4;
+        return;
+    }
+    const uint32_t b = d->buttons & RS_PAD_CAPTURABLE;
+    if (!d->connected)
+        return;
+    if (g_cap_state == 1) {
+        if (b)
+            cap_handle = handle;
+        else if (handle == cap_handle || (cap_handle < 0 && now - g_cap_start > 300000u))
+            g_cap_state = 2;
+        return;
+    }
+    if (cap_handle < 0 && b)
+        cap_handle = handle; // the other connected handle sits idle: only the one that is pressed counts
+    if (handle != cap_handle)
+        return;
+    acc |= b;
+    if (b)
+        return;
+    if (acc == 0x2000u) { // Circle alone cancels
+        g_cap_mask = 0, g_cap_state = 4;
+    } else if (__builtin_popcount(acc) >= 2) {
+        g_cap_mask = acc, g_cap_state = 3;
+    } else {
+        acc = 0, cap_handle = -1; // a single button is not a combo: keep listening
+    }
+}
+
 uint32_t overlay_pad_raw(void) { return g_raw; }
 
 // Chat (features/online/chat.c): a press of the touchpad asks for the system keyboard, and while it is up the game gets an idle pad.
@@ -47,6 +154,11 @@ void overlay_pad_chat_capture(int on) {
         g_chat_rearm = 0;
     g_chat_capture = on ? 1 : 0;
 }
+
+// Chat scroll: L1+R1 held and a D-pad up / down press; the game gets an idle pad from the handle that holds L1+R1 (while chat is on).
+static volatile int g_chat_scroll;
+
+int overlay_pad_chat_scroll(void) { return __sync_lock_test_and_set(&g_chat_scroll, 0); }
 
 int overlay_menu_open(void) { return g_open; }
 
@@ -82,7 +194,11 @@ static void process(int32_t handle, OrbisPadData *d) {
     static volatile uint64_t last_toggle;
     static int chat_held;
     uint64_t now = sceKernelGetProcessTime();
-    int combo = (d->buttons & RS_PAD_COMBO) == RS_PAD_COMBO;
+    const int capturing = g_cap_state == 1 || g_cap_state == 2;
+    if (capturing)
+        capture_step(handle, d, now);
+    const uint32_t want = combo_get();
+    int combo = !capturing && (d->buttons & want) == want;
     g_raw = d->buttons;
     int chat_down = d->connected && (d->buttons & RS_PAD_CHAT) != 0; // a pad that is not connected must not open the keyboard
     if (chat_down && !chat_held && g_chat_rearm)
@@ -90,6 +206,16 @@ static void process(int32_t handle, OrbisPadData *d) {
     if (!chat_down)
         g_chat_rearm = 1;
     chat_held = chat_down;
+    static uint32_t dpad_prev[8]; // per handle: the game reads two, an idle one must not fake releases
+    const int scroll_mod = d->connected && (d->buttons & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)) == (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1) &&
+                           chat_enabled();
+    uint32_t *prev = &dpad_prev[(uint32_t)handle & 7];
+    const uint32_t dpad = scroll_mod ? d->buttons & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN) : 0;
+    if (dpad & ~*prev & ORBIS_PAD_BUTTON_UP)
+        __sync_fetch_and_add(&g_chat_scroll, 1);
+    if (dpad & ~*prev & ORBIS_PAD_BUTTON_DOWN)
+        __sync_fetch_and_sub(&g_chat_scroll, 1);
+    *prev = dpad;
     // Only in a level: the menu pages call into the game (travel, noclip, save), which crashed it on the splash and while loading.
     if (g_open && !g_world_ready) {
         g_open = 0;
@@ -120,13 +246,15 @@ static void process(int32_t handle, OrbisPadData *d) {
         g_fl_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_fl_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_fl_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_fl_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }
-    if (g_open) {
+    if (g_open && capturing)
+        g_buttons = 0;
+    else if (g_open) {
         g_buttons = d->buttons;
         __sync_fetch_and_or(&g_pressed, d->buttons);
         g_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }
-    if (g_open || now < g_eat_until || g_capture || g_chat_capture) {
+    if (g_open || now < g_eat_until || g_capture || g_chat_capture || scroll_mod || capturing) {
         d->buttons = 0;
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
         d->analogButtons.l2 = d->analogButtons.r2 = 0;
@@ -161,8 +289,14 @@ void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void overlay_pad_capture(int on) {}
+void overlay_pad_combo_set(int mode, uint32_t custom) {}
+uint32_t overlay_pad_combo_mask(void) { return 0x6u; }
+void overlay_pad_combo_name(char *out, size_t size) { snprintf(out, size, "L3 + R3"); }
+void overlay_pad_combo_capture_start(void) {}
+int overlay_pad_combo_capture_poll(uint32_t *mask) { return 0; }
 int overlay_pad_chat_press(void) { return 0; }
 void overlay_pad_chat_capture(int on) {}
+int overlay_pad_chat_scroll(void) { return 0; }
 void overlay_pad_flight(OverlayPadFlight *out) { memset(out, 0, sizeof(*out)); }
 void hook_overlay_pad(void) {}
 #endif

@@ -31,4 +31,8 @@ int chat_say(const char *text);
 void chat_input_tick(void);
 // Overlay thread: the lines still on screen, oldest first, with the time each arrived; returns how many (at most `max`).
 int chat_rows(ChatLine *out, uint64_t *at_us, int max);
+// Overlay thread: the whole kept history (up to RS_CHAT_KEEP lines), oldest first, whatever their age; `*written` is the count of
+// lines ever written, to tell how many arrived between two calls.
+#define RS_CHAT_KEEP 100
+int chat_history(ChatLine *out, uint64_t *at_us, int max, unsigned *written);
 int chat_enabled(void);

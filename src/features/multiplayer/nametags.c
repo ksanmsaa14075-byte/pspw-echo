@@ -86,14 +86,31 @@ void nametags_tick(uint64_t client) {
         float depth = -(d[0] * m[8] + d[1] * m[9] + d[2] * m[10]);
         float side = d[0] * m[0] + d[1] * m[1] + d[2] * m[2], up = d[0] * m[4] + d[1] * m[5] + d[2] * m[6];
         float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        if (depth < 0.5f || dist > RS_TAG_RANGE) // behind the camera, or too far
-            continue;
-        f.x[s] = side / (depth * t), f.y[s] = up / (depth * t);
-        if (fabsf(f.y[s]) > 1.2f || fabsf(f.x[s]) > 2.0f) // off screen (16:9: |x| <= 1.78)
-            continue;
-        char name[33];
-        member_name(s, name, sizeof(name));
-        snprintf(f.label[s], sizeof(f.label[s]), "%s\t%d m", name, (int)dist); // name, then the distance (ui.cpp rs_ui_labels)
+        const int dots = cfg_enabled("nametag_dots");
+        if (depth >= 0.5f) {
+            f.x[s] = side / (depth * t), f.y[s] = up / (depth * t);
+            if (fabsf(f.y[s]) <= 1.2f && fabsf(f.x[s]) <= 2.0f) { // on screen (16:9: |x| <= 1.78)
+                if (dist > RS_TAG_RANGE) { // too far for a name: a dot on the head
+                    f.dot[s] = (uint8_t)dots;
+                } else {
+                    char name[33], role[16];
+                    if (online_slot_name(s, name, sizeof(name)) <= 0)
+                        member_name(s, name, sizeof(name)); // also asks the net thread for the list
+                    if (online_slot_label(s, role, sizeof(role)) <= 0)
+                        snprintf(role, sizeof(role), "PLAYER");
+                    // role, name, then the distance (ui.cpp rs_ui_labels)
+                    snprintf(f.label[s], sizeof(f.label[s]), "%s\x1f%s\t%d m", role, name, (int)dist);
+                }
+                continue;
+            }
+        } else if (depth > 0.1f) {
+            f.x[s] = side / (depth * t), f.y[s] = up / (depth * t);
+        } else { // behind the camera: the direction is the sideways / up part (straight behind: down, as ReSkate)
+            f.x[s] = side, f.y[s] = up;
+            if (fabsf(side) < 1e-3f && fabsf(up) < 1e-3f)
+                f.y[s] = -1.0f;
+        }
+        f.dot[s] = dots ? 2 : 0; // off screen: a dot at the edge
     }
     f.at_us = sceKernelGetProcessTime();
     publish(&f);
