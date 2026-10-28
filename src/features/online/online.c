@@ -771,6 +771,8 @@ static int pair(void) {
     return 0;
 }
 
+static void drain_favorites(void);
+
 static void *online_thread(void *arg) {
     // The plugin patches game code while the game boots on its own threads: no network (TLS handshake, DNS, new threads) in
     // that window. Wait for the client tick (the game is running), then a little more; 60 s at most if it never comes.

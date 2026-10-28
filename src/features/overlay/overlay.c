@@ -5,6 +5,7 @@
 
 #if defined(ADDR_VO_REGISTER_BUFFERS_PLT)
 
+#include <math.h>
 #include <gpuaddr.h> // opengnm (MIT), see notes/re/overlay_00_plan.md
 #include <pm4/sid.h>  // opengnm (MIT): PM4 packet encodings (DMA_DATA, ACQUIRE_MEM), see notes/re/overlay_01_gpu.md
 #include <orbis/VideoOut.h>
