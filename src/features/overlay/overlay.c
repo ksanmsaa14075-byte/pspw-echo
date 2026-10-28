@@ -420,25 +420,56 @@ static int sheet_scale(void) { return g_attr.width >= 3840 ? 2 : 1; }
 // A drawn sheet's pixels (`stride` pixels a row) into the buffer on screen, its top left at (x0, y0), each `scale` pixels wide and tall.
 // Only the drawn ones are written: a sheet pixel with no alpha is where the game's picture stays. Bounds are checked per pixel.
 static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, int y0, int w, int h) {
-    int W = (int)g_attr.width, H = (int)g_attr.height, tx = -1, ty = -1, scale = sheet_scale();
+    int W = (int)g_attr.width, H = (int)g_attr.height, scale = sheet_scale();
+    const int x1 = x0 + w * scale, y1 = y0 + h * scale;
+    if (g_intra_ok && W <= 3840 && H <= 2160) {
+        // Tile by tile: the display's 8x8 tiles each cost a sceGpaComputeSurfaceCoord (~1 us), so a tile's base is computed once per
+        // layout (cached in g_tile_base) and the 64 pixels inside follow g_intra. 0: not computed, 1: no such tile, else base + 2.
+        static uint64_t g_tile_base[(3840 / 8) * (2160 / 8)];
+        static int g_tile_gen = -1;
+        if (g_tile_gen != g_layout_gen)
+            g_tile_gen = g_layout_gen, memset(g_tile_base, 0, sizeof(g_tile_base));
+        const int tiles_x = 3840 / 8;
+        for (int ty = y0 & ~7; ty < y1; ty += 8)
+            for (int tx = x0 & ~7; tx < x1; tx += 8) {
+                if (tx < 0 || ty < 0 || tx >= W || ty >= H)
+                    continue;
+                uint64_t *cell = &g_tile_base[(ty / 8) * tiles_x + tx / 8];
+                if (!*cell) {
+                    uint64_t b = pixel_offset(&g_layout, (uint32_t)tx, (uint32_t)ty);
+                    *cell = b == ~0ull ? 1 : b + 2;
+                }
+                if (*cell == 1)
+                    continue;
+                const uint64_t base = *cell - 2;
+                for (int i = 0; i < 64; i++) {
+                    const int X = tx + (i & 7), Y = ty + (i >> 3);
+                    if (X < x0 || X >= x1 || Y < y0 || Y >= y1)
+                        continue;
+                    const uint32_t p = src[((Y - y0) / scale) * stride + (X - x0) / scale];
+                    if (!(p >> 24))
+                        continue;
+                    const uint64_t off = (uint64_t)((int64_t)base + g_intra[i]);
+                    if (off + 4 <= g_layout.size)
+                        *(volatile uint32_t *)(buf + off) = to_display(p);
+                }
+            }
+        return;
+    }
+    int tx = -1, ty = -1;
     uint64_t tile = ~0ull;
-    for (int Y = y0; Y < y0 + h * scale; Y++)
-        for (int X = x0; X < x0 + w * scale; X++) {
+    for (int Y = y0; Y < y1; Y++)
+        for (int X = x0; X < x1; X++) {
             uint32_t p = src[((Y - y0) / scale) * stride + (X - x0) / scale];
             if (!(p >> 24))
                 continue;
             if (X < 0 || Y < 0 || X >= W || Y >= H)
                 continue;
-            uint64_t off;
-            if (g_intra_ok) {
-                if ((X & ~7) != tx || (Y & ~7) != ty)
-                    tx = X & ~7, ty = Y & ~7, tile = pixel_offset(&g_layout, (uint32_t)tx, (uint32_t)ty);
-                off = tile == ~0ull ? ~0ull : (uint64_t)((int64_t)tile + g_intra[(Y & 7) * 8 + (X & 7)]);
-            } else
-                off = pixel_offset(&g_layout, (uint32_t)X, (uint32_t)Y);
+            uint64_t off = pixel_offset(&g_layout, (uint32_t)X, (uint32_t)Y);
             if (off + 4 <= g_layout.size)
                 *(volatile uint32_t *)(buf + off) = to_display(p);
         }
+    (void)tx, (void)ty, (void)tile;
 }
 
 #define RS_DOT_SIZE 12
