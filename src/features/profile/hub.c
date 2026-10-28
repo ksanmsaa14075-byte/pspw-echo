@@ -580,6 +580,7 @@ static void init_text(Value v, unsigned depth) {
 
 // ---- Page tree probe (page_probe): what the game's Social page is made of, to build native rows from the same parts ----
 static unsigned g_dump_lines;
+static uint32_t g_dump_skip; // a field hash not walked (0 = none)
 
 // Brief tree: only the widgets (Presenters with their blueprint), arrays, named assets and filled texts are printed; `shown` is the
 // indent, `rec` the real depth. Scalars and styles are walked but not printed.
@@ -629,6 +630,8 @@ static void dump_value(Value v, unsigned shown, unsigned rec, const char *label)
         for (unsigned i = 0; i < count && i < 128 && !g_err; i++) {
             uint64_t entry = fields + i * 24ull, child = rd64(entry + 16);
             if (kind(child) == 2 && size_of(child) == 16) // a Ref: not walked
+                continue;
+            if (g_dump_skip && rd32(entry) == g_dump_skip)
                 continue;
             char l[24];
             snprintf(l, sizeof(l), "f%08x", rd32(entry));
@@ -864,6 +867,15 @@ static void replace_store(Value core) {
             if (g_err)
                 rs_log("OrbiSkate: tree stopped: %s", g_err);
             g_err = NULL; // the dump is best effort
+            // The tab item itself, without its page: the footer prompts of Social may live here.
+            g_dump_lines = 0;
+            g_dump_skip = MENU_CONTENT;
+            rs_log("OrbiSkate: tree of Social's tab item (no content):");
+            dump_value(item, 0, 0, "item");
+            g_dump_skip = 0;
+            if (g_err)
+                rs_log("OrbiSkate: tree stopped: %s", g_err);
+            g_err = NULL;
             // The other native pages (Hub, the third tab): looking for a LabelButton_Widget to borrow as a button blueprint.
             for (uint32_t i = 1; i <= 2 && !g_err; i++) {
                 g_dump_lines = 0;
