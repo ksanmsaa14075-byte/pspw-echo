@@ -160,3 +160,18 @@ no timestamp (PC: `mgr, Error*, &id, timestamp, count`).
 Plugin (`replay_onboarding=1`, default since 2026-10-17): after the native `register_onboarding`, replays only the saved
 play events `<id>:start` / `<id>:complete` with their saved count, as ReSkate. The former "mark every canonical set
 complete" replay is removed (user choice: tutorial on a new profile, progress kept afterwards).
+
+## Pause menu opening by itself at spawn (2026-10-28) — `validé console` for the workaround
+
+With every saved onboarding replayed (`:start` and `:complete`, ten sets) the game opened its pause menu (Hub tab) by itself at
+the first spawn, after sending `CompleteFTUE:singular` (count grows at every launch). Findings:
+- Replay off: the San Vansterdam intro plays and the spawn is Hardcore Plaza; no menu.
+- Only `Ent_Intro_Q01_Set` and `Ent_Intro_Q02_Set` replayed: no menu, free roam, but the game then sends
+  `QuestSelectionOnboardingSet:start` (Vee line, "Choisis une mission à suivre", step 3/3).
+- Intro sets + `QuestSelectionOnboardingSet` replayed as `:complete` only: the intro quest starts ("On se jette sur les jetons",
+  Hedgemont Upper Cut).
+- Intro, Store, CRAS and QuestSelection replayed (start + complete), the five others out (`skip_onb_5..9`): no menu, works (user).
+  So the opener is one of `SecondQuestCompleted`, `RankUp_1`, `RankUp`, `Tattoo`, `Speedline_Modal` (not isolated).
+- `DisableFTUE` (ReSkate option, saved true in both services) is never read by the game on this path: `log_user_get` logged only
+  7 reads at spawn, none of it. Not sent on `CompleteFTUE:singular` (`skip_ftue_event`, now off): no effect on the menu.
+Switches: `skip_onb_0..9` in `RS_CONFIG` (`onboarding.c`).

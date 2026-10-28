@@ -19,9 +19,9 @@ static void register_onboarding_hook(uint64_t mgr, const char *const *wrapper, u
     read_cstr(wrapper ? stall_u64((uint64_t)wrapper) : 0, id, sizeof(id));
     if (!mgr || !id[0] || (handle >> 32) == 0)
         return;
-    // Console 2026-10-28: replaying every saved onboarding made the game open its pause menu at spawn; only the two intro sets give
-    // a spawn in free roam without it. QuestSelectionOnboardingSet starts the intro quest ("On se jette sur les jetons", spawn at
-    // Hedgemont Upper Cut) and is left out too; the other sets are untested one by one. skip_onb_<i> leaves set i of this list out.
+    // Console 2026-10-28: replaying every saved onboarding made the game open its pause menu at spawn. Leaving out the five sets with
+    // skip_onb_5..9 = 1 (the quest-completed and rank-up sets, Tattoo, Speedline) fixed it; which of the five opens it is not known
+    // (bisect not finished). skip_onb_<i> leaves set i of this list out of the replay.
     static const char *const sets[] = {"Ent_Intro_Q01_Set", "StoreOnboardingSet", "CRASOnboardingSet", "Ent_Intro_Q02_Set",
                                        "QuestSelectionOnboardingSet", "SecondQuestCompletedOnboardingSet", "RankUp_1_OnboardingSet",
                                        "RankUpOnboardingSet", "TattooOnboardingSet", "Speedline_Modal_OnboardingSet"};
