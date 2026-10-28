@@ -542,6 +542,76 @@ static void set_items(Value list, const uint8_t *items, uint32_t n) {
     set(list, &pointer, 8);
 }
 
+// ---- Owned pages (native_menu.cpp, the Page_Widget built for each tab), own_pages ----
+// ReSkate builds a page from nothing and draws its body with its overlay. Here the page is a copy of the game's Social page in a
+// model of our own: its title is ours and its body widgets are cleared, so nothing of Social's shows (a widget with no
+// blueprint draws nothing, as for the hidden Hub tiles). The frame, backdrop and Back of Social's page stay.
+// ponytail: the models are never destroyed (ReSkate's models.destroy is not ported): a few KB leak per pause menu opened.
+
+#define PAGE_SCHEMA 0x5844be65u
+#define PAGE_SIZE 1968
+#define PAGE_TITLE 0x3781b603u
+#define PAGE_ID 0x52534d5050470000ull // "RSMPPG", plus a serial
+
+// native_menu_data.cpp initialize_text. The typed read of a text field calls strlen even on an optional empty one.
+static void init_text(Value v, unsigned depth) {
+    if (g_err || depth > 8)
+        return;
+    unsigned k = kind(v.type);
+    if (k == 7) {
+        if (!rd64(address(v))) {
+            uint64_t empty = g_base + ADDR_EMPTY_STRING; // the publish copies it
+            set(v, &empty, 8);
+        }
+        return;
+    }
+    if (k != 2)
+        return;
+    uint64_t meta = rd64(v.type), fields = rd64(meta + 0x60);
+    unsigned count = rd16(meta + 0x2a);
+    if (count > 128)
+        return fail("text field table differs");
+    for (unsigned i = 0; i < count && !g_err; i++) {
+        uint64_t entry = fields + i * 24ull, child = rd64(entry + 16);
+        if (kind(child) == 2 || kind(child) == 7)
+            init_text(field(v, rd32(entry)), depth + 1);
+    }
+}
+
+static void own_page(Value tab_item, Value social_item, const char *title) {
+    static uint64_t serial;
+    uint64_t page_type = schema_type(PAGE_SCHEMA, PAGE_SIZE);
+    uint64_t at = address(PATH(social_item, MENU_CONTENT));
+    uint64_t blueprint = rd64(at), handle = rd64(at + 16);
+    if (g_err || !page_type || !blueprint || !handle || type_of(handle) != page_type)
+        return fail("Social page differs");
+    Value social = {handle, page_type};
+    uint32_t ns = 5381;
+    for (const char *c = "OrbiSkate.Pages"; *c; c++)
+        ns = ns * 33 ^ (uint8_t)*c;
+    Value page = {g_create(g_mgr, page_type, PAGE_ID + ++serial, ns, 0, 2), page_type};
+    uint64_t source = address(social);
+    if (!address(page) || !source)
+        return fail("page create failed");
+    uint8_t bytes[PAGE_SIZE];
+    memcpy(bytes, (const void *)source, sizeof(bytes));
+    g_publish(g_mgr, page.handle, page.type, bytes);
+    init_text(page, 0);
+    uint64_t name = (uint64_t)title; // the publish copies it
+    set(PATH(page, PAGE_TITLE, TEXT_FIELD), &name, 8);
+    Value body = PATH(page, MENU_CONTENT, MENU_ITEMS);
+    uint32_t n = array_count(body);
+    for (uint32_t i = 0; i < n && !g_err; i++) {
+        Widget none = {0, {0, 0}};
+        set(PATH(element(body, i), MENU_CONTENT), &none, sizeof(none));
+    }
+    if (g_err)
+        return;
+    Widget w = {blueprint, {0, page.handle}};
+    set(PATH(tab_item, MENU_CONTENT), &w, sizeof(w));
+    rs_log("OrbiSkate: pause tabs: page '%s' = Social's page copied (%u body items cleared)", title, n);
+}
+
 static void replace_store(Value core) {
     if (size_of(core.type) != MENU_CORE_SIZE)
         return fail("menu core schema differs");
@@ -642,6 +712,11 @@ static void replace_store(Value core) {
         rs_log("OrbiSkate: pause tabs: %s icons = ReSkate's", title[slot]);
     }
 #endif
+    if (cfg_enabled("own_pages") && !g_err) {
+        Value social_item = element(list, (uint32_t)(social < store ? social : social - 1));
+        for (uint32_t slot = 0; slot < MENU_OWN_TABS && !g_err; slot++)
+            own_page(tab[slot], social_item, title[slot]);
+    }
     if (!g_err)
         rs_log("OrbiSkate: [+%lu ms] pause tabs: Store (index %d) replaced by Multiplayer, Mod Options, Mod Manager, %u items",
                elapsed_ms(), store, n);
