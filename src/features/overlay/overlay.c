@@ -634,16 +634,22 @@ typedef struct {
 } page_sheet;
 static page_sheet g_page_sheets[2];
 static page_sheet *volatile g_page_front;
-static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pause menu is closed or on another tab)
+static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pause menu is on another tab)
+static volatile uint64_t g_page_at;    // when the slot was last set: the pause menu is closed when it stops being set
 
-void overlay_page_set(int slot) { g_page_slot = slot; }
+// ponytail: the model scan sometimes misses the menu for a tick; a page lives 1 s past its last sighting, so the menu closing shows
+// the page for up to 1 s more. Upgrade: a real "pause menu open" flag.
+void overlay_page_set(int slot) {
+    g_page_slot = slot;
+    g_page_at = sceKernelGetProcessTime();
+}
 
 // Ui thread, menu closed.
 static void page_ui(void) {
     static int shown_slot = -2;
     static uint32_t last_buttons;
     static uint64_t last_us;
-    const int slot = g_page_slot;
+    const int slot = sceKernelGetProcessTime() - g_page_at < 1000000u ? g_page_slot : -1;
     if (slot < 0) {
         __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
         shown_slot = -2;

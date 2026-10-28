@@ -328,7 +328,7 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
 // ---- pause-menu pages (Multiplayer, Mod Options, Mod Manager) ----
 // ReSkate's layout (Extension/UI/Overlay/hub_page.cpp): the game keeps the frame (top bar, title, Back), this is drawn under the title:
 // the page's own tabs at 286, the body from 385. The overlay writes pixels without reading the screen, so the panels are opaque.
-static const char *const k_page_tabs0[] = {"SERVER BROWSER", "HOST LOBBY"};
+static const char *const k_page_tabs0[] = {"SESSION BROWSER", "HOST LOBBY"};
 static const char *const k_page_tabs1[] = {"MAPS", "WORLD", "PARKS", "PLAYER", "ONLINE", "VISUALS", "BINDS"};
 static int g_page_tab[3];
 
@@ -367,7 +367,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online) {
         text(bold, 24.f, x + 22.f, 292.f, on ? ink : white, tabs[slot][i]);
         x += w + 8.f;
     }
-    if (slot == 0 && tab == 0) { // server browser
+    if (slot == 0 && tab == 0) { // session browser
         rect(40.f, 395.f, 495.f, 445.f, white);
         text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search name or map");
         static const char *const chips[] = {"ALL", "SERVERS", "LOBBIES", "FAVORITES", "FRIENDS", "HIDE FULL", "MY MAP"};
