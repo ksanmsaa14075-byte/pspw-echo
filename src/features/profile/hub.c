@@ -715,6 +715,25 @@ static void native_body(Value page, Value social_page, const char *text) {
     set(PATH(element(PATH(page, MENU_CONTENT, MENU_ITEMS), 0), MENU_CONTENT), &wh, sizeof(wh));
 }
 
+// The read-only lines a tab page shows (one native Label): the state of the plugin's options. Actions stay in the overlay menu.
+static void tab_body(const char *title, char *out, size_t n) {
+    static const char *const multiplayer[] = {"online", "mp_sync", "mp_remote", "mp_cosmetics", "voice", "chat", "nametags"};
+    static const char *const options[] = {"unlock_slots", "no_bail", "low_camera", "noclip_hooks", "freecam", "first_person", "board_wear"};
+    const char *const *keys = options;
+    unsigned count = sizeof(options) / sizeof(options[0]);
+    out[0] = 0;
+    if (!strcmp(title, "MULTIPLAYER")) {
+        keys = multiplayer;
+        count = sizeof(multiplayer) / sizeof(multiplayer[0]);
+    } else if (!strcmp(title, "MOD MANAGER")) {
+        snprintf(out, n, "Installed mods are managed from the overlay menu.");
+        return;
+    }
+    size_t len = 0;
+    for (unsigned i = 0; i < count && len + 40 < n; i++)
+        len += snprintf(out + len, n - len, "%s%s: %s", i ? "\n" : "", keys[i], cfg_enabled(keys[i]) ? "on" : "off");
+}
+
 static void own_page(Value tab_item, Value social_item, const char *title) {
     static uint64_t serial;
     uint64_t page_type = schema_type(PAGE_SCHEMA, PAGE_SIZE);
@@ -749,7 +768,11 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     uint32_t n = array_count(body);
     int native = 0;
     if (cfg_enabled("native_body") && !g_err) {
-        native_body(page, social, title);
+        static char lines[4][400]; // the label keeps the pointer's text? the publish copies it; kept anyway
+        static unsigned slot;
+        char *buf = lines[slot++ % 4];
+        tab_body(title, buf, sizeof(lines[0]));
+        native_body(page, social, buf);
         if (g_err) { // the page keeps Social's body, cleared below
             rs_log("OrbiSkate: pause tabs: native body of '%s' failed: %s", title, g_err);
             g_err = NULL;
