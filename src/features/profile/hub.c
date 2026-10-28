@@ -572,7 +572,8 @@ static void replace_store(Value core) {
 // Read-only: walks the registry's hash table (node: key, asset, next) and logs whether the tab art ReSkate uses is there.
 // Assets are told by their name (pointer at +0x18), the registry's type check is not ported yet (notes/re/ui_texture_registry.md).
 #if defined(ADDR_TEXTURE_REGISTRY)
-static int g_textures_logged;
+static int g_textures_logged; // 1: all four found, stop
+static unsigned g_textures_nodes, g_textures_runs;
 
 static int name_is(uint64_t text, const char *want) {
     char got[160];
@@ -594,7 +595,6 @@ static void probe_textures(void) {
     uint64_t buckets = stall_u32(mgr + 0xa0);
     if (!table || table == ~0ull || !buckets || buckets > 65536)
         return;
-    g_textures_logged = 1;
     unsigned nodes = 0, shown = 0;
     uint64_t found[4] = {0}, vtable = 0;
     for (uint64_t i = 0; i < buckets && nodes < 40000; i++) {
@@ -608,7 +608,7 @@ static void probe_textures(void) {
                     found[k] = asset;
                     vtable = stall_u64(asset);
                 }
-            if (shown < 3) {
+            if (shown < 3 && !g_textures_runs) {
                 char got[96];
                 read_cstr(name, got, sizeof(got));
                 rs_log("OrbiSkate: textures sample: asset=%llx vtable=%llx name=%s", (unsigned long long)asset,
@@ -617,6 +617,14 @@ static void probe_textures(void) {
             }
         }
     }
+    g_textures_runs++;
+    if (found[0] && found[1] && found[2] && found[3])
+        g_textures_logged = 1;
+    else if (nodes == g_textures_nodes || g_textures_runs > 40) { // nothing new loaded since the last run: stay quiet
+        g_textures_nodes = nodes;
+        return;
+    }
+    g_textures_nodes = nodes;
     rs_log("OrbiSkate: [+%lu ms] textures: registry=%llx buckets=%llu nodes=%u | social %s/%s, tricks %s/%s, vtable(base+)=%llx",
            elapsed_ms(), (unsigned long long)mgr, (unsigned long long)buckets, nodes, found[0] ? "yes" : "no",
            found[1] ? "yes" : "no", found[2] ? "yes" : "no", found[3] ? "yes" : "no",
