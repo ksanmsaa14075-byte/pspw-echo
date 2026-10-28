@@ -647,36 +647,43 @@ static page_sheet *volatile g_page_front;
 static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pause menu is on another tab)
 static volatile uint64_t g_page_at;    // when the slot was last set: the pause menu is closed when it stops being set
 
-// ponytail: the model scan sometimes misses the menu for a tick; a page lives 1 s past its last sighting, so the menu closing shows
-// the page for up to 1 s more. Upgrade: a real "pause menu open" flag.
+// ponytail: the model scan sometimes misses the menu for a tick; a page lives 250 ms past its last sighting (it is scanned every client
+// tick), so the menu closing shows the page for up to 250 ms more. Upgrade: a real "pause menu open" flag.
 void overlay_page_set(int slot) {
     g_page_slot = slot;
     g_page_at = sceKernelGetProcessTime();
 }
+
+// 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
+int overlay_page_captures(void) { return g_page_slot == 0 && sceKernelGetProcessTime() - g_page_at < 250000u; }
 
 // Ui thread, menu closed.
 static void page_ui(void) {
     static int shown_slot = -2;
     static uint32_t last_buttons;
     static uint64_t last_us;
-    const int slot = sceKernelGetProcessTime() - g_page_at < 1000000u ? g_page_slot : -1;
+    const int slot = sceKernelGetProcessTime() - g_page_at < 250000u ? g_page_slot : -1;
     if (slot < 0) {
         __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
         shown_slot = -2;
         return;
     }
-    const uint32_t buttons = overlay_pad_page_buttons();
+    OverlayPadFlight pad;
+    overlay_pad_flight(&pad);
+    const uint32_t buttons = overlay_pad_page_buttons() | pad.buttons;
     // ORBIS_PAD_BUTTON_L2 0x100, R2 0x200
     const uint32_t press = buttons & ~last_buttons;
     last_buttons = buttons;
     const int step = ((press & 0x200u) ? 1 : 0) - ((press & 0x100u) ? 1 : 0);
     const uint64_t now = sceKernelGetProcessTime();
-    if (!step && slot == shown_slot && now - last_us < 250000u)
+    const uint64_t period = slot == 0 ? 66000u : 250000u; // Multiplayer takes the controller: redraw at ~15 Hz
+    if (!step && slot == shown_slot && now - last_us < period)
         return;
+    const int fresh = slot != shown_slot || now - last_us > 400000u;
     last_us = now;
     shown_slot = slot;
     page_sheet *back = g_page_front == &g_page_sheets[0] ? &g_page_sheets[1] : &g_page_sheets[0];
-    memcpy(back->px, rs_ui_page(slot, step, cfg_enabled("online")), sizeof(back->px));
+    memcpy(back->px, rs_ui_page(slot, step, cfg_enabled("online"), buttons, pad.lx, pad.ly, pad.rx, pad.ry, fresh), sizeof(back->px));
     __atomic_store_n(&g_page_front, back, __ATOMIC_RELEASE);
 }
 

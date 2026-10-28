@@ -341,6 +341,11 @@ static void process(int32_t handle, OrbisPadData *d) {
         g_lx = ((int)d->leftStick.x - 128) * 1000 / 128, g_ly = ((int)d->leftStick.y - 128) * 1000 / 128;
         g_rx = ((int)d->rightStick.x - 128) * 1000 / 128, g_ry = ((int)d->rightStick.y - 128) * 1000 / 128;
     }
+    if (!g_open && overlay_page_captures()) { // the Multiplayer page of the pause menu: Circle, L1, R1, Options stay the game's
+        d->buttons &= ~(0xF0u | 0x4000u | 0x8000u | 0x1000u | 0x100u | 0x200u);
+        d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
+        d->analogButtons.l2 = d->analogButtons.r2 = 0;
+    }
     if (g_open || now < g_eat_until || g_capture || g_chat_capture || scroll_mod || capturing) {
         d->buttons = 0;
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
@@ -375,6 +380,7 @@ void overlay_menu_open_page(const char *name) {}
 uint32_t overlay_pad_raw(void) { return 0; }
 void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 uint32_t overlay_pad_page_buttons(void) { return 0; }
+int overlay_page_captures(void) { return 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void overlay_pad_capture(int on) {}

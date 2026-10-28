@@ -328,22 +328,34 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
 // ---- pause-menu pages (Multiplayer, Mod Options, Mod Manager) ----
 // ReSkate's layout (Extension/UI/Overlay/hub_page.cpp): the game keeps the frame (top bar, title, Back), this is drawn under the title:
 // the page's own tabs at 286, the body from 385. The overlay writes pixels without reading the screen, so the panels are opaque.
-static const char *const k_page_tabs0[] = {"SESSION BROWSER", "HOST LOBBY"};
+static const char *const k_page_tabs0[] = {"SESSION BROWSER", "HOST SESSION", "STATUS", "VOICE"};
 static const char *const k_page_tabs1[] = {"MAPS", "WORLD", "PARKS", "PLAYER", "ONLINE", "VISUALS", "BINDS"};
 static int g_page_tab[3];
 
-extern "C" const uint32_t *rs_ui_page(int slot, int step, int online) {
+extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t buttons, int lx, int ly, int rx, int ry, int fresh) {
     ensure_ready();
     static const char *const *const tabs[3] = {k_page_tabs0, k_page_tabs1, nullptr};
-    static const int tab_count[3] = {2, 7, 0};
+    static const int tab_count[3] = {4, 7, 0};
     slot = clampi(slot, 0, 2);
     if (tab_count[slot])
         g_page_tab[slot] = clampi(g_page_tab[slot] + step, 0, tab_count[slot] - 1);
     const int tab = g_page_tab[slot];
+    static int last_slot = -1, last_tab = -1;
+    if (slot != last_slot || tab != last_tab)
+        fresh = 1;
+    last_slot = slot, last_tab = tab;
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)RS_PAGE_W, (float)RS_PAGE_H);
-    io.DeltaTime = 1.f / 60.f;
+    io.DeltaTime = 1.f / 15.f;
+    feed_pad(io, buttons & ~0x300u, lx, ly); // L2 / R2 step the page's own tabs (above), not the focus
+    {
+        auto byte = [](int v) { return (uint8_t)clampi(128 + v * 128 / 1000, 0, 255); };
+        Controller::Input::g_pad.buttons = buttons & ~0x300u;
+        Controller::Input::g_pad.lx = byte(lx), Controller::Input::g_pad.ly = byte(ly);
+        Controller::Input::g_pad.rx = byte(rx), Controller::Input::g_pad.ry = byte(ry);
+    }
     ImGui::NewFrame();
+    const bool native = slot == 0 && tab >= 1 && debug_ui_pause_page(slot, tab, fresh);
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
     ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
@@ -367,7 +379,8 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online) {
         text(bold, 24.f, x + 22.f, 292.f, on ? ink : white, tabs[slot][i]);
         x += w + 8.f;
     }
-    if (slot == 0 && tab == 0) { // session browser
+    if (native) { // the ONLINE page's body, drawn by features/debug_ui/menu.cpp
+    } else if (slot == 0 && tab == 0) { // session browser
         rect(40.f, 395.f, 495.f, 445.f, white);
         text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search name or map");
         static const char *const chips[] = {"ALL", "SERVERS", "LOBBIES", "FAVORITES", "FRIENDS", "HIDE FULL", "MY MAP"};
@@ -418,6 +431,15 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online) {
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
+    // The overlay writes pixels without reading the screen and a write costs ~15 ms for a big panel (the game's frame shows without it
+    // meanwhile: flicker). A dark panel pixel is dropped on every other pixel: half the writes, and the picture shows through.
+    for (int y = 0; y < RS_PAGE_H; y++)
+        for (int x = (y & 1); x < RS_PAGE_W; x += 2) {
+            const uint32_t p = g_page[y * RS_PAGE_W + x];
+            const uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
+            if ((p >> 24) == 0xff && r < 31 && g < 31 && b < 31 && r > 15)
+                g_page[y * RS_PAGE_W + x] = 0;
+        }
     return g_page;
 }
 

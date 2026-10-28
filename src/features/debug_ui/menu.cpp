@@ -506,7 +506,16 @@ static void pad_scroll(void) {
 
 // The page's row of tabs as the pause menu's: rough tiles, the open one white with the game's blue line under it, L2 and R2 at the
 // ends (they step through them). The tab's body follows in its own scrolling region, closed by end_tabs().
+static int s_forced_tab = -1; // the pause-menu page picks the section itself (debug_ui_pause_page): no tab row is drawn
+
 static int category_tabs(const char *const *labels, int count) {
+    if (s_forced_tab >= 0) {
+        const int forced = s_forced_tab < count ? s_forced_tab : 0;
+        s_tabbed = 1;
+        ImGui::PushID(forced);
+        ImGui::BeginChild("tab", ImVec2(0, ImGui::GetContentRegionAvail().y), ImGuiChildFlags_NavFlattened);
+        return forced;
+    }
     int &sel = s_tabs[s_page];
     if (sel < 0 || sel >= count)
         sel = 0;
@@ -2237,6 +2246,51 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(6);
     ImGui::PopFont();
+}
+
+// The Multiplayer page of the pause menu (ui.cpp rs_ui_page): the ONLINE page's own body, a section per tab (1 HOST SESSION = SESSION,
+// 2 STATUS, 3 VOICE), under the game's title at 1080 lines. Returns 1 when it drew. The controller moves the focus as in the menu.
+extern "C" int debug_ui_pause_page(int slot, int tab, int fresh) {
+    if (slot != 0 || tab < 1 || tab > 3)
+        return 0;
+    ImGuiIO &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+    s_ui = 1.3f * s_menu_scale;
+    s_hint = s_pending_hint = nullptr;
+    s_tabbed = 0;
+    s_page = PAGE_ONLINE;
+    s_forced_tab = tab == 1 ? 1 : tab == 2 ? 0 : 2;
+    ImGui::PushFont(s_body, px(17));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(16), px(13)));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(12), px(12)));
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, paper);
+    ImGui::SetNextWindowPos(ImVec2(40, 115));
+    ImGui::SetNextWindowSize(ImVec2(1840, io.DisplaySize.y - 115 - 10));
+    if (fresh)
+        ImGui::SetNextWindowFocus();
+    if (ImGui::Begin("##pause-page", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground)) {
+        if (fresh) {
+            ImGui::FocusWindow(ImGui::GetCurrentWindow());
+            ImGui::NavInitWindow(ImGui::GetCurrentWindow(), true);
+        }
+        ImGui::BeginChild("page", ImGui::GetContentRegionAvail(), ImGuiChildFlags_NavFlattened);
+        draw_online_page();
+        if (!s_tabbed)
+            pad_scroll();
+        ImGui::EndChild();
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(1);
+    ImGui::PopStyleVar(6);
+    ImGui::PopFont();
+    s_forced_tab = -1;
+    return 1;
 }
 
 /* Pause Multiplayer / Mod Options use native Page_Widget in hub.c — not ImGui. */

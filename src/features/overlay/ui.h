@@ -39,7 +39,8 @@ const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, con
 #define RS_PAGE_W 1920
 #define RS_PAGE_Y 270
 #define RS_PAGE_H 740
-const uint32_t *rs_ui_page(int slot, int step, int online);
+// buttons / sticks (-1000..1000) drive the Multiplayer page's focus; `fresh`: the page was just shown (the focus goes to its first control).
+const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t buttons, int lx, int ly, int rx, int ry, int fresh);
 
 #ifdef __cplusplus
 }
