@@ -951,8 +951,6 @@ static void replace_store(Value core) {
 // opens it, Circle closes it back onto the pause menu. Edge triggered, so closing it does not open it again.
 
 // The pause menu's selected tab: when it is one of ours, the overlay draws that page under the game's title.
-static int g_core_seen; // the pause menu core was visited this scan
-
 static void watch_tabs(Value core) {
     if (size_of(core.type) != MENU_CORE_SIZE)
         return;
@@ -961,7 +959,6 @@ static void watch_tabs(Value core) {
     uint64_t data = g_err ? 0 : rd64(address(list));
     if (!data || selected >= count)
         return;
-    g_core_seen = 1;
     uint32_t key = tab_key(data, selected);
     int slot = -1;
     for (uint32_t i = 0; i < MENU_OWN_TABS; i++)
@@ -1000,9 +997,7 @@ void update_hub(void) {
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
     if (cfg_enabled("hide_shop_tab") && cfg_enabled("hub_pages")) {
-        g_core_seen = 0;
         for_roots(MENU_CORE, watch_tabs);
-        overlay_autoclose_step(g_core_seen);
     }
 #if defined(ADDR_TEXTURE_REGISTRY)
     if (cfg_enabled("texture_probe") && !g_textures_logged)

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
-#include "features/overlay/overlay.h"
 
 // log_event_send=1: read-only log of the play events the game sends (ReSkate's send_event_hook records them locally
 // instead; on PS4 offline they go to the progression service). Logs each id at its 1st, 2nd, 10th, 100th, 1000th send,
@@ -38,8 +37,6 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper, const
         rs_log("OrbiSkate: [+%lu ms] play event send #%u '%s' context '%s' (system 0x%lx, present %lu) from Ghidra 0x%lx",
                elapsed_ms(), count, id, ctx, (unsigned long)sys, (unsigned long)stall_u8(sys + ADDR_PLAY_EVENTS_PRESENT),
                (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
-    if (strcmp(id, "CompleteFTUE:singular") == 0)
-        overlay_autoclose_arm();
     if (cfg_enabled("save_db"))
         save_db_record_play_event(id);
     ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper, context);
