@@ -417,3 +417,150 @@ func TestRegisterClosedWithoutCap(t *testing.T) {
 		t.Fatalf("unconfigured captcha passed: %v %v", ok, err)
 	}
 }
+
+func TestCodeFavoritesBans(t *testing.T) {
+	r := newRig(t)
+	a, b := r.register("hostc"), r.register("guestc")
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Code room", "capacity": 4, "password": "pw"}, a)
+	sess := made.body["session"].(map[string]any)
+	code, _ := sess["code"].(string)
+	id := itoa(int(sess["id"].(float64)))
+	if len(code) != 6 || sess["host_id"].(float64) == 0 {
+		t.Fatalf("session json: %s", made.raw)
+	}
+	if e := r.call("POST", "/v1/sessions/join-by-code", map[string]string{"code": code}, b).body["error"]; e != "wrong_password" {
+		t.Fatalf("no password: %v", e)
+	}
+	if e := r.call("POST", "/v1/sessions/join-by-code", map[string]string{"code": "ZZZZZZ"}, b).body["error"]; e != "no_session" {
+		t.Fatalf("unknown code: %v", e)
+	}
+	j := r.call("POST", "/v1/sessions/join-by-code", map[string]string{"code": strings.ToLower(code), "password": "pw"}, b)
+	if j.status != 200 || j.body["relay"] == nil || j.body["slot"].(float64) != 1 {
+		t.Fatalf("join by code: %d %s", j.status, j.raw)
+	}
+	// The list (public) never carries the code.
+	if raw := r.call("GET", "/v1/sessions", nil, b).raw; strings.Contains(string(raw), code) {
+		t.Fatalf("session list leaks the join code: %s", raw)
+	}
+	// Favorites: b follows the host a.
+	hostID := itoa(int(sess["host_id"].(float64)))
+	if s := r.call("POST", "/v1/favorites/"+hostID, nil, b).status; s != 200 {
+		t.Fatalf("favorite: %d", s)
+	}
+	if s := r.call("POST", "/v1/favorites/9999", nil, b).status; s != 404 {
+		t.Fatalf("unknown favorite: %d", s)
+	}
+	f := r.call("GET", "/v1/favorites", nil, b).body["favorites"].([]any)
+	if len(f) != 1 || f[0].(map[string]any)["name"] != "hostc" || f[0].(map[string]any)["session_id"].(float64) != sess["id"].(float64) {
+		t.Fatalf("favorites: %v", f)
+	}
+	r.call("DELETE", "/v1/favorites/"+hostID, nil, b)
+	if f := r.call("GET", "/v1/favorites", nil, b).body["favorites"].([]any); len(f) != 0 {
+		t.Fatalf("favorite not removed: %v", f)
+	}
+	// Bans.
+	path := "/v1/sessions/" + id
+	if s := r.call("POST", path+"/ban", map[string]int{"slot": 1}, b).status; s != 403 {
+		t.Fatalf("guest banned: %d", s)
+	}
+	if s := r.call("POST", path+"/ban", map[string]int{"slot": 1}, a).status; s != 200 {
+		t.Fatalf("ban: %d", s)
+	}
+	if e := r.call("POST", path+"/join", map[string]string{"password": "pw"}, b).body["error"]; e != "banned_from_session" {
+		t.Fatalf("banned joined: %v", e)
+	}
+	if e := r.call("POST", "/v1/sessions/join-by-code", map[string]string{"code": code, "password": "pw"}, b).body["error"]; e != "banned_from_session" {
+		t.Fatalf("banned joined by code: %v", e)
+	}
+	bans := r.call("GET", path+"/bans", nil, a).body["bans"].([]any)
+	if len(bans) != 1 || bans[0].(map[string]any)["name"] != "guestc" {
+		t.Fatalf("bans: %v", bans)
+	}
+	if s := r.call("GET", path+"/bans", nil, b).status; s != 403 {
+		t.Fatalf("guest read bans: %d", s)
+	}
+	if s := r.call("POST", path+"/unban", map[string]any{"account_id": 9999}, a).status; s != 404 {
+		t.Fatalf("unban unknown: %d", s)
+	}
+	r.call("POST", path+"/unban", map[string]any{"account_id": bans[0].(map[string]any)["account_id"]}, a)
+	if s := r.call("POST", path+"/join", map[string]string{"password": "pw"}, b).status; s != 200 {
+		t.Fatalf("unbanned join: %d", s)
+	}
+	// Kick with ban:true is the same as ban; closing frees the code.
+	r.call("POST", path+"/kick", map[string]any{"slot": 1, "ban": true}, a)
+	if e := r.call("POST", path+"/join", map[string]string{"password": "pw"}, b).body["error"]; e != "banned_from_session" {
+		t.Fatalf("kick+ban: %v", e)
+	}
+	r.call("POST", path+"/close", nil, a)
+	if e := r.call("POST", "/v1/sessions/join-by-code", map[string]string{"code": code}, b).body["error"]; e != "no_session" {
+		t.Fatalf("code of a closed session: %v", e)
+	}
+}
+
+func TestNamesTagsAdmin(t *testing.T) {
+	if s := newRig(t).call("GET", "/admin", nil, "").status; s != 403 {
+		t.Fatalf("admin page without config: %d", s)
+	}
+	t.Setenv("ADMIN_ACCOUNTS", " Bossy , other")
+	r := newRig(t)
+	boss, a, b := r.register("bossy"), r.register("alice"), r.register("bobby")
+	if res := r.call("GET", "/admin", nil, ""); res.status != 200 || !strings.Contains(string(res.raw), "OrbiSkate admin") {
+		t.Fatalf("admin page: %d", res.status)
+	}
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Room", "capacity": 4}, a)
+	id := itoa(int(made.body["session"].(map[string]any)["id"].(float64)))
+	r.call("POST", "/v1/sessions/"+id+"/join", map[string]string{}, b)
+	list := r.call("GET", "/sessionbrowser.json", nil, "")
+	if !strings.Contains(string(list.raw), `"names":"alice,bobby"`) || strings.Contains(string(list.raw), `"code"`) {
+		t.Fatalf("list: %s", list.raw)
+	}
+	if s := r.call("GET", "/v1/admin/accounts", nil, a).status; s != 403 {
+		t.Fatalf("non-admin: %d", s)
+	}
+	if s := r.call("GET", "/v1/admin/accounts", nil, "").status; s != 401 {
+		t.Fatalf("anonymous: %d", s)
+	}
+	found := r.call("GET", "/v1/admin/accounts?q=ALI", nil, boss)
+	accs, _ := found.body["accounts"].([]any)
+	if found.status != 200 || len(accs) != 1 || accs[0].(map[string]any)["tag"] != "" {
+		t.Fatalf("search: %d %s", found.status, found.raw)
+	}
+	aid := itoa(int(accs[0].(map[string]any)["id"].(float64)))
+	if s := r.call("POST", "/v1/admin/accounts/"+aid+"/tag", map[string]string{"tag": "god"}, boss).status; s != 400 {
+		t.Fatalf("bad tag: %d", s)
+	}
+	if s := r.call("POST", "/v1/admin/accounts/"+aid+"/tag", map[string]string{"tag": "creator"}, a).status; s != 403 {
+		t.Fatalf("tag by non-admin: %d", s)
+	}
+	if s := r.call("POST", "/v1/admin/accounts/999/tag", map[string]string{"tag": "creator"}, boss).status; s != 404 {
+		t.Fatalf("tag unknown: %d", s)
+	}
+	if s := r.call("POST", "/v1/admin/accounts/"+aid+"/tag", map[string]string{"tag": "creator"}, boss).status; s != 200 {
+		t.Fatalf("tag: %d", s)
+	}
+	if me := r.call("GET", "/v1/me", nil, a); me.body["tag"] != "creator" {
+		t.Fatalf("me: %s", me.raw)
+	}
+	mem := r.call("GET", "/v1/sessions/"+id, nil, b).body["members"].([]any)
+	if mem[0].(map[string]any)["tag"] != "creator" || mem[1].(map[string]any)["tag"] != "" {
+		t.Fatalf("members: %v", mem)
+	}
+	r.call("POST", "/v1/admin/accounts/"+aid+"/tag", map[string]string{"tag": ""}, boss)
+	if me := r.call("GET", "/v1/me", nil, a); me.body["tag"] != "" {
+		t.Fatalf("tag not removed: %s", me.raw)
+	}
+	// ban: token dead at once, login refused, session left; unban restores login
+	if s := r.call("POST", "/v1/admin/accounts/"+aid+"/ban", map[string]bool{"banned": true}, boss).status; s != 200 {
+		t.Fatalf("ban: %d", s)
+	}
+	if s := r.call("GET", "/v1/me", nil, a).status; s != 401 {
+		t.Fatalf("banned token: %d", s)
+	}
+	if s := r.call("POST", "/v1/login", map[string]string{"name": "alice", "password": "password123"}, "").status; s != 403 {
+		t.Fatalf("banned login: %d", s)
+	}
+	r.call("POST", "/v1/admin/accounts/"+aid+"/ban", map[string]bool{"banned": false}, boss)
+	if s := r.call("POST", "/v1/login", map[string]string{"name": "alice", "password": "password123"}, "").status; s != 200 {
+		t.Fatalf("unbanned login: %d", s)
+	}
+}

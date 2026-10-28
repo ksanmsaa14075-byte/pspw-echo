@@ -19,6 +19,11 @@ var pageHTML []byte
 //go:embed sessions.html
 var browserHTML []byte
 
+//go:embed admin.html
+var adminHTML []byte
+
+var adminCSP = csp(adminHTML)
+
 //go:embed banner.png
 var bannerPNG []byte
 

@@ -25,7 +25,13 @@ import (
 //	POST /v1/sessions/{id}/join {password?}              -> same
 //	POST /v1/sessions/{id}/leave
 //	GET  /v1/sessions/{id}                               -> {session, members: [{slot, name, host, connected}]} (members only)
-//	POST /v1/sessions/{id}/kick {slot}                   (host only; the player cannot join this session again)
+//	POST /v1/sessions/join-by-code {code, password?}     -> same as join
+//	POST /v1/sessions/{id}/kick {slot, ban?}             (host only; the player cannot join this session again)
+//	POST /v1/sessions/{id}/ban {slot}                    (host only; kick + listed in bans, "banned_from_session" on join)
+//	GET  /v1/sessions/{id}/bans                          -> {bans: [{account_id, name}]} (host only)
+//	POST /v1/sessions/{id}/unban {account_id}            (host only)
+//	GET  /v1/favorites                                   -> {favorites: [{id, name, session_id}]} (session_id 0: not hosting)
+//	POST /v1/favorites/{host_account_id}, DELETE same    -> {ok}
 //	POST /v1/sessions/{id}/close                         (host only; everyone leaves)
 //	POST /v1/sessions/{id}/map {destination, name?}      (host only; the map the host is on, guests follow)
 //	POST /v1/device/code                                 -> {code, device_secret, expires_in, interval}
@@ -33,6 +39,10 @@ import (
 //	POST /v1/device/approve {code}                       (Bearer token of a web user)
 //	GET  /                                               web page: sign in, pair a console
 //	GET  /sessionbrowser, /sessionbrowser.json           public session list (page, JSON)
+//	GET  /admin                                          admin dashboard (403 unless ADMIN_ACCOUNTS is set)
+//	GET  /v1/admin/accounts?q=                           -> {accounts: [{id, name, tag, banned}]} (admin)
+//	POST /v1/admin/accounts/{id}/tag {tag}               tag "creator" or "" (admin)
+//	POST /v1/admin/accounts/{id}/ban {banned}            (admin)
 //	GET  /healthz
 const maxBody = 4096
 
@@ -252,6 +262,7 @@ func (a *API) Handler() http.Handler {
 		return nil
 	}))
 	mux.HandleFunc("GET /v1/me", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		acc.Tag = a.auth.store.tags([]uint32{acc.ID})[acc.ID] // fresh: the token cache may be a minute old
 		reply(w, 200, acc)
 		return nil
 	}))
@@ -274,6 +285,18 @@ func (a *API) Handler() http.Handler {
 			return err
 		}
 		a.joinReply(w, r, http.StatusCreated, j)
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/join-by-code", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		var b struct{ Code, Password string }
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		j, err := a.hub.JoinByCode(acc, b.Code, b.Password)
+		if err != nil {
+			return err
+		}
+		a.joinReply(w, r, 200, j)
 		return nil
 	}))
 	mux.HandleFunc("POST /v1/sessions/{id}/join", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
@@ -313,10 +336,39 @@ func (a *API) Handler() http.Handler {
 		if err != nil {
 			return err
 		}
+		ids := make([]uint32, len(members))
+		for i, m := range members {
+			ids[i] = m.ID
+		}
+		tags := a.auth.store.tags(ids)
+		for i := range members {
+			members[i].Tag = tags[members[i].ID]
+		}
 		reply(w, 200, map[string]any{"session": info, "members": members})
 		return nil
 	}))
 	mux.HandleFunc("POST /v1/sessions/{id}/kick", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		b := struct {
+			Slot *int
+			Ban  bool
+		}{}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		if b.Slot == nil {
+			return &apiError{http.StatusBadRequest, "bad_slot"}
+		}
+		if err := a.hub.Kick(acc, id, *b.Slot, b.Ban); err != nil {
+			return err
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/ban", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
 		id, err := sessionID(r)
 		if err != nil {
 			return err
@@ -328,9 +380,86 @@ func (a *API) Handler() http.Handler {
 		if b.Slot == nil {
 			return &apiError{http.StatusBadRequest, "bad_slot"}
 		}
-		if err := a.hub.Kick(acc, id, *b.Slot); err != nil {
+		if err := a.hub.Kick(acc, id, *b.Slot, true); err != nil {
 			return err
 		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("GET /v1/sessions/{id}/bans", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		bans, err := a.hub.Bans(acc, id)
+		if err != nil {
+			return err
+		}
+		reply(w, 200, map[string]any{"bans": bans})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/unban", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		b := struct {
+			AccountID uint32 `json:"account_id"`
+		}{}
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		if err := a.hub.Unban(acc, id, b.AccountID); err != nil {
+			return err
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("GET /v1/favorites", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		accs, err := a.auth.store.favorites(acc.ID)
+		if err != nil {
+			return err
+		}
+		type fav struct {
+			ID        uint32 `json:"id"`
+			Name      string `json:"name"`
+			SessionID uint32 `json:"session_id"`
+		}
+		rows := make([]fav, len(accs))
+		for i, f := range accs {
+			rows[i] = fav{f.ID, f.Name, a.hub.HostedBy(f.ID)}
+		}
+		reply(w, 200, map[string]any{"favorites": rows})
+		return nil
+	}))
+	hostID := func(r *http.Request) (uint32, error) {
+		id, err := strconv.ParseUint(r.PathValue("host"), 10, 32)
+		if err != nil {
+			return 0, &apiError{http.StatusNotFound, "no_account"}
+		}
+		return uint32(id), nil
+	}
+	mux.HandleFunc("POST /v1/favorites/{host}", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		host, err := hostID(r)
+		if err != nil {
+			return err
+		}
+		ok, err := a.auth.store.addFavorite(acc.ID, host)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return &apiError{http.StatusNotFound, "no_account"}
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("DELETE /v1/favorites/{host}", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		host, err := hostID(r)
+		if err != nil {
+			return err
+		}
+		a.auth.store.removeFavorite(acc.ID, host)
 		reply(w, 200, map[string]bool{"ok": true})
 		return nil
 	}))
@@ -361,6 +490,7 @@ func (a *API) Handler() http.Handler {
 		return nil
 	}))
 	a.deviceRoutes(mux)
+	a.adminRoutes(mux)
 	mux.HandleFunc("GET /{$}", a.servePage())
 	mux.HandleFunc("GET /sessionbrowser", serveBrowser)
 	// Public, read-only: same cached list the in-game browser gets.

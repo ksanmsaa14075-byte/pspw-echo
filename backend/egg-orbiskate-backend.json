@@ -94,6 +94,16 @@
             "field_type": "text"
         },
         {
+            "name": "Admin accounts",
+            "description": "Comma-separated account names allowed on /admin (tags, bans). Empty: nobody.",
+            "env_variable": "ADMIN_ACCOUNTS",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|string|max:300",
+            "field_type": "text"
+        },
+        {
             "name": "Max sessions",
             "description": "Most game sessions at once.",
             "env_variable": "MAX_SESSIONS",

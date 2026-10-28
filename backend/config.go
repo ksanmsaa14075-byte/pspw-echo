@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -32,6 +33,8 @@ type Config struct {
 	CapEndpoint   string
 	CapSecret     string
 	ProxyCheckKey string
+	// Account names (case-insensitive) allowed on /admin. Empty: nobody.
+	AdminAccounts map[string]bool
 }
 
 func env(key, fallback string) string {
@@ -67,6 +70,12 @@ func loadConfig() Config {
 		CapEndpoint:   env("CAP_ENDPOINT", ""),
 		CapSecret:     env("CAP_SECRET", ""),
 		ProxyCheckKey: env("PROXYCHECK_KEY", ""),
+		AdminAccounts: map[string]bool{},
+	}
+	for _, n := range strings.Split(env("ADMIN_ACCOUNTS", ""), ",") {
+		if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
+			c.AdminAccounts[n] = true
+		}
 	}
 	return c
 }

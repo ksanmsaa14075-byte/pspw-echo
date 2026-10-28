@@ -25,6 +25,12 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `GET/POST /v1/sessions`, `POST /v1/sessions/{id}/join\|leave` | Bearer | see `hub.go`; a session name goes through the same filter as a registration (`400 name_not_allowed`) |
 | `GET /v1/sessions/{id}` | Bearer, member | `{session, members: [{slot, name, host, connected}]}`; `403 not_member` |
 | `POST /v1/sessions/{id}/kick` `{slot}` | Bearer, host | relay EVENT 3 to the player, who cannot join that session again (`403 kicked`) |
+| `POST /v1/sessions/{id}/ban` `{slot}` (or `kick` with `ban:true`) | Bearer, host | kick + the account is listed; `403 banned_from_session` on join |
+| `GET /v1/sessions/{id}/bans` | Bearer, host | `{bans: [{account_id, name}]}` |
+| `POST /v1/sessions/{id}/unban` `{account_id}` | Bearer, host | `404 not_banned` if not listed; also lifts the kick |
+| `POST /v1/sessions/join-by-code` `{code, password?}` | Bearer | same reply as join; `session.code` is 6 symbols (alphabet without 0/O/1/I), unique among open sessions; `404 no_session` |
+| `GET /v1/favorites` | Bearer | `{favorites: [{id, name, session_id}]}` (`session_id` 0 = not hosting); session entries gain `host_id` and `code` |
+| `POST`/`DELETE /v1/favorites/{host_account_id}` | Bearer | `{ok}`; `404 no_account` on unknown account; stored in SQLite |
 | `POST /v1/sessions/{id}/close` | Bearer, host | relay EVENT 4 to everyone, session removed |
 | `POST /v1/sessions/{id}/map` `{destination, name?}` | Bearer, host | the map the host is on (travel destination id, shown name); relay EVENT 5 to the guests, who read `session.destination` back and travel there |
 | `GET /` | none | the web page (single file `page.html`, CSP by hash, no external asset) |
@@ -70,3 +76,8 @@ Also: a hidden `website` field that must stay empty (honeypot), 5 sign-ups/hour/
 are refused (`400 name_not_allowed`; leet-decoded, separators stripped; checked at registration only).
 Set `PROXYCHECK_KEY` to also refuse VPN/proxy IPs (`403 proxy_blocked`) through proxycheck.io: off by default because it sends the registering IP to
 that service; it fails open on errors.
+
+Session list entries carry `"names":"host,alice,bob"` (players, host first, under 250 bytes). Accounts have a `tag` (`""` or `"creator"`, shown as
+`tag` in `/v1/me` and in the `members` of `GET /v1/sessions/{id}`). Set `ADMIN_ACCOUNTS=name1,name2` and those accounts can sign in on `/admin`
+(`403` when empty) to search accounts, set/remove the tag and ban/unban (`GET /v1/admin/accounts?q=`, `POST /v1/admin/accounts/{id}/tag {"tag":"creator"|""}`,
+`POST /v1/admin/accounts/{id}/ban {"banned":bool}`).

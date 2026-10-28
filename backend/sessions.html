@@ -13,14 +13,14 @@ main{max-width:44rem;margin:0 auto;padding:1.5rem 16px 2rem}
 p{color:var(--mut)}
 table{width:100%;border-collapse:collapse}
 th,td{text-align:left;padding:.4rem .5rem;border-bottom:1px solid var(--line)}
-td:nth-child(n+4),th:nth-child(n+4){text-align:right}
+td:nth-child(4),th:nth-child(4){text-align:right}
 </style>
 </head>
 <body>
 <main>
 <img class="banner" src="/banner.png" width="665" height="205" alt="OrbiSkate">
 <p id="sum" role="status">Loading…</p>
-<table hidden id="t"><thead><tr><th>Session</th><th>Host</th><th>Map</th><th>Players</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<table hidden id="t"><thead><tr><th>Session</th><th>Host</th><th>Map</th><th>Players</th><th></th><th>Who</th></tr></thead><tbody id="rows"></tbody></table>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -30,7 +30,7 @@ async function load(){
   const s=await r.json(),b=$("rows");b.textContent="";
   for(const x of s){
    const tr=b.insertRow();
-   for(const v of [x.name,x.host,x.map||x.destination||"-",x.players+"/"+x.capacity,x.locked?"🔒":""])tr.insertCell().textContent=v;
+   for(const v of [x.name,x.host,x.map||x.destination||"-",x.players+"/"+x.capacity,x.locked?"🔒":"",x.names||""])tr.insertCell().textContent=v;
   }
   $("t").hidden=!s.length;
   $("sum").textContent=s.length?s.length+" session"+(s.length>1?"s":"")+" online.":"No session online.";

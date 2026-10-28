@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/netip"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -74,7 +76,9 @@ type Session struct {
 	members  []*member    // index = slot
 	count    int
 	host     int
-	kicked   map[uint32]bool // accounts the host kicked: they cannot join this session again
+	kicked   map[uint32]bool   // accounts the host kicked: they cannot join this session again
+	banned   map[uint32]string // accounts the host banned (id -> name): same, but listed and reversible by unban
+	code     string            // short join code, unique among open sessions
 }
 
 type passwordHash struct{ salt, hash []byte }
@@ -93,6 +97,9 @@ type SessionInfo struct {
 	Players  int    `json:"players"`
 	Locked   bool   `json:"locked"`
 	Host     string `json:"host"`
+	HostID   uint32 `json:"host_id"`         // the host's account id (favorites)
+	Names    string `json:"names,omitempty"` // list only: players, host first, comma-joined
+	Code     string `json:"code,omitempty"`  // members only: create / join replies, never the list
 }
 
 // Joined is what create and join return; the API adds the relay address.
@@ -116,7 +123,8 @@ type Hub struct {
 		slot int
 	}
 	nextID uint32
-	peers  sync.Map // peer id (uint32) -> *Peer
+	byCode map[string]uint32 // join code -> session id
+	peers  sync.Map          // peer id (uint32) -> *Peer
 
 	listMu   sync.Mutex
 	listAt   time.Time
@@ -124,7 +132,7 @@ type Hub struct {
 }
 
 func newHub(cfg Config, key []byte) *Hub {
-	return &Hub{cfg: cfg, key: key, byID: map[uint32]*Session{}, byAccount: map[uint32]struct {
+	return &Hub{cfg: cfg, key: key, byID: map[uint32]*Session{}, byCode: map[string]uint32{}, byAccount: map[uint32]struct {
 		sid  uint32
 		slot int
 	}{}}
@@ -143,7 +151,21 @@ func printable(s string, min, max int) bool {
 }
 
 func (s *Session) info() SessionInfo { // s.mu held
-	return SessionInfo{s.id, s.name, s.mapName, s.dest, s.capacity, s.count, s.pass != nil, s.members[s.host].name}
+	return SessionInfo{s.id, s.name, s.mapName, s.dest, s.capacity, s.count, s.pass != nil, s.members[s.host].name, s.members[s.host].account, "", s.code}
+}
+
+// names is the players' names, host first, comma-joined, cut at a name boundary under 250 bytes. s.mu held.
+func (s *Session) names() string {
+	out := s.members[s.host].name
+	for i, m := range s.members {
+		if m != nil && i != s.host {
+			if len(out)+1+len(m.name) > 250 {
+				break
+			}
+			out += "," + m.name
+		}
+	}
+	return out
 }
 
 // joined reserves nothing: the caller has already put the member in its slot.
@@ -193,6 +215,13 @@ func (h *Hub) Create(acc Account, name string, capacity int, mapName, password s
 		salt := randBytes(8)
 		s.pass = &passwordHash{salt, hashPass(salt, password)}
 	}
+	for { // 32^6 codes: a collision is rare, retry
+		s.code = newJoinCode()
+		if _, dup := h.byCode[s.code]; !dup {
+			break
+		}
+	}
+	h.byCode[s.code] = s.id
 	h.byID[s.id] = s
 	s.mu.Lock()
 	slot := h.take(s, acc)
@@ -209,6 +238,9 @@ func (h *Hub) Join(acc Account, id uint32, password string) (*Joined, error) {
 	}
 	if at, ok := h.byAccount[acc.ID]; ok && at.sid == id {
 		return h.joined(s, at.slot), nil // reconnect: same slot, fresh ticket
+	}
+	if _, ok := s.banned[acc.ID]; ok {
+		return nil, &apiError{http.StatusForbidden, "banned_from_session"}
 	}
 	if s.kicked[acc.ID] {
 		return nil, &apiError{http.StatusForbidden, "kicked"}
@@ -227,6 +259,47 @@ func (h *Hub) Join(acc Account, id uint32, password string) (*Joined, error) {
 	slot := h.take(s, acc)
 	s.mu.Unlock()
 	return h.joined(s, slot), nil
+}
+
+// newJoinCode is 6 symbols of the pairing alphabet (no 0/O/1/I).
+func newJoinCode() string {
+	b := randBytes(6)
+	for i := range b {
+		b[i] = codeAlphabet[int(b[i])&31]
+	}
+	return string(b)
+}
+
+// drop forgets a session. Hub.mu held.
+func (h *Hub) drop(s *Session) {
+	delete(h.byID, s.id)
+	delete(h.byCode, s.code)
+}
+
+// JoinByCode is Join for the session with this code (case-insensitive).
+func (h *Hub) JoinByCode(acc Account, code, password string) (*Joined, error) {
+	h.mu.RLock()
+	id, ok := h.byCode[strings.ToUpper(strings.TrimSpace(code))]
+	h.mu.RUnlock()
+	if !ok {
+		return nil, &apiError{http.StatusNotFound, "no_session"}
+	}
+	return h.Join(acc, id, password)
+}
+
+// HostedBy is the open session whose current host is this account, 0 if none.
+func (h *Hub) HostedBy(account uint32) uint32 {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, s := range h.byID {
+		s.mu.RLock()
+		m := s.members[s.host]
+		s.mu.RUnlock()
+		if m != nil && m.account == account {
+			return s.id
+		}
+	}
+	return 0
 }
 
 func (h *Hub) Leave(account uint32) {
@@ -267,7 +340,7 @@ func (h *Hub) removeLocked(s *Session, slot int) {
 	s.mu.Unlock()
 	delete(h.byAccount, m.account)
 	if empty {
-		delete(h.byID, s.id)
+		h.drop(s)
 	}
 }
 
@@ -276,6 +349,8 @@ type MemberInfo struct {
 	Name      string `json:"name"`
 	Host      bool   `json:"host"`
 	Connected bool   `json:"connected"` // said hello on the relay
+	ID        uint32 `json:"-"`
+	Tag       string `json:"tag"` // account tag: "" or "creator"
 }
 
 // Members lists the players of a session the caller is in.
@@ -294,7 +369,7 @@ func (h *Hub) Members(acc Account, id uint32) (SessionInfo, []MemberInfo, error)
 	rows := make([]MemberInfo, 0, s.count)
 	for slot, m := range s.members {
 		if m != nil {
-			rows = append(rows, MemberInfo{slot, m.name, slot == s.host, m.peer != nil})
+			rows = append(rows, MemberInfo{Slot: slot, Name: m.name, Host: slot == s.host, Connected: m.peer != nil, ID: m.account})
 		}
 	}
 	return s.info(), rows, nil
@@ -322,8 +397,8 @@ func (h *Hub) tell(s *Session, slot int, what byte) {
 	}
 }
 
-// Kick removes a player from the caller's session for good (this session only).
-func (h *Hub) Kick(acc Account, id uint32, slot int) error {
+// Kick removes a player from the caller's session for good (this session only). ban also lists them for unban.
+func (h *Hub) Kick(acc Account, id uint32, slot int, ban bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	s, err := h.hostOf(acc, id)
@@ -339,9 +414,59 @@ func (h *Hub) Kick(acc Account, id uint32, slot int) error {
 		s.kicked = map[uint32]bool{}
 	}
 	s.kicked[s.members[slot].account] = true
+	if ban {
+		if s.banned == nil {
+			s.banned = map[uint32]string{}
+		}
+		s.banned[s.members[slot].account] = s.members[slot].name
+	}
 	h.tell(s, slot, evKicked)
 	s.mu.Unlock()
 	h.removeLocked(s, slot)
+	return nil
+}
+
+type BanInfo struct {
+	AccountID uint32 `json:"account_id"`
+	Name      string `json:"name"`
+}
+
+// Bans lists the accounts the caller banned from their session.
+func (h *Hub) Bans(acc Account, id uint32) ([]BanInfo, error) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	s := h.byID[id]
+	if s == nil {
+		return nil, &apiError{http.StatusNotFound, "no_session"}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if m := s.members[s.host]; m == nil || m.account != acc.ID {
+		return nil, &apiError{http.StatusForbidden, "not_host"}
+	}
+	rows := make([]BanInfo, 0, len(s.banned))
+	for a, n := range s.banned {
+		rows = append(rows, BanInfo{a, n})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].AccountID < rows[j].AccountID })
+	return rows, nil
+}
+
+// Unban lets a banned account (and a kicked one) join the caller's session again.
+func (h *Hub) Unban(acc Account, id, account uint32) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, err := h.hostOf(acc, id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.banned[account]; !ok {
+		return &apiError{http.StatusNotFound, "not_banned"}
+	}
+	delete(s.banned, account)
+	delete(s.kicked, account)
 	return nil
 }
 
@@ -366,7 +491,7 @@ func (h *Hub) Close(acc Account, id uint32) error {
 	}
 	s.count = 0
 	s.mu.Unlock()
-	delete(h.byID, s.id)
+	h.drop(s)
 	return nil
 }
 
@@ -492,7 +617,10 @@ func (h *Hub) List() []byte {
 		rows := make([]SessionInfo, 0, len(h.byID))
 		for _, s := range h.byID {
 			s.mu.RLock()
-			rows = append(rows, s.info())
+			row := s.info()
+			row.Names = s.names()
+			row.Code = "" // the list is public (/sessionbrowser.json) and shown to every account
+			rows = append(rows, row)
 			s.mu.RUnlock()
 		}
 		h.mu.RUnlock()

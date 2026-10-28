@@ -19,6 +19,7 @@ import (
 type Account struct {
 	ID   uint32 `json:"id"`
 	Name string `json:"name"`
+	Tag  string `json:"tag"` // "" or "creator"
 }
 
 var (
@@ -95,7 +96,7 @@ func (a *Auth) Register(name, pw string) (string, Account, error) {
 	if err != nil {
 		return "", Account{}, err
 	}
-	acc := Account{id, name}
+	acc := Account{ID: id, Name: name}
 	tok, err := a.issue(acc)
 	return tok, acc, err
 }
@@ -120,7 +121,7 @@ func (a *Auth) Login(name, pw string) (string, Account, error) {
 		return "", Account{}, errBanned
 	}
 	a.store.touchLogin(row.ID)
-	acc := Account{row.ID, row.Name}
+	acc := Account{ID: row.ID, Name: row.Name, Tag: row.Tag}
 	tok, err := a.issue(acc)
 	return tok, acc, err
 }
@@ -157,6 +158,13 @@ func (a *Auth) Authenticate(token string) (Account, bool) {
 	}
 	a.cache[h] = cached{*acc, now.Add(time.Minute)}
 	return *acc, true
+}
+
+// dropCache forgets every cached token, so a ban takes effect at once.
+func (a *Auth) dropCache() {
+	a.mu.Lock()
+	clear(a.cache)
+	a.mu.Unlock()
 }
 
 func (a *Auth) Logout(token string) {
