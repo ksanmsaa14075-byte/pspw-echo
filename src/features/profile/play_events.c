@@ -39,6 +39,10 @@ static void play_event_send_hook(uint64_t sys, const char *const *wrapper, const
                (unsigned long)ghidra((uint64_t)__builtin_return_address(0)));
     if (cfg_enabled("save_db"))
         save_db_record_play_event(id);
+    // The end of the intro: the game answers it by opening its pause menu at spawn, on every launch (ReSkate has DisableFTUE for this).
+    // The intro itself is skipped by replay_onboarding, so the event is kept in the save but not sent on.
+    if (cfg_enabled("skip_ftue_event") && strcmp(id, "CompleteFTUE:singular") == 0)
+        return;
     ((play_event_send_fn)g_send_detour.StubPtr)(sys, wrapper, context);
 }
 
