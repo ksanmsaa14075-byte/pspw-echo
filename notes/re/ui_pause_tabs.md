@@ -44,3 +44,19 @@ Known limit: the page is Social's (no owned `Page_Widget` yet).
 texture registry), Mod Options (`+0x100`, Skatepedia SkateTricks), Mod Manager (`+0x200`, the Store's own icon fields read
 before it leaves the stack). The stack goes 5 -> 7 items, so its length changes by itself and the Store copy of the earlier
 build is gone. Each page is still Social's (`ui_texture_registry.md` for the art).
+
+## Own pages (2026-10-28) — `validé console` (screenshots)
+
+Each tab's page is a fresh `Page_Widget` model (`0x5844be65`, 1968 B), as ReSkate builds it (`native_menu.cpp`): created with
+`g_create`, started from the created model's own bytes (an all-zero publish crashed the game, signal 11), then only Social's
+fields are copied over: Ref `0x22705a14`, Back action `0x10810f0b`, title `0x3781b603`, body stack `0x716496c8`, flags
+`0xe1d821a3`/`0x616cb924`. Tab navigation (`0xfafda1a6`) and Social's footer (`0x02a54e13`: `AnchoredContentPresenter` with
+`Label_Widget` `ID_CROSSPLAY_ENABLED`) are not copied, so the footer prompts of Social are gone and only "Retour" stays.
+- Body: `HorizontalPartition_LinearFocus` -> `VerticalPartition_GroupFocus` -> `Label_Widget`, three data models cloned from
+  Social's first sub-tab (`native_body`), text with the plain-text flag `0x042924a4`; `\n` breaks lines. Shows the state of
+  RS_CONFIG options (read-only).
+- Native buttons are blocked: no `LabelButton_Widget` in any resident page tree and `find_asset(domain, name)` (PC
+  `0x41b5800`, hash `h = (h*33) ^ lower(c)` seed 5381, owners `domain_owners` +0x48) is not found in 1.29 by byte patterns.
+- ReSkate's own pages (server browser, MAPS/WORLD/... tabs) are drawn by its overlay over this native frame, with a
+  translucent black backdrop (`Background_Widget`, style `BackgroundStyle.Black.Opaque`, opacity 0.75). Reaching the same
+  look here needs a transparent overlay surface (the 1.29 overlay writes an opaque full-screen image).
