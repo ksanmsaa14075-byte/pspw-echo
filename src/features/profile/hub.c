@@ -581,35 +581,47 @@ static void init_text(Value v, unsigned depth) {
 // ---- Page tree probe (page_probe): what the game's Social page is made of, to build native rows from the same parts ----
 static unsigned g_dump_lines;
 
-static void dump_value(Value v, unsigned depth, const char *label) {
-    if (g_err || depth > 9 || g_dump_lines > 420)
+// Brief tree: only the widgets (Presenters with their blueprint), arrays, named assets and filled texts are printed; `shown` is the
+// indent, `rec` the real depth. Scalars and styles are walked but not printed.
+static void dump_value(Value v, unsigned shown, unsigned rec, const char *label) {
+    if (g_err || rec > 18 || g_dump_lines > 700)
         return;
     unsigned k = kind(v.type), sz = size_of(v.type);
-    uint64_t at = address(v);
-    char pad[24];
-    unsigned ind = depth < 11 ? depth * 2 : 22;
-    memset(pad, ' ', ind), pad[ind] = 0;
-    uint64_t meta = rd64(v.type);
-    char extra[120] = "";
-    if (k == 7 && at)
+    uint64_t at = address(v), meta = rd64(v.type);
+    int presenter = k == 2 && rd32(meta) == 0x395d20a4u;
+    char extra[140] = "";
+    int show = 0;
+    if (k == 7 && at) {
         read_cstr(rd64(at), extra, sizeof(extra));
-    else if (k == 3 && at && rd64(at)) {
+        show = extra[0] != 0;
+    } else if (k == 3 && at && rd64(at)) {
         char name[110];
         read_cstr(rd64(rd64(at) + 0x18), name, sizeof(name));
-        snprintf(extra, sizeof(extra), "asset %llx '%s'", (unsigned long long)rd64(at), name);
-    }
-    if (k == 2 && rd32(meta) == 0x395d20a4u && at && rd64(at)) {
-        char name[110];
-        read_cstr(rd64(rd64(at) + 0x18), name, sizeof(name));
+        snprintf(extra, sizeof(extra), "asset '%s'", name);
+        show = 1;
+    } else if (presenter) {
+        char name[110] = "";
+        if (at && rd64(at))
+            read_cstr(rd64(rd64(at) + 0x18), name, sizeof(name));
         snprintf(extra, sizeof(extra), "blueprint '%s'", name);
+        show = 1;
+    } else if (k == 4) {
+        snprintf(extra, sizeof(extra), "[%u]", array_count(v));
+        show = 1;
     }
-    g_dump_lines++;
-    rs_log("OrbiSkate: tree %s%s %08x kind=%u size=%u %s", pad, label, rd32(meta), k, sz, extra);
-    if (k == 2 && rd32(meta) == 0x395d20a4u) { // a Presenter: {blueprint, Ref{record, handle}}, follow the model it points at
+    unsigned ind = shown < 11 ? shown * 2 : 22;
+    char pad[24];
+    memset(pad, ' ', ind), pad[ind] = 0;
+    if (show) {
+        g_dump_lines++;
+        rs_log("OrbiSkate: tree %s%s %08x %s", pad, label, rd32(meta), extra);
+    }
+    unsigned next = shown + (show ? 1 : 0);
+    if (presenter) { // {blueprint, Ref{record, handle}}: follow the model it points at
         uint64_t handle = at ? rd64(at + 16) : 0, t = handle ? type_of(handle) : 0;
         if (t) {
             Value d = {handle, t};
-            dump_value(d, depth + 1, "->data");
+            dump_value(d, next, rec + 1, "->data");
         }
     } else if (k == 2) {
         uint64_t fields = rd64(meta + 0x60);
@@ -620,14 +632,14 @@ static void dump_value(Value v, unsigned depth, const char *label) {
                 continue;
             char l[24];
             snprintf(l, sizeof(l), "f%08x", rd32(entry));
-            dump_value(field(v, rd32(entry)), depth + 1, l);
+            dump_value(field(v, rd32(entry)), next, rec + 1, l);
         }
     } else if (k == 4) {
         uint32_t n = array_count(v);
-        for (uint32_t i = 0; i < n && i < 6 && !g_err; i++) {
+        for (uint32_t i = 0; i < n && i < 8 && !g_err; i++) {
             char l[24];
-            snprintf(l, sizeof(l), "[%u/%u]", i, n);
-            dump_value(element(v, i), depth + 1, l);
+            snprintf(l, sizeof(l), "[%u]", i);
+            dump_value(element(v, i), next, rec + 1, l);
         }
     }
 }
@@ -772,7 +784,7 @@ static void replace_store(Value core) {
             Value social_item = element(list, (uint32_t)(social < store ? social : social - 1));
             Value item = social_item;
             g_dump_lines = 0;
-            dump_value(PATH(item, MENU_CONTENT), 0, "social.content");
+            dump_value(PATH(item, MENU_CONTENT), 0, 0, "social.content");
             if (g_err)
                 rs_log("OrbiSkate: tree stopped: %s", g_err);
             g_err = NULL; // the dump is best effort
