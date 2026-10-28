@@ -30,6 +30,35 @@ static volatile int g_fl_lx, g_fl_ly, g_fl_rx, g_fl_ry, g_fl_l2, g_fl_r2, g_capt
 
 void overlay_pad_capture(int on) { g_capture = on; }
 
+// The game opens its pause menu by itself at spawn, right after it sends CompleteFTUE (the end of the intro, which this plugin skips by
+// replaying the saved onboarding). The menu shows up within 15 s of the event: Circle is pressed for it (a 120 ms pulse each time the
+// scan sees it, 8 at most), so nobody has to close it by hand. Armed once per boot.
+static volatile uint64_t g_autoclose_until, g_inject_until;
+static volatile int g_autoclose_presses, g_autoclose_done;
+
+void overlay_autoclose_arm(void) {
+    if (g_autoclose_done)
+        return;
+    g_autoclose_until = sceKernelGetProcessTime() + 15000000u;
+}
+
+void overlay_autoclose_step(int menu_seen) {
+    uint64_t now = sceKernelGetProcessTime();
+    if (!g_autoclose_until || g_autoclose_done)
+        return;
+    if (!menu_seen) {
+        if (g_autoclose_presses > 0) // the menu is gone: done for this boot
+            g_autoclose_done = 1, g_autoclose_until = 0, rs_log("OrbiSkate: [+%lu ms] pause menu closed for the player after %d press(es)", elapsed_ms(), g_autoclose_presses);
+        else if (now > g_autoclose_until)
+            g_autoclose_until = 0;
+        return;
+    }
+    if (now > g_autoclose_until || g_autoclose_presses >= 8)
+        return;
+    g_autoclose_presses++;
+    g_inject_until = now + 120000u;
+}
+
 void overlay_pad_flight(OverlayPadFlight *out) {
     out->buttons = g_fl_buttons, out->lx = g_fl_lx, out->ly = g_fl_ly, out->rx = g_fl_rx, out->ry = g_fl_ry;
     out->l2 = g_fl_l2, out->r2 = g_fl_r2;
@@ -342,6 +371,8 @@ static void process(int32_t handle, OrbisPadData *d) {
         d->analogButtons.l2 = d->analogButtons.r2 = 0;
         d->touch.fingers = 0;
     }
+    if (now < g_inject_until && d->connected)
+        d->buttons |= ORBIS_PAD_BUTTON_CIRCLE;
 }
 
 static int32_t pad_read_hook(int32_t handle, OrbisPadData *data, int32_t count) {
@@ -372,6 +403,8 @@ void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 void overlay_menu_close(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void overlay_pad_capture(int on) {}
+void overlay_autoclose_arm(void) {}
+void overlay_autoclose_step(int menu_seen) {}
 void overlay_pad_combo_set(int mode, uint32_t custom) {}
 uint32_t overlay_pad_combo_mask(void) { return 0x6u; }
 void overlay_pad_combo_name(char *out, size_t size) { snprintf(out, size, "L3 + R3"); }

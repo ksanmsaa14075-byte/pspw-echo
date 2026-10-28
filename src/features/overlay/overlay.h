@@ -34,6 +34,8 @@ typedef struct {
     int lx, ly, rx, ry, l2, r2;
 } OverlayPadFlight;
 void overlay_pad_flight(OverlayPadFlight *out);
+void overlay_autoclose_arm(void);         // the game just sent CompleteFTUE: its pause menu is about to open by itself
+void overlay_autoclose_step(int menu_seen); // each scan: presses Circle once for that menu
 void overlay_pad_capture(int on); // 1: the game gets an idle pad (freecam flying with the menu closed)
 // Chat (features/online/chat.c): 1 once per touchpad press (the keyboard was asked for), and 1 while the keyboard is up so the game
 // gets an idle pad.
