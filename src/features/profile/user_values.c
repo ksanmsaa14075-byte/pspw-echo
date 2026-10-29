@@ -38,7 +38,7 @@ static void record_user_value(uint64_t service, const char *const *key, const ui
     else if (v.type == 4)
         v.integer = stall_u8(payload) != 0;
     int kept = v.service >= 0 && save_db_record_user_value(&v);
-    if (__sync_add_and_fetch(&logged, 1) <= 40)
+    if (__sync_add_and_fetch(&logged, 1) <= 200)
         rs_log("OrbiSkate: [+%lu ms] user value '%s' type %d service %d (0x%lx): %s", elapsed_ms(), v.key, (int)v.type,
                (int)v.service, (unsigned long)service, kept ? "saved" : "not saved");
 }

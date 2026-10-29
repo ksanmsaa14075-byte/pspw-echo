@@ -114,8 +114,17 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
     int location = changed && cfg_enabled("save_db") ? cloud_location(group) : 0;
     SaveDbNativeOption o;
     memset(&o, 0, sizeof(o));
-    if (!location || !(o.kind = native_value(native_get(group, key), &o.value))) // read back the accepted value
+    if (!location || !(o.kind = native_value(native_get(group, key), &o.value))) { // read back the accepted value
+        // Diagnostic (stance / button swap not kept across areas): every write the game makes that is not saved.
+        static volatile uint32_t other_logged;
+        char name[48] = "?";
+        if (key)
+            read_cstr((uint64_t)key, name, sizeof(name));
+        if (__sync_fetch_and_add(&other_logged, 1) < 120)
+            rs_log("OrbiSkate: [+%lu ms] native settings: write '%s' group 0x%lx location %d changed %d not saved", elapsed_ms(),
+                   name, (unsigned long)group, location, (int)changed);
         return changed;
+    }
     o.location = location;
     read_cstr((uint64_t)key, o.key, sizeof(o.key));
     int kept = save_db_record_native_option(&o);
