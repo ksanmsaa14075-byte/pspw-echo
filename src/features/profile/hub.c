@@ -990,6 +990,13 @@ void update_hub_page(void) {
     if (!g_mgr || g_mgr == ~0ull)
         return;
     g_err = NULL;
+    // Every tick, as the page: the game rebuilds the pause tabs and the Hub tiles each time they open, and the 0.5 s scan of update_hub
+    // showed the Store tab and the unwanted tiles for up to a second.
+    if (cfg_enabled("hide_shop_tab"))
+        for_roots(MENU_CORE, replace_store);
+    if (g_list_type)
+        for_roots(TILE_LIST_SCHEMA, remove_tiles);
+    g_err = NULL;
     for_roots(MENU_CORE, watch_tabs);
 }
 
