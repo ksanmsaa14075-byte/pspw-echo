@@ -545,25 +545,15 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(body, 22.f, 40.f, 450.f, grey, "Not ported yet.");
     }
     ImGui::Render();
-    memset(g_page, 0, sizeof(g_page));
+    // ReSkate's page sits on a black backdrop (hub_page.cpp, 0.75 opacity). The overlay cannot read the screen to blend, so the backdrop is
+    // one solid dark colour over the whole page, down to just above the game's Back prompt, and the page is drawn onto it (text edges
+    // blend with it). A fully written tile is stored as one block (overlay.c write_sheet), so this costs a few ms a flip.
+    for (int y = 0; y < RS_PAGE_H; y++)
+        for (int x = 0; x < RS_PAGE_W; x++)
+            g_page[y * RS_PAGE_W + x] = y < 690 ? 0xff0e0e10u : 0u;
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
-    // ReSkate's page has a translucent black backdrop and translucent panels (hub_page.cpp). The overlay writes pixels without reading the
-    // screen, so it cannot blend, and every written pixel costs a flip's time (a full opaque page flickered): a big dark container is written on
-    // every other pixel, the empty area gets one dark pixel in four (a veil), above the game's Back prompt only.
-    for (int y = 0; y < RS_PAGE_H; y++) {
-        for (int x = y & 1; x < RS_PAGE_W; x += 2) {
-            const uint32_t p = g_page[y * RS_PAGE_W + x];
-            const uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
-            if ((p >> 24) == 0xff && r == 22 && g == 22 && b == 24) // the big containers only: cards and rows stay opaque
-                g_page[y * RS_PAGE_W + x] = 0;
-        }
-        if (y < 690 && (y & 1)) // odd rows, even columns: never a pixel the panel dithering just dropped (those are x = y mod 2)
-            for (int x = 0; x < RS_PAGE_W; x += 2)
-                if (!g_page[y * RS_PAGE_W + x])
-                    g_page[y * RS_PAGE_W + x] = 0xff0a0a0cu;
-    }
     if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles
         for (int i = 0; i < 5; i++)
             blit_map(i, 40 + i * 335, 410 - RS_PAGE_Y);

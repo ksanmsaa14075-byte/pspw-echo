@@ -370,7 +370,7 @@ typedef struct {
 static tag_sheet g_sheets[2];
 static tag_sheet *volatile g_tag_front;
 static int64_t g_intra[64];
-static int g_intra_gen = -1, g_intra_ok;
+static int g_intra_gen = -1, g_intra_ok, g_intra_block; // g_intra_block: the 64 pixels fill 256 contiguous bytes (one memcpy per tile)
 
 static void tag_tiles(void) {
     if (g_intra_gen == g_layout_gen)
@@ -381,6 +381,13 @@ static void tag_tiles(void) {
         g_intra[i] = (int64_t)pixel_offset(&g_layout, 64 + (i & 7), 64 + (i >> 3)) - (int64_t)base;
     static const uint32_t k_tiles[][2] = {{8, 8}, {512, 296}, {1000, 520}, {1904, 1064}, {1336, 72}};
     g_intra_ok = base != ~0ull;
+    g_intra_block = g_intra_ok;
+    uint64_t seen = 0;
+    for (int i = 0; i < 64 && g_intra_block; i++) {
+        const int64_t o = g_intra[i];
+        g_intra_block = o >= 0 && o < 256 && !(o & 3) && !(seen >> (o >> 2) & 1);
+        seen |= 1ull << (o >> 2 & 63);
+    }
     for (unsigned t = 0; g_intra_ok && t < sizeof(k_tiles) / sizeof(k_tiles[0]); t++) {
         uint64_t b = pixel_offset(&g_layout, k_tiles[t][0], k_tiles[t][1]);
         for (int i = 0; i < 64 && g_intra_ok; i++)
@@ -445,6 +452,19 @@ static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, i
                 if (scale == 1 && tx >= x0 && ty >= y0 && tx + 8 <= x1 && ty + 8 <= y1 && base + 256 <= g_layout.size) {
                     // inside the sheet (the common case): no division, no bounds test; a panel is ~1M pixels, ~40 ms the slow way
                     const uint32_t *row = src + (ty - y0) * stride + (tx - x0);
+                    if (g_intra_block) { // a fully written tile (a panel, a backdrop): built in order, stored as one block
+                        uint32_t tile[64];
+                        int whole = 1;
+                        for (int i = 0; i < 64 && whole; i++) {
+                            const uint32_t p = row[(i >> 3) * stride + (i & 7)];
+                            whole = (p >> 24) != 0;
+                            tile[g_intra[i] >> 2] = to_display(p);
+                        }
+                        if (whole) {
+                            memcpy(buf + base, tile, sizeof(tile));
+                            continue;
+                        }
+                    }
                     for (int i = 0; i < 64; i++) {
                         const uint32_t p = row[(i >> 3) * stride + (i & 7)];
                         if (p >> 24)
