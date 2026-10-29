@@ -951,9 +951,23 @@ static void replace_store(Value core) {
 // opens it, Circle closes it back onto the pause menu. Edge triggered, so closing it does not open it again.
 
 // The pause menu's selected tab: when it is one of ours, the overlay draws that page under the game's title.
+// The pause menu's top bar shows two wallets through one presenter on the menu core; their icons live on the retired CDN, so they draw as
+// empty boxes. ReSkate publishes an empty presenter instead (Extension/UI/NativeMenu/native_menu.cpp hide_top_bar_currency).
+#define MENU_TOP_BAR_CURRENCY 0x75320e5fu
+static void hide_top_bar_currency(Value core) {
+    Value wallet = field(core, MENU_TOP_BAR_CURRENCY);
+    uint64_t at = g_err ? 0 : address(wallet);
+    if (at && size_of(wallet.type) == sizeof(Widget) && (rd64(at) | rd64(at + 8) | rd64(at + 16))) {
+        Widget none = {0, {0, 0}};
+        set(wallet, &none, sizeof(none));
+    }
+    g_err = NULL; // best effort: a missing field must not stop the tab watch
+}
+
 static void watch_tabs(Value core) {
     if (size_of(core.type) != MENU_CORE_SIZE)
         return;
+    hide_top_bar_currency(core);
     Value list = PATH(core, MENU_CONTENT, MENU_ITEMS);
     uint32_t count = array_count(list), selected = rd32(address(PATH(core, MENU_CONTENT, MENU_TARGET_INDEX)));
     uint64_t data = g_err ? 0 : rd64(address(list));

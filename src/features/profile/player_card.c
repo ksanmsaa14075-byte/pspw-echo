@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/online/online.h"
 
 #include <orbis/UserService.h>
 
@@ -84,13 +85,15 @@ static void update_card_recipe(void);
 
 #if defined(ADDR_CONNECTION_STATE_TYPE)
 // The dot beside the card's avatar: ReSkate publishes UIPlayerInfo field 7 (presence connection state) as 0 when online, 2 otherwise.
-// Here "online" is the menu's switch (cfg "online"). Published when it changes or the card is made again.
+// Here "online" is a live link to the OrbiSkate server (paired and logged in, joining or in a session), with the menu's switch on.
+// Published when it changes or the card is made again.
 static void update_card_presence(void) {
     static uint64_t s_handle;
     static int s_last = -1;
     if (!g_card_model || !g_card_handle || !g_field || !g_publish)
         return;
-    const int online = cfg_enabled("online") ? 1 : 0;
+    const int state = online_state();
+    const int online = cfg_enabled("online") && (state == ONLINE_LOGGED_IN || state == ONLINE_JOINING || state == ONLINE_IN_SESSION);
     if (g_card_handle == s_handle && online == s_last)
         return;
     uint64_t field = g_field(g_card_model, g_card_handle, 7, ~0u, 0);
