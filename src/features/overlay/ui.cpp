@@ -4,7 +4,9 @@
 // solid background, so the overlay thread only writes into the display buffer and never reads it (reads of video memory are slow).
 
 #include "features/overlay/ui.h"
+extern "C" {
 #include "core/config.h"
+}
 
 #include "features/debug_ui/controller.h"
 #include "features/debug_ui/menu.h"
