@@ -350,14 +350,25 @@ static int layout_offsets(const Layout *l, uint32_t w, uint32_t h, uint32_t unit
     tp.bitsperfrag = unit * 8;
     tp.surfaceflags.texture = 1;
     tp.isblockcompressed = !l->in_blocks;
-    if (sceGpaComputeSurfaceInfo(&si, &tp) != GPA_ERR_OK || si.surfacesize > chunk_size + (1u << 20) ||
-        sceGpaInitSurfaceContext(&ctx, si.surfacesize, &tp) != GPA_ERR_OK)
+    const int rc_info = sceGpaComputeSurfaceInfo(&si, &tp);
+    if (rc_info != GPA_ERR_OK || si.surfacesize > chunk_size + (1u << 20)) {
+        rs_log("OrbiSkate: game textures: surface info rc %d size %lu (chunk %lu)", rc_info, (unsigned long)si.surfacesize, (unsigned long)chunk_size);
         return 0;
+    }
+    const int rc_ctx = sceGpaInitSurfaceContext(&ctx, si.surfacesize, &tp);
+    if (rc_ctx != GPA_ERR_OK) {
+        rs_log("OrbiSkate: game textures: surface context rc %d size %lu", rc_ctx, (unsigned long)si.surfacesize);
+        return 0;
+    }
     for (uint32_t by = 0; by < bh; by++)
         for (uint32_t bx = 0; bx < bw; bx++) {
             uint64_t off = 0, bits = 0;
-            if (sceGpaComputeSurfaceCoord(&off, &bits, &ctx, bx, by, 0, 0) != GPA_ERR_OK || off + unit > chunk_size)
+            const int rc = sceGpaComputeSurfaceCoord(&off, &bits, &ctx, bx, by, 0, 0);
+            if (rc != GPA_ERR_OK || off + unit > chunk_size) {
+                rs_log("OrbiSkate: game textures: coord (%u,%u) rc %d off %lu (surface %lu, chunk %lu)", bx, by, rc, (unsigned long)off,
+                       (unsigned long)si.surfacesize, (unsigned long)chunk_size);
                 return 0;
+            }
             offs[by * bw + bx] = off;
         }
     return 1;
@@ -512,8 +523,10 @@ static int load_picture(int index) {
             continue;
         }
         uint8_t *rgba = decode_level0(chunk, offs, codec, unit, width, height);
-        if (!rgba)
+        if (!rgba) {
+            rs_log("OrbiSkate: game textures: [%d] layout %s decode failed", index, k_layouts[li].name);
             continue;
+        }
         const uint64_t rough = roughness(rgba, width, height);
         rs_log("OrbiSkate: game textures: [%d] layout %s roughness %lu", index, k_layouts[li].name, (unsigned long)rough);
         if (rough < best) {
@@ -532,7 +545,8 @@ static int load_picture(int index) {
         char path[96];
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/game_%d.png", index);
         sceKernelMkdir("/data/OrbiSkate/maps", 0777);
-        stbi_write_png(path, (int)width, (int)height, 4, best_rgba, (int)width * 4);
+        const int wrote = stbi_write_png(path, (int)width, (int)height, 4, best_rgba, (int)width * 4);
+        rs_log("OrbiSkate: game textures: [%d] %s %s", index, path, wrote ? "written" : "NOT written");
     }
     cover_scale(best_rgba, width, height, g_pictures[index]);
     ok = 1;
