@@ -718,7 +718,7 @@ static volatile int g_native_backdrop;
 void overlay_page_native_backdrop(int on) { g_native_backdrop = on; }
 
 const uint32_t *overlay_page_scene(void) { return g_scene_state == 1 ? g_scene : NULL; }
-// The overlay's own backdrop: 1080p display only. ponytail: on the PS4 Pro's 4K one it would be ~21 MB written a flip, never measured;
+// The overlay's own backdrop: 1080p and 720p displays. ponytail: on the PS4 Pro's 4K one it would be ~21 MB written a flip, never measured;
 // the native backdrop (hub.c) covers it there.
 int overlay_page_backdrop(void) { return g_attr.width < 3840 && !g_native_backdrop; }
 
