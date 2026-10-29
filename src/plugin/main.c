@@ -16,6 +16,7 @@
 #define attr_entry __attribute__((force_align_arg_pointer))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
+#include "features/assets/game_textures.h"
 #include "core/common.h"
 #include "core/version.h"
 #include "features/coop/net_probe.h"
@@ -110,6 +111,7 @@ static int32_t do_plugin_init(void) {
     hook_player_card();
     hook_has_entitlement();
     hook_hub();
+    game_textures_probe(); // own thread, file reads and the game's Oodle only
     hook_travel();
     hook_bus_stops();
     hook_challenge_requests();
