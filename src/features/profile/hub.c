@@ -702,17 +702,45 @@ static uint64_t g_bg_bp;                   // the Background_Widget blueprint (a
 static uint8_t g_bg_style[BG_STYLE_SIZE]; // the game's style, read when found
 static void find_backdrops(Value v, unsigned rec, uint32_t root);
 
+// 1 when a value of `type` can hold a counted reference (an object pointer, an array, a Ref's record): such bytes copied from the
+// game's own models are not ours to publish (native_body did, and the game crashed in rs_object_release when the level unloaded).
+static int holds_refs(uint64_t type, unsigned depth) {
+    unsigned k = kind(type);
+    if (k == 3 || k == 4 || k == 7 || depth > 8)
+        return 1;
+    if (k != 2)
+        return 0;
+    uint64_t meta = rd64(type), fields = rd64(meta + 0x60);
+    unsigned count = rd16(meta + 0x2a);
+    for (unsigned i = 0; i < count && i < 128; i++)
+        if (holds_refs(rd64(fields + i * 24ull + 16), depth + 1))
+            return 1;
+    return 0;
+}
+
+// A model of our own with the type's defaults (nothing copied from the game's models).
+static Value new_model(uint64_t type) {
+    static uint64_t serial;
+    Value none = {0, 0};
+    Value model = {g_create(g_mgr, type, PAGE_ID + 0x2000 + ++serial, page_namespace(), 0, 2), type};
+    if (!address(model))
+        return fail("model create failed"), none;
+    init_text(model, 0);
+    return model;
+}
+
 static void page_backdrop(Value page, uint32_t key) {
     uint64_t data_type = schema_type(BG_DATA_SCHEMA, BG_DATA_SIZE), style_type = schema_type(BG_STYLE_SCHEMA, BG_STYLE_SIZE);
     if (g_err || !g_bg_bp || !data_type || !style_type)
         return fail("no backdrop source");
+    if (holds_refs(style_type, 0))
+        return fail("backdrop style holds references");
     Value style = make_model(style_type, g_bg_style);
     uint8_t off = 0;
     float opacity = 0.75f;
     set(field(style, 0x87638719u), &off, 1); // Opaque: off, so the opacity applies
     set(field(style, 0x22092eaeu), &opacity, 4);
-    uint8_t zero[BG_DATA_SIZE] = {0};
-    Value data = make_model(data_type, zero);
+    Value data = new_model(data_type);
     int32_t eleven = 11; // as ReSkate and the game's own
     Ref ref = {0, style.handle};
     set(field(data, 0xff242844u), &eleven, 4);
@@ -720,8 +748,8 @@ static void page_backdrop(Value page, uint32_t key) {
     Value stack = field(page, PAGE_BACKDROP_STACK), items = field(stack, MENU_ITEMS);
     if (g_err || size_of(rd64(rd64(items.type) + 0x30)) != MENU_STACK_STRIDE)
         return fail("backdrop stack differs");
-    // The item: a copy of the page's first body item (a stack item of the same type) with the backdrop in it.
-    Value item = clone_model(element(PATH(page, MENU_CONTENT, MENU_ITEMS), 0));
+    // The item: a new stack item (the type's defaults) with the backdrop in it; its Transition comes from our own page's stack.
+    Value item = new_model(rd64(rd64(items.type) + 0x30));
     Widget w = {g_bg_bp, {0, data.handle}};
     set(field(item, MENU_CONTENT), &w, sizeof(w));
     Value from = field(stack, 0x54c9abeeu), to = field(item, 0xd78d240bu); // Transition, from the stack, as ReSkate

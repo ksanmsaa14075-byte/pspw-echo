@@ -434,8 +434,8 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     static const char *const *const tabs[3] = {k_page_tabs0, k_page_tabs1, nullptr};
     static const int tab_count[3] = {4, 7, 0};
     slot = clampi(slot, 0, 2);
-    if (tab_count[slot])
-        g_page_tab[slot] = clampi(g_page_tab[slot] + step, 0, tab_count[slot] - 1);
+    if (tab_count[slot]) // R2 past the last tab comes back to the first, L2 before the first goes to the last
+        g_page_tab[slot] = ((g_page_tab[slot] + step) % tab_count[slot] + tab_count[slot]) % tab_count[slot];
     const int tab = g_page_tab[slot];
     static int last_slot = -1, last_tab = -1;
     if (slot != last_slot || tab != last_tab)
@@ -443,7 +443,11 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     last_slot = slot, last_tab = tab;
     ImGuiIO &io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)RS_PAGE_W, (float)RS_PAGE_H);
-    io.DeltaTime = 1.f / 15.f;
+    static uint64_t last_us;
+    const uint64_t now_us = sceKernelGetProcessTime();
+    const float dt = last_us ? (float)(now_us - last_us) / 1e6f : 1.f / 60.f;
+    last_us = now_us;
+    io.DeltaTime = dt < 0.001f ? 0.001f : dt > 0.1f ? 0.1f : dt;
     feed_pad(io, buttons & ~0x300u, lx, ly); // L2 / R2 step the page's own tabs (above), not the focus
     {
         auto byte = [](int v) { return (uint8_t)clampi(128 + v * 128 / 1000, 0, 255); };
@@ -452,7 +456,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         Controller::Input::g_pad.rx = byte(rx), Controller::Input::g_pad.ry = byte(ry);
     }
     ImGui::NewFrame();
-    const bool native = ((slot == 0 && tab != 1) || (slot == 1 && tab >= 1)) && debug_ui_pause_page(slot, tab, fresh);
+    const bool native = (slot == 0 || (slot == 1 && tab >= 1)) && debug_ui_pause_page(slot, tab, fresh);
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
     ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
@@ -465,8 +469,16 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     const ImU32 white = IM_COL32(245, 245, 245, 255), dark = IM_COL32(28, 28, 30, 255), panel = IM_COL32(22, 22, 24, 255),
                 grey = IM_COL32(150, 152, 158, 255), blue = IM_COL32(30, 110, 230, 255), sticky = IM_COL32(120, 114, 80, 255),
                 ink = IM_COL32(20, 20, 22, 255);
-    // The page's own tabs.
+    // The page's own tabs, L2 and R2 at their ends (they step through them), as the OrbiSkate menu's row.
+    auto keycap = [&](float x0, const char *key) {
+        const float w = width(bold, 18.f, key) + 14.f;
+        rect(x0, 296.f, x0 + w, 318.f, white, 4.f);
+        text(bold, 18.f, x0 + 7.f, 297.f, ink, key);
+        return w;
+    };
     float x = 70.f;
+    if (tab_count[slot])
+        keycap(70.f - 52.f, "L2");
     for (int i = 0; i < tab_count[slot]; i++) {
         const float w = width(bold, 24.f, tabs[slot][i]) + 44.f;
         const bool on = i == tab;
@@ -476,32 +488,9 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(bold, 24.f, x + 22.f, 292.f, on ? ink : white, tabs[slot][i]);
         x += w + 8.f;
     }
-    if (native) { // the ONLINE page's body, drawn by features/debug_ui/menu.cpp
-    } else if (slot == 0 && tab == 1) { // session browser
-        rect(40.f, 395.f, 495.f, 445.f, white);
-        text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search name or map");
-        static const char *const chips[] = {"ALL", "SERVERS", "LOBBIES", "FAVORITES", "FRIENDS", "HIDE FULL", "MY MAP"};
-        float cx = 510.f;
-        for (int i = 0; i < 7; i++) {
-            const float w = width(bold, 20.f, chips[i]) + 28.f;
-            rect(cx, 395.f, cx + w, 445.f, i == 0 ? white : dark);
-            text(bold, 20.f, cx + 14.f, 408.f, i == 0 ? ink : white, chips[i]);
-            cx += w + 6.f;
-        }
-        rect(1655.f, 395.f, 1880.f, 445.f, sticky);
-        text(bold, 22.f, 1688.f, 408.f, white, "REFRESH");
-        text(body, 16.f, 56.f, 470.f, grey, "NAME");
-        text(body, 16.f, 680.f, 470.f, grey, "MAP");
-        text(body, 16.f, 1090.f, 470.f, grey, "SKATERS");
-        rect(40.f, 490.f, 1170.f, 950.f, panel);
-        const char *msg = online ? "No sessions found." : "Offline: the online server is not connected.";
-        text(body, 24.f, 40.f + (1130.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
-        rect(1195.f, 460.f, 1880.f, 950.f, panel);
-        text(bold, 28.f, 1220.f, 480.f, white, "No session selected");
-        rect(1220.f, 830.f, 1860.f, 872.f, IM_COL32(60, 60, 64, 255));
-        text(bold, 20.f, 1220.f + (640.f - width(bold, 20.f, "ADD TO FAVORITES")) * 0.5f, 840.f, white, "ADD TO FAVORITES");
-        rect(1220.f, 884.f, 1860.f, 926.f, IM_COL32(60, 60, 64, 255));
-        text(bold, 20.f, 1220.f + (640.f - width(bold, 20.f, "JOIN BY CODE")) * 0.5f, 894.f, white, "JOIN BY CODE");
+    if (tab_count[slot])
+        keycap(x + 4.f, "R2");
+    if (native) { // the ONLINE page's body (Multiplayer, its session browser too), drawn by features/debug_ui/menu.cpp
     } else if (slot == 1 && tab == 0) { // maps
         text(bold, 26.f, 40.f, 372.f, white, "FIND YOUR SPOT");
         static const char *const maps[] = {"Isle of Grom", "San Vansterdam", "Stadium 1", "Stadium 2", "Super Ultra Mega Resort"};

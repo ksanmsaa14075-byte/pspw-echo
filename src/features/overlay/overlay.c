@@ -679,6 +679,7 @@ static page_sheet g_page_sheets[2];
 static page_sheet *volatile g_page_front;
 static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pause menu is on another tab)
 static volatile uint64_t g_page_at;    // when the slot was last set: the pause menu is closed when it stops being set
+#define RS_PAGE_GRACE_US 100000u        // a page lives this long past its last sighting (it is set every client tick, ~33 ms)
 static volatile int g_page_side;       // the game's Options menu is over the page: the depth of the screens opened in it, 0: none
 static blit_entry g_band_tiles[RS_BAND_TILES]; // by offset: off, idx = tile row * (RS_PAGE_W / 8) + tile column
 static blit_run g_band_runs[RS_BAND_TILES];    // start and count in tiles of g_band_tiles
@@ -751,8 +752,8 @@ static void scene_read(void) {
     g_scene_state = 1;
 }
 
-// ponytail: the model scan sometimes misses the menu for a tick; a page lives 250 ms past its last sighting (it is scanned every client
-// tick), so the menu closing shows the page for up to 250 ms more. Upgrade: a real "pause menu open" flag.
+// ponytail: the model scan sometimes misses the menu for a tick; a page lives RS_PAGE_GRACE_US past its last sighting (it is scanned every
+// client tick), so the menu closing shows the page for up to that long more (the flip thread checks it too). Upgrade: a real "pause menu open" flag.
 void overlay_page_set(int slot) {
     g_page_slot = slot;
     g_page_at = sceKernelGetProcessTime();
@@ -781,7 +782,7 @@ void overlay_map_fetch(const char *slug) {
 
 // 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
 int overlay_page_captures(void) {
-    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && sceKernelGetProcessTime() - g_page_at < 250000u;
+    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US;
 }
 
 // Ui thread: the band of `src` (the RGBA page) into the band rows of `dst`, tile after tile in the order of g_band_tiles, each tile's
@@ -809,8 +810,10 @@ static void page_ui(void) {
     rs_ui_travel_tick();
     static int shown_slot = -2;
     static uint32_t last_buttons;
+    static int last_sticks[4];
+    static uint32_t last_buttons_drawn;
     static uint64_t last_us;
-    int slot = sceKernelGetProcessTime() - g_page_at < 250000u ? g_page_slot : -1;
+    int slot = sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US ? g_page_slot : -1;
     OverlayPadFlight pad;
     overlay_pad_flight(&pad);
     const uint32_t buttons = overlay_pad_page_buttons() | pad.buttons;
@@ -841,10 +844,14 @@ static void page_ui(void) {
     g_page_wanted = 1;
     if (!g_scene_state && !g_native_backdrop)
         scene_read();
+    // Redrawn as soon as the controller changes (no rate limit on navigation), else 15 times a second for what changes by itself.
     const uint64_t now = sceKernelGetProcessTime();
-    const uint64_t period = slot <= 1 ? 66000u : 250000u; // Multiplayer takes the controller: redraw at ~15 Hz
-    if (!step && slot == shown_slot && now - last_us < period)
+    const int sticks[4] = {pad.lx / 100, pad.ly / 100, pad.rx / 100, pad.ry / 100};
+    const int moved = buttons != last_buttons_drawn || memcmp(sticks, last_sticks, sizeof(sticks)) || sticks[0] || sticks[1] || sticks[2] || sticks[3];
+    if (!step && !moved && slot == shown_slot && now - last_us < 66000u)
         return;
+    last_buttons_drawn = buttons;
+    memcpy(last_sticks, sticks, sizeof(sticks));
     const int fresh = slot != shown_slot || now - last_us > 400000u;
     last_us = now;
     shown_slot = slot;
@@ -887,6 +894,8 @@ static void band_build(void) {
 static void draw_page(uint8_t *buf) {
     const page_sheet *sh = __atomic_load_n(&g_page_front, __ATOMIC_ACQUIRE);
     if (!buf || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+        return;
+    if (sh && sceKernelGetProcessTime() - g_page_at >= RS_PAGE_GRACE_US) // the pause menu closed; the ui thread drops the sheet later
         return;
     if (!sh) {
         if (g_page_wanted) { // before the first sheet, so that it is already converted
@@ -1058,7 +1067,7 @@ static void *ui_thread(void *arg) {
                 chat_ui();
                 page_ui();
             }
-            sceKernelUsleep(20 * 1000);
+            sceKernelUsleep((g_page_wanted ? 8 : 20) * 1000); // a pause page answers the pad as fast as the menu
             continue;
         }
         const uint32_t *img = rs_ui_frame();

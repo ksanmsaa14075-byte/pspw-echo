@@ -1170,6 +1170,9 @@ static void code_join_followup(int state) {
 }
 
 static void draw_players_card(void);
+// The pause menu's Multiplayer page splits the SESSION section in two tabs: 1 HOST SESSION (hosting, or the session you are in),
+// 2 SESSION BROWSER (invites, join with a code, the sessions list). 0: the whole section (the OrbiSkate menu).
+static int s_session_part;
 static int s_bind_capturing = -1; // SETTINGS > CONTROLS: the bind waiting for its buttons, -1 none
 
 // ReSkate splits its multiplayer menu the same way: the connection on one side, the sessions on the other.
@@ -1296,15 +1299,22 @@ static void draw_online_page(void) {
                 warn("The system keyboard did not open (see the log).");
             code_join_followup(state);
             if (state == ONLINE_IN_SESSION || state == ONLINE_JOINING) {
-                draw_session_card(state);
-                draw_players_card();
+                if (s_session_part == 2) {
+                    note("You are in a session: it shows on HOST SESSION. Leave it to join another.");
+                } else {
+                    draw_session_card(state);
+                    draw_players_card();
+                }
             } else {
                 if (const char *ended = online_ended())
                     warn(ended);
-                draw_host_card(state);
-                draw_invites_card(state);
-                draw_code_card(state);
-                draw_browser_card(state);
+                if (s_session_part != 2)
+                    draw_host_card(state);
+                if (s_session_part != 1) {
+                    draw_invites_card(state);
+                    draw_code_card(state);
+                    draw_browser_card(state);
+                }
             }
         }
     }
@@ -2248,13 +2258,14 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
     ImGui::PopFont();
 }
 
-// The Multiplayer page of the pause menu (ui.cpp rs_ui_page): the ONLINE page's own body, a section per tab (0 STATUS, 2 HOST SESSION =
-// SESSION, 3 VOICE), under the game's title at 1080 lines. Returns 1 when it drew. The controller moves the focus as in the menu.
+// The Multiplayer page of the pause menu (ui.cpp rs_ui_page): the ONLINE page's own body, a section per tab (0 STATUS, 1 SESSION BROWSER
+// and 2 HOST SESSION = halves of SESSION (s_session_part), 3 VOICE), under the game's title at 1080 lines. Returns 1 when it drew. The controller moves the focus as in the menu.
 extern "C" int debug_ui_pause_page(int slot, int tab, int fresh) {
     int page, forced;
-    if (slot == 0 && tab != 1 && tab >= 0 && tab <= 3) { // tab 1 is the session browser, drawn by ui.cpp
+    if (slot == 0 && tab >= 0 && tab <= 3) { // STATUS, SESSION BROWSER and HOST SESSION (both from SESSION), VOICE
         page = PAGE_ONLINE;
-        forced = tab == 0 ? 0 : tab == 2 ? 1 : 2; // STATUS, (browser), HOST SESSION = SESSION, VOICE
+        forced = tab == 0 ? 0 : tab == 3 ? 2 : 1;
+        s_session_part = tab == 1 ? 2 : tab == 2 ? 1 : 0;
     } else if (slot == 1 && tab >= 1 && tab <= 4) { // Mod Options: WORLD, PARKS, PLAYER, ONLINE; MAPS is drawn by ui.cpp
         static const int k_pages[] = {PAGE_MAP, PAGE_MAP, PAGE_SKATER, PAGE_ONLINE};
         static const int k_forced[] = {2, 1, 0, 0}; // TIME AND WEATHER, ROTATING PARKS
@@ -2299,6 +2310,7 @@ extern "C" int debug_ui_pause_page(int slot, int tab, int fresh) {
     ImGui::PopStyleVar(6);
     ImGui::PopFont();
     s_forced_tab = -1;
+    s_session_part = 0;
     return 1;
 }
 
