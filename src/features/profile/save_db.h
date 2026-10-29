@@ -157,6 +157,8 @@ typedef struct {
 int save_db_record_native_option(const SaveDbNativeOption *o);
 // Saved option of `key`: 1 found (copied to out), 0 none, -1 while loading.
 int save_db_native_option(int location, const char *key, SaveDbNativeOption *out);
+// Copies up to `max` options of `location` to out. Returns their number, -1 while loading.
+int save_db_native_list(int location, SaveDbNativeOption *out, int max);
 
 // Cosmetic catalog, written on the PC by pc/catalog/cosmetics.py (ReSkate content_cache::Catalogs items, reserved()).
 #define RS_COSMETICS_PATH "/data/OrbiSkate/cosmetics.json"

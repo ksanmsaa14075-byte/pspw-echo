@@ -28,3 +28,12 @@ Octets attendus (32) : voir les entrées `gameplay_get_*` de `ADDR_SITES`.
 - Le nom du réglage est lu en `[asset+0x60]` (offset de ReSkate, **non vérifié** PS4) : le plugin le valide à l'exécution et logue
   les 60 premiers noms (`gameplay settings: kind … name …`) ou un dump de l'asset si illisible.
 - Chaînes non gérées.
+
+## Console test 1 (2026-10-29, lu dans le log)
+
+- Les 3 getters sont remplacés (octets OK). Un seul réglage est lu par eux pendant toute la session : `DefaultStanceIsGoofy`
+  (bool, index `2815674626`, à +154 s, à l'ouverture des réglages). Le nom en `[asset+0x60]` est donc **bon**.
+- Aucun `saved` : la valeur appliquée ne repasse plus par le getter après le changement. Le plugin la relit donc à chaque tick
+  (`gameplay_settings_tick`) via le composant trouvé par la table des « realms » (`sub_25467B0` / `sub_25D2AC0` : clé
+  `-1089497207`, entité + `[0xc665558]`, drapeau `+0x238`) et enregistre aussi `#index:<nom>` pour retrouver l'index au démarrage.
+  Cette recherche du composant est `à vérifier` : le log compare le composant trouvé et celui vu par un getter.

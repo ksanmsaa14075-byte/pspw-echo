@@ -496,6 +496,13 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_GAMEPLAY_NODE_VALUE 0x24
 #define ADDR_GAMEPLAY_ASSET_NAME 0x60
 #define ADDR_GAMEPLAY_ASSET_INDEX 0x70
+// The component without a getter call: the realm map (sentinel / root, nodes: key s32 +0x20, entity +0x28) looked up with
+// ADDR_GAMEPLAY_REALM_KEY, then entity + [ADDR_GAMEPLAY_COMPONENT_OFFSET] when the byte at +0x238 of it is set (as natives 0x25467b0 / 0x25d2ac0).
+#define ADDR_REALM_MAP_SENTINEL 0xc5ff020ull
+#define ADDR_REALM_MAP_ROOT 0xc5ff030ull
+#define ADDR_GAMEPLAY_REALM_KEY (-1089497207)
+#define ADDR_GAMEPLAY_COMPONENT_OFFSET 0xc665558ull
+#define ADDR_GAMEPLAY_COMPONENT_FLAG 0x238
 #define ADDR_BOOL_TYPE 0xc8b6960ull
 #define ADDR_INT32_TYPE 0xc8b69a0ull
 #define ADDR_FLOAT_TYPE 0xc8b6980ull

@@ -99,6 +99,7 @@ static void on_client_tick(uint64_t client) {
         if (cfg_enabled("local_challenges"))
             hydrate_challenges(client);
         hydrate_user_values();
+        gameplay_settings_tick();
         sync_quests(client);
         publish_rip_score();
         update_player_card();

@@ -56,6 +56,18 @@ int save_db_native_option(int location, const char *key, SaveDbNativeOption *out
     return i >= 0;
 }
 
+int save_db_native_list(int location, SaveDbNativeOption *out, int max) {
+    if (g_events_state != 1)
+        return g_events_state == 0 ? -1 : 0;
+    int n = 0;
+    events_lock();
+    for (int i = 0; i < g_native_count && n < max; i++)
+        if (g_native[i].o.location == location)
+            out[n++] = g_native[i].o;
+    events_unlock();
+    return n;
+}
+
 void load_native_options(sqlite3 *db) {
     sqlite3_stmt *st = NULL;
     int skipped = 0;
