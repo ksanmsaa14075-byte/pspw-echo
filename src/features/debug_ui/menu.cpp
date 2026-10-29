@@ -2248,10 +2248,10 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
     ImGui::PopFont();
 }
 
-// The Multiplayer page of the pause menu (ui.cpp rs_ui_page): the ONLINE page's own body, a section per tab (1 HOST SESSION = SESSION,
-// 2 STATUS, 3 VOICE), under the game's title at 1080 lines. Returns 1 when it drew. The controller moves the focus as in the menu.
+// The Multiplayer page of the pause menu (ui.cpp rs_ui_page): the ONLINE page's own body, a section per tab (0 STATUS, 2 HOST SESSION =
+// SESSION, 3 VOICE), under the game's title at 1080 lines. Returns 1 when it drew. The controller moves the focus as in the menu.
 extern "C" int debug_ui_pause_page(int slot, int tab, int fresh) {
-    if (slot != 0 || tab < 1 || tab > 3)
+    if (slot != 0 || tab == 1 || tab < 0 || tab > 3) // tab 1 is the session browser, drawn by ui.cpp
         return 0;
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
@@ -2259,7 +2259,7 @@ extern "C" int debug_ui_pause_page(int slot, int tab, int fresh) {
     s_hint = s_pending_hint = nullptr;
     s_tabbed = 0;
     s_page = PAGE_ONLINE;
-    s_forced_tab = tab == 1 ? 1 : tab == 2 ? 0 : 2;
+    s_forced_tab = tab == 0 ? 0 : tab == 2 ? 1 : 2; // STATUS, (browser), HOST SESSION = SESSION, VOICE
     ImGui::PushFont(s_body, px(17));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0);

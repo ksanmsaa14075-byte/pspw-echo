@@ -12,7 +12,7 @@ int debug_ui_menu_consume_close(void);
 void debug_ui_menu_load_fonts(void);
 /* No-op: Multiplayer / Mod Options are native hub Page_Widget pages, not ImGui. */
 void debug_ui_pause_pages_draw(void);
-/* Pause-menu Multiplayer page, tab 1..3 (HOST SESSION, STATUS, VOICE) as ImGui windows in the current frame; 1 when drawn. */
+/* Pause-menu Multiplayer page, tab 0, 2, 3 (STATUS, HOST SESSION, VOICE; 1 is the session browser) as ImGui windows in the current frame; 1 when drawn. */
 int debug_ui_pause_page(int slot, int tab, int fresh);
 
 #ifdef __cplusplus
