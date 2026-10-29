@@ -721,6 +721,17 @@ static int holds_refs(uint64_t type, unsigned depth) {
 // `src` into `dst` (values of `type`) except the fields that hold references: those keep `dst`'s. Each skipped field is logged once.
 static void copy_plain(uint64_t type, uint8_t *dst, const uint8_t *src, unsigned depth) {
     static int logged;
+    if (kind(type) == 3) { // an object pointer rs_object_release never releases (weak: bit 2; static: [obj+0x15] & 0x20) is safe to copy
+        uint64_t p, obj;
+        memcpy(&p, src, 8);
+        obj = p & ~4ull;
+        int safe = !p || (p & 4) || (rd16(obj + 0x14) >> 8 & 0x20);
+        if (safe)
+            memcpy(dst, src, 8);
+        if (logged++ < 8)
+            rs_log("OrbiSkate: pause tabs: backdrop style object 0x%llx %s", (unsigned long long)p, safe ? "copied (never released)" : "kept as created (counted)");
+        return;
+    }
     if (!holds_refs(type, depth)) {
         memcpy(dst, src, size_of(type));
         return;
@@ -734,7 +745,7 @@ static void copy_plain(uint64_t type, uint8_t *dst, const uint8_t *src, unsigned
         unsigned off = rd16(entry + 8);
         if (off + size_of(child) > size)
             continue;
-        if (holds_refs(child, depth + 1) && kind(child) != 2 && logged++ < 8)
+        if (holds_refs(child, depth + 1) && kind(child) != 2 && kind(child) != 3 && logged++ < 8)
             rs_log("OrbiSkate: pause tabs: backdrop style field %08x (kind %u, offset %u) kept as created", rd32(entry), kind(child), off);
         copy_plain(child, dst + off, src + off, depth + 1);
     }
