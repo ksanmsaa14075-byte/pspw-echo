@@ -4,6 +4,7 @@
 
 #include <gpuaddr.h> // opengnm (MIT): undoes the GPU tiling of the textures' pixels
 
+#define BCDEC_STATIC // opengnm (gpuaddr/decompress.c) already defines bcdec_*
 #define BCDEC_IMPLEMENTATION
 #include <bcdec.h> // reference/ReSkate/External/bcdec (MIT / public domain)
 
