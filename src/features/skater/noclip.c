@@ -473,6 +473,8 @@ static void pad_velocity(const float *view, const OverlayPadFlight *pad, float v
 // ReSkate debug_flight_tick: an idle request (hover) while the menu is open or the freecam has the camera and the stick.
 void noclip_tick(uint64_t client) {
     float v[3] = {0.0f, 0.0f, 0.0f}, view[16];
+    if (g_armed && !g_world_ready) // a level change drops the flight: it must not survive into the next map
+        rs_noclip_set_armed(0);
     if (!g_armed || !g_hooked || !g_world_ready) // out of a level: no request, the last one expires
         return;
     if (!overlay_menu_open() && !rs_freecam_active()) {
