@@ -82,11 +82,34 @@ void hook_player_card(void) {
 
 static void update_card_recipe(void);
 
+#if defined(ADDR_CONNECTION_STATE_TYPE)
+// The dot beside the card's avatar: ReSkate publishes UIPlayerInfo field 7 (presence connection state) as 0 when online, 2 otherwise.
+// Here "online" is the menu's switch (cfg "online"). Published when it changes or the card is made again.
+static void update_card_presence(void) {
+    static uint64_t s_handle;
+    static int s_last = -1;
+    if (!g_card_model || !g_card_handle || !g_field || !g_publish)
+        return;
+    const int online = cfg_enabled("online") ? 1 : 0;
+    if (g_card_handle == s_handle && online == s_last)
+        return;
+    uint64_t field = g_field(g_card_model, g_card_handle, 7, ~0u, 0);
+    uint32_t state = online ? 0u : 2u;
+    if (field && g_publish(g_card_model, field, g_base + ADDR_CONNECTION_STATE_TYPE, &state)) {
+        s_handle = g_card_handle, s_last = online;
+        rs_log("OrbiSkate: [+%lu ms] player card: presence %s", elapsed_ms(), online ? "online" : "offline");
+    }
+}
+#else
+static void update_card_presence(void) {}
+#endif
+
 // Client tick: creates and fills our UIPlayerInfo once per UI model. ReSkate does this in publish_player_card.
 void update_player_card(void) {
     static uint64_t s_done_model;
     static int s_checked; // 1 type record OK, -1 off
     update_card_recipe();
+    update_card_presence();
     if (!g_info_local || s_checked < 0)
         return;
     uint64_t ui = stall_u64(g_base + ADDR_UI_MANAGER);

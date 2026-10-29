@@ -558,6 +558,9 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // uint32 TypeInfo the game publishes UIPlayerInfo fields 3/25/26 with (sub_2275D90). RIP Card recipe manager
 // (rs_customization_loadout_manager, constructor 0x1f40440) and its vtable (notes/re/profile_player_card.md).
 #define ADDR_UINT32_TYPE 0xc8b68d8ull
+// UIPlayerInfo field 7 (presence connection state, ReSkate local_player_card.h connection_state_type): the field array' type pointer
+// (notes/re/profile_player_card.md); value 0 = online (green dot), 2 = offline.
+#define ADDR_CONNECTION_STATE_TYPE 0xc69a098ull
 #define ADDR_APPEARANCE_MANAGER 0xc623518ull
 #define ADDR_APPEARANCE_MANAGER_VTABLE 0xb978dc0ull
 #define ADDR_PLAYER_INFO_CAVE 0x1ff3aa1ull // 15 x 0x90 after a ret

@@ -550,13 +550,13 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     // ReSkate's page has a translucent black backdrop and translucent panels (hub_page.cpp). The overlay writes pixels without reading the
-    // screen, so it cannot blend, and every written pixel costs a flip's time (a full opaque page flickered): a dark panel is written on
+    // screen, so it cannot blend, and every written pixel costs a flip's time (a full opaque page flickered): a big dark container is written on
     // every other pixel, the empty area gets one dark pixel in four (a veil), above the game's Back prompt only.
     for (int y = 0; y < RS_PAGE_H; y++) {
         for (int x = y & 1; x < RS_PAGE_W; x += 2) {
             const uint32_t p = g_page[y * RS_PAGE_W + x];
             const uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
-            if ((p >> 24) == 0xff && r < 31 && g < 31 && b < 31 && r > 15)
+            if ((p >> 24) == 0xff && r == 22 && g == 22 && b == 24) // the big containers only: cards and rows stay opaque
                 g_page[y * RS_PAGE_W + x] = 0;
         }
         if (y < 690 && (y & 1)) // odd rows, even columns: never a pixel the panel dithering just dropped (those are x = y mod 2)
