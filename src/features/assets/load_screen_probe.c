@@ -28,9 +28,24 @@ static uint64_t update_hook(uint64_t self) {
         rs_log("OrbiSkate: [+%lu ms] load screen update: this 0x%lx vtable 0x%lx (addr.h 0x%lx) config 0x%lx boot byte %lu", elapsed_ms(),
                (unsigned long)self, (unsigned long)vt, (unsigned long)(vt - g_base), (unsigned long)config, (unsigned long)stall_u8(self + 0x9a));
         (void)level;
-        if (logged == 1)
+        if (logged == 1) {
             for (unsigned s = 8; s <= 14; s++)
                 log_slot(vt, s);
+            // the config's level override rows: stride 0x30, level name at +0x18, info at +0x20, flags +0x13..0x16
+            uint64_t rows = stall_u64(config + 0x20);
+            unsigned count = (unsigned)(stall_u32(rows - 4) & 0x7fffffff);
+            rs_log("OrbiSkate:   config rows at 0x%lx: %u; defaults +0x28 0x%lx +0x30 0x%lx", (unsigned long)rows, count,
+                   (unsigned long)stall_u64(config + 0x28), (unsigned long)stall_u64(config + 0x30));
+            for (unsigned i = 0; i < count && i < 40; i++) {
+                char n[96] = "", bundle[96] = "";
+                uint64_t row = rows + i * 0x30ull, info = stall_u64(row + 0x20) & ~4ull;
+                read_cstr(stall_u64(row + 0x18), n, sizeof(n));
+                read_cstr(info ? stall_u64(info + 0x20) : 0, bundle, sizeof(bundle));
+                rs_log("OrbiSkate:   row %u '%s' info 0x%lx bundle '%s' flags %02x %02x %02x %02x custom 0x%lx", i, n, (unsigned long)info, bundle,
+                       (unsigned)stall_u8(row + 0x13), (unsigned)stall_u8(row + 0x14), (unsigned)stall_u8(row + 0x15),
+                       (unsigned)stall_u8(row + 0x16), (unsigned long)stall_u64(row));
+            }
+        }
     }
     return ((update_fn)g_update.StubPtr)(self);
 }

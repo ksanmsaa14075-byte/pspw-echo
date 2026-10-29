@@ -374,10 +374,11 @@ static int layout_offsets(const Layout *l, uint32_t w, uint32_t h, uint32_t unit
     return 1;
 }
 
-// Level 0 as RGBA (R in the lowest byte), `w * h * 4` bytes (malloc'd). One buffer only: the console's heap is small.
+// Level 0 as RGBA (R in the lowest byte) at half size, `(w / 2) * (h / 2) * 4` bytes (malloc'd): 4 samples of each 4x4 block. The map
+// pictures are shown at 320 x 190 and the layout test needs no more; the console's heap, in the world, has no room for 3.7 MB.
 static uint8_t *decode_level0(const uint8_t *chunk, const uint64_t *offs, Codec codec, uint32_t w, uint32_t h) {
-    const uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
-    uint8_t *out = malloc((size_t)w * h * 4);
+    const uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4, hw = w / 2, hh = h / 2;
+    uint8_t *out = malloc((size_t)hw * hh * 4);
     if (!out)
         return NULL;
     uint8_t tile[4 * 4 * 4];
@@ -390,9 +391,12 @@ static uint8_t *decode_level0(const uint8_t *chunk, const uint64_t *offs, Codec 
             case CODEC_BC3: bcdec_bc3(src, tile, 16); break;
             default: bcdec_bc7(src, tile, 16); break;
             }
-            for (uint32_t y = 0; y < 4 && by * 4 + y < h; y++)
-                for (uint32_t x = 0; x < 4 && bx * 4 + x < w; x++)
-                    memcpy(out + ((size_t)(by * 4 + y) * w + bx * 4 + x) * 4, tile + (y * 4 + x) * 4, 4);
+            for (uint32_t y = 0; y < 2; y++)
+                for (uint32_t x = 0; x < 2; x++) {
+                    const uint32_t ox = bx * 2 + x, oy = by * 2 + y;
+                    if (ox < hw && oy < hh)
+                        memcpy(out + ((size_t)oy * hw + ox) * 4, tile + ((y * 2) * 4 + x * 2) * 4, 4);
+                }
         }
     return out;
 }
@@ -523,7 +527,7 @@ static int load_picture(int index) {
             rs_log("OrbiSkate: game textures: [%d] layout %s decode failed", index, k_layouts[li].name);
             continue;
         }
-        const uint64_t rough = roughness(rgba, width, height);
+        const uint64_t rough = roughness(rgba, width / 2, height / 2);
         free(rgba);
         rs_log("OrbiSkate: game textures: [%d] layout %s roughness %lu", index, k_layouts[li].name, (unsigned long)rough);
         if (rough < best)
@@ -536,7 +540,7 @@ static int load_picture(int index) {
         goto out;
     }
     rs_log("OrbiSkate: game textures: [%d] layout %s kept", index, k_layouts[best_layout].name);
-    cover_scale(best_rgba, width, height, g_pictures[index]);
+    cover_scale(best_rgba, width / 2, height / 2, g_pictures[index]);
     free(chunk_raw), free(chunk), free(offs);
     chunk_raw = chunk = NULL, offs = NULL; // the PNG encoder needs the heap room
     {
