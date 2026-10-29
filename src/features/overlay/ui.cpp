@@ -185,6 +185,7 @@ extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
 const uint32_t *overlay_page_scene(void); // overlay.c
+int overlay_page_backdrop(void);
 uint64_t sceKernelGetProcessTime(void);
 }
 
@@ -558,7 +559,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     // of the screen), spread bilinearly over page rows 2..690 (overlay.c RS_BAND_Y0/Y1), down to just above the game's Back prompt.
     const uint32_t *scene = overlay_page_scene();
     memset(g_page, 0, sizeof(uint32_t) * RS_PAGE_W * RS_PAGE_H);
-    for (int y = 2; y < 690; y++) {
+    for (int y = 2; y < 690 && overlay_page_backdrop(); y++) {
         uint32_t *row = g_page + y * RS_PAGE_W;
         if (!scene) {
             for (int x = 0; x < RS_PAGE_W; x++)

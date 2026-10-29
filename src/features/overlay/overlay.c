@@ -692,6 +692,9 @@ static uint32_t g_scene[RS_SCENE_W * RS_SCENE_H];
 static volatile int g_scene_state; // 0: wanted, 1: read, -1: not available (the page uses a flat backdrop)
 
 const uint32_t *overlay_page_scene(void) { return g_scene_state == 1 ? g_scene : NULL; }
+// The backdrop needs the band copy (band_build): 1080p display only. On the PS4 Pro's 4K one each sheet pixel is 4 display pixels written
+// one by one (write_sheet), ~4x the 23 ms that made the page flicker at 1080p, so the page goes without it there.
+int overlay_page_backdrop(void) { return sheet_scale() == 1; }
 
 // Ui thread, before the page's first sheet: the buffers hold only the game's picture. ~200 ms (video memory is slow to read), so not
 // on the flip thread. Frames that change during the read only mix in the blur.
@@ -701,6 +704,17 @@ static void scene_read(void) {
     if (!buf || !overlay_grab_frame(buf, full, 960, 540)) {
         g_scene_state = -1;
         return;
+    }
+    if (g_attr.format == (int32_t)0x88740000) { // HDR: the grab holds PQ codes (top 8 of 10 bits); back to sRGB, as the page is drawn
+        static uint8_t from_pq[256];
+        for (int c = 0, i = 0; c < 256; c++) { // k_srgb_to_pq rises: the first sRGB value whose code reaches this one
+            while (i < 255 && k_srgb_to_pq[i] < c * 4 + 2)
+                i++;
+            from_pq[c] = (uint8_t)i;
+        }
+        for (size_t i = 0; i < sizeof(full); i++)
+            if ((i & 3) != 3)
+                full[i] = from_pq[full[i]];
     }
     for (int y = 0; y < RS_SCENE_H; y++)
         for (int x = 0; x < RS_SCENE_W; x++) {
