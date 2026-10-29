@@ -76,3 +76,9 @@ d'insertion : écriture joueur → enregistrée, autre écriture → remplacée 
 de menu en cours sur le thread (`expression_slot`) ou vue dans les 2 s. `à vérifier` sur console. Chaînes non portées.
 
 Options natives du groupe 0 (LocalPerDevice, caméra) : maintenant enregistrées (location 0) quand l'écriture vient du menu.
+
+## Console test 6 (2026-10-29, `24fe7e4`) — setters `validé console`
+
+- Lu : sites `gameplay_set_*` et `gameplay_map_insert_*` OK ; au chargement, `game write 1.000 replaced by the saved 0.000` pour la
+  posture et les deux échanges Carré/Croix ; changements du menu `set by the settings menu, saved` ; `shown value put back`.
+- Retour joueur : « ça m'a l'air bon ». Aucune option du groupe 0 enregistrée dans ce log (caméra non changée ou non détectée).
