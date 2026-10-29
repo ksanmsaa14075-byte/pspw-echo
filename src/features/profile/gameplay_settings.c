@@ -25,6 +25,12 @@ typedef struct {
 } Slot;
 static Slot g_slots[GAMEPLAY_SLOTS];
 static volatile int g_lock;
+#define RECENT 32
+static struct {
+    volatile uint32_t key;
+    volatile unsigned long at;
+} g_recent[RECENT];
+static volatile uint32_t g_recent_next;
 static volatile unsigned long g_user_edit_at; // last start or end of a settings menu expression, 0 never
 static volatile uint32_t g_logged;
 static volatile uint64_t g_component_seen; // component the last getter call got, for the log
@@ -77,6 +83,13 @@ void gameplay_note_expression(uint64_t vm, int end) {
     if (!instance || !resource || *(const volatile uint64_t *)instance != resource)
         return;
     uint32_t key = *(const volatile uint32_t *)(resource + ADDR_EXPRESSION_KEY);
+    // Diagnostic: the last expressions run (consecutive duplicates skipped), logged with a change no menu expression explains.
+    uint32_t r = g_recent_next;
+    if (!end && g_recent[(r - 1) % RECENT].key != key) {
+        g_recent[r % RECENT].key = key;
+        g_recent[r % RECENT].at = elapsed_ms();
+        g_recent_next = r + 1;
+    }
     for (size_t i = 0; i < sizeof(USER_EDIT_EXPRESSIONS) / sizeof(USER_EDIT_EXPRESSIONS[0]); i++) {
         if (USER_EDIT_EXPRESSIONS[i].key != key)
             continue;
@@ -93,6 +106,25 @@ void gameplay_note_expression(uint64_t vm, int end) {
             g_user_edit_at = elapsed_ms();
         return;
     }
+}
+
+static void log_unexplained_change(const Slot *s, double value) {
+    static volatile uint32_t logged;
+    if (__sync_fetch_and_add(&logged, 1) >= 40)
+        return;
+    unsigned long now = elapsed_ms(), edit = g_user_edit_at;
+    char keys[256];
+    int n = 0;
+    keys[0] = 0;
+    for (uint32_t i = 1; i <= RECENT && n < (int)sizeof(keys) - 16; i++) {
+        uint32_t r = g_recent_next - i;
+        if (now - g_recent[r % RECENT].at > 3000)
+            break;
+        n += snprintf(keys + n, sizeof(keys) - n, " %08x@-%lu", g_recent[r % RECENT].key, now - g_recent[r % RECENT].at);
+    }
+    rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' %.3f -> %.3f not by a known menu expression (last one %ld ms ago),"
+           " recent expressions:%s",
+           now, s->name, s->last, value, edit ? (long)(now - edit) : -1L, keys);
 }
 
 static int user_edit(void) {
@@ -168,6 +200,8 @@ static double evaluate(Slot *s, int kind, uint64_t node, uint32_t index) {
     }
     int changed = s->have_last && value != s->last;
     int edit = changed && user_edit();
+    if (changed && !edit)
+        log_unexplained_change(s, value);
     if (edit) {
         SaveDbNativeOption o;
         memset(&o, 0, sizeof(o));
