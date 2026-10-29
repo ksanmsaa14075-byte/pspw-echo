@@ -559,7 +559,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
             if ((p >> 24) == 0xff && r < 31 && g < 31 && b < 31 && r > 15)
                 g_page[y * RS_PAGE_W + x] = 0;
         }
-        if (y < 690 && !(y & 1))
+        if (y < 690 && (y & 1)) // odd rows, even columns: never a pixel the panel dithering just dropped (those are x = y mod 2)
             for (int x = 0; x < RS_PAGE_W; x += 2)
                 if (!g_page[y * RS_PAGE_W + x])
                     g_page[y * RS_PAGE_W + x] = 0xff0a0a0cu;
