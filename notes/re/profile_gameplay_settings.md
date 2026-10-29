@@ -21,9 +21,11 @@ Octets attendus (32) : voir les entrées `gameplay_get_*` de `ADDR_SITES`.
 - Les setters (`set_bool`, `set_integer`, `set_number`, `set_string`) **ne sont pas des fonctions** sur PS4 : introuvables, sans doute
   inlinés. Les natives d'expression autour de `0x25450e0..0x2545cc0` écrivent la carte `comp+0x20` (cache « en attente » de
   l'interface, non prouvé).
-- Pas de détection d'édition joueur (clés d'expression et layouts de ReSkate non vérifiés sur PS4) : un changement vu pendant que
-  le monde est chargé depuis plus de 10 s (`GAMEPLAY_SETTLE_MS`) est enregistré, un changement plus tôt (initialisation du jeu)
-  est annulé en réécrivant la valeur sauvegardée dans le nœud. **Heuristique**.
+- Détection d'édition joueur de ReSkate (`gameplay_expression_kind` 1 : 5 clés d'expression + layout 10 u32, lus en
+  `[vm+0x30]`/`[vm+0x38]`/`+0x10`/`+0x20`, mêmes offsets que `profile_onboarding_starter.md`). Les setters n'étant pas
+  accrochables, un changement relevé par le tick est au joueur si une de ces expressions a tourné dans les 2 s
+  (`GAMEPLAY_EDIT_WINDOW_MS`) ; sinon il est annulé (valeur sauvegardée réécrite dans le nœud), comme les écritures non-joueur
+  de ReSkate. Clés et layouts **à vérifier** sur PS4 (données du jeu) : le log signale chaque clé vue et si son layout correspond.
 - Les getters sont remplacés entièrement (12 octets `movabs rax; jmp rax`), leur début contient des `jz` courts : pas de trampoline.
 - Le nom du réglage est lu en `[asset+0x60]` (offset de ReSkate, **non vérifié** PS4) : le plugin le valide à l'exécution et logue
   les 60 premiers noms (`gameplay settings: kind … name …`) ou un dump de l'asset si illisible.

@@ -40,6 +40,7 @@ static void execute_expression_hook(uint64_t vm, uint32_t pc) {
     starter_from_expression(vm, pc);
     unlock_neighborhood_boundary(vm, pc);
     trace_expression(vm, pc);
+    gameplay_note_expression(vm, 0);
     volatile uint64_t *slot = g_track_expressions ? expression_slot() : NULL;
     uint64_t previous = slot ? *slot : 0;
     if (slot)
@@ -48,6 +49,7 @@ static void execute_expression_hook(uint64_t vm, uint32_t pc) {
     ((execute_expression_fn)g_expr_detour.StubPtr)(vm, pc);
     deliver_challenge_completion(vm, pc);
     travel_from_expression(vm, 1);
+    gameplay_note_expression(vm, 1);
     if (slot)
         *slot = previous;
 }
@@ -56,6 +58,7 @@ static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t 
     starter_from_expression(vm, pc);
     unlock_neighborhood_boundary(vm, pc);
     trace_expression(vm, pc);
+    gameplay_note_expression(vm, 0);
     volatile uint64_t *slot = g_track_expressions ? expression_slot() : NULL;
     uint64_t previous = slot ? *slot : 0;
     if (slot)
@@ -64,6 +67,7 @@ static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t 
     ((execute_profiled_expression_fn)g_expr_profiled_detour.StubPtr)(vm, pc, profiler);
     deliver_challenge_completion(vm, pc);
     travel_from_expression(vm, 1);
+    gameplay_note_expression(vm, 1);
     if (slot)
         *slot = previous;
 }
