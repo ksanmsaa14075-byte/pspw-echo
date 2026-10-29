@@ -50,8 +50,50 @@ static uint64_t update_hook(uint64_t self) {
     return ((update_fn)g_update.StubPtr)(self);
 }
 
+static int same_level(const char *a, const char *b) {
+    for (;; a++, b++) {
+        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
+        x = x == '\\' ? '/' : (x >= 'A' && x <= 'Z') ? x + 32 : x;
+        y = y == '\\' ? '/' : (y >= 'A' && y <= 'Z') ? y + 32 : y;
+        if (x != y)
+            return 0;
+        if (!x)
+            return 1;
+    }
+}
+
+// ReSkate's select hook (Extension/World/loading_screen.cpp) picks the destination's authored row by name when the game's own finder
+// has none: here the finder is the hook point, and the names to match are the ones the game puts in the screen object (+0x58 / +0x60).
+// Only an unconditional row is taken (the 15 condition bytes at row+8 all 1, no custom inclusion criteria), as ReSkate does.
+static uint64_t authored_row(uint64_t self) {
+    char names[2][160] = {"", ""};
+    read_cstr(stall_u64(self + 0x58), names[0], sizeof(names[0]));
+    read_cstr(stall_u64(self + 0x60), names[1], sizeof(names[1]));
+    const uint64_t config = stall_u64(self + 0x40), rows = config ? stall_u64(config + 0x20) : 0;
+    if (!rows || rows == ~0ull)
+        return 0;
+    const unsigned count = (unsigned)(stall_u32(rows - 4) & 0x7fffffff);
+    for (unsigned i = 0; i < count && i < 128; i++) {
+        const uint64_t row = rows + i * 0x30ull;
+        char name[160] = "";
+        read_cstr(stall_u64(row + 0x18), name, sizeof(name));
+        if (!name[0] || (!same_level(name, names[0]) && !same_level(name, names[1])))
+            continue;
+        const uint64_t custom = stall_u64(row);
+        if (custom && (stall_u32(custom - 4) & 0x7fffffff))
+            return 0;
+        for (unsigned k = 8; k < 23; k++)
+            if (stall_u8(row + k) != 1)
+                return 0;
+        return row;
+    }
+    return 0;
+}
+
 static uint64_t find_row_hook(uint64_t self) {
     uint64_t row = ((find_row_fn)g_find_row.StubPtr)(self);
+    if (!row)
+        row = authored_row(self);
     static int logged;
     if (logged < 12) {
         logged++;
