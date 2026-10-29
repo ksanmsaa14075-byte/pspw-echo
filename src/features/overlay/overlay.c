@@ -654,6 +654,27 @@ void overlay_page_set(int slot) {
     g_page_at = sceKernelGetProcessTime();
 }
 
+static void *map_fetch_thread(void *arg) {
+    char url[160], path[96];
+    snprintf(url, sizeof(url), RS_ASSETS_URL "/maps/%s.png", (const char *)arg);
+    snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", (const char *)arg);
+    sceKernelMkdir("/data/OrbiSkate/maps", 0777);
+    rs_download(url, path);
+    return NULL;
+}
+
+void overlay_map_fetch(const char *slug) {
+    static const char *started[8];
+    static volatile int count;
+    for (int i = 0; i < count; i++)
+        if (!strcmp(started[i], slug))
+            return;
+    if (count >= 8 || !slug)
+        return;
+    started[count++] = slug; // the slugs are string literals (ui.cpp k_map_slug)
+    rs_thread_start(map_fetch_thread, (void *)slug, 256 * 1024, "map_fetch");
+}
+
 // 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
 int overlay_page_captures(void) { return g_page_slot == 0 && sceKernelGetProcessTime() - g_page_at < 250000u; }
 

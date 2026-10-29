@@ -21,17 +21,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include <stb/stb_image.h>
 
-// The five official maps' pictures (ReSkate's Map grid, cut from its menu), built into the plugin as the fonts are.
-#define RS_MAP_PIC(name, file)                                                                                                         \
-    __asm__(".section .rodata\n.balign 16\n.global " #name "\n.hidden " #name "\n" #name ":\n.incbin \"" file "\"\n.global " #name       \
-            "_end\n.hidden " #name "_end\n" #name "_end:\n.previous\n")
-RS_MAP_PIC(rs_map_grom, "assets/maps/isle_of_grom.png");
-RS_MAP_PIC(rs_map_sanvan, "assets/maps/san_vansterdam.png");
-RS_MAP_PIC(rs_map_stadium1, "assets/maps/stadium_1.png");
-RS_MAP_PIC(rs_map_stadium2, "assets/maps/stadium_2.png");
-RS_MAP_PIC(rs_map_resort, "assets/maps/super_ultra_mega_resort.png");
-extern "C" const unsigned char rs_map_grom[], rs_map_grom_end[], rs_map_sanvan[], rs_map_sanvan_end[], rs_map_stadium1[],
-    rs_map_stadium1_end[], rs_map_stadium2[], rs_map_stadium2_end[], rs_map_resort[], rs_map_resort_end[];
+#include <stdio.h>
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
 static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];  // nametag labels, one row of RS_LABEL_H pixels each
@@ -185,6 +175,7 @@ static void render(ImDrawData *dd) {
 extern "C" {
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
+void overlay_map_fetch(const char *slug); // overlay.c
 void overlay_menu_close(void);
 uint64_t sceKernelGetProcessTime(void);
 }
@@ -355,16 +346,27 @@ static int g_page_tab[3];
 // A map picture scaled to cover w x h (centre crop, bilinear), decoded once. R in the lowest byte, like g_page.
 #define RS_MAP_W 320
 #define RS_MAP_H 190
+// The pictures are PNG files read at run time, not built in: /data/OrbiSkate/maps/<slug>.png, downloaded from the assets repository when
+// missing (overlay_map_fetch). A custom map's mod icon.png goes through the same decode, from its own path.
+static const char *const k_map_slug[5] = {"isle_of_grom", "san_vansterdam", "stadium_1", "stadium_2", "super_ultra_mega_resort"};
 static void blit_map(int i, int x0, int y0) {
-    static const unsigned char *const png[5][2] = {{rs_map_grom, rs_map_grom_end},       {rs_map_sanvan, rs_map_sanvan_end},
-                                                   {rs_map_stadium1, rs_map_stadium1_end}, {rs_map_stadium2, rs_map_stadium2_end},
-                                                   {rs_map_resort, rs_map_resort_end}};
     static uint32_t scaled[5][RS_MAP_W * RS_MAP_H];
-    static int state[5]; // 0 not tried, 1 ready, -1 failed
-    if (state[i] == 0) {
+    static int state[5]; // 0 not loaded, 1 ready
+    static uint64_t tried[5];
+    const uint64_t now = sceKernelGetProcessTime();
+    if (state[i] == 0 && now - tried[i] > 2000000u) {
+        tried[i] = now;
+        char path[96];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", k_map_slug[i]);
+        static unsigned char file[1 << 20];
+        FILE *f = fopen(path, "rb");
+        const size_t size = f ? fread(file, 1, sizeof(file), f) : 0;
+        if (f)
+            fclose(f);
+        if (!size)
+            overlay_map_fetch(k_map_slug[i]);
         int w, h, n;
-        unsigned char *rgba = stbi_load_from_memory(png[i][0], (int)(png[i][1] - png[i][0]), &w, &h, &n, 4);
-        state[i] = -1;
+        unsigned char *rgba = size ? stbi_load_from_memory(file, (int)size, &w, &h, &n, 4) : nullptr;
         if (rgba) {
             const float k = fmaxf((float)RS_MAP_W / (float)w, (float)RS_MAP_H / (float)h); // cover
             for (int y = 0; y < RS_MAP_H; y++)
