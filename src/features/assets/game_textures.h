@@ -13,3 +13,6 @@
 void game_textures_start(void);
 // Copies picture `index` (R in the lowest byte, alpha 255) into `out` (RS_MAP_PICTURE_W * RS_MAP_PICTURE_H); 0 until it is read.
 int game_map_picture(int index, uint32_t *out);
+
+// Diagnostic hooks on the loading screen's update and row-finder functions (load_screen_probe): log only.
+void load_screen_probe_start(void);

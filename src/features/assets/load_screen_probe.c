@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "core/common.h"
+
+// Diagnostic for notes/re/assets_loading_screen_select.md: logs what the game's loading screen object looks like when it picks its
+// screen (the update function calls select through vtable+0x68; the row finder is the one reading the level overrides). Nothing is
+// changed: each hook logs a few calls and runs the original.
+
+typedef uint64_t (*update_fn)(uint64_t);
+typedef uint64_t (*find_row_fn)(uint64_t);
+
+static Detour g_update, g_find_row;
+static volatile int g_update_on, g_find_row_on;
+
+static void log_slot(uint64_t vt, unsigned slot) {
+    uint64_t v = 0;
+    read_u64(vt + slot * 8, &v);
+    rs_log("OrbiSkate:   vtable slot +0x%x = 0x%lx (addr.h 0x%lx)", slot * 8, (unsigned long)v, (unsigned long)(v - g_base));
+}
+
+static uint64_t update_hook(uint64_t self) {
+    static int logged;
+    if (logged < 12) {
+        logged++;
+        uint64_t vt = 0, config = 0, level = 0;
+        read_u64(self, &vt);
+        read_u64(self + 0x40, &config);
+        rs_log("OrbiSkate: [+%lu ms] load screen update: this 0x%lx vtable 0x%lx (addr.h 0x%lx) config 0x%lx boot byte %lu", elapsed_ms(),
+               (unsigned long)self, (unsigned long)vt, (unsigned long)(vt - g_base), (unsigned long)config, (unsigned long)stall_u8(self + 0x9a));
+        (void)level;
+        if (logged == 1)
+            for (unsigned s = 8; s <= 14; s++)
+                log_slot(vt, s);
+    }
+    return ((update_fn)g_update.StubPtr)(self);
+}
+
+static uint64_t find_row_hook(uint64_t self) {
+    uint64_t row = ((find_row_fn)g_find_row.StubPtr)(self);
+    static int logged;
+    if (logged < 12) {
+        logged++;
+        char a[96] = "", b[96] = "";
+        read_cstr(stall_u64(self + 0x58), a, sizeof(a));
+        read_cstr(stall_u64(self + 0x60), b, sizeof(b));
+        uint64_t name = row ? stall_u64(row + 24) : 0;
+        char n[96] = "";
+        read_cstr(name, n, sizeof(n));
+        rs_log("OrbiSkate: [+%lu ms] load screen row finder: this 0x%lx names '%s' / '%s' -> row 0x%lx '%s'", elapsed_ms(), (unsigned long)self, a, b,
+               (unsigned long)row, n);
+    }
+    return row;
+}
+
+void load_screen_probe_start(void) {
+    static const uint8_t update[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00};
+    static const uint8_t find_row[14] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x8b, 0x47, 0x40};
+    install_logging_hook("load_screen_probe", "load_screen_update", &g_update, (void *)update_hook, update, sizeof(update), &g_update_on);
+    install_logging_hook("load_screen_probe", "load_screen_find_row", &g_find_row, (void *)find_row_hook, find_row, sizeof(find_row),
+                         &g_find_row_on);
+}

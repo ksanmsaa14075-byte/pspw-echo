@@ -112,6 +112,7 @@ static int32_t do_plugin_init(void) {
     hook_has_entitlement();
     hook_hub();
     hook_travel();
+    load_screen_probe_start(); // log only
     hook_bus_stops();
     hook_challenge_requests();
     crash_watch();
