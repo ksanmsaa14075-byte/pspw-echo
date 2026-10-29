@@ -374,30 +374,26 @@ static int layout_offsets(const Layout *l, uint32_t w, uint32_t h, uint32_t unit
     return 1;
 }
 
-// Level 0 as RGBA (R in the lowest byte), `w * h * 4` bytes (malloc'd).
-static uint8_t *decode_level0(const uint8_t *chunk, const uint64_t *offs, Codec codec, uint32_t unit, uint32_t w, uint32_t h) {
-    const uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4, padded_w = bw * 4;
-    uint8_t *padded = malloc((size_t)padded_w * bh * 4 * 4);
+// Level 0 as RGBA (R in the lowest byte), `w * h * 4` bytes (malloc'd). One buffer only: the console's heap is small.
+static uint8_t *decode_level0(const uint8_t *chunk, const uint64_t *offs, Codec codec, uint32_t w, uint32_t h) {
+    const uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4;
     uint8_t *out = malloc((size_t)w * h * 4);
-    if (!padded || !out) {
-        free(padded), free(out);
+    if (!out)
         return NULL;
-    }
-    const int pitch = (int)(padded_w * 4);
+    uint8_t tile[4 * 4 * 4];
     for (uint32_t by = 0; by < bh; by++)
         for (uint32_t bx = 0; bx < bw; bx++) {
-            uint8_t *dst = padded + ((size_t)by * 4 * padded_w + (size_t)bx * 4) * 4;
             const uint8_t *src = chunk + offs[by * bw + bx];
             switch (codec) {
-            case CODEC_BC1: bcdec_bc1(src, dst, pitch); break;
-            case CODEC_BC2: bcdec_bc2(src, dst, pitch); break;
-            case CODEC_BC3: bcdec_bc3(src, dst, pitch); break;
-            default: bcdec_bc7(src, dst, pitch); break;
+            case CODEC_BC1: bcdec_bc1(src, tile, 16); break;
+            case CODEC_BC2: bcdec_bc2(src, tile, 16); break;
+            case CODEC_BC3: bcdec_bc3(src, tile, 16); break;
+            default: bcdec_bc7(src, tile, 16); break;
             }
+            for (uint32_t y = 0; y < 4 && by * 4 + y < h; y++)
+                for (uint32_t x = 0; x < 4 && bx * 4 + x < w; x++)
+                    memcpy(out + ((size_t)(by * 4 + y) * w + bx * 4 + x) * 4, tile + (y * 4 + x) * 4, 4);
         }
-    for (uint32_t y = 0; y < h; y++)
-        memcpy(out + (size_t)y * w * 4, padded + (size_t)y * padded_w * 4, (size_t)w * 4);
-    free(padded);
     return out;
 }
 
@@ -522,25 +518,27 @@ static int load_picture(int index) {
             rs_log("OrbiSkate: game textures: [%d] layout %s does not fit", index, k_layouts[li].name);
             continue;
         }
-        uint8_t *rgba = decode_level0(chunk, offs, codec, unit, width, height);
+        uint8_t *rgba = decode_level0(chunk, offs, codec, width, height);
         if (!rgba) {
             rs_log("OrbiSkate: game textures: [%d] layout %s decode failed", index, k_layouts[li].name);
             continue;
         }
         const uint64_t rough = roughness(rgba, width, height);
+        free(rgba);
         rs_log("OrbiSkate: game textures: [%d] layout %s roughness %lu", index, k_layouts[li].name, (unsigned long)rough);
-        if (rough < best) {
+        if (rough < best)
             best = rough, best_layout = (int)li;
-            free(best_rgba);
-            best_rgba = rgba;
-        } else
-            free(rgba);
     }
+    if (best_layout >= 0 && layout_offsets(&k_layouts[best_layout], width, height, unit, chunk_len, offs))
+        best_rgba = decode_level0(chunk, offs, codec, width, height);
     if (!best_rgba) {
         rs_log("OrbiSkate: game textures: [%d] no layout decoded", index);
         goto out;
     }
     rs_log("OrbiSkate: game textures: [%d] layout %s kept", index, k_layouts[best_layout].name);
+    cover_scale(best_rgba, width, height, g_pictures[index]);
+    free(chunk_raw), free(chunk), free(offs);
+    chunk_raw = chunk = NULL, offs = NULL; // the PNG encoder needs the heap room
     {
         char path[96];
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/game_%d.png", index);
@@ -548,7 +546,6 @@ static int load_picture(int index) {
         const int wrote = stbi_write_png(path, (int)width, (int)height, 4, best_rgba, (int)width * 4);
         rs_log("OrbiSkate: game textures: [%d] %s %s", index, path, wrote ? "written" : "NOT written");
     }
-    cover_scale(best_rgba, width, height, g_pictures[index]);
     ok = 1;
 out:
     free(header_raw), free(hdr), free(chunk_raw), free(chunk), free(best_rgba), free(offs);
