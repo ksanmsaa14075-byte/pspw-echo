@@ -718,6 +718,28 @@ static int holds_refs(uint64_t type, unsigned depth) {
     return 0;
 }
 
+// `src` into `dst` (values of `type`) except the fields that hold references: those keep `dst`'s. Each skipped field is logged once.
+static void copy_plain(uint64_t type, uint8_t *dst, const uint8_t *src, unsigned depth) {
+    static int logged;
+    if (!holds_refs(type, depth)) {
+        memcpy(dst, src, size_of(type));
+        return;
+    }
+    if (kind(type) != 2 || depth > 8)
+        return;
+    uint64_t meta = rd64(type), fields = rd64(meta + 0x60);
+    unsigned count = rd16(meta + 0x2a), size = size_of(type);
+    for (unsigned i = 0; i < count && i < 128; i++) {
+        uint64_t entry = fields + i * 24ull, child = rd64(entry + 16);
+        unsigned off = rd16(entry + 8);
+        if (off + size_of(child) > size)
+            continue;
+        if (holds_refs(child, depth + 1) && kind(child) != 2 && logged++ < 8)
+            rs_log("OrbiSkate: pause tabs: backdrop style field %08x (kind %u, offset %u) kept as created", rd32(entry), kind(child), off);
+        copy_plain(child, dst + off, src + off, depth + 1);
+    }
+}
+
 // A model of our own with the type's defaults (nothing copied from the game's models).
 static Value new_model(uint64_t type) {
     static uint64_t serial;
@@ -733,9 +755,15 @@ static void page_backdrop(Value page, uint32_t key) {
     uint64_t data_type = schema_type(BG_DATA_SCHEMA, BG_DATA_SIZE), style_type = schema_type(BG_STYLE_SCHEMA, BG_STYLE_SIZE);
     if (g_err || !g_bg_bp || !data_type || !style_type)
         return fail("no backdrop source");
-    if (holds_refs(style_type, 0))
-        return fail("backdrop style holds references");
-    Value style = make_model(style_type, g_bg_style);
+    // The game's style values, its references left out (copied raw they were not counted: native_body's crash).
+    Value style = new_model(style_type);
+    uint64_t style_at = address(style);
+    if (!style_at)
+        return;
+    uint8_t bytes_style[BG_STYLE_SIZE];
+    memcpy(bytes_style, (const void *)style_at, BG_STYLE_SIZE);
+    copy_plain(style_type, bytes_style, g_bg_style, 0);
+    g_publish(g_mgr, style.handle, style.type, bytes_style);
     uint8_t off = 0;
     float opacity = 0.75f;
     set(field(style, 0x87638719u), &off, 1); // Opaque: off, so the opacity applies
