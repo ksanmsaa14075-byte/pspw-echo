@@ -659,13 +659,29 @@ static void draw_chat(uint8_t *buf) {
 // ---- pause-menu pages (features/profile/hub.c), drawn with the menu closed ----
 // Multiplayer, Mod Options and Mod Manager: the game's page keeps its frame, the ui thread renders the page under the title
 // (rs_ui_page) into one of two sheets and the flip thread writes the drawn pixels, as for the chat. L2 / R2 move the page's own tab.
+// The page's backdrop band (page rows RS_BAND_Y0..RS_BAND_Y1, the whole width) is opaque: the ui thread stores it in the display's
+// format and memory order (band_convert), the flip thread copies it with one memcpy per row of tiles. Written pixel by pixel it took
+// ~23 ms a flip (log of 2026-10-29): the top of the page showed before it was written and the page flickered.
+#define RS_BAND_Y0 2 // page rows; RS_PAGE_Y + each is a multiple of 8 (whole tile rows)
+#define RS_BAND_Y1 690
+#define RS_BAND_ROWS ((RS_BAND_Y1 - RS_BAND_Y0) / 8)
 typedef struct {
     uint32_t px[RS_PAGE_W * RS_PAGE_H];
+    int band_gen; // g_layout_gen the band rows of px were converted for, -1: px is RGBA throughout
 } page_sheet;
 static page_sheet g_page_sheets[2];
 static page_sheet *volatile g_page_front;
 static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pause menu is on another tab)
 static volatile uint64_t g_page_at;    // when the slot was last set: the pause menu is closed when it stops being set
+static volatile int g_page_side;       // the game's Options menu is over the page: the depth of the screens opened in it, 0: none
+static uint64_t g_band_row[RS_BAND_ROWS]; // byte offset in the display buffer of each tile row of the band
+static volatile int g_band_gen = -1, g_band_ok;
+// The scene behind the page, grabbed once when the page opens, before anything of it is drawn (the page's backdrop, ui.cpp).
+static uint8_t g_scene[960 * 540 * 4];
+static volatile int g_scene_state; // 0: wanted, 1: grabbed, -1: not available (the page uses a flat backdrop)
+static volatile int g_page_wanted;
+
+const uint8_t *overlay_page_scene(void) { return g_scene_state == 1 ? g_scene : NULL; }
 
 // ponytail: the model scan sometimes misses the menu for a tick; a page lives 250 ms past its last sighting (it is scanned every client
 // tick), so the menu closing shows the page for up to 250 ms more. Upgrade: a real "pause menu open" flag.
@@ -696,7 +712,21 @@ void overlay_map_fetch(const char *slug) {
 }
 
 // 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
-int overlay_page_captures(void) { return (g_page_slot == 0 || g_page_slot == 1) && sceKernelGetProcessTime() - g_page_at < 250000u; }
+int overlay_page_captures(void) {
+    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && sceKernelGetProcessTime() - g_page_at < 250000u;
+}
+
+// Ui thread: the band in the display's format and memory order, in place (each tile row's 64-pixel tiles one after the other).
+static void band_convert(uint32_t *px) {
+    static uint32_t row[RS_PAGE_W * 8];
+    for (int r = 0; r < RS_BAND_ROWS; r++) {
+        uint32_t *p = px + (RS_BAND_Y0 + r * 8) * RS_PAGE_W;
+        memcpy(row, p, sizeof(row));
+        for (int tx = 0; tx < RS_PAGE_W / 8; tx++)
+            for (int i = 0; i < 64; i++)
+                p[tx * 64 + (g_intra[i] >> 2)] = to_display(row[(i >> 3) * RS_PAGE_W + tx * 8 + (i & 7)]);
+    }
+}
 
 // Ui thread, menu closed.
 void rs_ui_travel_tick(void);
@@ -704,21 +734,40 @@ static void page_ui(void) {
     rs_ui_travel_tick();
     static int shown_slot = -2;
     static uint32_t last_buttons;
-    static uint64_t last_us;
-    const int slot = sceKernelGetProcessTime() - g_page_at < 250000u ? g_page_slot : -1;
-    if (slot < 0) {
-        __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
-        shown_slot = -2;
-        return;
-    }
+    static uint64_t last_us, wanted_at;
+    int slot = sceKernelGetProcessTime() - g_page_at < 250000u ? g_page_slot : -1;
     OverlayPadFlight pad;
     overlay_pad_flight(&pad);
     const uint32_t buttons = overlay_pad_page_buttons() | pad.buttons;
-    // ORBIS_PAD_BUTTON_L2 0x100, R2 0x200
+    // ORBIS_PAD_BUTTON_L2 0x100, R2 0x200, OPTIONS 0x8, CIRCLE 0x2000, CROSS 0x4000
     const uint32_t press = buttons & ~last_buttons;
     last_buttons = buttons;
     const int step = ((press & 0x200u) ? 1 : 0) - ((press & 0x100u) ? 1 : 0);
+    // ponytail: the game's Options menu (Settings, Skatepedia, ...) is followed from the buttons: Options opens or closes it, Cross goes
+    // one screen deeper, Circle one back. A Cross that opens nothing leaves the page hidden until the tab or the pause menu changes.
+    // Upgrade: the menu's own model, as watch_tabs reads the tabs.
+    if (slot < 0 || slot != shown_slot)
+        g_page_side = 0;
+    if (slot >= 0 && (press & 0x8u))
+        g_page_side = !g_page_side;
+    else if (g_page_side && (press & 0x4000u))
+        g_page_side++;
+    else if (g_page_side && (press & 0x2000u))
+        g_page_side--;
+    if (g_page_side)
+        slot = -1;
+    if (slot < 0) {
+        __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
+        g_page_wanted = 0, g_scene_state = 0;
+        if (!g_page_side)
+            shown_slot = -2;
+        return;
+    }
     const uint64_t now = sceKernelGetProcessTime();
+    if (!g_page_wanted)
+        g_page_wanted = 1, wanted_at = now;
+    if (!g_scene_state && now - wanted_at < 200000u)
+        return; // the next flip grabs the scene (draw_page)
     const uint64_t period = slot <= 1 ? 66000u : 250000u; // Multiplayer takes the controller: redraw at ~15 Hz
     if (!step && slot == shown_slot && now - last_us < period)
         return;
@@ -727,16 +776,55 @@ static void page_ui(void) {
     shown_slot = slot;
     page_sheet *back = g_page_front == &g_page_sheets[0] ? &g_page_sheets[1] : &g_page_sheets[0];
     memcpy(back->px, rs_ui_page(slot, step, cfg_enabled("online"), buttons, pad.lx, pad.ly, pad.rx, pad.ry, fresh), sizeof(back->px));
+    const int gen = g_band_gen;
+    back->band_gen = g_band_ok && gen == g_layout_gen && format_handled() ? gen : -1;
+    if (back->band_gen >= 0)
+        band_convert(back->px);
     __atomic_store_n(&g_page_front, back, __ATOMIC_RELEASE);
+}
+
+// Overlay thread: where each tile row of the band starts, and whether its 240 tiles follow one another (1080p only).
+static void band_build(void) {
+    if (g_band_gen == g_layout_gen)
+        return;
+    int ok = g_intra_ok && g_intra_block && sheet_scale() == 1 && g_attr.width == RS_PAGE_W;
+    for (int r = 0; ok && r < RS_BAND_ROWS; r++) {
+        const uint32_t y = RS_PAGE_Y + RS_BAND_Y0 + r * 8;
+        const uint64_t b = pixel_offset(&g_layout, 0, y);
+        ok = b != ~0ull && b + RS_PAGE_W * 8 * 4 <= g_layout.size;
+        for (uint32_t x = 8; ok && x < RS_PAGE_W; x += 8)
+            ok = pixel_offset(&g_layout, x, y) == b + x / 8 * 256;
+        g_band_row[r] = b;
+    }
+    g_band_ok = ok;
+    g_band_gen = g_layout_gen;
+    rs_log("OrbiSkate: overlay: page band %s for layout 0x%x", ok ? "copied by tile rows" : "NOT contiguous (pixel by pixel)", g_layout.mode);
 }
 
 // Overlay thread, after a flip.
 static void draw_page(uint8_t *buf) {
     const page_sheet *sh = __atomic_load_n(&g_page_front, __ATOMIC_ACQUIRE);
-    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+    if (!buf || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
         return;
+    if (!sh) { // nothing of the page in this buffer yet: the game's own picture
+        if (g_page_wanted && !g_scene_state) {
+            tag_tiles();
+            band_build(); // before the first sheet, so that it is already converted
+            g_scene_state = overlay_grab_frame(buf, g_scene, 960, 540) ? 1 : -1;
+        }
+        return;
+    }
     tag_tiles();
-    write_sheet(buf, sh->px, RS_PAGE_W, 0, RS_PAGE_Y * sheet_scale(), RS_PAGE_W, RS_PAGE_H);
+    band_build();
+    const int y0 = RS_PAGE_Y * sheet_scale();
+    if (sh->band_gen != g_layout_gen || !g_band_ok) {
+        write_sheet(buf, sh->px, RS_PAGE_W, 0, y0, RS_PAGE_W, RS_PAGE_H);
+        return;
+    }
+    for (int r = 0; r < RS_BAND_ROWS; r++)
+        memcpy(buf + g_band_row[r], sh->px + (RS_BAND_Y0 + r * 8) * RS_PAGE_W, RS_PAGE_W * 8 * 4);
+    write_sheet(buf, sh->px, RS_PAGE_W, 0, y0, RS_PAGE_W, RS_BAND_Y0);
+    write_sheet(buf, sh->px + RS_BAND_Y1 * RS_PAGE_W, RS_PAGE_W, 0, y0 + RS_BAND_Y1, RS_PAGE_W, RS_PAGE_H - RS_BAND_Y1);
 }
 
 // ---- frame grab (features/replay/video_export.c) ----

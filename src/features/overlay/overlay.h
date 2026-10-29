@@ -21,6 +21,7 @@ int overlay_page_captures(void);
 // Downloads /data/OrbiSkate/maps/<slug>.png from the assets repository (own thread, once per slug per boot); the page reads it when it lands.
 void overlay_map_fetch(const char *slug);
 void overlay_page_set(int slot); // the pause menu page to draw (0 Multiplayer, 1 Mod Options, 2 Mod Manager), -1: none
+const uint8_t *overlay_page_scene(void); // the scene behind the page, 960x540 BGRA grabbed when it opened; NULL: none
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, sticks -1000..1000
 uint32_t overlay_pad_raw(void); // the real pad's buttons as last read by the game, menu open or not
 void hook_overlay_pad(void);

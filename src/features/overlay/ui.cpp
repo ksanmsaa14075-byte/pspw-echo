@@ -184,6 +184,7 @@ extern "C" const char *travel_destination_id(int index);
 extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
+const uint8_t *overlay_page_scene(void); // overlay.c
 uint64_t sceKernelGetProcessTime(void);
 }
 
@@ -545,12 +546,19 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(body, 22.f, 40.f, 450.f, grey, "Not ported yet.");
     }
     ImGui::Render();
-    // ReSkate's page sits on a black backdrop (hub_page.cpp, 0.75 opacity). The overlay cannot read the screen to blend, so the backdrop is
-    // one solid dark colour over the whole page, down to just above the game's Back prompt, and the page is drawn onto it (text edges
-    // blend with it). A fully written tile is stored as one block (overlay.c write_sheet), so this costs a few ms a flip.
+    // ReSkate's page sits on a black backdrop (hub_page.cpp, 0.75 opacity). The overlay cannot blend with the live screen, so the
+    // backdrop is the scene as it was when the page opened (overlay_page_scene, 960x540 BGRA) at a quarter of its brightness, over
+    // page rows 2..690 (overlay.c RS_BAND_Y0/Y1: the band copied as whole tile rows), down to just above the game's Back prompt.
+    const uint8_t *scene = overlay_page_scene();
     for (int y = 0; y < RS_PAGE_H; y++)
-        for (int x = 0; x < RS_PAGE_W; x++)
-            g_page[y * RS_PAGE_W + x] = y < 690 ? 0xff0e0e10u : 0u;
+        for (int x = 0; x < RS_PAGE_W; x++) {
+            uint32_t p = 0;
+            if (y >= 2 && y < 690) {
+                const uint8_t *q = scene ? scene + (((y + RS_PAGE_Y) / 2) * 960 + x / 2) * 4 : nullptr;
+                p = q ? 0xff000000u | (uint32_t)(q[0] >> 2) << 16 | (uint32_t)(q[1] >> 2) << 8 | (uint32_t)(q[2] >> 2) : 0xff0e0e10u;
+            }
+            g_page[y * RS_PAGE_W + x] = p;
+        }
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
