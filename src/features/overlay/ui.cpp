@@ -184,7 +184,7 @@ extern "C" const char *travel_destination_id(int index);
 extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
-const uint8_t *overlay_page_scene(void); // overlay.c
+const uint32_t *overlay_page_scene(void); // overlay.c
 uint64_t sceKernelGetProcessTime(void);
 }
 
@@ -421,6 +421,13 @@ static void blit_map(int i, int x0, int y0) {
     }
 }
 
+// a + (b - a) * f / 256 per channel, opaque.
+static uint32_t mix(uint32_t a, uint32_t b, int f) {
+    const uint32_t rb = (((a & 0xff00ffu) * (uint32_t)(256 - f) + (b & 0xff00ffu) * (uint32_t)f) >> 8) & 0xff00ffu;
+    const uint32_t g = (((a & 0xff00u) * (uint32_t)(256 - f) + (b & 0xff00u) * (uint32_t)f) >> 8) & 0xff00u;
+    return 0xff000000u | rb | g;
+}
+
 extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t buttons, int lx, int ly, int rx, int ry, int fresh) {
     ensure_ready();
     static const char *const *const tabs[3] = {k_page_tabs0, k_page_tabs1, nullptr};
@@ -547,18 +554,26 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     }
     ImGui::Render();
     // ReSkate's page sits on a black backdrop (hub_page.cpp, 0.75 opacity). The overlay cannot blend with the live screen, so the
-    // backdrop is the scene as it was when the page opened (overlay_page_scene, 960x540 BGRA) at a quarter of its brightness, over
-    // page rows 2..690 (overlay.c RS_BAND_Y0/Y1: the band copied as whole tile rows), down to just above the game's Back prompt.
-    const uint8_t *scene = overlay_page_scene();
-    for (int y = 0; y < RS_PAGE_H; y++)
-        for (int x = 0; x < RS_PAGE_W; x++) {
-            uint32_t p = 0;
-            if (y >= 2 && y < 690) {
-                const uint8_t *q = scene ? scene + (((y + RS_PAGE_Y) / 2) * 960 + x / 2) * 4 : nullptr;
-                p = q ? 0xff000000u | (uint32_t)(q[0] >> 2) << 16 | (uint32_t)(q[1] >> 2) << 8 | (uint32_t)(q[2] >> 2) : 0xff0e0e10u;
-            }
-            g_page[y * RS_PAGE_W + x] = p;
+    // backdrop is the scene as it was when the page opened, darkened and blurred (overlay_page_scene, 120x68: a pixel per 16x16 block
+    // of the screen), spread bilinearly over page rows 2..690 (overlay.c RS_BAND_Y0/Y1), down to just above the game's Back prompt.
+    const uint32_t *scene = overlay_page_scene();
+    memset(g_page, 0, sizeof(uint32_t) * RS_PAGE_W * RS_PAGE_H);
+    for (int y = 2; y < 690; y++) {
+        uint32_t *row = g_page + y * RS_PAGE_W;
+        if (!scene) {
+            for (int x = 0; x < RS_PAGE_W; x++)
+                row[x] = 0xff0e0e10u;
+            continue;
         }
+        uint32_t line[120]; // the scene's two rows around this one, mixed
+        const int v = ((y + RS_PAGE_Y) * 2 + 1) * 8 - 128, v0 = v < 0 ? 0 : v >> 8, v1 = v0 + 1 < 68 ? v0 + 1 : 67, fv = v < 0 ? 0 : v & 255;
+        for (int c = 0; c < 120; c++)
+            line[c] = mix(scene[v0 * 120 + c], scene[v1 * 120 + c], fv);
+        for (int x = 0; x < RS_PAGE_W; x++) {
+            const int u = (x * 2 + 1) * 8 - 128, u0 = u < 0 ? 0 : u >> 8, u1 = u0 + 1 < 120 ? u0 + 1 : 119;
+            row[x] = mix(line[u0], line[u1], u < 0 ? 0 : u & 255);
+        }
+    }
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
