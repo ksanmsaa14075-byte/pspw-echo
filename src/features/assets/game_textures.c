@@ -543,7 +543,7 @@ static int load_picture(int index) {
         char path[96];
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/game_%d.png", index);
         sceKernelMkdir("/data/OrbiSkate/maps", 0777);
-        const int wrote = stbi_write_png(path, (int)width, (int)height, 4, best_rgba, (int)width * 4);
+        const int wrote = stbi_write_png(path, RS_MAP_PICTURE_W, RS_MAP_PICTURE_H, 4, g_pictures[index], RS_MAP_PICTURE_W * 4); // the small picture: the full-size encode starved the game
         rs_log("OrbiSkate: game textures: [%d] %s %s", index, path, wrote ? "written" : "NOT written");
     }
     ok = 1;
