@@ -998,8 +998,35 @@ static int bg_seen(uint64_t p) {
     return 0;
 }
 
+// Every field of `v`: hash, kind, size and first bytes; an asset's name; a Ref (16 bytes {record, handle}) followed `depth` more levels.
+static void log_fields(Value v, unsigned depth, const char *pad) {
+    uint64_t meta = rd64(v.type), fields = rd64(meta + 0x60);
+    unsigned count = rd16(meta + 0x2a);
+    for (unsigned i = 0; i < count && i < 32 && !g_err; i++) {
+        uint64_t entry = fields + i * 24ull, child = rd64(entry + 16);
+        Value f = field(v, rd32(entry));
+        uint64_t at = address(f);
+        unsigned k = kind(child), sz = size_of(child);
+        char extra[120] = "";
+        if (k == 3 && at && rd64(at))
+            read_cstr(rd64(rd64(at) + 0x18), extra, sizeof(extra));
+        rs_log("OrbiSkate: backdrop probe: %sf%08x kind %u size %u type %08x at 0x%llx: %016llx %016llx %s", pad, rd32(entry), k, sz,
+               rd32(rd64(child)), (unsigned long long)at, (unsigned long long)rd64(at), (unsigned long long)(sz > 8 ? rd64(at + 8) : 0), extra);
+        if (k == 2 && sz == 16 && depth && at) { // a Ref
+            uint64_t h = rd64(at + 8), t = h ? type_of(h) : 0;
+            if (t) {
+                Value r = {h, t};
+                rs_log("OrbiSkate: backdrop probe: %s  -> model type %08x size %u", pad, rd32(rd64(t)), size_of(t));
+                log_fields(r, depth - 1, "      ");
+            }
+        } else if (k == 2 && depth && at)
+            log_fields(f, depth - 1, "      ");
+        g_err = NULL;
+    }
+}
+
 static void find_backdrops(Value v, unsigned rec, uint32_t root) {
-    if (g_err || rec > 16 || ++g_bg_nodes > 150000 || g_bg_found >= 8)
+    if (g_err || rec > 16 || ++g_bg_nodes > 400000 || g_bg_found >= 8)
         return;
     unsigned k = kind(v.type);
     uint64_t at = address(v), meta = rd64(v.type);
@@ -1022,8 +1049,10 @@ static void find_backdrops(Value v, unsigned rec, uint32_t root) {
                    t ? rd32(rd64(t)) : 0, t ? size_of(t) : 0, root);
             if (t) {
                 Value d = {handle, t};
-                g_dump_lines = 640; // dump_value stops at 700: 60 lines each
-                dump_value(d, 1, 0, "bg");
+                uint64_t a = address(d);
+                rs_log("OrbiSkate: backdrop probe: data at 0x%llx: %016llx %016llx %016llx %016llx", (unsigned long long)a, (unsigned long long)rd64(a),
+                       (unsigned long long)rd64(a + 8), (unsigned long long)rd64(a + 16), (unsigned long long)rd64(a + 24));
+                log_fields(d, 2, "  ");
             }
         }
         if (t) {
