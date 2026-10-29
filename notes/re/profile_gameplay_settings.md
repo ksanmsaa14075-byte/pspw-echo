@@ -1,4 +1,4 @@
-# Réglages de gameplay appliqués (1.29) — confiance `à vérifier` (non testé sur console)
+# Réglages de gameplay appliqués (1.29) — confiance `validé console` pour le getter bool, la recherche du composant et la détection menu (test 2026-10-29), `probable` pour les getters entier / nombre
 
 - Référence : `Extension/Settings/local_gameplay_settings.cpp` (`gameplay_get_bool/number/integer`), `profile.h`
   `gameplay_get_*_contract` (PC `0x804f60`, `0x804fb0`, `0x805000`).
@@ -39,3 +39,9 @@ Octets attendus (32) : voir les entrées `gameplay_get_*` de `ADDR_SITES`.
   (`gameplay_settings_tick`) via le composant trouvé par la table des « realms » (`sub_25467B0` / `sub_25D2AC0` : clé
   `-1089497207`, entité + `[0xc665558]`, drapeau `+0x238`) et enregistre aussi `#index:<nom>` pour retrouver l'index au démarrage.
   Cette recherche du composant est `à vérifier` : le log compare le composant trouvé et celui vu par un getter.
+
+## Console test 3 (2026-10-29, `31d83ef`)
+
+- Lu dans le log : `known from the save` au boot, `restored (first read)` puis `restored (changed by the game)` au changement de zone ;
+  l'expression `0x6777763e` tourne avec le layout de ReSkate (`matches ReSkate`).
+- Retour joueur : posture regular gardée après relance et changement de zone, pied gauche devant en jeu.
