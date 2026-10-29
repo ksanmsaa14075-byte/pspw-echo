@@ -490,6 +490,7 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // Gameplay settings component (destructor 0x20e8000): std::map tree headers by value type, root at header+0x10, node key u32 at +0x20,
 // value at +0x24; setting asset: name char* at +0x60 (not verified, checked at run time), map index u32 at +0x70.
 #define ADDR_GAMEPLAY_MAP_BOOL 0x50
+#define ADDR_GAMEPLAY_MAP_PENDING_BOOL 0x20 // the settings screen's bool values (expression natives 0x25450e0 / 0x2545230)
 #define ADDR_GAMEPLAY_MAP_INT 0x80
 #define ADDR_GAMEPLAY_MAP_NUMBER 0xb0
 #define ADDR_GAMEPLAY_NODE_KEY 0x20

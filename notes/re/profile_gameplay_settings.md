@@ -45,3 +45,11 @@ Octets attendus (32) : voir les entrées `gameplay_get_*` de `ADDR_SITES`.
 - Lu dans le log : `known from the save` au boot, `restored (first read)` puis `restored (changed by the game)` au changement de zone ;
   l'expression `0x6777763e` tourne avec le layout de ReSkate (`matches ReSkate`).
 - Retour joueur : posture regular gardée après relance et changement de zone, pied gauche devant en jeu.
+
+## Console test 5 (2026-10-29, `b82fc19`)
+
+- Lu : `egf_invertxaonboard` / `egf_invertxaoffboard` enregistrés (`first read`), puis restaurés à Summer Camp (valeur appliquée).
+- Retour joueur : l'écran Commandes affiche quand même « Oui ». Déduit : l'écran lit la carte bool `comp+0x20` (natives
+  `0x25450e0` lecture, `0x2545230` écriture : racine `+0x30`, clé `nœud+0x20`, octet `nœud+0x24`), que le jeu remet aussi par défaut.
+  Le plugin la remet maintenant sur la valeur sauvegardée hors action de menu (`à vérifier`). Cartes « en attente » entier/nombre
+  non identifiées.

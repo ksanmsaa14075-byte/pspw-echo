@@ -186,7 +186,7 @@ static Slot *slot_for(int kind, uint32_t index, uint64_t asset) {
 }
 
 // Called with g_lock held: compares the node's value with what was seen last time and with the saved value.
-static double evaluate(Slot *s, int kind, uint64_t node, uint32_t index) {
+static double evaluate(Slot *s, int kind, uint64_t component, uint64_t node, uint32_t index) {
     double value = node_value(kind, node);
     if (!s || !s->name_ok)
         return value;
@@ -236,6 +236,15 @@ static double evaluate(Slot *s, int kind, uint64_t node, uint32_t index) {
                    changed ? "changed by the game" : "first read");
         value = s->saved;
     }
+    // The settings screen shows the pending bool map, which the game also resets at each level load (console 2026-10-29: the
+    // X/Square swaps shown "Oui" again while their applied value was restored): keep it on the saved value too.
+    uint64_t pending = kind == 1 && s->saved_state == 2 && !user_edit() ? find_node(component, ADDR_GAMEPLAY_MAP_PENDING_BOOL, index) : 0;
+    if (pending && node_value(1, pending) != s->saved) {
+        set_node_value(1, pending, s->saved);
+        static volatile uint32_t pending_logged;
+        if (__sync_fetch_and_add(&pending_logged, 1) < 80)
+            rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' shown value put back to %.3f", elapsed_ms(), s->name, s->saved);
+    }
     s->last = value;
     s->have_last = 1;
     return value;
@@ -254,7 +263,7 @@ static double filtered(int kind, unsigned map, uint64_t component, const uint64_
     while (__sync_lock_test_and_set(&g_lock, 1))
         ;
     g_component_seen = component;
-    double value = evaluate(slot_for(kind, index, asset), kind, node, index);
+    double value = evaluate(slot_for(kind, index, asset), kind, component, node, index);
     __sync_lock_release(&g_lock);
     return value;
 }
@@ -322,7 +331,7 @@ void gameplay_settings_tick(void) {
             continue;
         uint64_t node = find_node(component, MAPS[s->kind], s->index);
         if (node)
-            evaluate(s, s->kind, node, s->index);
+            evaluate(s, s->kind, component, node, s->index);
     }
     __sync_lock_release(&g_lock);
 }
