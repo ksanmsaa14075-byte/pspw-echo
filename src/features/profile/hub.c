@@ -774,6 +774,10 @@ static void page_backdrop(Value page, uint32_t key) {
     uint8_t bytes_style[BG_STYLE_SIZE];
     memcpy(bytes_style, (const void *)style_at, BG_STYLE_SIZE);
     copy_plain(style_type, bytes_style, g_bg_style, 0);
+    // The resident style is a white one (its fill at +16 reads 1.0 1.0 1.0 0.0 in the backdrop probe, and the copy showed a white veil):
+    // ReSkate's is BackgroundStyle.Black.Opaque, so the fill's red, green and blue go to 0.
+    static const float black[3] = {0.f, 0.f, 0.f};
+    memcpy(bytes_style + 16, black, sizeof(black));
     g_publish(g_mgr, style.handle, style.type, bytes_style);
     uint8_t off = 0;
     float opacity = 0.75f;
