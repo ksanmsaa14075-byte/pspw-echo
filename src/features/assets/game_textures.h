@@ -16,3 +16,4 @@ int game_map_picture(int index, uint32_t *out);
 
 // Diagnostic hooks on the loading screen's update and row-finder functions (load_screen_probe): log only.
 void load_screen_probe_start(void);
+void load_screen_set_destination(const char *lm); // the level being loaded, from the client tick

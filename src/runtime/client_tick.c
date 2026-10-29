@@ -119,6 +119,7 @@ static void on_client_tick(uint64_t client) {
         last_state = state, last_type = type, last_asset = asset;
         read_cstr(asset, level, sizeof(level));
         read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+        load_screen_set_destination(lm);
         on_splash = ieq(level, RS_SPLASH_LEVEL);
         g_on_splash = on_splash && !requested;
         g_world_ready = state == 13 && !on_splash; // in a level (not the splash, not loading): the overlay menu may open
