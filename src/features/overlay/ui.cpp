@@ -487,7 +487,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         rect(40.f, 490.f, 1170.f, 980.f, panel);
         const char *msg = online ? "No sessions found." : "Offline: the online server is not connected.";
         text(body, 24.f, 40.f + (1130.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
-        rect(1195.f, 460.f, 1880.f, 1000.f, panel);
+        rect(1195.f, 460.f, 1880.f, 975.f, panel);
         text(bold, 28.f, 1220.f, 480.f, white, "No session selected");
         rect(1220.f, 830.f, 1860.f, 872.f, IM_COL32(60, 60, 64, 255));
         text(bold, 20.f, 1220.f + (640.f - width(bold, 20.f, "ADD TO FAVORITES")) * 0.5f, 840.f, white, "ADD TO FAVORITES");
@@ -549,13 +549,21 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
-    // ReSkate's page has a translucent black backdrop (hub_page.cpp). The overlay writes pixels without reading the screen, so it cannot
-    // blend: every other pixel of the empty area is written dark, the game's picture shows through the rest (a veil).
-    // ponytail: half the page's pixels are written each flip; a native Background_Widget would be free (notes/re/ui_pause_tabs.md).
-    for (int y = 0; y < RS_PAGE_H; y++)
-        for (int x = y & 1; x < RS_PAGE_W; x += 2)
-            if (!g_page[y * RS_PAGE_W + x])
-                g_page[y * RS_PAGE_W + x] = 0xff0a0a0cu;
+    // ReSkate's page has a translucent black backdrop and translucent panels (hub_page.cpp). The overlay writes pixels without reading the
+    // screen, so it cannot blend, and every written pixel costs a flip's time (a full opaque page flickered): a dark panel is written on
+    // every other pixel, the empty area gets one dark pixel in four (a veil), above the game's Back prompt only.
+    for (int y = 0; y < RS_PAGE_H; y++) {
+        for (int x = y & 1; x < RS_PAGE_W; x += 2) {
+            const uint32_t p = g_page[y * RS_PAGE_W + x];
+            const uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
+            if ((p >> 24) == 0xff && r < 31 && g < 31 && b < 31 && r > 15)
+                g_page[y * RS_PAGE_W + x] = 0;
+        }
+        if (y < 690 && !(y & 1))
+            for (int x = 0; x < RS_PAGE_W; x += 2)
+                if (!g_page[y * RS_PAGE_W + x])
+                    g_page[y * RS_PAGE_W + x] = 0xff0a0a0cu;
+    }
     if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles
         for (int i = 0; i < 5; i++)
             blit_map(i, 40 + i * 335, 410 - RS_PAGE_Y);
