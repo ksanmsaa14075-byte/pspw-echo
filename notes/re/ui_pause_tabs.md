@@ -64,4 +64,9 @@ fields are copied over: Ref `0x22705a14`, Back action `0x10810f0b`, title `0x378
   `22092eae` float opacity = 1.0, two 48 B structures), `302ee3e8` pointer = 0. Same schemas and values as ReSkate's
   `native_menu.cpp`, so `hub.c page_backdrop` builds ReSkate's backdrop from it: the blueprint and the style bytes are taken once
   (`find_backdrops`, root `d80a7da6` only), the style is copied with Opaque off and opacity 0.75, and the item goes in the page's
-  `2d393a3a` stack. The overlay then writes only its drawn pixels (`overlay_page_native_backdrop`). Confidence: à vérifier.
+  `2d393a3a` stack. The overlay then writes only its drawn pixels (`overlay_page_native_backdrop`).
+  The resident style is a white one (fill at +16 = 1.0 1.0 1.0 0.0): the copy sets that RGB to 0. Its object pointers
+  (`30d3e3de`, `5d9123cf`) are copied only when `rs_object_release` never releases them (weak bit 2, or static `[obj+0x15] & 0x20`);
+  its text `187bbd85` keeps the new model's. The stack item and the data are new models (nothing copied from Social: copied counted
+  references crashed the travel, as `native_body`). Confidence: validé console (2026-10-29: black translucent full-screen veil,
+  travel to SUMR Camp without crash).
