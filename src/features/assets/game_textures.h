@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// game_texture_probe: logs what reading one loading-screen texture of the game's own files gives (own thread; returns at once).
-void game_textures_probe(void);
+#include <stdint.h>
+
+// The loading-screen pictures of the five official maps, read from the game's own files (Isle of Grom, San Vansterdam, Stadium 1,
+// Stadium 2, Super Ultra Mega Resort, in the order of the Map tab), cut to RS_MAP_PICTURE_W x RS_MAP_PICTURE_H.
+#define RS_MAP_PICTURES 5
+#define RS_MAP_PICTURE_W 320
+#define RS_MAP_PICTURE_H 190
+
+// Starts the reader on its own thread; returns at once (game_texture_probe).
+void game_textures_start(void);
+// Copies picture `index` (R in the lowest byte, alpha 255) into `out` (RS_MAP_PICTURE_W * RS_MAP_PICTURE_H); 0 until it is read.
+int game_map_picture(int index, uint32_t *out);

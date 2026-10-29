@@ -42,7 +42,7 @@ SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -
 CRT      := $(OBJDIR)/crtprx.o
 
 CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra -Wno-unused-parameter \
-            -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc -I$(SQLITE) \
+            -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc -I$(SQLITE) -Ireference/ReSkate/External/bcdec \
             -DPS4_VERSION_$(subst .,,$(GAME_VER))
 LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
             -L$(OO_PS4_TOOLCHAIN)/lib -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceAudioIn -lSceAudioOut
@@ -87,6 +87,7 @@ $(OBJDIR)/opengnm/%.o: $(OPENGNM)/src/%.c
 	$(CC) $(CFLAGS) -w -DOPENGNM_ORBIS -I$(OPENGNM)/include -I$(OPENGNM)/src -c $< -o $@
 
 $(OBJDIR)/features/overlay/%.o: CFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
+$(OBJDIR)/features/assets/%.o: CFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
 
 $(OBJDIR)/sdk/%.o: $(GOLDHEN_SDK)/source/%.c
 	@mkdir -p $(dir $@)

@@ -178,6 +178,7 @@ extern "C" {
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
 void overlay_map_fetch(const char *slug); // overlay.c
+int game_map_picture(int index, uint32_t *out); // features/assets/game_textures.c
 void overlay_menu_close(void);
 uint64_t sceKernelGetProcessTime(void);
 }
@@ -355,8 +356,11 @@ static void blit_map(int i, int x0, int y0) {
     static uint32_t scaled[5][RS_MAP_W * RS_MAP_H];
     static int state[5]; // 0 not loaded, 1 ready
     static uint64_t tried[5];
+    static int from_game[5]; // the picture came from the game's own files (they win over a PNG file)
     const uint64_t now = sceKernelGetProcessTime();
-    if (state[i] == 0 && now - tried[i] > 2000000u) {
+    if (!from_game[i] && game_map_picture(i, scaled[i]))
+        from_game[i] = state[i] = 1;
+    if (state[i] == 0 && now - tried[i] > 2000000u) { // no picture yet: a PNG file (a custom map's icon.png later), else the assets repository
         tried[i] = now;
         char path[96];
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", k_map_slug[i]);
