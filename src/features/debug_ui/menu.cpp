@@ -1183,7 +1183,8 @@ static void draw_online_page(void) {
     const int state = online_state();
     // SESSION and VOICE exist only once the console is linked (paired, or already in or joining a session).
     const bool linked = on && (state == ONLINE_LOGGED_IN || state == ONLINE_JOINING || state == ONLINE_IN_SESSION);
-    const int tab = category_tabs(k_tabs, linked ? 3 : 1);
+    // The pause menu's Multiplayer page shows its tabs whatever the state: each section says what it needs (Online on, the link).
+    const int tab = category_tabs(k_tabs, linked || s_forced_tab >= 0 ? 3 : 1);
     const char *code = on ? online_pairing_code() : nullptr;
     if (tab == 0) {
         begin_card("CONNECTION", "OrbiSkateBackend");
@@ -1294,6 +1295,8 @@ static void draw_online_page(void) {
             note("Type on the system keyboard, then confirm.");
         } else if (code) {
             note("Link this console first: the code is on STATUS.");
+        } else if (!linked) {
+            note("Connecting to OrbiSkateBackend: see STATUS.");
         } else {
             if (s_ime_for < 0)
                 warn("The system keyboard did not open (see the log).");
