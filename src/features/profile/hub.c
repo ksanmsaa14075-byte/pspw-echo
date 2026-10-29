@@ -309,7 +309,7 @@ static void for_roots(uint32_t hash, root_fn fn) {
             continue;
         uint64_t begin = rd64(table + t * 72ull + 8);
         uint64_t candidate = begin ? rd64(begin) : 0;
-        if (!candidate || rd32(rd64(candidate)) != hash)
+        if (!candidate || (hash && rd32(rd64(candidate)) != hash)) // hash 0: every root
             continue;
         uint64_t handle = rd64(at + 16);
         if (type_of(handle) != candidate)
@@ -964,6 +964,7 @@ static void hide_top_bar_currency(Value core) {
     g_err = NULL; // best effort: a missing field must not stop the tab watch
 }
 
+static int g_last_slot = -1; // our tab last shown by the pause menu (watch_tabs), -1: none
 static void watch_tabs(Value core) {
     if (size_of(core.type) != MENU_CORE_SIZE)
         return;
@@ -979,6 +980,75 @@ static void watch_tabs(Value core) {
         if (key == MENU_KEY_TABS + i * 0x100)
             slot = (int)i;
     overlay_page_set(slot);
+    g_last_slot = slot;
+}
+
+// ---- Backdrop probe (backdrop_probe): ReSkate puts a native Background_Widget (BackgroundStyle.Black.Opaque, 0.75) behind its pages
+// (native_menu.cpp). Is one resident in 1.29, to clone as native_body clones Social's Label_Widget? Once, with one of our tabs shown:
+// every registry root is walked, Presenters whose blueprint names a Background and assets named BackgroundStyle are logged.
+static unsigned g_bg_nodes, g_bg_found, g_bg_styles;
+static uint64_t g_bg_seen[24];
+
+static int bg_seen(uint64_t p) {
+    for (unsigned i = 0; i < g_bg_styles + g_bg_found && i < 24; i++)
+        if (g_bg_seen[i] == p)
+            return 1;
+    if (g_bg_styles + g_bg_found < 24)
+        g_bg_seen[g_bg_styles + g_bg_found] = p;
+    return 0;
+}
+
+static void find_backdrops(Value v, unsigned rec, uint32_t root) {
+    if (g_err || rec > 16 || ++g_bg_nodes > 150000 || g_bg_found >= 8)
+        return;
+    unsigned k = kind(v.type);
+    uint64_t at = address(v), meta = rd64(v.type);
+    if (k == 3 && at && rd64(at)) {
+        char name[110];
+        read_cstr(rd64(rd64(at) + 0x18), name, sizeof(name));
+        if (strstr(name, "BackgroundStyle") && !bg_seen(rd64(at)) && g_bg_styles < 12) {
+            g_bg_styles++;
+            rs_log("OrbiSkate: backdrop probe: style asset 0x%llx '%s' (root %08x)", (unsigned long long)rd64(at), name, root);
+        }
+    } else if (k == 2 && rd32(meta) == 0x395d20a4u) { // a Presenter {blueprint, Ref{record, handle}}
+        char name[110] = "";
+        uint64_t bp = at ? rd64(at) : 0;
+        if (bp)
+            read_cstr(rd64(bp + 0x18), name, sizeof(name));
+        uint64_t handle = at ? rd64(at + 16) : 0, t = handle ? type_of(handle) : 0;
+        if (strstr(name, "Background") && !bg_seen(bp)) {
+            g_bg_found++;
+            rs_log("OrbiSkate: backdrop probe: presenter blueprint 0x%llx '%s' data type %08x size %u (root %08x)", (unsigned long long)bp, name,
+                   t ? rd32(rd64(t)) : 0, t ? size_of(t) : 0, root);
+            if (t) {
+                Value d = {handle, t};
+                g_dump_lines = 640; // dump_value stops at 700: 60 lines each
+                dump_value(d, 1, 0, "bg");
+            }
+        }
+        if (t) {
+            Value d = {handle, t};
+            find_backdrops(d, rec + 1, root);
+        }
+    } else if (k == 2) {
+        uint64_t fields = rd64(meta + 0x60);
+        unsigned count = rd16(meta + 0x2a);
+        for (unsigned i = 0; i < count && i < 128 && !g_err; i++) {
+            uint64_t entry = fields + i * 24ull, child = rd64(entry + 16);
+            if (kind(child) == 2 && size_of(child) == 16) // a Ref: not walked
+                continue;
+            find_backdrops(field(v, rd32(entry)), rec + 1, root);
+        }
+    } else if (k == 4) {
+        uint32_t n = array_count(v);
+        for (uint32_t i = 0; i < n && i < 64 && !g_err; i++)
+            find_backdrops(element(v, i), rec + 1, root);
+    }
+}
+
+static void probe_backdrop_root(Value root) {
+    find_backdrops(root, 0, rd32(rd64(root.type)));
+    g_err = NULL; // an unreadable root ends its own walk, not the scan
 }
 
 void hook_hub(void) {
@@ -1022,6 +1092,15 @@ void update_hub(void) {
         for_roots(MENU_CORE, log_pause_tabs);
     if (cfg_enabled("hide_shop_tab"))
         for_roots(MENU_CORE, replace_store);
+    static int s_backdrop_done;
+    if (cfg_enabled("backdrop_probe") && !s_backdrop_done && g_last_slot >= 0) {
+        s_backdrop_done = 1;
+        uint64_t t0 = sceKernelGetProcessTime();
+        for_roots(0, probe_backdrop_root);
+        rs_log("OrbiSkate: backdrop probe: %u presenters, %u style assets, %u nodes walked in %lu ms", g_bg_found, g_bg_styles, g_bg_nodes,
+               (unsigned long)((sceKernelGetProcessTime() - t0) / 1000));
+        g_err = NULL;
+    }
 #if defined(ADDR_TEXTURE_REGISTRY)
     if (cfg_enabled("texture_probe") && !g_textures_logged)
         probe_textures();
