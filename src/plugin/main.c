@@ -85,6 +85,9 @@ static int32_t do_plugin_init(void) {
     // Update of the plugin itself (features/update/): file I/O and HTTP on its own thread, no game call. Returns at once.
     if (!update_start())
         rs_log("OrbiSkate: update: scePthreadCreate failed");
+    // Discord status (features/discord/): HTTP on its own thread, idle until the console is linked. No game call.
+    if (!discord_start())
+        rs_log("OrbiSkate: discord: scePthreadCreate failed");
     // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
     verify_sites();
     patch_ea_block(); // before any DirtySock name lookup

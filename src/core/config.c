@@ -42,6 +42,9 @@ static struct {
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
     // (features/online/chat.c). Nothing shows outside a session, and the touchpad does nothing then.
     {"chat", 1},
+    // Discord status (features/discord/): the map and the session on the player's Discord profile. Contacts discord.com
+    // only once the console is linked (menu ONLINE > STATUS > DISCORD).
+    {"discord", 1},
 };
 #define RS_CONFIG_COUNT (sizeof(RS_CONFIG) / sizeof(RS_CONFIG[0]))
 static uint8_t g_saved[RS_CONFIG_COUNT]; // changed in the menu: kept in RS_MENU_FILE

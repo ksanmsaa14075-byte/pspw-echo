@@ -105,6 +105,17 @@ Le journal de la session et les messages des autres joueurs s'affichent en bas �
 pour parler. Maintenez **L1+R1** et appuyez sur **D-pad haut / bas** pour remonter dans les 100 dernières lignes (le jeu ne reçoit aucune touche pendant ce temps). Le chat vocal demande un casque avec micro : activez **Voice chat** sur la page **ONLINE**. Dans une session, **INVITE** à côté d'un ami (STATUS > FRIENDS) lui envoie une notification et un bouton **JOIN** sur SESSION > INVITES.
 Les joueurs ne se percutent que si les deux ont activé la collision de groupe (**SETTINGS > GAMEPLAY > Skater collision** dans le menu OrbiSkate).
 
+### Statut Discord
+
+Comme sur ReSkate, votre profil Discord peut afficher où vous skatez (« On San Vansterdam ») et si vous êtes en solo ou en
+session, avec le nombre de joueurs. Pas besoin d'**Online**, seulement d'une connexion internet.
+
+1. Sur la page **ONLINE**, carte **DISCORD**, appuyez sur **Link Discord**.
+2. Ouvrez **discord.com/activate** connecté à votre compte Discord et saisissez le code affiché (notification et menu).
+   La console reste liée à ce compte ; **Unlink Discord** l'oublie.
+
+**Discord status** coupe l'affichage sans délier. Le statut disparaît au plus tard 20 minutes après la fermeture du jeu.
+
 ### 60 fps (éditeur de replay désactivé)
 
 Les 60 fps viennent d'un `initfs_Gen4b` optimisé réalisé par [Pooka](https://git.lbxmb.fr/pooka), pas du plugin. C'est une donnée

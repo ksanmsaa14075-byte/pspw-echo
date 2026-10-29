@@ -106,6 +106,7 @@ static void on_client_tick(uint64_t client) {
         update_hub();
         update_travel(client);
         session_map_tick(client);
+        discord_tick(); // after session_map_tick: the map it found
         update_placements(client);
         update_population();
         crash_watch();

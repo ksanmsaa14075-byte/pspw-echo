@@ -10,6 +10,7 @@
 
 extern "C" {
 #include "core/config.h"
+#include "features/discord/discord.h"
 #include "features/profile/save_db.h"
 #include "features/progression/bus_stops.h"
 #include "features/progression/travel.h"
@@ -1207,6 +1208,19 @@ static void draw_online_page(void) {
             }
         } else
             note("The game keeps playing offline. Turn Online on to create or join a session.");
+        end_card();
+        // Not tied to Online: the status goes to Discord, not to OrbiSkateBackend.
+        begin_card("DISCORD", "Your status on your Discord profile");
+        cfg_toggle("Discord status", "Shows the map and your session on your Discord profile, like ReSkate. Needs internet.", "discord");
+        info_row("Status", discord_status_text());
+        if (const char *discord_code = discord_link_code()) {
+            info_row("Link code", discord_code);
+            note("Type it on discord.com/activate while logged in to Discord. Waiting...");
+        } else if (discord_state() == DISCORD_LINKED) {
+            if (primary_button("Unlink Discord"))
+                discord_request_unlink();
+        } else if (primary_button("Link Discord", cfg_enabled("discord") != 0, "Shows a code to type on discord.com/activate."))
+            discord_request_link();
         end_card();
         if (!on)
             return end_tabs();

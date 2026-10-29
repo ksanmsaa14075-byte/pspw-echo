@@ -105,6 +105,17 @@ The session's log and the other players' messages show in the bottom-right corne
 say something. Hold **L1+R1** and press **D-pad up / down** to scroll back through the last 100 lines (the game gets no input meanwhile). Voice chat needs a headset with a microphone: turn it on with **Voice chat** on the **ONLINE** page. In a session, press **INVITE** next to a friend on the **ONLINE** page (STATUS > FRIENDS): they get a notification and a **JOIN** button on SESSION > INVITES.
 Players collide only if both have party collision on (**SETTINGS > GAMEPLAY > Skater collision** in the OrbiSkate menu).
 
+### Discord status
+
+Like ReSkate, your Discord profile can show where you skate ("On San Vansterdam") and whether you are solo or in a session,
+with its player count. It does not need **Online**, only an internet connection.
+
+1. On the **ONLINE** page, in the **DISCORD** card, press **Link Discord**.
+2. Open **discord.com/activate** while logged in to your Discord account and type the code shown (notification and menu).
+   The console stays linked to that account; **Unlink Discord** forgets it.
+
+**Discord status** turns it off without unlinking. The status is gone at most 20 minutes after the game closes.
+
 ### Settings
 
 Every feature has a built-in default, listed in `RS_CONFIG` in [`src/core/config.c`](src/core/config.c): the plugin works without any
