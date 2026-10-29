@@ -679,7 +679,9 @@ void overlay_map_fetch(const char *slug) {
 int overlay_page_captures(void) { return (g_page_slot == 0 || g_page_slot == 1) && sceKernelGetProcessTime() - g_page_at < 250000u; }
 
 // Ui thread, menu closed.
+void rs_ui_travel_tick(void);
 static void page_ui(void) {
+    rs_ui_travel_tick();
     static int shown_slot = -2;
     static uint32_t last_buttons;
     static uint64_t last_us;

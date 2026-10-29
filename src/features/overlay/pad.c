@@ -263,6 +263,7 @@ void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) {
     *buttons = g_buttons | __sync_fetch_and_and(&g_pressed, 0), *lx = g_lx, *ly = g_ly;
 }
 
+static volatile int g_back_reads;
 static void process(int32_t handle, OrbisPadData *d) {
     static int32_t seen[8];
     static int seen_count;
@@ -346,6 +347,10 @@ static void process(int32_t handle, OrbisPadData *d) {
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
         d->analogButtons.l2 = d->analogButtons.r2 = 0;
     }
+    if (g_back_reads > 0) { // overlay_pad_press_back(): the game sees Circle, which closes its pause menu
+        d->buttons |= 0x2000u;
+        g_back_reads--;
+    }
     if (g_open || now < g_eat_until || g_capture || g_chat_capture || scroll_mod || capturing) {
         d->buttons = 0;
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
@@ -353,6 +358,8 @@ static void process(int32_t handle, OrbisPadData *d) {
         d->touch.fingers = 0;
     }
 }
+
+void overlay_pad_press_back(void) { g_back_reads = 6; }
 
 static int32_t pad_read_hook(int32_t handle, OrbisPadData *data, int32_t count) {
     int32_t n = g_orig_read(handle, data, count);
@@ -382,6 +389,7 @@ void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }
 uint32_t overlay_pad_page_buttons(void) { return 0; }
 int overlay_page_captures(void) { return 0; }
 void overlay_menu_close(void) {}
+void overlay_pad_press_back(void) {}
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly) { *buttons = 0, *lx = *ly = 0; }
 void overlay_pad_capture(int on) {}
 void overlay_pad_combo_set(int mode, uint32_t custom) {}

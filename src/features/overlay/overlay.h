@@ -26,6 +26,7 @@ uint32_t overlay_pad_raw(void); // the real pad's buttons as last read by the ga
 void hook_overlay_pad(void);
 void overlay_pad_right(int *rx, int *ry);                                  // right stick, -1000..1000
 void overlay_menu_close(void);
+void overlay_pad_press_back(void); // the game gets a Circle press (closes the pause menu)
 // The open / close combo (SETTINGS > CONTROLS). mode 0 L3+R3, 1 L2+D-pad right, 2 custom `custom` (>= 2 buttons, else L3+R3).
 void overlay_pad_combo_set(int mode, uint32_t custom);
 uint32_t overlay_pad_combo_mask(void);

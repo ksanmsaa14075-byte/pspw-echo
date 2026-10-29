@@ -183,6 +183,7 @@ extern "C" int travel_destination_count(void);
 extern "C" const char *travel_destination_id(int index);
 extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
+void overlay_pad_press_back(void);
 uint64_t sceKernelGetProcessTime(void);
 }
 
@@ -348,6 +349,16 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
 static const char *const k_page_tabs0[] = {"STATUS", "SESSION BROWSER", "HOST SESSION", "VOICE"};
 static const char *const k_page_tabs1[] = {"MAPS", "WORLD", "PARKS", "PLAYER", "ONLINE", "VISUALS", "BINDS"};
 static int g_page_tab[3];
+static volatile int g_travel_dest = -1;
+static volatile uint64_t g_travel_due;
+
+// Ui thread, every tick: the trip chosen in Mod Options > MAPS starts once the pause menu has had time to close.
+extern "C" void rs_ui_travel_tick(void) {
+    if (g_travel_dest >= 0 && sceKernelGetProcessTime() >= g_travel_due) {
+        travel_queue_destination(g_travel_dest);
+        g_travel_dest = -1;
+    }
+}
 
 // A map picture scaled to cover w x h (centre crop, bilinear), decoded once. R in the lowest byte, like g_page.
 #define RS_MAP_W 320
@@ -498,8 +509,14 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
             for (int d = 0; d < travel_destination_count() && found < 0; d++)
                 if (!strcmp(travel_destination_id(d), ids[focus]))
                     found = d;
-            refused = found < 0 || !travel_queue_destination(found);
+            // not from the paused game (the crash came after travelling with the pause menu up): Circle closes the menu, the trip starts
+            // a moment later (rs_ui_travel_tick)
+            refused = found < 0;
             queued_at = refused ? -1 : focus;
+            if (!refused) {
+                g_travel_dest = found, g_travel_due = sceKernelGetProcessTime() + 900000u;
+                overlay_pad_press_back();
+            }
         }
         for (int i = 0; i < 5; i++) {
             const float mx = 40.f + (float)i * 335.f;
