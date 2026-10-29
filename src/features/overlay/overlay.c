@@ -393,6 +393,8 @@ static void tag_tiles(void) {
         seen |= 1ull << (o >> 2 & 63);
     }
     for (unsigned t = 0; g_intra_ok && t < sizeof(k_tiles) / sizeof(k_tiles[0]); t++) {
+        if (k_tiles[t][0] + 8 > g_attr.width || k_tiles[t][1] + 8 > g_attr.height) // 720p: off screen (it read "NOT uniform", log of 2026-10-29)
+            continue;
         uint64_t b = pixel_offset(&g_layout, k_tiles[t][0], k_tiles[t][1]);
         for (int i = 0; i < 64 && g_intra_ok; i++)
             g_intra_ok = b != ~0ull && (int64_t)pixel_offset(&g_layout, k_tiles[t][0] + (i & 7), k_tiles[t][1] + (i >> 3)) - (int64_t)b == g_intra[i];
@@ -669,19 +671,21 @@ static void draw_chat(uint8_t *buf) {
 // memcpy per run of consecutive tiles, as the panel (blit). Written pixel by pixel it took ~23 ms a flip (log of 2026-10-29): the
 // scan-out overtook the writes, the bottom of the page did not show and it flickered. The tile rows are not contiguous on this
 // console (display 2D thin, same log), hence the sort.
-// PS4 Pro 4K buffer (supersampling on, even on a 1080p TV: log of 2026-10-29, 43..73 ms a flip pixel by pixel, the page flickered):
-// a display tile is a 4x4 block of the sheet. The ui thread converts the band in place (row by row, 0 where nothing is drawn) and the
-// flip thread spreads each block over its tile, the tiles still in address order.
+// Other displays (page_ratio): PS4 Pro 4K buffer (supersampling on, even on a 1080p TV: log of 2026-10-29, 43..73 ms a flip pixel by
+// pixel, the page flickered) at x2, 720p (base PS4 set to 720p, same day: cut off, ~80 ms) at x2/3. The whole page goes by display
+// tiles, each display pixel the nearest sheet pixel (g_page_sx / g_page_sy): the ui thread converts the sheet in place (0 where nothing
+// is drawn) and notes each tile's fill, the flip thread builds the drawn tiles, still in address order.
 #define RS_BAND_Y0 2 // page rows; RS_PAGE_Y + each is a multiple of 8 (whole tile rows)
 #define RS_BAND_Y1 690
 #define RS_BAND_ROWS ((RS_BAND_Y1 - RS_BAND_Y0) / 8)
 #define RS_BAND_TILES (RS_BAND_ROWS * (RS_PAGE_W / 8))
-#define RS_BAND_TILES_4K (RS_BAND_TILES * 4)
+#define RS_PAGE_ROWS_MAX (RS_PAGE_H * 2 + 16) // display rows of the scaled page, from its first whole tile row (4K)
+#define RS_PAGE_TILES_MAX ((3840 / 8) * (RS_PAGE_ROWS_MAX / 8))
 typedef struct {
     uint32_t px[RS_PAGE_W * RS_PAGE_H];
     int band_gen; // g_layout_gen the band rows of px were converted for, -1: px is RGBA throughout
     int sparse;   // some band tile is not fully drawn: the copy goes tile by tile (fill)
-    uint8_t fill[RS_BAND_TILES_4K]; // per tile of g_band_tiles: 0 nothing drawn, 1 partly (0 words are skipped), 2 fully
+    uint8_t fill[RS_PAGE_TILES_MAX]; // per tile of g_band_tiles: 0 nothing drawn, 1 partly (0 words are skipped), 2 fully
 } page_sheet;
 static page_sheet g_page_sheets[2];
 static page_sheet *volatile g_page_front;
@@ -690,10 +694,13 @@ static volatile uint64_t g_page_at;    // when the slot was last set: the pause 
 #define RS_PAGE_GRACE_US 100000u        // a page lives this long past its last sighting (it is set every client tick, ~33 ms)
 static volatile int g_page_side;       // the game's Options menu is over the page: the depth of the screens opened in it, 0: none
 static volatile int g_page_dismissed = -1; // Circle closed the pause menu on this page: hidden while the menu fades out (its tab is still read)
-static blit_entry g_band_tiles[RS_BAND_TILES_4K]; // by offset: off, idx = tile row * (display width / 8) + tile column
-static blit_run g_band_runs[RS_BAND_TILES];       // start and count in tiles of g_band_tiles (1080p only)
-static uint32_t g_band_run_n, g_band_n;           // g_band_n: tiles in g_band_tiles
-static volatile int g_band_gen = -1, g_band_ok;
+static blit_entry g_band_tiles[RS_PAGE_TILES_MAX]; // by offset: off, idx = tile row * (display width / 8) + tile column
+static blit_run g_band_runs[RS_BAND_TILES];        // start and count in tiles of g_band_tiles (1080p only)
+static uint32_t g_band_run_n, g_band_n;            // g_band_n: tiles in g_band_tiles
+static volatile int g_band_gen = -1, g_band_ok, g_page_scaled; // g_page_scaled: the tiles cover the whole page (page_ratio)
+static int16_t g_page_sx[3840];             // scaled: the sheet column of each display column
+static int16_t g_page_sy[RS_PAGE_ROWS_MAX]; // scaled: the sheet row of each display row from the first tile row, -1 outside the page
+static uint32_t g_page_cols;                // scaled: display tiles a row
 static volatile int g_page_wanted;
 static void *volatile g_shown_buf; // the display buffer of the last flip
 // The scene behind the page, read once when the page opens, before anything of it is drawn: 120x68, each pixel the average of a
@@ -794,22 +801,33 @@ int overlay_page_captures(void) {
     return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && g_page_dismissed < 0 && sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US;
 }
 
+// Scaled display: tile t of the page (t = tile row * g_page_cols + column) from the converted sheet `px`, its pixels where the
+// display stores them; 0 where the page draws nothing. Returns the drawn pixels.
+static int page_tile(const uint32_t *px, uint32_t t, uint32_t tile[64]) {
+    const uint32_t x = t % g_page_cols * 8, r = t / g_page_cols * 8;
+    int drawn = 0;
+    for (int i = 0; i < 64; i++) {
+        const int sy = g_page_sy[r + (i >> 3)];
+        const uint32_t p = sy < 0 ? 0 : px[sy * RS_PAGE_W + g_page_sx[x + (i & 7)]];
+        drawn += p != 0;
+        tile[g_intra[i] >> 2] = p;
+    }
+    return drawn;
+}
+
 // Ui thread: the band of `src` (the RGBA page) into the band rows of `dst`, tile after tile in the order of g_band_tiles, each tile's
 // pixels where the display stores them (g_intra). A pixel with no alpha becomes 0 (to_display never gives 0): the game's picture stays.
 static void band_convert(page_sheet *sh, const uint32_t *src) {
     uint32_t *out = sh->px + RS_BAND_Y0 * RS_PAGE_W;
     sh->sparse = 0;
-    if (sheet_scale() == 2) { // 4K: in place, row by row; fill per display tile (a 4x4 block)
-        for (uint32_t i = 0; i < RS_BAND_ROWS * 8 * RS_PAGE_W; i++)
-            out[i] = out[i] >> 24 ? to_display(out[i]) : 0;
+    if (g_page_scaled) { // the whole sheet in place; fill per display tile
+        for (uint32_t i = 0; i < RS_PAGE_W * RS_PAGE_H; i++)
+            sh->px[i] = sh->px[i] >> 24 ? to_display(sh->px[i]) : 0;
         for (uint32_t k = 0; k < g_band_n; k++) {
-            const uint32_t t = g_band_tiles[k].idx;
-            const uint32_t *blk = out + t / (RS_PAGE_W / 4) * 4 * RS_PAGE_W + t % (RS_PAGE_W / 4) * 4;
-            int drawn = 0;
-            for (int i = 0; i < 16; i++)
-                drawn += blk[(i >> 2) * RS_PAGE_W + (i & 3)] != 0;
-            sh->fill[k] = drawn == 16 ? 2 : drawn ? 1 : 0;
-            sh->sparse |= drawn != 16;
+            uint32_t tile[64];
+            const int drawn = page_tile(sh->px, g_band_tiles[k].idx, tile);
+            sh->fill[k] = drawn == 64 ? 2 : drawn ? 1 : 0;
+            sh->sparse = 1;
         }
         return;
     }
@@ -899,23 +917,49 @@ static void page_ui(void) {
     __atomic_store_n(&g_page_front, back, __ATOMIC_RELEASE);
 }
 
-// Overlay thread: the band's tiles sorted by display offset, and the runs of consecutive ones (~20k offsets at 1080p, ~83k at 4K,
+// The page's display size against the sheet's 1920x1080 frame: num / den, 0 when the display is none of the handled ones.
+static int page_ratio(uint32_t *num, uint32_t *den) {
+    if (g_attr.width == 1920 && g_attr.height == 1080)
+        return *num = 1, *den = 1;
+    if (g_attr.width == 3840 && g_attr.height == 2160)
+        return *num = 2, *den = 1;
+    if (g_attr.width == 1280 && g_attr.height == 720)
+        return *num = 2, *den = 3;
+    return 0;
+}
+
+// Overlay thread: the band's tiles sorted by display offset, and the runs of consecutive ones (~20k offsets at 1080p, ~90k at 4K,
 // once a layout).
 static void band_build(void) {
     if (g_band_gen == g_layout_gen)
         return;
-    const uint32_t s = (uint32_t)sheet_scale(), cols = RS_PAGE_W * s / 8;
-    int ok = g_intra_ok && g_intra_block && g_attr.width == RS_PAGE_W * s;
-    g_band_n = RS_BAND_TILES * s * s;
+    uint32_t num = 0, den = 1, cols = RS_PAGE_W / 8, top = RS_PAGE_Y + RS_BAND_Y0;
+    int ok = g_intra_ok && g_intra_block && page_ratio(&num, &den);
+    const int scaled = num != den;
+    g_band_n = RS_BAND_TILES;
+    if (ok && scaled) {
+        const uint32_t y0 = RS_PAGE_Y * num / den, y1 = ((RS_PAGE_Y + RS_PAGE_H) * num + den - 1) / den, rows = (y1 - (y0 & ~7u) + 7) / 8;
+        top = y0 & ~7u;
+        cols = g_attr.width / 8;
+        g_band_n = rows * cols;
+        for (uint32_t x = 0; x < g_attr.width; x++)
+            g_page_sx[x] = (int16_t)(x * den / num);
+        for (uint32_t r = 0; r < rows * 8; r++) {
+            const uint32_t y = top + r;
+            g_page_sy[r] = (int16_t)(y < y0 || y >= y1 ? -1 : (int)((y - y0) * den / num));
+        }
+        g_page_cols = cols;
+    }
     for (uint32_t t = 0; ok && t < g_band_n; t++) {
-        const uint64_t b = pixel_offset(&g_layout, t % cols * 8, (RS_PAGE_Y + RS_BAND_Y0) * s + t / cols * 8);
+        const uint64_t b = pixel_offset(&g_layout, t % cols * 8, top + t / cols * 8);
         ok = b < 0xffffff00ull && b + 256 <= g_layout.size;
         g_band_tiles[t] = (blit_entry){(uint32_t)b, t};
     }
     g_band_run_n = 0;
     if (ok)
         qsort(g_band_tiles, g_band_n, sizeof(blit_entry), cmp_order);
-    if (ok && s == 1) {
+    g_page_scaled = ok && scaled;
+    if (ok && !scaled) {
         for (uint32_t k = 0; k < RS_BAND_TILES; k++) {
             if (k == 0 || g_band_tiles[k].off != g_band_tiles[k - 1].off + 256)
                 g_band_runs[g_band_run_n++] = (blit_run){g_band_tiles[k].off, k, 0};
@@ -924,8 +968,8 @@ static void band_build(void) {
     }
     g_band_ok = ok;
     g_band_gen = g_layout_gen;
-    rs_log("OrbiSkate: overlay: page band %s (%u tiles, %u runs, x%u) for layout 0x%x", ok ? "copied in address order" : "NOT tiled (pixel by pixel)",
-           g_band_n, g_band_run_n, s, g_layout.mode);
+    rs_log("OrbiSkate: overlay: page band %s (%u tiles, %u runs, x%u/%u, display %ux%u) for layout 0x%x",
+           ok ? "copied in address order" : "NOT tiled (pixel by pixel)", g_band_n, g_band_run_n, num, den, g_attr.width, g_attr.height, g_layout.mode);
 }
 
 // Overlay thread, after a flip.
@@ -949,15 +993,11 @@ static void draw_page(uint8_t *buf) {
         write_sheet(buf, sh->px, RS_PAGE_W, 0, y0, RS_PAGE_W, RS_PAGE_H);
         return;
     }
-    const uint32_t *band = sh->px + RS_BAND_Y0 * RS_PAGE_W;
-    for (uint32_t k = 0; k < g_band_n && sheet_scale() == 2; k++) { // 4K: each 4x4 block of the band spread over its tile
+    for (uint32_t k = 0; k < g_band_n && g_page_scaled; k++) { // the whole page, tile by tile
         if (!sh->fill[k])
             continue;
-        const uint32_t t = g_band_tiles[k].idx;
-        const uint32_t *blk = band + t / (RS_PAGE_W / 4) * 4 * RS_PAGE_W + t % (RS_PAGE_W / 4) * 4;
         uint32_t tile[64];
-        for (int i = 0; i < 64; i++)
-            tile[g_intra[i] >> 2] = blk[(i >> 4) * RS_PAGE_W + ((i & 7) >> 1)];
+        page_tile(sh->px, g_band_tiles[k].idx, tile);
         if (sh->fill[k] == 2)
             memcpy(buf + g_band_tiles[k].off, tile, 256);
         else
@@ -965,9 +1005,12 @@ static void draw_page(uint8_t *buf) {
                 if (tile[i])
                     *(volatile uint32_t *)(buf + g_band_tiles[k].off + i * 4) = tile[i];
     }
+    if (g_page_scaled)
+        return;
+    const uint32_t *band = sh->px + RS_BAND_Y0 * RS_PAGE_W;
     for (uint32_t i = 0; i < g_band_run_n && !sh->sparse; i++)
         memcpy(buf + g_band_runs[i].off, band + (size_t)g_band_runs[i].start * 64, (size_t)g_band_runs[i].count * 256);
-    for (uint32_t k = 0; k < RS_BAND_TILES && sh->sparse && sheet_scale() == 1; k++) { // still in address order, the empty tiles skipped
+    for (uint32_t k = 0; k < RS_BAND_TILES && sh->sparse; k++) { // still in address order, the empty tiles skipped
         const uint32_t *tile = band + (size_t)k * 64;
         if (sh->fill[k] == 2)
             memcpy(buf + g_band_tiles[k].off, tile, 256);
