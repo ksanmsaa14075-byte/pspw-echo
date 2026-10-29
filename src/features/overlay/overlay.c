@@ -204,8 +204,6 @@ static __attribute__((unused)) int detect_tiling(const uint8_t *buf) {
 // The panel sits in the middle of the screen (user request 2026-10-23; the copy takes ~1 ms since the UI thread split, the
 // bottom's head start on the scan-out is no longer needed).
 // The copy runs in the order of the addresses: video memory is write-combined, scattered stores (row by row in a tiled buffer) were too slow.
-#define RS_UI_X 416 // multiples of 32: the panel covers whole tiles, so its pixels form long runs of consecutive addresses
-#define RS_UI_Y ((1080 - RS_UI_H) / 2 & ~31) // 160: whole tiles, as RS_UI_X
 typedef struct {
     uint32_t off, idx; // byte offset in the display buffer, pixel index in the panel image
 } blit_entry;
@@ -224,8 +222,14 @@ static uint32_t g_disp_buf2[RS_UI_W * RS_UI_H]; // CPU path: the panel is conver
 static uint32_t g_tile_off[RS_TILE_COUNT];
 static uint8_t g_tile_pix[64]; // dword index in a tile of the pixel (dx, dy) at [dy * 8 + dx], measured on the first tile
 static int panel_scale(void) { return g_layout.valid && g_layout.neo4k && !cfg_enabled("gpu_overlay") ? 2 : 1; }
-static uint32_t ui_x(void) { return RS_UI_X * (uint32_t)panel_scale(); }
-static uint32_t ui_y(void) { return RS_UI_Y * (uint32_t)panel_scale(); }
+// Centred in the display (in 1080-line units, whole tiles): 416,160 at 1080p (x2 at 4K). A 720p display (base PS4 set to 720p,
+// log of 2026-10-29) is 1280x720: at 416,160 the panel did not fit, nothing was drawn while the menu held the pad; there it is at 96,0.
+static uint32_t ui_pos(uint32_t size, uint32_t ui) {
+    const uint32_t s = (uint32_t)panel_scale(), free = size / s > ui ? size / s - ui : 0;
+    return (free / 2 & ~31u) * s;
+}
+static uint32_t ui_x(void) { return ui_pos(g_attr.width, RS_UI_W); }
+static uint32_t ui_y(void) { return ui_pos(g_attr.height, RS_UI_H); }
 static blit_entry *g_order;
 static uint32_t g_order_n;
 static int g_order_gen;
