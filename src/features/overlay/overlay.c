@@ -676,7 +676,7 @@ void overlay_map_fetch(const char *slug) {
 }
 
 // 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
-int overlay_page_captures(void) { return g_page_slot == 0 && sceKernelGetProcessTime() - g_page_at < 250000u; }
+int overlay_page_captures(void) { return (g_page_slot == 0 || g_page_slot == 1) && sceKernelGetProcessTime() - g_page_at < 250000u; }
 
 // Ui thread, menu closed.
 static void page_ui(void) {
@@ -697,7 +697,7 @@ static void page_ui(void) {
     last_buttons = buttons;
     const int step = ((press & 0x200u) ? 1 : 0) - ((press & 0x100u) ? 1 : 0);
     const uint64_t now = sceKernelGetProcessTime();
-    const uint64_t period = slot == 0 ? 66000u : 250000u; // Multiplayer takes the controller: redraw at ~15 Hz
+    const uint64_t period = slot <= 1 ? 66000u : 250000u; // Multiplayer takes the controller: redraw at ~15 Hz
     if (!step && slot == shown_slot && now - last_us < period)
         return;
     const int fresh = slot != shown_slot || now - last_us > 400000u;

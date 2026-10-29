@@ -179,6 +179,9 @@ void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
 void overlay_map_fetch(const char *slug); // overlay.c
 int game_map_picture(int index, uint32_t *out); // features/assets/game_textures.c
+extern "C" int travel_destination_count(void);
+extern "C" const char *travel_destination_id(int index);
+extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 uint64_t sceKernelGetProcessTime(void);
 }
@@ -429,7 +432,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         Controller::Input::g_pad.rx = byte(rx), Controller::Input::g_pad.ry = byte(ry);
     }
     ImGui::NewFrame();
-    const bool native = slot == 0 && tab != 1 && debug_ui_pause_page(slot, tab, fresh);
+    const bool native = ((slot == 0 && tab != 1) || (slot == 1 && tab >= 1)) && debug_ui_pause_page(slot, tab, fresh);
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
     ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
@@ -482,12 +485,36 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     } else if (slot == 1 && tab == 0) { // maps
         text(bold, 26.f, 40.f, 372.f, white, "FIND YOUR SPOT");
         static const char *const maps[] = {"Isle of Grom", "San Vansterdam", "Stadium 1", "Stadium 2", "Super Ultra Mega Resort"};
+        // travel catalog ids of the five official maps, in the order above
+        static const char *const ids[] = {"location_isleofgrom", "location_bam", "location_stadium", "extra_sdm_int_002", "location_mpr"};
+        static int focus, last_buttons, queued_at = -1, refused;
+        if (fresh)
+            focus = 0, refused = 0;
+        const int press = buttons & ~last_buttons;
+        last_buttons = buttons;
+        focus = clampi(focus + ((press & 0x20) ? 1 : 0) - ((press & 0x80) ? 1 : 0), 0, 4); // D-pad right / left
+        if (press & 0x4000) { // Cross: go to the map
+            int found = -1;
+            for (int d = 0; d < travel_destination_count() && found < 0; d++)
+                if (!strcmp(travel_destination_id(d), ids[focus]))
+                    found = d;
+            refused = found < 0 || !travel_queue_destination(found);
+            queued_at = refused ? -1 : focus;
+        }
         for (int i = 0; i < 5; i++) {
             const float mx = 40.f + (float)i * 335.f;
+            if (i == focus) { // outline outside the picture (the picture is blitted over the tile after the render)
+                rect(mx - 6.f, 404.f, mx + 326.f, 410.f, white);
+                rect(mx - 6.f, 650.f, mx + 326.f, 656.f, white);
+                rect(mx - 6.f, 404.f, mx, 656.f, white);
+                rect(mx + 320.f, 404.f, mx + 326.f, 656.f, white);
+            }
             rect(mx, 410.f, mx + 320.f, 600.f, IM_COL32(48, 52, 58, 255));
             rect(mx, 600.f, mx + 320.f, 650.f, dark);
             text(bold, 22.f, mx + 12.f, 612.f, white, maps[i]);
         }
+        text(body, 20.f, 1200.f, 376.f, grey, refused ? "Cannot travel now (one is queued, or you are a session guest)"
+                                                     : queued_at >= 0 ? "Travelling..." : "Cross: go to the map");
         text(bold, 26.f, 40.f, 690.f, white, "CUSTOM MAPS");
         text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
     } else if (slot == 2) { // mod manager
