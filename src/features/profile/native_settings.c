@@ -3,9 +3,11 @@
 #include "core/common.h"
 
 // local_native_settings=1: ReSkate Extension/Settings/local_native_settings.cpp. The profile settings manager keeps
-// three option groups: LocalPerDevice (0) is saved by the game itself, the two cloud groups (1, 2) only by the backend.
+// three option groups: LocalPerDevice (0), saved by the game itself on PC, and the two cloud groups (1, 2) only by the backend.
 // The setter hook saves every accepted change of a cloud option; the getter hook puts the saved value back the first
-// time the game reads an option that differs. bool, int32 and float options; CString options are not saved yet.
+// time the game reads an option that differs. On PS4 the camera options of group 0 were lost too (console 2026-10-29), so
+// group 0 is saved as well, but only a player's edit (gameplay_user_edit): the game writes its defaults there at each load.
+// bool, int32 and float options; CString options are not saved yet.
 // notes/re/profile_native_settings.md
 
 #if defined(ADDR_PROFILE_SETTINGS_OWNER)
@@ -20,16 +22,17 @@ static volatile int g_get_installed, g_set_installed;
 #define native_set ((native_set_fn)g_set_detour.StubPtr)
 
 // Asked on every option read the game makes: plain reads of the image global and the live manager, no system call.
-static int cloud_location(uint64_t group) {
+// Index of the group (0 LocalPerDevice, 1 and 2 cloud), -1 if unknown.
+static int group_location(uint64_t group) {
     uint64_t owner = *(const volatile uint64_t *)(g_base + ADDR_PROFILE_SETTINGS_OWNER);
     uint64_t manager = owner ? *(const volatile uint64_t *)(owner + ADDR_PROFILE_SETTINGS_MANAGER) : 0;
     if (!group || !manager)
-        return 0;
+        return -1;
     const volatile uint64_t *groups = *(const volatile uint64_t *const *)manager;
     uint64_t end = *(const volatile uint64_t *)(manager + 8);
     if (!groups || end - (uint64_t)groups != 3 * 8)
-        return 0;
-    return groups[1] == group ? 1 : groups[2] == group ? 2 : 0;
+        return -1;
+    return groups[0] == group ? 0 : groups[1] == group ? 1 : groups[2] == group ? 2 : -1;
 }
 
 // Kind (save_db: 1 bool, 2 integer, 3 real) and value of a boxed option, 0 for any other type.
@@ -85,11 +88,11 @@ static int is_high_cam(const char *key) {
 
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
-    int location = cloud_location(group);
+    int location = group_location(group);
     SaveDbNativeOption saved;
     double current;
     int kind;
-    if (!location || !g_set_installed || save_db_native_option(location, key, &saved) != 1 || !(kind = native_value(result, &current)) ||
+    if (location < 0 || !g_set_installed || save_db_native_option(location, key, &saved) != 1 || !(kind = native_value(result, &current)) ||
         current == saved.value)
         return result;
     if (!restore(group, key, result->type, kind, &saved))
@@ -111,10 +114,12 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
             rs_log("OrbiSkate: [+%lu ms] native settings: UseHighCam write kept low", elapsed_ms());
     }
     uint8_t changed = native_set(group, key, type, value);
-    int location = changed && cfg_enabled("save_db") ? cloud_location(group) : 0;
+    int location = cfg_enabled("save_db") ? group_location(group) : -1;
+    if ((location > 0 && !changed) || (location == 0 && !gameplay_user_edit()))
+        location = -1;
     SaveDbNativeOption o;
     memset(&o, 0, sizeof(o));
-    if (!location || !(o.kind = native_value(native_get(group, key), &o.value))) { // read back the accepted value
+    if (location < 0 || !(o.kind = native_value(native_get(group, key), &o.value))) { // read back the accepted value
         // Diagnostic (stance / button swap not kept across areas): every write the game makes that is not saved.
         static volatile uint32_t other_logged;
         char name[48] = "?";

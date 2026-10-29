@@ -22,7 +22,7 @@ static int find_native(int location, const char *key) {
 }
 
 int save_db_record_native_option(const SaveDbNativeOption *o) {
-    if (g_events_state != 1 || (o->location < 1 || o->location > 3) || o->kind < 1 || o->kind > 3 || !o->key[0] ||
+    if (g_events_state != 1 || (o->location < 0 || o->location > 3) || o->kind < 1 || o->kind > 3 || !o->key[0] ||
         !memchr(o->key, 0, sizeof(o->key)))
         return 0;
     for (const char *c = o->key; *c; c++)
@@ -73,7 +73,7 @@ void load_native_options(sqlite3 *db) {
     int skipped = 0;
     if (sqlite3_prepare_v2(db,
                            "SELECT substr(scope,34),name,json_type(value_json),value_json->>'$' FROM player_settings "
-                           "WHERE scope IN ('" RS_NATIVE_SCOPE "1','" RS_NATIVE_SCOPE "2','" RS_NATIVE_SCOPE "3')",
+                           "WHERE scope IN ('" RS_NATIVE_SCOPE "0','" RS_NATIVE_SCOPE "1','" RS_NATIVE_SCOPE "2','" RS_NATIVE_SCOPE "3')",
                            -1, &st, NULL) != SQLITE_OK) {
         rs_log("OrbiSkate: save db: cannot read native options: %s", sqlite3_errmsg(db));
         return;

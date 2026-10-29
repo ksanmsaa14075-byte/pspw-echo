@@ -5,12 +5,13 @@
 // local_gameplay_settings=1: ReSkate Extension/Settings/local_gameplay_settings.cpp. The game keeps the applied value of every
 // gameplay setting (stance, button swap, trick toggles...) in a component of std::map trees, one per value type, and reads them
 // through three small getters. Offline nothing saves them, so they fall back to their defaults at each level load.
-// The getters are replaced whole (their prologue holds short jumps, so no trampoline): each one still does the original lookup,
-// then (1) a value the game changed while the player is in the world is saved (location 3 of the native options table), and
-// (2) a value changed by the game's own initialization is put back to the saved one, written straight into the map node.
-// A change is the player's when one of ReSkate's settings menu expressions (gameplay_expression_kind 1: key and 10-u32 layout)
-// ran just before it (gameplay_user_edit; here a time window, the values being polled). Not ported: the setters (inlined by
-// the compiler on this platform), string settings. notes/re/profile_gameplay_settings.md
+// As ReSkate: the getters answer the saved value (gameplay_get_*), the setters (here the expression natives that write the
+// applied maps, gameplay_set_*) save a player's edit and put the saved value in place of any other write. Both are replaced
+// whole (short jumps or a RIP-relative load in their first 14 bytes, so no trampoline); the setters redo the game's own write
+// through its map insert helpers. A write is the player's when a settings menu expression (ReSkate gameplay_expression_kind 1:
+// key and 10-u32 layout) is running on that thread or ran in the last 2 s (nested expressions hide the outer one here).
+// The known settings are also checked from the client tick, and the settings screen's bool map kept on the saved value.
+// Saved in the native options table, location 3. Not ported: string settings. notes/re/profile_gameplay_settings.md
 
 #if defined(ADDR_GAMEPLAY_MAP_BOOL)
 #define GAMEPLAY_EDIT_WINDOW_MS 2000 // the client tick polls about twice a second
@@ -76,20 +77,14 @@ static const struct {
     {0x6e9f5108, {96, 1928, 746, 1444, 11, 0, 14, 1638495, 7208982, 17041665}},
 };
 
-// Every expression the game runs (runtime/expressions.c), at its start (end 0) and end (end 1): a few reads and compares.
-void gameplay_note_expression(uint64_t vm, int end) {
-    uint64_t instance = *(const volatile uint64_t *)(vm + ADDR_VM_INSTANCE);
-    uint64_t resource = *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE);
+// 1 when `vm` runs one of the settings menu expressions with ReSkate's layout, 0 otherwise; *key_out gets its key (0 if none).
+static int menu_expression(uint64_t vm, uint32_t *key_out, int log) {
+    *key_out = 0;
+    uint64_t instance = vm ? *(const volatile uint64_t *)(vm + ADDR_VM_INSTANCE) : 0;
+    uint64_t resource = vm ? *(const volatile uint64_t *)(vm + ADDR_VM_RESOURCE) : 0;
     if (!instance || !resource || *(const volatile uint64_t *)instance != resource)
-        return;
-    uint32_t key = *(const volatile uint32_t *)(resource + ADDR_EXPRESSION_KEY);
-    // Diagnostic: the last expressions run (consecutive duplicates skipped), logged with a change no menu expression explains.
-    uint32_t r = g_recent_next;
-    if (!end && g_recent[(r - 1) % RECENT].key != key) {
-        g_recent[r % RECENT].key = key;
-        g_recent[r % RECENT].at = elapsed_ms();
-        g_recent_next = r + 1;
-    }
+        return 0;
+    uint32_t key = *key_out = *(const volatile uint32_t *)(resource + ADDR_EXPRESSION_KEY);
     for (size_t i = 0; i < sizeof(USER_EDIT_EXPRESSIONS) / sizeof(USER_EDIT_EXPRESSIONS[0]); i++) {
         if (USER_EDIT_EXPRESSIONS[i].key != key)
             continue;
@@ -98,14 +93,30 @@ void gameplay_note_expression(uint64_t vm, int end) {
         for (int j = 0; j < 10; j++)
             same &= layout[j] == USER_EDIT_EXPRESSIONS[i].layout[j];
         static volatile uint32_t seen[sizeof(USER_EDIT_EXPRESSIONS) / sizeof(USER_EDIT_EXPRESSIONS[0])];
-        if (!end && __sync_fetch_and_add(&seen[i], 1) < 3)
+        if (log && __sync_fetch_and_add(&seen[i], 1) < 3)
             rs_log("OrbiSkate: [+%lu ms] gameplay settings: menu expression 0x%08x runs, layout %s (%u %u %u %u %u %u %u %u %u %u)",
                    elapsed_ms(), key, same ? "matches ReSkate" : "DIFFERS, ignored", layout[0], layout[1], layout[2], layout[3],
                    layout[4], layout[5], layout[6], layout[7], layout[8], layout[9]);
-        if (same)
-            g_user_edit_at = elapsed_ms();
-        return;
+        return same;
     }
+    return 0;
+}
+
+// Every expression the game runs (runtime/expressions.c), at its start (end 0) and end (end 1): a few reads and compares.
+void gameplay_note_expression(uint64_t vm, int end) {
+    uint32_t key;
+    int menu = menu_expression(vm, &key, !end);
+    if (!key)
+        return;
+    // Diagnostic: the last expressions run (consecutive duplicates skipped), logged with a change no menu expression explains.
+    uint32_t r = g_recent_next;
+    if (!end && g_recent[(r - 1) % RECENT].key != key) {
+        g_recent[r % RECENT].key = key;
+        g_recent[r % RECENT].at = elapsed_ms();
+        g_recent_next = r + 1;
+    }
+    if (menu)
+        g_user_edit_at = elapsed_ms();
 }
 
 static void log_unexplained_change(const Slot *s, double value) {
@@ -127,10 +138,16 @@ static void log_unexplained_change(const Slot *s, double value) {
            now, s->name, s->last, value, edit ? (long)(now - edit) : -1L, keys);
 }
 
-static int user_edit(void) {
+// ReSkate gameplay_user_edit: a settings menu expression runs on this thread, or one ran in the last GAMEPLAY_EDIT_WINDOW_MS.
+int gameplay_user_edit(void) {
+    volatile uint64_t *slot = expression_slot();
+    uint32_t key;
+    if (slot && menu_expression(*slot, &key, 0))
+        return 1;
     unsigned long at = g_user_edit_at;
     return at && elapsed_ms() - at <= GAMEPLAY_EDIT_WINDOW_MS;
 }
+#define user_edit gameplay_user_edit
 
 // Called with g_lock held: a slot for a setting known by name and index (from the save), no game asset.
 static Slot *slot_by_name(int kind, uint32_t index, const char *name) {
@@ -185,19 +202,49 @@ static Slot *slot_for(int kind, uint32_t index, uint64_t asset) {
     return NULL;
 }
 
+// Called with g_lock held.
+static void resolve_saved(Slot *s, int kind) {
+    if (s->saved_state != 0)
+        return;
+    SaveDbNativeOption o;
+    int r = save_db_native_option(GAMEPLAY_LOCATION, s->name, &o);
+    if (r >= 0) {
+        s->saved_state = r == 1 && o.kind == kind ? 2 : 1;
+        s->saved = o.value;
+    }
+}
+
+// Called with g_lock held: saves a player's value, and the setting's index so the next boot finds it without a game read.
+static void save_value(Slot *s, int kind, double before, double value, uint32_t index, const char *how) {
+    SaveDbNativeOption o;
+    memset(&o, 0, sizeof(o));
+    o.location = GAMEPLAY_LOCATION;
+    o.kind = kind;
+    o.value = value;
+    snprintf(o.key, sizeof(o.key), "%s", s->name);
+    int kept = save_db_record_native_option(&o);
+    if (kept) {
+        s->saved_state = 2;
+        s->saved = value;
+        memset(&o, 0, sizeof(o));
+        o.location = GAMEPLAY_LOCATION;
+        o.kind = 2;
+        o.value = index;
+        snprintf(o.key, sizeof(o.key), "#index:%s", s->name);
+        save_db_record_native_option(&o);
+    }
+    static volatile uint32_t saved_logged;
+    if (__sync_fetch_and_add(&saved_logged, 1) < 80)
+        rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' %.3f -> %.3f %s, %s", elapsed_ms(), s->name, before, value, how,
+               kept ? "saved" : "not saved");
+}
+
 // Called with g_lock held: compares the node's value with what was seen last time and with the saved value.
 static double evaluate(Slot *s, int kind, uint64_t component, uint64_t node, uint32_t index) {
     double value = node_value(kind, node);
     if (!s || !s->name_ok)
         return value;
-    if (s->saved_state == 0) {
-        SaveDbNativeOption o;
-        int r = save_db_native_option(GAMEPLAY_LOCATION, s->name, &o);
-        if (r >= 0) {
-            s->saved_state = r == 1 && o.kind == kind ? 2 : 1;
-            s->saved = o.value;
-        }
-    }
+    resolve_saved(s, kind);
     int changed = s->have_last && value != s->last;
     int edit = changed && user_edit();
     if (changed && !edit)
@@ -206,28 +253,7 @@ static double evaluate(Slot *s, int kind, uint64_t component, uint64_t node, uin
     // after menu expression 0x6777763e, already changed): with nothing saved yet, that value is the player's.
     int first_edit = !s->have_last && s->saved_state == 1 && user_edit();
     if (edit || first_edit) {
-        SaveDbNativeOption o;
-        memset(&o, 0, sizeof(o));
-        o.location = GAMEPLAY_LOCATION;
-        o.kind = kind;
-        o.value = value;
-        snprintf(o.key, sizeof(o.key), "%s", s->name);
-        int kept = save_db_record_native_option(&o);
-        if (kept) {
-            s->saved_state = 2;
-            s->saved = value;
-            // the setting's index, so the next boot can find it without the game reading it first
-            memset(&o, 0, sizeof(o));
-            o.location = GAMEPLAY_LOCATION;
-            o.kind = 2;
-            o.value = index;
-            snprintf(o.key, sizeof(o.key), "#index:%s", s->name);
-            save_db_record_native_option(&o);
-        }
-        static volatile uint32_t saved_logged;
-        if (__sync_fetch_and_add(&saved_logged, 1) < 80)
-            rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' %.3f -> %.3f by the settings menu%s, %s", elapsed_ms(), s->name,
-                   s->last, value, first_edit ? " (first read)" : "", kept ? "saved" : "not saved");
+        save_value(s, kind, s->last, value, index, first_edit ? "by the settings menu (first read)" : "by the settings menu");
     } else if (s->saved_state == 2 && value != s->saved) {
         set_node_value(kind, node, s->saved);
         static volatile uint32_t restored_logged;
@@ -336,6 +362,66 @@ void gameplay_settings_tick(void) {
     __sync_lock_release(&g_lock);
 }
 
+// ReSkate gameplay_set_*: the expression natives that write the applied maps (bool 0x21454d0, int 0x2145760, number 0x21459f0),
+// redone here. The game finds the component the same way (realm map) and inserts a missing key through its map helper.
+typedef void (*emplace_fn)(uint64_t *out, uint64_t header, uint64_t hint, const uint32_t *key);
+static uint64_t g_emplace[4];
+
+static void gameplay_set(int kind, const uint64_t *ref, double value) {
+    uint64_t asset = *(const volatile uint64_t *)ref & ~4ull;
+    if (!asset)
+        return;
+    uint64_t component = realm_component();
+    if (!component) {
+        static volatile uint32_t logged;
+        if (__sync_fetch_and_add(&logged, 1) < 5)
+            rs_log("OrbiSkate: [+%lu ms] gameplay settings: write without a settings component, dropped", elapsed_ms());
+        return;
+    }
+    uint32_t index = *(const volatile uint32_t *)(asset + ADDR_GAMEPLAY_ASSET_INDEX);
+    int user = user_edit();
+    while (__sync_lock_test_and_set(&g_lock, 1))
+        ;
+    Slot *s = cfg_enabled("save_db") ? slot_for(kind, index, asset) : NULL;
+    if (s && s->name_ok) {
+        resolve_saved(s, kind);
+        if (user) {
+            save_value(s, kind, s->have_last ? s->last : value, value, index, "set by the settings menu");
+        } else if (s->saved_state == 2 && value != s->saved) {
+            static volatile uint32_t kept_logged;
+            if (__sync_fetch_and_add(&kept_logged, 1) < 80)
+                rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' game write %.3f replaced by the saved %.3f", elapsed_ms(), s->name,
+                       value, s->saved);
+            value = s->saved;
+        }
+    }
+    uint64_t header = component + MAPS[kind], node = *(const volatile uint64_t *)(header + 0x10), best = header;
+    while (node) {
+        if (*(const volatile uint32_t *)(node + ADDR_GAMEPLAY_NODE_KEY) >= index) {
+            best = node;
+            node = *(const volatile uint64_t *)(node + 8);
+        } else {
+            node = *(const volatile uint64_t *)node;
+        }
+    }
+    if (best == header || index < *(const volatile uint32_t *)(best + ADDR_GAMEPLAY_NODE_KEY)) {
+        uint64_t out[2] = {0, 0};
+        ((emplace_fn)g_emplace[kind])(out, header, best, &index);
+        best = out[0];
+    }
+    if (best)
+        set_node_value(kind, best, value);
+    if (s) {
+        s->last = value;
+        s->have_last = 1;
+    }
+    __sync_lock_release(&g_lock);
+}
+
+static void set_bool_native(const uint64_t *ref, uint8_t value) { gameplay_set(1, ref, value != 0); }
+static void set_int_native(const uint64_t *ref, int32_t value) { gameplay_set(2, ref, value); }
+static void set_number_native(const uint64_t *ref, float value) { gameplay_set(3, ref, value); }
+
 static uint8_t get_bool_hook(uint64_t component, const uint64_t *ref) {
     return filtered(1, ADDR_GAMEPLAY_MAP_BOOL, component, ref) != 0;
 }
@@ -367,8 +453,18 @@ void hook_gameplay_settings(void) {
     replace("gameplay_get_int", (void *)get_int_hook);
     replace("gameplay_get_number", (void *)get_number_hook);
     g_gameplay_installed = 1;
+    g_track_expressions = 1; // gameplay_user_edit reads the running expression of the calling thread
+    g_emplace[1] = checked_function("gameplay_map_insert_bool");
+    g_emplace[2] = checked_function("gameplay_map_insert_int");
+    g_emplace[3] = checked_function("gameplay_map_insert_number");
+    if (g_emplace[1] && g_emplace[2] && g_emplace[3]) {
+        replace("gameplay_set_bool", (void *)set_bool_native);
+        replace("gameplay_set_int", (void *)set_int_native);
+        replace("gameplay_set_number", (void *)set_number_native);
+    }
 }
 #else
+int gameplay_user_edit(void) { return 0; }
 void gameplay_note_expression(uint64_t vm, int end) {}
 void gameplay_settings_tick(void) {}
 void hook_gameplay_settings(void) { rs_log("OrbiSkate: local_gameplay_settings: no address for this game version"); }

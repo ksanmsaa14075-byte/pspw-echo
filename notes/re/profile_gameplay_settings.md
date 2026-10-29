@@ -53,3 +53,26 @@ Octets attendus (32) : voir les entrées `gameplay_get_*` de `ADDR_SITES`.
   `0x25450e0` lecture, `0x2545230` écriture : racine `+0x30`, clé `nœud+0x20`, octet `nœud+0x24`), que le jeu remet aussi par défaut.
   Le plugin la remet maintenant sur la valeur sauvegardée hors action de menu (`à vérifier`). Cartes « en attente » entier/nombre
   non identifiées.
+
+## Setters = expression natives (2026-10-29, IDA)
+
+Les natives d'expression `0x2545000..0x2547300` vont par paires get/set sur les 9 cartes du composant (destructeur `0x24e8000` :
+types d'arbre `sub_24F6DF0` bool, `D90` entier, `D30` nombre, `C70` chaîne). Chaque native retrouve le composant par la table des
+realms (clé `-1089497207`), fait la recherche par `[asset+0x70]` puis, si la clé manque, l'insère par l'aide de la carte, et écrit
+`nœud+0x24`.
+
+| Carte | get (IDA) | set (IDA) | aide d'insertion |
+|---|---|---|---|
+| `+0x20` bool (écran) | `0x25450e0` | `0x2545230` | `0x250c9a0` |
+| `+0x50` bool appliqué | `0x2545380` | `0x25454d0` (`addr.h` `0x21454d0`) | `0x250c9a0` (`0x210c9a0`) |
+| `+0x80` entier | `0x2545620` | `0x2545760` (`0x2145760`) | `0x250cbb0` (`0x210cbb0`) |
+| `+0xb0` nombre | `0x25458b0` | `0x25459f0` (`0x21459f0`) | `0x250cdc0` (`0x210cdc0`) |
+| `+0xe0` chaîne | `0x2545b50` | `0x2545cc0` | `0x2509060` |
+| `+0x110/+0x140/+0x170/+0x1a0` | `0x2546e00/2546f70/25470d0/2547240` | `0x2546890/25469e0/2546b30/2546c90` | idem par type |
+
+Ce sont les `gameplay_set_*` de ReSkate (PC : `set_number` est justement le « wrapper d'expression »). Le plugin remplace les 3 set
+appliqués (bool, entier, nombre) en entier (charge RIP-relative à +13, pas de trampoline) et refait l'écriture du jeu via son aide
+d'insertion : écriture joueur → enregistrée, autre écriture → remplacée par la valeur sauvegardée. Détection joueur : expression
+de menu en cours sur le thread (`expression_slot`) ou vue dans les 2 s. `à vérifier` sur console. Chaînes non portées.
+
+Options natives du groupe 0 (LocalPerDevice, caméra) : maintenant enregistrées (location 0) quand l'écriture vient du menu.
