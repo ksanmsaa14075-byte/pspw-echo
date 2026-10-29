@@ -659,7 +659,8 @@ static void draw_chat(uint8_t *buf) {
 // ---- pause-menu pages (features/profile/hub.c), drawn with the menu closed ----
 // Multiplayer, Mod Options and Mod Manager: the game's page keeps its frame, the ui thread renders the page under the title
 // (rs_ui_page) into one of two sheets and the flip thread writes the drawn pixels, as for the chat. L2 / R2 move the page's own tab.
-// The page's backdrop band (page rows RS_BAND_Y0..RS_BAND_Y1, the whole width) is opaque: the ui thread stores its 8x8 tiles in the
+// The page's backdrop band (page rows RS_BAND_Y0..RS_BAND_Y1, the whole width) is opaque, unless the game draws the backdrop
+// (overlay_page_native_backdrop): then only the drawn pixels are written, in the same order. The ui thread stores its 8x8 tiles in the
 // display's format, sorted by their offset in the display buffer (band_convert), and the flip thread copies them in address order, one
 // memcpy per run of consecutive tiles, as the panel (blit). Written pixel by pixel it took ~23 ms a flip (log of 2026-10-29): the
 // scan-out overtook the writes, the bottom of the page did not show and it flickered. The tile rows are not contiguous on this
@@ -671,6 +672,8 @@ static void draw_chat(uint8_t *buf) {
 typedef struct {
     uint32_t px[RS_PAGE_W * RS_PAGE_H];
     int band_gen; // g_layout_gen the band rows of px were converted for, -1: px is RGBA throughout
+    int sparse;   // some band tile is not fully drawn: the copy goes tile by tile (fill)
+    uint8_t fill[RS_BAND_TILES]; // per tile of g_band_tiles: 0 nothing drawn, 1 partly (0 words are skipped), 2 fully
 } page_sheet;
 static page_sheet g_page_sheets[2];
 static page_sheet *volatile g_page_front;
@@ -690,11 +693,14 @@ static void *volatile g_shown_buf; // the display buffer of the last flip
 #define RS_SCENE_H 68
 static uint32_t g_scene[RS_SCENE_W * RS_SCENE_H];
 static volatile int g_scene_state; // 0: wanted, 1: read, -1: not available (the page uses a flat backdrop)
+// 1: hub.c gave our pages the game's own translucent backdrop (a Background_Widget, as ReSkate): the overlay draws only the content.
+static volatile int g_native_backdrop;
+void overlay_page_native_backdrop(int on) { g_native_backdrop = on; }
 
 const uint32_t *overlay_page_scene(void) { return g_scene_state == 1 ? g_scene : NULL; }
 // The backdrop needs the band copy (band_build): 1080p display only. On the PS4 Pro's 4K one each sheet pixel is 4 display pixels written
 // one by one (write_sheet), ~4x the 23 ms that made the page flicker at 1080p, so the page goes without it there.
-int overlay_page_backdrop(void) { return sheet_scale() == 1; }
+int overlay_page_backdrop(void) { return sheet_scale() == 1 && !g_native_backdrop; }
 
 // Ui thread, before the page's first sheet: the buffers hold only the game's picture. ~200 ms (video memory is slow to read), so not
 // on the flip thread. Frames that change during the read only mix in the blur.
@@ -779,14 +785,21 @@ int overlay_page_captures(void) {
 }
 
 // Ui thread: the band of `src` (the RGBA page) into the band rows of `dst`, tile after tile in the order of g_band_tiles, each tile's
-// pixels where the display stores them (g_intra).
-static void band_convert(uint32_t *dst, const uint32_t *src) {
-    uint32_t *out = dst + RS_BAND_Y0 * RS_PAGE_W;
+// pixels where the display stores them (g_intra). A pixel with no alpha becomes 0 (to_display never gives 0): the game's picture stays.
+static void band_convert(page_sheet *sh, const uint32_t *src) {
+    uint32_t *out = sh->px + RS_BAND_Y0 * RS_PAGE_W;
+    sh->sparse = 0;
     for (uint32_t k = 0; k < RS_BAND_TILES; k++, out += 64) {
         const uint32_t t = g_band_tiles[k].idx;
         const uint32_t *tile = src + (RS_BAND_Y0 + t / (RS_PAGE_W / 8) * 8) * RS_PAGE_W + t % (RS_PAGE_W / 8) * 8;
-        for (int i = 0; i < 64; i++)
-            out[g_intra[i] >> 2] = to_display(tile[(i >> 3) * RS_PAGE_W + (i & 7)]);
+        int drawn = 0;
+        for (int i = 0; i < 64; i++) {
+            const uint32_t p = tile[(i >> 3) * RS_PAGE_W + (i & 7)];
+            drawn += (p >> 24) != 0;
+            out[g_intra[i] >> 2] = p >> 24 ? to_display(p) : 0;
+        }
+        sh->fill[k] = drawn == 64 ? 2 : drawn ? 1 : 0;
+        sh->sparse |= drawn != 64;
     }
 }
 
@@ -826,7 +839,7 @@ static void page_ui(void) {
         return;
     }
     g_page_wanted = 1;
-    if (!g_scene_state)
+    if (!g_scene_state && !g_native_backdrop)
         scene_read();
     const uint64_t now = sceKernelGetProcessTime();
     const uint64_t period = slot <= 1 ? 66000u : 250000u; // Multiplayer takes the controller: redraw at ~15 Hz
@@ -841,7 +854,7 @@ static void page_ui(void) {
     const int gen = g_band_gen;
     back->band_gen = g_band_ok && gen == g_layout_gen && format_handled() ? gen : -1;
     if (back->band_gen >= 0)
-        band_convert(back->px, page);
+        band_convert(back, page);
     __atomic_store_n(&g_page_front, back, __ATOMIC_RELEASE);
 }
 
@@ -890,8 +903,17 @@ static void draw_page(uint8_t *buf) {
         return;
     }
     const uint32_t *band = sh->px + RS_BAND_Y0 * RS_PAGE_W;
-    for (uint32_t i = 0; i < g_band_run_n; i++)
+    for (uint32_t i = 0; i < g_band_run_n && !sh->sparse; i++)
         memcpy(buf + g_band_runs[i].off, band + (size_t)g_band_runs[i].start * 64, (size_t)g_band_runs[i].count * 256);
+    for (uint32_t k = 0; k < RS_BAND_TILES && sh->sparse; k++) { // still in address order, the empty tiles skipped
+        const uint32_t *tile = band + (size_t)k * 64;
+        if (sh->fill[k] == 2)
+            memcpy(buf + g_band_tiles[k].off, tile, 256);
+        else if (sh->fill[k])
+            for (int i = 0; i < 64; i++)
+                if (tile[i])
+                    *(volatile uint32_t *)(buf + g_band_tiles[k].off + i * 4) = tile[i];
+    }
     write_sheet(buf, sh->px, RS_PAGE_W, 0, y0, RS_PAGE_W, RS_BAND_Y0);
     write_sheet(buf, sh->px + RS_BAND_Y1 * RS_PAGE_W, RS_PAGE_W, 0, y0 + RS_BAND_Y1, RS_PAGE_W, RS_PAGE_H - RS_BAND_Y1);
 }

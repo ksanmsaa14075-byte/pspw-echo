@@ -664,21 +664,91 @@ static Value presenter_data(Value presenter) {
     return data;
 }
 
-// A model of our own with the bytes of `source` (the engine copies it the typed way, as for the Hub's style).
-static Value clone_model(Value source) {
+// A model of our own of `type`, holding `bytes` (the engine copies them the typed way, as for the Hub's style).
+static Value make_model(uint64_t type, const void *bytes) {
     static uint64_t serial;
+    Value none = {0, 0};
+    Value model = {g_create(g_mgr, type, PAGE_ID + 0x1000 + ++serial, page_namespace(), 0, 2), type};
+    if (!address(model))
+        return fail("model create failed"), none;
+    g_publish(g_mgr, model.handle, model.type, bytes);
+    init_text(model, 0);
+    return model;
+}
+
+static Value clone_model(Value source) {
     Value none = {0, 0};
     uint64_t at = address(source), size = size_of(source.type);
     if (g_err || !at || size > 2048)
         return fail("model clone differs"), none;
-    Value model = {g_create(g_mgr, source.type, PAGE_ID + 0x1000 + ++serial, page_namespace(), 0, 2), source.type};
-    if (!address(model))
-        return fail("model create failed"), none;
     uint8_t bytes[2048];
     memcpy(bytes, (const void *)at, size);
-    g_publish(g_mgr, model.handle, model.type, bytes);
-    init_text(model, 0);
-    return model;
+    return make_model(source.type, bytes);
+}
+
+// ---- Page backdrop (native_menu.cpp initialize): ReSkate puts a Background_Widget in the page's backdrop stack (0x2d393a3a), its style a
+// copy of BackgroundStyle.Black.Opaque made translucent (Opaque off, opacity 0.75). 1.29 has no named asset lookup (find_asset), so the
+// blueprint and the style come from the game's own Background_Widget, found once in the registry (find_backdrops; root d80a7da6 in the
+// backdrop probe log of 2026-10-29, data {int 11, Ref style, pointer}, style 64 bytes with Opaque on and opacity 1.0, as ReSkate's source).
+#define BG_DATA_SCHEMA 0x4d7e89f7u
+#define BG_DATA_SIZE 32
+#define BG_STYLE_SCHEMA 0x9f5f4db5u
+#define BG_STYLE_SIZE 64
+#define PAGE_BACKDROP_STACK 0x2d393a3au
+#define BG_ROOT 0xd80a7da6u
+static unsigned g_bg_nodes, g_bg_found, g_bg_styles;
+static int g_bg_quiet; // 1: the walk only looks for the source and stops at it
+static uint64_t g_bg_bp;                   // the Background_Widget blueprint (an asset: lives as long as the game)
+static uint8_t g_bg_style[BG_STYLE_SIZE]; // the game's style, read when found
+static void find_backdrops(Value v, unsigned rec, uint32_t root);
+
+static void page_backdrop(Value page, uint32_t key) {
+    uint64_t data_type = schema_type(BG_DATA_SCHEMA, BG_DATA_SIZE), style_type = schema_type(BG_STYLE_SCHEMA, BG_STYLE_SIZE);
+    if (g_err || !g_bg_bp || !data_type || !style_type)
+        return fail("no backdrop source");
+    Value style = make_model(style_type, g_bg_style);
+    uint8_t off = 0;
+    float opacity = 0.75f;
+    set(field(style, 0x87638719u), &off, 1); // Opaque: off, so the opacity applies
+    set(field(style, 0x22092eaeu), &opacity, 4);
+    uint8_t zero[BG_DATA_SIZE] = {0};
+    Value data = make_model(data_type, zero);
+    int32_t eleven = 11; // as ReSkate and the game's own
+    Ref ref = {0, style.handle};
+    set(field(data, 0xff242844u), &eleven, 4);
+    set(field(data, 0xccf9c3c6u), &ref, sizeof(ref));
+    Value stack = field(page, PAGE_BACKDROP_STACK), items = field(stack, MENU_ITEMS);
+    if (g_err || size_of(rd64(rd64(items.type) + 0x30)) != MENU_STACK_STRIDE)
+        return fail("backdrop stack differs");
+    // The item: a copy of the page's first body item (a stack item of the same type) with the backdrop in it.
+    Value item = clone_model(element(PATH(page, MENU_CONTENT, MENU_ITEMS), 0));
+    Widget w = {g_bg_bp, {0, data.handle}};
+    set(field(item, MENU_CONTENT), &w, sizeof(w));
+    Value from = field(stack, 0x54c9abeeu), to = field(item, 0xd78d240bu); // Transition, from the stack, as ReSkate
+    uint64_t at = address(from);
+    if (g_err || !at || from.type != to.type || size_of(from.type) > 512)
+        return fail("backdrop transition differs");
+    uint8_t transition[512];
+    memcpy(transition, (const void *)at, size_of(from.type));
+    set(to, transition, size_of(from.type));
+    at = address(item);
+    if (g_err || !at)
+        return;
+    static uint8_t bytes[MENU_STACK_STRIDE];
+    memcpy(bytes, (const void *)at, MENU_STACK_STRIDE);
+    memcpy(bytes + MENU_KEY_OFFSET, &key, 4);
+    set_items(items, bytes, 1);
+    int32_t target = 0;
+    uint8_t on = 1;
+    set(field(stack, MENU_TARGET_INDEX), &target, 4);
+    set(field(stack, 0x369babfeu), &on, 1);
+    set(field(stack, 0x3b14d43cu), &off, 1);
+    set(field(stack, 0x2a98baa3u), &off, 1);
+}
+
+static void find_backdrop_root(Value root) {
+    find_backdrops(root, 0, rd32(rd64(root.type)));
+    g_err = NULL; // an unreadable root ends its own walk, not the search
 }
 
 // The page's body: the first sub-tab of Social's tab list is a HorizontalPartition whose left column is a VerticalPartition
@@ -774,6 +844,14 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     }
     if (g_err)
         return;
+    if (g_bg_bp) {
+        page_backdrop(page, rd32(address(tab_item) + MENU_KEY_OFFSET) + 16);
+        overlay_page_native_backdrop(!g_err);
+        if (g_err) {
+            rs_log("OrbiSkate: pause tabs: backdrop of '%s' failed: %s", title, g_err);
+            g_err = NULL;
+        }
+    }
     Widget w = {blueprint, {0, page.handle}};
     set(PATH(tab_item, MENU_CONTENT), &w, sizeof(w));
     rs_log("OrbiSkate: pause tabs: page '%s' = Social's page copied (%u body items cleared)", title, n);
@@ -937,6 +1015,16 @@ static void replace_store(Value core) {
             }
         }
     }
+    if (cfg_enabled("own_pages") && !g_err && !g_bg_bp) {
+        uint64_t t0 = sceKernelGetProcessTime();
+        g_bg_nodes = 0;
+        g_bg_quiet = 1;
+        for_roots(BG_ROOT, find_backdrop_root);
+        g_bg_quiet = 0;
+        rs_log("OrbiSkate: pause tabs: backdrop source %s (%u nodes in %lu ms)", g_bg_bp ? "found" : "not found yet", g_bg_nodes,
+               (unsigned long)((sceKernelGetProcessTime() - t0) / 1000));
+        g_err = NULL;
+    }
     if (cfg_enabled("own_pages") && !g_err) {
         Value social_item = element(list, (uint32_t)(social < store ? social : social - 1));
         for (uint32_t slot = 0; slot < MENU_OWN_TABS && !g_err; slot++)
@@ -986,7 +1074,6 @@ static void watch_tabs(Value core) {
 // ---- Backdrop probe (backdrop_probe): ReSkate puts a native Background_Widget (BackgroundStyle.Black.Opaque, 0.75) behind its pages
 // (native_menu.cpp). Is one resident in 1.29, to clone as native_body clones Social's Label_Widget? Once, with one of our tabs shown:
 // every registry root is walked, Presenters whose blueprint names a Background and assets named BackgroundStyle are logged.
-static unsigned g_bg_nodes, g_bg_found, g_bg_styles;
 static uint64_t g_bg_seen[24];
 
 static int bg_seen(uint64_t p) {
@@ -1026,7 +1113,7 @@ static void log_fields(Value v, unsigned depth, const char *pad) {
 }
 
 static void find_backdrops(Value v, unsigned rec, uint32_t root) {
-    if (g_err || rec > 16 || ++g_bg_nodes > 400000 || g_bg_found >= 8)
+    if (g_err || rec > 16 || ++g_bg_nodes > 400000 || g_bg_found >= 8 || (g_bg_quiet && g_bg_bp))
         return;
     unsigned k = kind(v.type);
     uint64_t at = address(v), meta = rd64(v.type);
@@ -1043,7 +1130,19 @@ static void find_backdrops(Value v, unsigned rec, uint32_t root) {
         if (bp)
             read_cstr(rd64(bp + 0x18), name, sizeof(name));
         uint64_t handle = at ? rd64(at + 16) : 0, t = handle ? type_of(handle) : 0;
-        if (strstr(name, "Background") && !bg_seen(bp)) {
+        if (!g_bg_bp && !strcmp(name, "UI/Foundations/Layers/Backgrounds/Background_Widget") && t &&
+            t == schema_type(BG_DATA_SCHEMA, BG_DATA_SIZE)) { // the source of our pages' backdrop: its blueprint and style
+            Value d = {handle, t};
+            Value style_ref = field(d, 0xccf9c3c6u);
+            uint64_t ra = address(style_ref), sh = ra && size_of(style_ref.type) == 16 ? rd64(ra + 8) : 0, st = sh ? type_of(sh) : 0;
+            uint64_t sa = st && st == schema_type(BG_STYLE_SCHEMA, BG_STYLE_SIZE) ? g_value(g_mgr, sh, 0, 1) : 0;
+            if (sa) {
+                memcpy(g_bg_style, (const void *)sa, BG_STYLE_SIZE);
+                g_bg_bp = bp;
+            }
+            g_err = NULL;
+        }
+        if (!g_bg_quiet && strstr(name, "Background") && !bg_seen(bp)) {
             g_bg_found++;
             rs_log("OrbiSkate: backdrop probe: presenter blueprint 0x%llx '%s' data type %08x size %u (root %08x)", (unsigned long long)bp, name,
                    t ? rd32(rd64(t)) : 0, t ? size_of(t) : 0, root);

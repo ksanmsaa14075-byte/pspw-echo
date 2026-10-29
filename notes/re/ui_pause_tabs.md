@@ -58,5 +58,10 @@ fields are copied over: Ref `0x22705a14`, Back action `0x10810f0b`, title `0x378
 - Native buttons are blocked: no `LabelButton_Widget` in any resident page tree and `find_asset(domain, name)` (PC
   `0x41b5800`, hash `h = (h*33) ^ lower(c)` seed 5381, owners `domain_owners` +0x48) is not found in 1.29 by byte patterns.
 - ReSkate's own pages (server browser, MAPS/WORLD/... tabs) are drawn by its overlay over this native frame, with a
-  translucent black backdrop (`Background_Widget`, style `BackgroundStyle.Black.Opaque`, opacity 0.75). Reaching the same
-  look here needs a transparent overlay surface (the 1.29 overlay writes an opaque full-screen image).
+  translucent black backdrop (`Background_Widget`, style `BackgroundStyle.Black.Opaque`, opacity 0.75).
+- Backdrop probe (log of 2026-10-29, `backdrop_probe=1`): one `Background_Widget` presenter is resident under registry root
+  `d80a7da6`. Data `4d7e89f7` (32 B): `ff242844` int = 11, `ccf9c3c6` Ref -> style `9f5f4db5` (64 B: `87638719` bool Opaque = 1,
+  `22092eae` float opacity = 1.0, two 48 B structures), `302ee3e8` pointer = 0. Same schemas and values as ReSkate's
+  `native_menu.cpp`, so `hub.c page_backdrop` builds ReSkate's backdrop from it: the blueprint and the style bytes are taken once
+  (`find_backdrops`, root `d80a7da6` only), the style is copied with Opaque off and opacity 0.75, and the item goes in the page's
+  `2d393a3a` stack. The overlay then writes only its drawn pixels (`overlay_page_native_backdrop`). Confidence: à vérifier.
