@@ -492,10 +492,10 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(body, 16.f, 56.f, 470.f, grey, "NAME");
         text(body, 16.f, 680.f, 470.f, grey, "MAP");
         text(body, 16.f, 1090.f, 470.f, grey, "SKATERS");
-        rect(40.f, 490.f, 1170.f, 980.f, panel);
+        rect(40.f, 490.f, 1170.f, 950.f, panel);
         const char *msg = online ? "No sessions found." : "Offline: the online server is not connected.";
         text(body, 24.f, 40.f + (1130.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
-        rect(1195.f, 460.f, 1880.f, 975.f, panel);
+        rect(1195.f, 460.f, 1880.f, 950.f, panel);
         text(bold, 28.f, 1220.f, 480.f, white, "No session selected");
         rect(1220.f, 830.f, 1860.f, 872.f, IM_COL32(60, 60, 64, 255));
         text(bold, 20.f, 1220.f + (640.f - width(bold, 20.f, "ADD TO FAVORITES")) * 0.5f, 840.f, white, "ADD TO FAVORITES");
@@ -545,7 +545,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     } else if (slot == 2) { // mod manager
         rect(40.f, 395.f, 495.f, 445.f, white);
         text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search mods");
-        rect(40.f, 490.f, 1880.f, 980.f, panel);
+        rect(40.f, 490.f, 1880.f, 950.f, panel);
         const char *msg = "No mods found.";
         text(body, 24.f, 40.f + (1840.f - width(body, 24.f, msg)) * 0.5f, 700.f, grey, msg);
     } else {
@@ -576,6 +576,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     }
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
+    memset(g_page + 690 * RS_PAGE_W, 0, sizeof(uint32_t) * RS_PAGE_W * (RS_PAGE_H - 690)); // nothing under the backdrop: the game's Back prompt
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles
         for (int i = 0; i < 5; i++)

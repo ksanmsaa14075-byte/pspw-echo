@@ -2278,7 +2278,7 @@ extern "C" int debug_ui_pause_page(int slot, int tab, int fresh) {
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(px(12), px(12)));
     ImGui::PushStyleColor(ImGuiCol_NavCursor, paper);
     ImGui::SetNextWindowPos(ImVec2(40, 115));
-    ImGui::SetNextWindowSize(ImVec2(1840, io.DisplaySize.y - 115 - 10));
+    ImGui::SetNextWindowSize(ImVec2(1840, 690 - 115 - 10)); // ends above page row 690, the bottom of the page's backdrop (overlay.c RS_BAND_Y1)
     if (fresh)
         ImGui::SetNextWindowFocus();
     if (ImGui::Begin("##pause-page", nullptr,
