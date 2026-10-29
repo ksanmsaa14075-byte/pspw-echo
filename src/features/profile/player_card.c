@@ -92,8 +92,8 @@ static void update_card_presence(void) {
     static int s_last = -1;
     if (!g_card_model || !g_card_handle || !g_field || !g_publish)
         return;
-    const int state = online_state();
-    const int online = cfg_enabled("online") && (state == ONLINE_LOGGED_IN || state == ONLINE_JOINING || state == ONLINE_IN_SESSION);
+    const int link = online_state();
+    const int online = cfg_enabled("online") && (link == ONLINE_LOGGED_IN || link == ONLINE_JOINING || link == ONLINE_IN_SESSION);
     if (g_card_handle == s_handle && online == s_last)
         return;
     uint64_t field = g_field(g_card_model, g_card_handle, 7, ~0u, 0);
