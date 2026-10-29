@@ -684,7 +684,7 @@ static volatile int g_band_gen = -1, g_band_ok;
 static volatile int g_page_wanted;
 static void *volatile g_shown_buf; // the display buffer of the last flip
 // The scene behind the page, read once when the page opens, before anything of it is drawn: 120x68, each pixel the average of a
-// 16x16 block of the screen at a quarter of its brightness (ReSkate's backdrop is black at 0.75 opacity), blurred so that the game's
+// 16x16 block of the screen at 19 % of its brightness (ReSkate's backdrop is black at 0.75 opacity), blurred so that the game's
 // own page under ours (the Social tab's text) does not read. ui.cpp spreads it bilinearly over the band.
 #define RS_SCENE_W 120
 #define RS_SCENE_H 68
@@ -711,11 +711,11 @@ static void scene_read(void) {
                     const uint8_t *q = full + ((size_t)(sy * 8 + dy) * 960 + x * 8 + dx) * 4; // BGRA
                     b += q[0], g += q[1], r += q[2];
                 }
-            g_scene[y * RS_SCENE_W + x] = 0xff000000u | (b >> 8) << 16 | (g >> 8) << 8 | r >> 8; // 64 pixels, a quarter: >> 8
+            g_scene[y * RS_SCENE_W + x] = 0xff000000u | (b * 3 >> 10) << 16 | (g * 3 >> 10) << 8 | r * 3 >> 10; // 64 pixels at 3/16 (19 %)
         }
-    for (int pass = 0; pass < 2; pass++) { // [1 2 1] across, then down: the 16-pixel blocks blur into one another
+    for (int pass = 0; pass < 16; pass++) { // [1 2 1] across and down, 8 times each (~50 screen pixels wide): no shape reads
         static uint32_t tmp[RS_SCENE_W * RS_SCENE_H];
-        const int dx = pass == 0, dy = pass == 1;
+        const int dx = !(pass & 1), dy = pass & 1;
         for (int y = 0; y < RS_SCENE_H; y++)
             for (int x = 0; x < RS_SCENE_W; x++) {
                 const int x0 = x - dx < 0 ? x : x - dx, x1 = x + dx >= RS_SCENE_W ? x : x + dx;
