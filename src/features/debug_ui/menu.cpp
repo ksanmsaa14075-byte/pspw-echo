@@ -730,6 +730,9 @@ static void open_keyboard(int target, const char *title, const char *text, int m
         s_ime_for = -1; // shown once as a warning, see draw_online_page
 }
 
+// 1 while a menu page waits on the system keyboard (its Circle cancels the keyboard, not the pause menu).
+extern "C" int debug_ui_typing(void) { return s_ime_for > IME_FOR_NONE; }
+
 // The keyboard's result goes where it was opened for. Returns true while the keyboard is up.
 static bool keyboard_running(void) {
     if (s_ime_for <= IME_FOR_NONE)

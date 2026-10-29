@@ -681,6 +681,7 @@ static volatile int g_page_slot = -1; // 0..2: the page shown, -1: none (the pau
 static volatile uint64_t g_page_at;    // when the slot was last set: the pause menu is closed when it stops being set
 #define RS_PAGE_GRACE_US 100000u        // a page lives this long past its last sighting (it is set every client tick, ~33 ms)
 static volatile int g_page_side;       // the game's Options menu is over the page: the depth of the screens opened in it, 0: none
+static volatile int g_page_dismissed = -1; // Circle closed the pause menu on this page: hidden while the menu fades out (its tab is still read)
 static blit_entry g_band_tiles[RS_BAND_TILES]; // by offset: off, idx = tile row * (RS_PAGE_W / 8) + tile column
 static blit_run g_band_runs[RS_BAND_TILES];    // start and count in tiles of g_band_tiles
 static uint32_t g_band_run_n;
@@ -782,7 +783,7 @@ void overlay_map_fetch(const char *slug) {
 
 // 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
 int overlay_page_captures(void) {
-    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US;
+    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && g_page_dismissed < 0 && sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US;
 }
 
 // Ui thread: the band of `src` (the RGBA page) into the band rows of `dst`, tile after tile in the order of g_band_tiles, each tile's
@@ -806,6 +807,7 @@ static void band_convert(page_sheet *sh, const uint32_t *src) {
 
 // Ui thread, menu closed.
 void rs_ui_travel_tick(void);
+int debug_ui_typing(void); // features/debug_ui/menu.cpp
 static void page_ui(void) {
     rs_ui_travel_tick();
     static int shown_slot = -2;
@@ -821,6 +823,16 @@ static void page_ui(void) {
     const uint32_t press = buttons & ~last_buttons;
     last_buttons = buttons;
     const int step = ((press & 0x200u) ? 1 : 0) - ((press & 0x100u) ? 1 : 0);
+    // Circle on the page is the pause menu's Back: it closes the menu, whose fade-out still shows our tab for a few ticks.
+    if (slot < 0 || (g_page_dismissed >= 0 && slot != g_page_dismissed))
+        g_page_dismissed = -1;
+    if (slot >= 0 && !g_page_side && !debug_ui_typing() && (press & 0x2000u))
+        g_page_dismissed = slot;
+    if (g_page_dismissed >= 0) {
+        __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
+        g_page_wanted = 0, g_scene_state = 0, shown_slot = -2;
+        return;
+    }
     // ponytail: the game's Options menu (Settings, Skatepedia, ...) is followed from the buttons: Options opens or closes it, Cross goes
     // one screen deeper, Circle one back. A Cross that opens nothing leaves the page hidden until the tab or the pause menu changes.
     // Upgrade: the menu's own model, as watch_tabs reads the tabs.
@@ -895,7 +907,7 @@ static void draw_page(uint8_t *buf) {
     const page_sheet *sh = __atomic_load_n(&g_page_front, __ATOMIC_ACQUIRE);
     if (!buf || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
         return;
-    if (sh && sceKernelGetProcessTime() - g_page_at >= RS_PAGE_GRACE_US) // the pause menu closed; the ui thread drops the sheet later
+    if (sh && (g_page_dismissed >= 0 || sceKernelGetProcessTime() - g_page_at >= RS_PAGE_GRACE_US)) // the pause menu closed; the ui thread drops the sheet later
         return;
     if (!sh) {
         if (g_page_wanted) { // before the first sheet, so that it is already converted
