@@ -31,12 +31,11 @@ void load_screen_set_destination(const char *lm) {
 }
 
 // ReSkate's select hook (Extension/World/loading_screen.cpp) picks the destination's authored row by name. Only an unconditional row is
-// taken (the 15 condition bytes at row+8 all 1, no custom inclusion criteria), as ReSkate does. At boot (byte +0x9a of the screen) the
-// destination is San Vansterdam, whose row is marked usable at boot.
+// taken (the 15 condition bytes at row+8 all 1, no custom inclusion criteria), as ReSkate does. Not at boot (byte +0x9a of the screen): the
+// game's boot screen comes before the title menu, San Vansterdam's is for the world that "Start" loads.
 static uint64_t authored_row(uint64_t self, int boot) {
-    static const char k_boot_level[] = "levels/game/BAM_LevelRoot/BAM_LevelRoot";
-    const char *want = boot ? k_boot_level : g_destination;
-    if (!want[0])
+    const char *want = g_destination;
+    if (boot || !want[0])
         return 0;
     const uint64_t config = stall_u64(self + 0x40), rows = config ? stall_u64(config + 0x20) : 0;
     if (!rows || rows == ~0ull)
@@ -54,8 +53,6 @@ static uint64_t authored_row(uint64_t self, int boot) {
         for (unsigned k = 8; k < 23; k++)
             if (stall_u8(row + k) != 1)
                 return 0;
-        if (boot && !stall_u8(row + 0x28))
-            *(volatile uint8_t *)(row + 0x28) = 1; // select shows a row at boot only when this byte is set
         return row;
     }
     return 0;
