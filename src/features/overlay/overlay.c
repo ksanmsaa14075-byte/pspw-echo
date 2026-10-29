@@ -368,8 +368,9 @@ static int convert(const uint32_t *img) {
 // into the buffer on screen. A pixel's offset is its 8x8 tile's (one sceGpaComputeSurfaceCoord, ~1 us) plus its place in the tile,
 // measured once and checked on a few tiles (tag_tiles_ok); if the check fails every pixel is computed (slower).
 typedef struct {
-    uint32_t px[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];
+    uint32_t px[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H_MAX];
     int width[RS_LABEL_ROWS];
+    int row_h; // pixels a row (the player's text size)
 } tag_sheet;
 static tag_sheet g_sheets[2];
 static tag_sheet *volatile g_tag_front;
@@ -414,15 +415,17 @@ static void tags_ui(void) {
         return;
     }
     uint64_t now = sceKernelGetProcessTime();
-    if ((g_tag_front && memcmp(shown, f.label, sizeof(shown)) == 0) || now - last_us < 200000u)
+    static float scale; // the text size the sheet was rendered at: a new one (SETTINGS) renders again
+    if ((g_tag_front && memcmp(shown, f.label, sizeof(shown)) == 0 && scale == rs_ui_text_scale()) || now - last_us < 200000u)
         return;
+    scale = rs_ui_text_scale();
     last_us = now;
     const char *text[RS_LABEL_ROWS];
     for (int i = 0; i < RS_LABEL_ROWS; i++)
         text[i] = f.label[i];
     // ponytail: two sheets and no handshake; the overlay thread copies one in ~1 ms, the next swap is 200 ms away.
     tag_sheet *back = g_tag_front == &g_sheets[0] ? &g_sheets[1] : &g_sheets[0];
-    memcpy(back->px, rs_ui_labels(text, RS_LABEL_ROWS, back->width), sizeof(back->px));
+    memcpy(back->px, rs_ui_labels(text, RS_LABEL_ROWS, back->width, &back->row_h), sizeof(back->px));
     memcpy(shown, f.label, sizeof(shown));
     __atomic_store_n(&g_tag_front, back, __ATOMIC_RELEASE);
 }
@@ -550,10 +553,10 @@ static void draw_tags(uint8_t *buf) {
         if (!f.label[s][0] || w <= 0)
             continue;
         int cx = W / 2 + (int)(f.x[s] * (float)H * 0.5f), cy = H / 2 - (int)(f.y[s] * (float)H * 0.5f);
-        int x0 = cx - sheet_px(w) / 2, y0 = cy - sheet_px(RS_LABEL_H);
+        int x0 = cx - sheet_px(w) / 2, y0 = cy - sheet_px(sh->row_h);
         if (x0 < 0 || y0 < 0 || x0 + sheet_px(w) > W || cy > H)
             continue; // ponytail: a label touching the edge is dropped, not clipped
-        write_sheet(buf, sh->px + (size_t)s * RS_LABEL_H * RS_UI_W, RS_UI_W, x0, y0, w, RS_LABEL_H);
+        write_sheet(buf, sh->px + (size_t)s * sh->row_h * RS_UI_W, RS_UI_W, x0, y0, w, sh->row_h);
     }
 }
 
@@ -561,8 +564,9 @@ static void draw_tags(uint8_t *buf) {
 // The same two sheets as the nametags: the ui thread renders the lines (rs_ui_chat) into one, the flip thread writes the drawn ones
 // stacked up from the bottom right.
 typedef struct {
-    uint32_t px[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H];
+    uint32_t px[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H_MAX];
     int width[RS_CHAT_ROWS];
+    int row_h; // pixels a row (the player's text size)
 } chat_sheet;
 static chat_sheet g_chat_sheets[2];
 static chat_sheet *volatile g_chat_front;
@@ -610,8 +614,11 @@ static void chat_ui(void) {
     int fading = 0;
     for (int i = 0; i < n; i++)
         fading |= now - at[i] >= RS_CHAT_HOLD_US;
-    if (n == shown_count && memcmp(shown, rows, (size_t)n * sizeof(rows[0])) == 0 && (!fading || now - last_us < 100000u))
+    static float scale;
+    if (n == shown_count && memcmp(shown, rows, (size_t)n * sizeof(rows[0])) == 0 && (!fading || now - last_us < 100000u) &&
+        scale == rs_ui_text_scale())
         return;
+    scale = rs_ui_text_scale();
     last_us = now;
     memcpy(shown, rows, sizeof(shown));
     shown_count = n;
@@ -634,7 +641,7 @@ static void chat_ui(void) {
         alpha[i] = (uint8_t)(over >= RS_CHAT_FADE_US ? 0 : 255 - over * 255 / RS_CHAT_FADE_US);
     }
     chat_sheet *back = g_chat_front == &g_chat_sheets[0] ? &g_chat_sheets[1] : &g_chat_sheets[0];
-    memcpy(back->px, rs_ui_chat(lines, colours, alpha, n, back->width), sizeof(back->px));
+    memcpy(back->px, rs_ui_chat(lines, colours, alpha, n, back->width, &back->row_h), sizeof(back->px));
     __atomic_store_n(&g_chat_front, back, __ATOMIC_RELEASE);
 }
 
@@ -650,7 +657,7 @@ static void draw_chat(uint8_t *buf) {
         return;
     tag_tiles();
     const int W = (int)g_attr.width, H = (int)g_attr.height, margin = W / 48;
-    const int line = sheet_px(RS_CHAT_H), top = H - margin - rows * line;
+    const int line = sheet_px(sh->row_h), top = H - margin - rows * line;
     static int logged_rows, logged_top; // what the klog says about the panel, once per layout of the lines
     if (rows != logged_rows || top != logged_top) {
         logged_rows = rows, logged_top = top;
@@ -661,7 +668,7 @@ static void draw_chat(uint8_t *buf) {
         int w = sh->width[s];
         if (w <= 0)
             continue;
-        write_sheet(buf, sh->px + (size_t)s * RS_CHAT_H * RS_CHAT_W, RS_CHAT_W, W - margin - sheet_px(w), top + s * line, w, RS_CHAT_H);
+        write_sheet(buf, sh->px + (size_t)s * sh->row_h * RS_CHAT_W, RS_CHAT_W, W - margin - sheet_px(w), top + s * line, w, sh->row_h);
     }
 }
 

@@ -4,6 +4,7 @@
 // solid background, so the overlay thread only writes into the display buffer and never reads it (reads of video memory are slow).
 
 #include "features/overlay/ui.h"
+#include "core/config.h"
 
 #include "features/debug_ui/controller.h"
 #include "features/debug_ui/menu.h"
@@ -26,9 +27,9 @@
 #include <stdio.h>
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
-static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];  // nametag labels, one row of RS_LABEL_H pixels each
+static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H_MAX]; // nametag labels, one row of rs_ui_labels' *row_h pixels each
 static uint32_t g_page[RS_PAGE_W * RS_PAGE_H];                   // pause-menu page, transparent where nothing is drawn
-static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H];    // chat panel, one row of RS_CHAT_H pixels each
+static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H_MAX];  // chat panel, one row of rs_ui_chat's *row_h pixels each
 static uint32_t *g_dst = g_stage; // what the rasterizer draws into, g_dst_w wide and g_dst_h high
 static int g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
 static bool g_ready;
@@ -230,16 +231,24 @@ static void ensure_ready(void) {
 // any with a non-zero alpha. "name\tdistance": the name in the menu's bold font and the distance in grey, on an opaque rounded dark
 // pill (ReSkate's bubble colours, theme::ink): the overlay writes pixels without reading the screen, so nothing can be translucent.
 // Same thread as rs_ui_frame (the overlay's ui thread).
-extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *width) {
+extern "C" float rs_ui_text_scale(void) {
+    const int i = (int)cfg_value("overlay_text_size", 0);
+    return i == 2 ? 1.5f : i == 1 ? 1.25f : 1.f;
+}
+
+extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *width, int *row_h) {
     ensure_ready();
+    const float s = rs_ui_text_scale();
+    const int LH = (int)(RS_LABEL_H * s);
+    *row_h = LH;
     ImGuiIO &io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)RS_UI_W, (float)(RS_LABEL_ROWS * RS_LABEL_H));
+    io.DisplaySize = ImVec2((float)RS_UI_W, (float)(RS_LABEL_ROWS * LH));
     io.DeltaTime = 1.f / 60.f;
     ImGui::NewFrame();
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
     ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
-    const float name_px = RS_LABEL_FONT, detail_px = RS_LABEL_FONT * 0.72f, pad = 12.f, gap = 9.f, top = 2.f, h = RS_LABEL_H - 4.f;
+    const float name_px = RS_LABEL_FONT * s, detail_px = name_px * 0.72f, pad = 12.f * s, gap = 9.f * s, top = 2.f * s, h = LH - 4.f * s;
     for (int i = 0; i < n && i < RS_LABEL_ROWS; i++) {
         width[i] = 0;
         if (!text[i] || !text[i][0])
@@ -263,19 +272,19 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
         role_end = rc ? rc : role_end;
         const float role_px = name_px * 0.6f;
         ImVec2 rsz = rl ? bold->CalcTextSizeA(role_px, FLT_MAX, 0.f, role, role_end) : ImVec2(0.f, 0.f);
-        const float badge_w = rl ? rsz.x + 12.f : 0.f;
+        const float badge_w = rl ? rsz.x + 12.f * s : 0.f;
         ImVec2 name = bold->CalcTextSizeA(name_px, FLT_MAX, 0.f, nm, name_end);
         ImVec2 dist = detail[0] ? body->CalcTextSizeA(detail_px, FLT_MAX, 0.f, detail) : ImVec2(0.f, 0.f);
         float w = pad * 2.f + (rl ? badge_w + gap : 0.f) + name.x + (detail[0] ? gap + dist.x : 0.f);
         w = w > (float)RS_UI_W ? (float)RS_UI_W : w;
-        float y = (float)(i * RS_LABEL_H) + top;
+        float y = (float)(i * LH) + top;
         dl->AddRectFilled(ImVec2(0.f, y), ImVec2(w, y + h), IM_COL32(26, 26, 26, 255), h * 0.5f);
         float nx = pad;
         if (rl) {
-            const float bh = rsz.y + 4.f, by = y + (h - bh) * 0.5f;
-            dl->AddRectFilled(ImVec2(pad - 4.f, by), ImVec2(pad - 4.f + badge_w, by + bh), rcol, bh * 0.3f);
-            dl->AddText(bold, role_px, ImVec2(pad + 2.f, by + 2.f), IM_COL32(18, 18, 22, 255), role, role_end);
-            nx = pad - 4.f + badge_w + gap;
+            const float bh = rsz.y + 4.f * s, by = y + (h - bh) * 0.5f;
+            dl->AddRectFilled(ImVec2(pad - 4.f * s, by), ImVec2(pad - 4.f * s + badge_w, by + bh), rcol, bh * 0.3f);
+            dl->AddText(bold, role_px, ImVec2(pad + 2.f * s, by + 2.f * s), IM_COL32(18, 18, 22, 255), role, role_end);
+            nx = pad - 4.f * s + badge_w + gap;
         }
         dl->AddText(bold, name_px, ImVec2(nx, y + (h - name.y) * 0.5f), IM_COL32(245, 245, 245, 255), nm, name_end);
         if (detail[0])
@@ -284,7 +293,7 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
     }
     ImGui::Render();
     memset(g_labels, 0, sizeof(g_labels));
-    g_dst = g_labels, g_dst_w = RS_UI_W, g_dst_h = RS_LABEL_ROWS * RS_LABEL_H;
+    g_dst = g_labels, g_dst_w = RS_UI_W, g_dst_h = RS_LABEL_ROWS * LH;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     return g_labels;
@@ -304,16 +313,19 @@ static ImU32 dim(ImU32 colour, uint8_t alpha) {
 // (RS_CHAT_ROWS * RS_CHAT_H) image, transparent elsewhere.
 // "name\tmessage": the name in the sender's colour and the message after it, in white; a line of the session's own has no tab and is
 // drawn in its own colour. Same thread as rs_ui_frame (the overlay's ui thread).
-extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width) {
+extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width, int *row_h) {
     ensure_ready();
+    const float s = rs_ui_text_scale();
+    const int CH = (int)(RS_CHAT_H * s);
+    *row_h = CH;
     ImGuiIO &io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)RS_CHAT_W, (float)(RS_CHAT_ROWS * RS_CHAT_H));
+    io.DisplaySize = ImVec2((float)RS_CHAT_W, (float)(RS_CHAT_ROWS * CH));
     io.DeltaTime = 1.f / 60.f;
     ImGui::NewFrame();
     ImDrawList *dl = ImGui::GetForegroundDrawList();
     ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
     ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : ImGui::GetFont();
-    const float px = RS_CHAT_FONT, pad = 10.f, gap = 5.f, top = 3.f, h = RS_CHAT_H - 6.f;
+    const float px = RS_CHAT_FONT * s, pad = 10.f * s, gap = 5.f * s, top = 3.f * s, h = CH - 6.f * s;
     const uint32_t paper = 0xfff5f5f5u;
     for (int i = 0; i < n && i < RS_CHAT_ROWS; i++) {
         width[i] = 0;
@@ -326,8 +338,8 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
         const uint32_t fade = alpha ? alpha[i] : 255;
         float w = pad * 2.f + name.x + (tab ? gap : 0.f) + more.x;
         w = w > (float)RS_CHAT_W ? (float)RS_CHAT_W : w;
-        const float y = (float)(i * RS_CHAT_H) + top;
-        dl->AddRectFilled(ImVec2(0.f, y), ImVec2(w, y + h), IM_COL32(26, 26, 26, 255), 5.f);
+        const float y = (float)(i * CH) + top;
+        dl->AddRectFilled(ImVec2(0.f, y), ImVec2(w, y + h), IM_COL32(26, 26, 26, 255), 5.f * s);
         float x = pad;
         if (tab) {
             dl->AddText(bold, px, ImVec2(x, y + (h - name.y) * 0.5f), dim(colours ? colours[i] : paper, (uint8_t)fade), text[i], name_end);
@@ -338,7 +350,7 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
     }
     ImGui::Render();
     memset(g_chat, 0, sizeof(g_chat));
-    g_dst = g_chat, g_dst_w = RS_CHAT_W, g_dst_h = RS_CHAT_ROWS * RS_CHAT_H;
+    g_dst = g_chat, g_dst_w = RS_CHAT_W, g_dst_h = RS_CHAT_ROWS * CH;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     return g_chat;

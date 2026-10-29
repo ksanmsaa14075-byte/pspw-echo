@@ -17,11 +17,14 @@ const uint32_t *rs_ui_frame(void);
 // Counts the frames really redrawn: the image is unchanged while it stays the same.
 uint32_t rs_ui_serial(void);
 // Nametag labels (overlay.c): text[i] drawn in row i of an RS_UI_W x (RS_LABEL_ROWS * RS_LABEL_H) image, transparent where alpha is 0;
-// width[i] its width in pixels (0: empty). Same thread as rs_ui_frame.
+// width[i] its width in pixels (0: empty), *row_h the rows' height (RS_LABEL_H at 100 %). Same thread as rs_ui_frame.
+// Labels and chat follow the player's text size (SETTINGS, overlay_text_size in menu.ini): 100, 125 or 150 %, rendered at that size.
 #define RS_LABEL_ROWS 8
 #define RS_LABEL_H 36
+#define RS_LABEL_H_MAX (RS_LABEL_H * 3 / 2)
 #define RS_LABEL_FONT 26.f
-const uint32_t *rs_ui_labels(const char *const *text, int n, int *width);
+const uint32_t *rs_ui_labels(const char *const *text, int n, int *width, int *row_h);
+float rs_ui_text_scale(void); // 1, 1.25 or 1.5
 
 // Chat panel (features/online/chat.c), the overlay's bottom-right corner: row i drawn at the left of an RS_CHAT_W x (RS_CHAT_ROWS *
 // RS_CHAT_H) image, on an opaque pill, transparent where nothing is drawn. text[i] is "name\tmessage" (the name in colour, in the bold
@@ -29,9 +32,10 @@ const uint32_t *rs_ui_labels(const char *const *text, int n, int *width);
 // writes pixels without reading the screen, so a fade cannot be translucent. width[i] its width in pixels (0: empty).
 #define RS_CHAT_ROWS 6
 #define RS_CHAT_H 34
+#define RS_CHAT_H_MAX (RS_CHAT_H * 3 / 2)
 #define RS_CHAT_W 1024
 #define RS_CHAT_FONT 20.f
-const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width);
+const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width, int *row_h);
 
 // A page of the game's pause menu, Multiplayer (slot 0), Mod Options (1) or Mod Manager (2), drawn under the game's own title the way
 // ReSkate's overlay draws it (hub_page.cpp): an RS_PAGE_W x RS_PAGE_H image that starts RS_PAGE_Y lines down a 1080-line screen,

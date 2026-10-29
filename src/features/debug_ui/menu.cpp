@@ -1216,6 +1216,14 @@ static void draw_online_page(void) {
                    "chat");
         cfg_toggle("Nametag dots", "Players too far for a name, or off screen, show as a dot (at the screen's edge when off screen).",
                    "nametag_dots");
+        {
+            static const char *const k_sizes[] = {"100%", "125%", "150%"};
+            int size = (int)cfg_value("overlay_text_size", 0);
+            size = size < 0 || size > 2 ? 0 : size;
+            if (choice_row("Text size", "Nametags and chat: bigger text for a big screen seen from close, or a small one seen from afar.", size,
+                           k_sizes, 3))
+                cfg_value_set("overlay_text_size", (float)size);
+        }
         info_row("Player collision", remote_collision_status());
         end_card();
         if (linked) {
