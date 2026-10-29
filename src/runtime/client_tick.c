@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/assets/game_textures.h"
 #include "features/multiplayer/nametags.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
@@ -126,6 +127,11 @@ static void on_client_tick(uint64_t client) {
             rs_log("OrbiSkate: splash description at client+0x%x:", ADDR_CLIENT_DESCRIPTION);
             log_description(client + ADDR_CLIENT_DESCRIPTION);
         }
+    }
+    if (g_world_ready) { // not during boot: the thread reading the game's files at the splash screen coincided with boot hangs
+        static int textures_started;
+        if (!textures_started++)
+            game_textures_start();
     }
     if (state == 13 && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {
         g_trace_on = 1; // the expression hooks are installed with starter_loadout=1

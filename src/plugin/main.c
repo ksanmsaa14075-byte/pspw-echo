@@ -111,7 +111,6 @@ static int32_t do_plugin_init(void) {
     hook_player_card();
     hook_has_entitlement();
     hook_hub();
-    game_textures_start(); // own thread, file reads and the game's Oodle only
     hook_travel();
     hook_bus_stops();
     hook_challenge_requests();
