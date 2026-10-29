@@ -202,7 +202,10 @@ static double evaluate(Slot *s, int kind, uint64_t node, uint32_t index) {
     int edit = changed && user_edit();
     if (changed && !edit)
         log_unexplained_change(s, value);
-    if (edit) {
+    // The menu action itself is often the first read of a setting (console 2026-10-29: egf_invertxaonboard first seen 25 ms
+    // after menu expression 0x6777763e, already changed): with nothing saved yet, that value is the player's.
+    int first_edit = !s->have_last && s->saved_state == 1 && user_edit();
+    if (edit || first_edit) {
         SaveDbNativeOption o;
         memset(&o, 0, sizeof(o));
         o.location = GAMEPLAY_LOCATION;
@@ -223,8 +226,8 @@ static double evaluate(Slot *s, int kind, uint64_t node, uint32_t index) {
         }
         static volatile uint32_t saved_logged;
         if (__sync_fetch_and_add(&saved_logged, 1) < 80)
-            rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' %.3f -> %.3f by the settings menu, %s", elapsed_ms(), s->name,
-                   s->last, value, kept ? "saved" : "not saved");
+            rs_log("OrbiSkate: [+%lu ms] gameplay settings: '%s' %.3f -> %.3f by the settings menu%s, %s", elapsed_ms(), s->name,
+                   s->last, value, first_edit ? " (first read)" : "", kept ? "saved" : "not saved");
     } else if (s->saved_state == 2 && value != s->saved) {
         set_node_value(kind, node, s->saved);
         static volatile uint32_t restored_logged;
