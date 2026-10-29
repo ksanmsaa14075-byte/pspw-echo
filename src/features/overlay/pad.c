@@ -8,6 +8,7 @@
 
 #include "features/online/chat.h"
 #include "features/debug_ui/menu.h"
+#include "features/skater/noclip.h"
 
 // L3+R3 (both sticks pressed) toggles the overlay menu (BO2 parity of Ex's notes: notes/re/overlay_00_plan.md). Both pad reads of the game are hooked through their
 // GOT slot; while the menu is open, and 350 ms after it closes, the game receives a pad with nothing pressed.
@@ -345,6 +346,10 @@ static void process(int32_t handle, OrbisPadData *d) {
     if (!g_open && overlay_page_captures()) { // the Multiplayer page of the pause menu: Circle, L1, R1, Options stay the game's
         d->buttons &= ~(0xF0u | 0x4000u | 0x8000u | 0x1000u | 0x100u | 0x200u);
         d->leftStick.x = d->leftStick.y = d->rightStick.x = d->rightStick.y = 0x80;
+        d->analogButtons.l2 = d->analogButtons.r2 = 0;
+    }
+    if (rs_noclip_armed()) { // R2 / L2 fly up / down (read above): the game must not flip on them
+        d->buttons &= ~0x300u;
         d->analogButtons.l2 = d->analogButtons.r2 = 0;
     }
     if (g_back_reads > 0) { // overlay_pad_press_back(): the game sees Circle, which closes its pause menu
