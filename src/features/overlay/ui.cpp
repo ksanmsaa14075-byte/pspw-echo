@@ -549,6 +549,13 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
+    // ReSkate's page has a translucent black backdrop (hub_page.cpp). The overlay writes pixels without reading the screen, so it cannot
+    // blend: every other pixel of the empty area is written dark, the game's picture shows through the rest (a veil).
+    // ponytail: half the page's pixels are written each flip; a native Background_Widget would be free (notes/re/ui_pause_tabs.md).
+    for (int y = 0; y < RS_PAGE_H; y++)
+        for (int x = y & 1; x < RS_PAGE_W; x += 2)
+            if (!g_page[y * RS_PAGE_W + x])
+                g_page[y * RS_PAGE_W + x] = 0xff0a0a0cu;
     if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles
         for (int i = 0; i < 5; i++)
             blit_map(i, 40 + i * 335, 410 - RS_PAGE_Y);
