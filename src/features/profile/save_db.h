@@ -145,9 +145,9 @@ int save_db_quest(const char *id);
 int save_db_set_quest(const char *id, int state);
 
 // Native profile options (ReSkate Store::native_profile_option): the two cloud groups (locations 1 and 2) of the
-// game's profile settings manager, in player_settings('/settings/native_profile_options/<location>', key).
+// game's profile settings manager (plus location 3: applied gameplay settings), in player_settings('/settings/native_profile_options/<location>', key).
 // Kinds: 1 bool, 2 integer, 3 real (JSON types). Thread-safe, in memory.
-#define SAVE_DB_MAX_NATIVE_OPTIONS 256
+#define SAVE_DB_MAX_NATIVE_OPTIONS 512
 typedef struct {
     char key[96];
     int32_t location, kind;

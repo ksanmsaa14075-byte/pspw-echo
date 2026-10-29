@@ -3,7 +3,8 @@
 #include "features/profile/save_db_internal.h"
 
 // ---- Native profile options ------------------------------------------------------------------
-// ReSkate Store::native_profile_option: the two cloud option groups of DingoProfileSettingsManager, saved as
+// ReSkate Store::native_profile_option: the two cloud option groups of DingoProfileSettingsManager (locations 1, 2) and the applied gameplay settings (location 3,
+// features/profile/gameplay_settings.c), saved as
 // player_settings('/settings/native_profile_options/<location>', key). Same life cycle as the user values.
 
 #define RS_NATIVE_SCOPE "/settings/native_profile_options/"
@@ -21,7 +22,7 @@ static int find_native(int location, const char *key) {
 }
 
 int save_db_record_native_option(const SaveDbNativeOption *o) {
-    if (g_events_state != 1 || (o->location != 1 && o->location != 2) || o->kind < 1 || o->kind > 3 || !o->key[0] ||
+    if (g_events_state != 1 || (o->location < 1 || o->location > 3) || o->kind < 1 || o->kind > 3 || !o->key[0] ||
         !memchr(o->key, 0, sizeof(o->key)))
         return 0;
     for (const char *c = o->key; *c; c++)
@@ -60,7 +61,7 @@ void load_native_options(sqlite3 *db) {
     int skipped = 0;
     if (sqlite3_prepare_v2(db,
                            "SELECT substr(scope,34),name,json_type(value_json),value_json->>'$' FROM player_settings "
-                           "WHERE scope IN ('" RS_NATIVE_SCOPE "1','" RS_NATIVE_SCOPE "2')",
+                           "WHERE scope IN ('" RS_NATIVE_SCOPE "1','" RS_NATIVE_SCOPE "2','" RS_NATIVE_SCOPE "3')",
                            -1, &st, NULL) != SQLITE_OK) {
         rs_log("OrbiSkate: save db: cannot read native options: %s", sqlite3_errmsg(db));
         return;

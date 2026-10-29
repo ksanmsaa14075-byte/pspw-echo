@@ -68,6 +68,7 @@
 #include "features/profile/hub.h"
 #include "features/profile/loadouts.h"
 #include "features/profile/native_settings.h"
+#include "features/profile/gameplay_settings.h"
 #include "features/profile/news.h"
 #include "features/profile/objects.h"
 #include "features/profile/onboarding.h"

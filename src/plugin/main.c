@@ -106,6 +106,7 @@ static int32_t do_plugin_init(void) {
     hook_user_value_save();
     hook_user_value_get();
     hook_native_settings();
+    hook_gameplay_settings();
     hook_loadouts();
     hook_news();
     hook_player_card();
