@@ -505,16 +505,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     g_dst = g_page, g_dst_w = RS_PAGE_W, g_dst_h = RS_PAGE_H;
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
-    // The overlay writes pixels without reading the screen and a write costs ~15 ms for a big panel (the game's frame shows without it
-    // meanwhile: flicker). A dark panel pixel is dropped on every other pixel: half the writes, and the picture shows through.
-    for (int y = 0; y < RS_PAGE_H; y++)
-        for (int x = (y & 1); x < RS_PAGE_W; x += 2) {
-            const uint32_t p = g_page[y * RS_PAGE_W + x];
-            const uint32_t r = p & 0xff, g = (p >> 8) & 0xff, b = (p >> 16) & 0xff;
-            if ((p >> 24) == 0xff && r < 31 && g < 31 && b < 31 && r > 15)
-                g_page[y * RS_PAGE_W + x] = 0;
-        }
-    if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles (after the dither: dark pixels of a picture stay)
+    if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles
         for (int i = 0; i < 5; i++)
             blit_map(i, 40 + i * 335, 410 - RS_PAGE_Y);
     return g_page;
