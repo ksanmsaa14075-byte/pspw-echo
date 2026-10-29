@@ -49,45 +49,7 @@ static int json_str(const char *json, const char *key, char *out, size_t cap) {
 static int http_json(int post, const char *path, const char *body, const char *token, char *out, size_t cap) {
     char url[160];
     snprintf(url, sizeof(url), "%s%s", RS_ONLINE_URL, path);
-    out[0] = 0;
-    int32_t http = rs_http_context();
-    if (http < 0)
-        return 0;
-    int32_t tmpl = sceHttpCreateTemplate(http, "OrbiSkate", ORBIS_HTTP_VERSION_1_1, 1);
-    int32_t conn = -1, req = -1, status = 0;
-    size_t blen = body ? strlen(body) : 0, total = 0;
-    if (tmpl < 0)
-        return 0;
-    sceHttpSetResolveTimeOut(tmpl, ONLINE_TIMEOUT_US);
-    sceHttpSetConnectTimeOut(tmpl, ONLINE_TIMEOUT_US);
-    sceHttpSetSendTimeOut(tmpl, ONLINE_TIMEOUT_US);
-    ((int32_t (*)(int32_t, uint32_t))sceHttpSetRecvTimeOut)(tmpl, ONLINE_TIMEOUT_US); // see core/download.c
-    conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
-    req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, post == 2 ? ORBIS_METHOD_DELETE : post ? ORBIS_METHOD_POST : ORBIS_METHOD_GET, url, blen) : -1;
-    if (req >= 0) {
-        char auth[96];
-        if (post == 1)
-            sceHttpAddRequestHeader(req, "Content-Type", "application/json", 0);
-        if (token) {
-            snprintf(auth, sizeof(auth), "Bearer %s", token);
-            sceHttpAddRequestHeader(req, "Authorization", auth, 0);
-        }
-        if (sceHttpSendRequest(req, body, blen) < 0 || sceHttpGetStatusCode(req, &status) < 0)
-            status = 0;
-        for (; status; ) {
-            int32_t n = sceHttpReadData(req, out + total, cap - 1 - total);
-            if (n <= 0)
-                break;
-            total += (size_t)n;
-        }
-        out[total] = 0;
-    }
-    if (req >= 0)
-        sceHttpDeleteRequest(req);
-    if (conn >= 0)
-        sceHttpDeleteConnection(conn);
-    sceHttpDeleteTemplate(tmpl);
-    return status;
+    return rs_http(post, url, post == 1 ? "application/json" : NULL, body, token, out, cap, ONLINE_TIMEOUT_US);
 }
 
 // The device token (never a password) is all the console keeps: made by pairing, see online_request_pairing().

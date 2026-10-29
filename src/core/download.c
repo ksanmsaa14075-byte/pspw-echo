@@ -111,3 +111,49 @@ done:
 }
 
 int rs_download_status(void) { return s_last_status; }
+
+// One request with a body in memory, for the JSON APIs (features/online, features/discord). Off the game thread only.
+// method: 0 GET, 1 POST, 2 DELETE. content_type and bearer may be NULL. Returns the HTTP status (0 on a transport
+// failure); the reply body is in out (NUL-terminated, cut at cap - 1).
+int rs_http(int method, const char *url, const char *content_type, const char *body, const char *bearer, char *out,
+            size_t cap, uint32_t timeout_us) {
+    out[0] = 0;
+    int32_t http = rs_http_context();
+    if (http < 0)
+        return 0;
+    int32_t tmpl = sceHttpCreateTemplate(http, "OrbiSkate", ORBIS_HTTP_VERSION_1_1, 1);
+    int32_t conn = -1, req = -1, status = 0;
+    size_t blen = body ? strlen(body) : 0, total = 0;
+    if (tmpl < 0)
+        return 0;
+    sceHttpSetResolveTimeOut(tmpl, timeout_us);
+    sceHttpSetConnectTimeOut(tmpl, timeout_us);
+    sceHttpSetSendTimeOut(tmpl, timeout_us);
+    ((int32_t (*)(int32_t, uint32_t))sceHttpSetRecvTimeOut)(tmpl, timeout_us); // see rs_download
+    conn = sceHttpCreateConnectionWithURL(tmpl, url, true);
+    req = conn >= 0 ? sceHttpCreateRequestWithURL(conn, method == 2 ? ORBIS_METHOD_DELETE : method ? ORBIS_METHOD_POST : ORBIS_METHOD_GET, url, blen) : -1;
+    if (req >= 0) {
+        char auth[288];
+        if (content_type)
+            sceHttpAddRequestHeader(req, "Content-Type", content_type, 0);
+        if (bearer) {
+            snprintf(auth, sizeof(auth), "Bearer %s", bearer);
+            sceHttpAddRequestHeader(req, "Authorization", auth, 0);
+        }
+        if (sceHttpSendRequest(req, body, blen) < 0 || sceHttpGetStatusCode(req, &status) < 0)
+            status = 0;
+        for (; status && total < cap - 1;) {
+            int32_t n = sceHttpReadData(req, out + total, cap - 1 - total);
+            if (n <= 0)
+                break;
+            total += (size_t)n;
+        }
+        out[total] = 0;
+    }
+    if (req >= 0)
+        sceHttpDeleteRequest(req);
+    if (conn >= 0)
+        sceHttpDeleteConnection(conn);
+    sceHttpDeleteTemplate(tmpl);
+    return status;
+}
