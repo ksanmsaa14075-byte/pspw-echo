@@ -10,8 +10,28 @@
 #include "features/debug_ui/skate_theme.h" // Ex's skate. colours, header-only
 #include "imgui.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_ONLY_PNG
+#define STB_IMAGE_IMPLEMENTATION
+#include <stb/stb_image.h>
+
+// The five official maps' pictures (ReSkate's Map grid, cut from its menu), built into the plugin as the fonts are.
+#define RS_MAP_PIC(name, file)                                                                                                         \
+    __asm__(".section .rodata\n.balign 16\n.global " #name "\n.hidden " #name "\n" #name ":\n.incbin \"" file "\"\n.global " #name       \
+            "_end\n.hidden " #name "_end\n" #name "_end:\n.previous\n")
+RS_MAP_PIC(rs_map_grom, "assets/maps/isle_of_grom.png");
+RS_MAP_PIC(rs_map_sanvan, "assets/maps/san_vansterdam.png");
+RS_MAP_PIC(rs_map_stadium1, "assets/maps/stadium_1.png");
+RS_MAP_PIC(rs_map_stadium2, "assets/maps/stadium_2.png");
+RS_MAP_PIC(rs_map_resort, "assets/maps/super_ultra_mega_resort.png");
+extern "C" const unsigned char rs_map_grom[], rs_map_grom_end[], rs_map_sanvan[], rs_map_sanvan_end[], rs_map_stadium1[],
+    rs_map_stadium1_end[], rs_map_stadium2[], rs_map_stadium2_end[], rs_map_resort[], rs_map_resort_end[];
 
 static uint32_t g_stage[RS_UI_W * RS_UI_H];
 static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H];  // nametag labels, one row of RS_LABEL_H pixels each
@@ -332,6 +352,52 @@ static const char *const k_page_tabs0[] = {"STATUS", "SESSION BROWSER", "HOST SE
 static const char *const k_page_tabs1[] = {"MAPS", "WORLD", "PARKS", "PLAYER", "ONLINE", "VISUALS", "BINDS"};
 static int g_page_tab[3];
 
+// A map picture scaled to cover w x h (centre crop, bilinear), decoded once. R in the lowest byte, like g_page.
+#define RS_MAP_W 320
+#define RS_MAP_H 190
+static void blit_map(int i, int x0, int y0) {
+    static const unsigned char *const png[5][2] = {{rs_map_grom, rs_map_grom_end},       {rs_map_sanvan, rs_map_sanvan_end},
+                                                   {rs_map_stadium1, rs_map_stadium1_end}, {rs_map_stadium2, rs_map_stadium2_end},
+                                                   {rs_map_resort, rs_map_resort_end}};
+    static uint32_t scaled[5][RS_MAP_W * RS_MAP_H];
+    static int state[5]; // 0 not tried, 1 ready, -1 failed
+    if (state[i] == 0) {
+        int w, h, n;
+        unsigned char *rgba = stbi_load_from_memory(png[i][0], (int)(png[i][1] - png[i][0]), &w, &h, &n, 4);
+        state[i] = -1;
+        if (rgba) {
+            const float k = fmaxf((float)RS_MAP_W / (float)w, (float)RS_MAP_H / (float)h); // cover
+            for (int y = 0; y < RS_MAP_H; y++)
+                for (int x = 0; x < RS_MAP_W; x++) {
+                    const float sx = ((float)x + .5f - RS_MAP_W * .5f) / k + (float)w * .5f - .5f;
+                    const float sy = ((float)y + .5f - RS_MAP_H * .5f) / k + (float)h * .5f - .5f;
+                    const int ix = clampi((int)floorf(sx), 0, w - 1), iy = clampi((int)floorf(sy), 0, h - 1);
+                    const int jx = clampi(ix + 1, 0, w - 1), jy = clampi(iy + 1, 0, h - 1);
+                    const float fx = fminf(fmaxf(sx - (float)ix, 0.f), 1.f), fy = fminf(fmaxf(sy - (float)iy, 0.f), 1.f);
+                    uint32_t out = 0xff000000u;
+                    for (int c = 0; c < 3; c++) {
+                        const float a = rgba[(iy * w + ix) * 4 + c] * (1 - fx) + rgba[(iy * w + jx) * 4 + c] * fx;
+                        const float b = rgba[(jy * w + ix) * 4 + c] * (1 - fx) + rgba[(jy * w + jx) * 4 + c] * fx;
+                        out |= (uint32_t)(a * (1 - fy) + b * fy + .5f) << (8 * c);
+                    }
+                    scaled[i][y * RS_MAP_W + x] = out;
+                }
+            state[i] = 1;
+            stbi_image_free(rgba);
+        }
+    }
+    if (state[i] != 1)
+        return;
+    for (int y = 0; y < RS_MAP_H; y++) {
+        const int py = y0 + y;
+        if (py < 0 || py >= RS_PAGE_H)
+            continue;
+        for (int x = 0; x < RS_MAP_W; x++)
+            if (x0 + x >= 0 && x0 + x < RS_PAGE_W)
+                g_page[py * RS_PAGE_W + x0 + x] = scaled[i][y * RS_MAP_W + x];
+    }
+}
+
 extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t buttons, int lx, int ly, int rx, int ry, int fresh) {
     ensure_ready();
     static const char *const *const tabs[3] = {k_page_tabs0, k_page_tabs1, nullptr};
@@ -440,6 +506,9 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
             if ((p >> 24) == 0xff && r < 31 && g < 31 && b < 31 && r > 15)
                 g_page[y * RS_PAGE_W + x] = 0;
         }
+    if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles (after the dither: dark pixels of a picture stay)
+        for (int i = 0; i < 5; i++)
+            blit_map(i, 40 + i * 335, 410 - RS_PAGE_Y);
     return g_page;
 }
 
