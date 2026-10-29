@@ -15,13 +15,22 @@
 - select (`0x43d3d00`): `[this+0x40]` null -> 0; row = find row(); if row and (not boot or `row[0x28]`) -> `row[0x20] & ~4`; else
   `[this+0x40][(boot^1)*8 + 0x28] & ~4`.
 
-## Candidates in the 1.29 eboot
+## Result in the 1.29 eboot — `validé console` (loading screens of the five official maps and San Vansterdam at boot, tested 2026-10-29)
 
-| IDA ea | `addr.h` | Role | Proof |
+`RimeLoadScreen` vtable `0xc0d6718` (addr.h `0xbcd6718`), read at run time by `src/features/assets/load_screen_probe.c`:
+
+| Slot | IDA ea | `addr.h` | Role |
 |---|---|---|---|
-| `0x7e28f80` | `0x7a28f80` | find row | rows `[[this+0x40]+0x20]` stride 48, count `& 0x7fffffff`, name at `row+24` vs `this+0x58`, `this+0x60`, flag bytes `row+19..22`: same shape as PC `0x43d3dd0` |
-| `0x7e288e0` | `0x7a288e0` | screen update (calls `select` as `vtable+0x68`, `boot` = `this+0x9a`, then reads `strlen(info+0x20)` = `BundleName`) | neighbour of the above, vcall result used as the info |
+| `+0x58` | `0x7e288e0` | `0x7a288e0` | update: `select(this, boot = this+0x9a)` through `vtable+0x68`, then `strlen(info+0x20)` (BundleName) |
+| `+0x68` | `0x7e28f20` | `0x7a28f20` | `select`: same code as PC `0x43d3d00`; calls the row finder (`vtable+0x70`), `row+0x28` must be set at boot, returns `[row+0x20] & ~4` |
+| `+0x70` | `0x7e28f80` | `0x7a28f80` | row finder, hooked (`load_screen_find_row` in `addr.h`) |
 
-Not found yet: `select` itself (target of the `call [rax+0x68]` in `0x7e288e0`). No data pointer to `0x7e28f80` / `0x7e288e0` exists in
-the eboot's data segments (scanned), so the vtable is not resolved. `0x7e28f80` could also be another config's row finder: unconfirmed.
-Next: find the constructor storing this class's vtable, or hook the `[vtable+0x68]` call site's callee by tracing at run time.
+- Config (`this+0x40`): rows at `[config+0x20]`, stride `0x30`, level name `row+0x18`, info `row+0x20`, 15 condition bytes `row+8..0x16`
+  (all 1 here), custom criteria `row+0` (empty); 5 rows (BAM, Isle of Grom, SDM_INT_001, SDM_INT_002, MPR), each with its
+  `LoadScreen_*_Widget_bundle`. Default infos: `config+0x28` is 0, `config+0x30` is set.
+- The finder returned 0 on every call (`[this+0x50]` is null), so the game fell back to the black default screen.
+- The screen object's names (`this+0x58`, `+0x60`) still hold the level being LEFT when the finder runs (a travel showed the previous
+  map's screen). The destination is the client description's `lm` (client_tick.c), stored by `load_screen_set_destination`.
+- Hook: the finder looks the destination's row up by name (unconditional rows only, as ReSkate's `select` hook), else runs the game's
+  own. At boot (`this+0x9a` set) it returns San Vansterdam's row and sets its `row+0x28` byte.
+- Custom maps: nothing yet (objective 4); ReSkate builds an info by copying an existing one with the mod's bundle and widget GUID.
