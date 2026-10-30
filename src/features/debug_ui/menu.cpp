@@ -281,14 +281,12 @@ static void not_yet(const char *label, const char *hint) {
 }
 
 // The stepper behind a full screen slider: "< value >", left / right step it (held, it runs on after half a second and goes
-// four times faster after 1.2 s), the bar under it shows where the value sits in its range. s_stepper_pressed: Cross on the
-// last one drawn (a big range takes a typed value: the RIP score card).
-static bool s_stepper_pressed;
+// four times faster after 1.2 s), the bar under it shows where the value sits in its range.
 template <class Value> static bool stepper(const char *id, Value *value, Value low, Value high, const char *format, double unit) {
     const float width = ImGui::CalcItemWidth(), height = px(46);
     ImGui::PushID(id);
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    s_stepper_pressed = ImGui::InvisibleButton("##stepper", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    ImGui::InvisibleButton("##stepper", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
     const bool focused = item_focused(), disabled = item_disabled();
     if (focused && s_pending_hint)
         s_hint = s_pending_hint;
@@ -1598,18 +1596,15 @@ static void draw_progress_page(void) {
                     s_rip_loaded = 1;
                     s_edit[0] = (int)rip.score, s_edit[1] = (int)rip.cap, s_edit[2] = rip.level;
                 }
-                // Left / right step the value; Cross types it (stepping 10,000 levels back to 1 took minutes).
+                // Typed like the session name (HOST A SESSION): a slider took minutes to step 10,000 levels back to 1.
                 static const char *const k_titles[3] = {"RIP score", "RIP score cap", "RIP level"};
-                static const char *const k_ids[3] = {"##rip-score", "##rip-cap", "##rip-level"};
-                const int k_high[3] = {s_edit[1], 1000000000, 10000};
+                static const char *const k_ids[3] = {"rip-score", "rip-cap", "rip-level"};
                 for (int i = 0; i < 3; i++) {
-                    field(i == 0 ? "Score" : i == 1 ? "Cap" : "Level", "Left / right: step. Cross: type the value.");
-                    slider_int(k_ids[i], &s_edit[i], i ? 1 : 0, k_high[i], "%d");
-                    if (s_stepper_pressed) {
-                        char now[16];
-                        snprintf(now, sizeof(now), "%d", s_edit[i]);
+                    char now[16];
+                    snprintf(now, sizeof(now), "%d", s_edit[i]);
+                    field(i == 0 ? "Score" : i == 1 ? "Cap" : "Level", "Cross opens the keyboard.");
+                    if (list_row(k_ids[i], now, "Cross: edit", false, true))
                         open_keyboard(IME_FOR_RIP + i, k_titles[i], now, 10);
-                    }
                 }
                 if (s_edit[0] > s_edit[1])
                     s_edit[0] = s_edit[1];
