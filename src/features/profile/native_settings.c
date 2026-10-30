@@ -89,6 +89,17 @@ static int is_high_cam(const char *key) {
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
     int location = group_location(group);
+    // Diagnostic (replay editor's Advanced Edit shows no camera or effect options): which Replay* options the game reads.
+    static volatile uint32_t replay_logged;
+    if (key && key[0] == 'R' && key[1] == 'e' && key[2] == 'p' && key[3] == 'l' && key[4] == 'a' && key[5] == 'y' &&
+        __sync_fetch_and_add(&replay_logged, 1) < 80) {
+        char name[48] = "?";
+        double value = 0;
+        int kind = native_value(result, &value);
+        read_cstr((uint64_t)key, name, sizeof(name));
+        rs_log("OrbiSkate: [+%lu ms] native settings: read '%s' location %d kind %d value %g", elapsed_ms(), name, location, kind,
+               value);
+    }
     SaveDbNativeOption saved;
     double current;
     int kind;
