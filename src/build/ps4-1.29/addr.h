@@ -454,6 +454,14 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_SWAPCHAIN_INTERVAL 0xaa
 #define ADDR_SWAPCHAIN_IMMEDIATE 0xa9 // immediate flip byte: the flip uses mode 2 instead of 1 (IDA 0x47fd20)
 #define ADDR_SWAPCHAIN_RATE_CMOV 0x1f // in swapchain_set_vsync: cmovb esi, ecx (0f 42 f1)
+#define ADDR_SWAPCHAIN_BUFFER_COUNT 0x14 // u32, the flip shows buffer = frame % [+0x14] (notes/re/render_fps60.md)
+#define ADDR_SWAPCHAIN_WIDTH 0x0c        // u32 display width, u32 height at +0x10: 3840 x 2160 on a PS5 (swap chain dump, 2026-10-30)
+#define ADDR_SWAPCHAIN_HEIGHT 0x10
+// The flip, IDA sub_47FC50 (rdi = swap chain, rsi = the presented render target object), prologue
+// 55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 58 (PS5 console dump of 2026-10-30, notes/re/overlay_03_late_load.md);
+// +0x458 is its frame counter (the shown buffer is counter % [+0x14]).
+#define ADDR_SWAPCHAIN_FLIP 0x7fc50ull
+#define ADDR_SWAPCHAIN_FRAME 0x458
 // Placement manager vtable (constructor 0x21e7cd0), id -> entity table at +0x10 (notes/re/objects_placements.md).
 #define ADDR_PLACEMENT_MANAGER_VTABLE 0xb9afb88ull
 // u32 registered offsets read by the placement create branch (IDA 0x25ea092/0x25ea099): the server player's
