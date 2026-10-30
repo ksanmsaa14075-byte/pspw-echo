@@ -5,8 +5,11 @@
 #include "plugin/notify.h"
 
 // The OrbiSkate application on discord.com/developers (Social SDK on, Public Client on: no secret in the plugin). Its
-// Rich Presence art asset "orbiskate" is the picture.
+// Rich Presence art asset "orbiskate" is the picture, sent by its ID: the Discord app turns an asset's name into its ID for
+// a local status, a headless session takes the ID as is (by name: a "?" picture, console test 2026-10-30). ID from
+// GET /oauth2/applications/{app}/assets.
 #define DISCORD_APP_ID "1565510145776291933"
+#define DISCORD_ASSET_ID "1565511555745845341"
 #define DISCORD_API "https://discord.com/api/v10"
 #define DISCORD_SCOPE "openid%20sdk.social_layer_presence"
 #define DISCORD_TOKEN_FILE RS_LOG_DIR "/discord_token" // access token, refresh token: one per line
@@ -207,7 +210,7 @@ static int send_presence(const Presence *p) {
     if (p->size > 0)
         snprintf(party, sizeof(party), ",\"party\":{\"id\":\"%s\",\"size\":[%d,%d]}", p->party, p->size, p->most);
     if (!s_no_assets)
-        snprintf(assets, sizeof(assets), ",\"assets\":{\"large_image\":\"orbiskate\",\"large_text\":\"OrbiSkate\"}");
+        snprintf(assets, sizeof(assets), ",\"assets\":{\"large_image\":\"" DISCORD_ASSET_ID "\",\"large_text\":\"OrbiSkate\"}");
     if (s_session[0])
         snprintf(session, sizeof(session), ",\"token\":\"%s\"", s_session);
     snprintf(body, sizeof(body),
