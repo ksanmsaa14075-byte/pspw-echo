@@ -281,12 +281,14 @@ static void not_yet(const char *label, const char *hint) {
 }
 
 // The stepper behind a full screen slider: "< value >", left / right step it (held, it runs on after half a second and goes
-// four times faster after 1.2 s), the bar under it shows where the value sits in its range.
+// four times faster after 1.2 s), the bar under it shows where the value sits in its range. s_stepper_pressed: Cross on the
+// last one drawn (a big range takes a typed value: the RIP score card).
+static bool s_stepper_pressed;
 template <class Value> static bool stepper(const char *id, Value *value, Value low, Value high, const char *format, double unit) {
     const float width = ImGui::CalcItemWidth(), height = px(46);
     ImGui::PushID(id);
     const ImVec2 at = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##stepper", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
+    s_stepper_pressed = ImGui::InvisibleButton("##stepper", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
     const bool focused = item_focused(), disabled = item_disabled();
     if (focused && s_pending_hint)
         s_hint = s_pending_hint;
@@ -714,7 +716,9 @@ static void draw_home_page(void) {
 // ReSkate's multiplayer pages (Extension/UI/Overlay/multiplayer_lobbies.cpp, multiplayer_menu.cpp host_page,
 // multiplayer_session.cpp session_page) on one page: the session we are in and its players, or the host form and the browser.
 // Text (name, passwords) comes from the system keyboard (features/online/ime.c).
-enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD };
+enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
+                 IME_FOR_RIP }; // IME_FOR_RIP + i: s_rip_edit[i]
+static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
 static int s_ime_for;
 static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
 static int s_host_capacity = 8;
@@ -768,6 +772,12 @@ static bool keyboard_running(void) {
                     *c = (char)(*c - 'a' + 'A');
         } else if (s_ime_for == IME_FOR_CODE_PASSWORD && text[0])
             s_code_join = online_request_join_code(s_join_code, text) ? 1 : 0;
+        else if (s_ime_for >= IME_FOR_RIP && s_ime_for < IME_FOR_RIP + 3 && text[0] >= '0' && text[0] <= '9') {
+            static const long k_low[3] = {0, 1, 1}, k_high[3] = {1000000000, 1000000000, 10000}; // the rip_score table's bounds
+            const int i = s_ime_for - IME_FOR_RIP;
+            const long v = strtol(text, nullptr, 10);
+            s_rip_edit[i] = (int)(v < k_low[i] ? k_low[i] : v > k_high[i] ? k_high[i] : v);
+        }
     }
     wipe(text, sizeof(text));
     s_ime_for = IME_FOR_NONE;
@@ -1582,22 +1592,30 @@ static void draw_progress_page(void) {
             else if (rc == 0)
                 note("No saved RIP score.");
             else {
-                static int s_edit[3], s_loaded; // score, cap, level; seeded once from the save
-                if (!s_loaded) {
-                    s_loaded = 1;
+                int *const s_edit = s_rip_edit;
+                keyboard_running(); // a typed value lands in s_rip_edit
+                if (!s_rip_loaded) {
+                    s_rip_loaded = 1;
                     s_edit[0] = (int)rip.score, s_edit[1] = (int)rip.cap, s_edit[2] = rip.level;
                 }
-                field("Score");
-                slider_int("##rip-score", &s_edit[0], 0, s_edit[1], "%d");
-                field("Cap");
-                slider_int("##rip-cap", &s_edit[1], 1, 1000000000, "%d");
-                field("Level");
-                slider_int("##rip-level", &s_edit[2], 1, 10000, "%d");
+                // Left / right step the value; Cross types it (stepping 10,000 levels back to 1 took minutes).
+                static const char *const k_titles[3] = {"RIP score", "RIP score cap", "RIP level"};
+                static const char *const k_ids[3] = {"##rip-score", "##rip-cap", "##rip-level"};
+                const int k_high[3] = {s_edit[1], 1000000000, 10000};
+                for (int i = 0; i < 3; i++) {
+                    field(i == 0 ? "Score" : i == 1 ? "Cap" : "Level", "Left / right: step. Cross: type the value.");
+                    slider_int(k_ids[i], &s_edit[i], i ? 1 : 0, k_high[i], "%d");
+                    if (s_stepper_pressed) {
+                        char now[16];
+                        snprintf(now, sizeof(now), "%d", s_edit[i]);
+                        open_keyboard(IME_FOR_RIP + i, k_titles[i], now, 10);
+                    }
+                }
                 if (s_edit[0] > s_edit[1])
                     s_edit[0] = s_edit[1];
                 if (primary_button("APPLY##rip", true, "Save this RIP score and publish it to the game.") &&
                     !save_db_set_rip_score(s_edit[0], s_edit[1], s_edit[2]))
-                    s_loaded = 0; // refused: reseed from the saved value
+                    s_rip_loaded = 0; // refused: reseed from the saved value
             }
         }
         end_card();
