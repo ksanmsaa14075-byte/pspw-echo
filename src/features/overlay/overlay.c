@@ -343,10 +343,13 @@ static inline uint32_t to_display(uint32_t p) {
         return 3u << 30 | ((r << 2 | r >> 6) << 20) | ((g << 2 | g >> 6) << 10) | (b << 2 | b >> 6);
     if (g_attr.format == (int32_t)0x88740000) // the same bits, PQ coded
         return 3u << 30 | (uint32_t)k_srgb_to_pq[r] << 20 | (uint32_t)k_srgb_to_pq[g] << 10 | k_srgb_to_pq[b];
+    if (g_attr.format == (int32_t)0x80002200) // A8B8G8R8 (late load: a render target with the standard component order)
+        return 0xff000000u | b << 16 | g << 8 | r;
     return 0xff000000u | r << 16 | g << 8 | b; // A8R8G8B8
 }
 static int format_handled(void) {
-    return g_attr.format == (int32_t)0x88000000 || g_attr.format == (int32_t)0x88740000 || g_attr.format == (int32_t)0x80000000;
+    return g_attr.format == (int32_t)0x88000000 || g_attr.format == (int32_t)0x88740000 || g_attr.format == (int32_t)0x80000000 ||
+           g_attr.format == (int32_t)0x80002200;
 }
 
 // The panel image in the pixel format of the display buffer (cached memory, off the critical path); 0 if the format is not handled.
@@ -1201,6 +1204,221 @@ static void draw_ui(void *buf) {
 }
 
 
+// ---- Late load (PS5): the display buffers read from the game's swap chain and flip ----
+// A PS5 (NexHEN) loads the plugin once the game already runs, on its start screen (log of 2026-10-30: client state 13 on the splash
+// 0.4 s after the plugin's init, against ~56 s on a PS4 with GoldHEN): the one sceVideoOutRegisterBuffers call of the boot is never
+// seen, and without it the panel was never drawn while the pad hook still took the pad. The driver there (libSceGnmDriverForNeoMode.sprx)
+// answers no symbol by name, and the flip's ForWorkload submit is a call into Gnm code linked into the eboot whose command buffer holds only
+// the flip, so neither can give the buffers. Instead:
+// - the swap chain (render device global, vtable checked) gives the video-out handle, the buffer count and the display size;
+// - the flip (IDA sub_47FC50, entry detour, prologue checked) is watched for a few seconds: it receives the presented render target
+//   object for the buffer counter % count;
+// - a Gnm render target (sce::Gnm::RenderTarget, opengnm GnmRenderTarget, 0x40 bytes: CB_COLOR base >> 8, pitch, slice, view, info,
+//   attrib, ..., width | height << 16) is looked for in those objects and the objects they point to, then in the swap chain's.
+// The result is used only if every buffer has its own address, one shared description, a display tile mode, a drawable format and
+// memory the CPU can reach: a wrong address would make the CPU path write the panel into some other object.
+#if defined(ADDR_SWAPCHAIN_FLIP)
+#define RS_FLIP_SLOTS 8
+typedef void (*flip_fn)(void *, void *);
+static Detour g_flip_detour;
+static volatile int g_flip_rec; // recording: set by the overlay thread, cleared by the hook after enough flips
+static volatile uint32_t g_flip_seen, g_flip_conflicts;
+static void *volatile g_flip_sc;
+static void *volatile g_flip_rt[RS_FLIP_SLOTS];
+static int g_late_tilemode = -1; // the tile mode index of the render targets, used for the first layout
+static uint32_t g_sc_w, g_sc_h;  // the swap chain's display size
+
+// The game's swap chain, read only: video-out handle, buffer count, display size.
+static uintptr_t swapchain_read(int32_t *handle, uint32_t *count) {
+    uint64_t dev = 0, sc = 0, vt = 0;
+    if (!read_u64(g_base + ADDR_RENDER_DEVICE, &dev) || !read_u64(dev + ADDR_RENDER_DEVICE_SWAPCHAIN, &sc) || !read_u64(sc, &vt) ||
+        vt != g_base + ADDR_SWAPCHAIN_VTABLE || !readable(sc, ADDR_SWAPCHAIN_VO_HANDLE + 4, NULL, NULL)) {
+        rs_log("OrbiSkate: overlay late: swap chain not found (device 0x%llx, swap chain 0x%llx, vtable 0x%llx)", (unsigned long long)dev,
+               (unsigned long long)sc, (unsigned long long)vt);
+        return 0;
+    }
+    *handle = *(const volatile int32_t *)(sc + ADDR_SWAPCHAIN_VO_HANDLE);
+    *count = *(const volatile uint32_t *)(sc + ADDR_SWAPCHAIN_BUFFER_COUNT);
+    g_sc_w = *(const volatile uint32_t *)(sc + ADDR_SWAPCHAIN_WIDTH);
+    g_sc_h = *(const volatile uint32_t *)(sc + ADDR_SWAPCHAIN_HEIGHT);
+    rs_log("OrbiSkate: overlay late: swap chain 0x%llx, video-out handle 0x%x, %u buffers, %ux%u", (unsigned long long)sc, (unsigned)*handle,
+           *count, g_sc_w, g_sc_h);
+    return (uintptr_t)sc;
+}
+
+static void flip_hook(void *sc, void *rt) {
+    if (g_flip_rec && sc && readable((uintptr_t)sc + ADDR_SWAPCHAIN_FRAME, 8, NULL, NULL)) {
+        uint64_t frame = *(const volatile uint64_t *)((uintptr_t)sc + ADDR_SWAPCHAIN_FRAME);
+        uint32_t count = *(const volatile uint32_t *)((uintptr_t)sc + ADDR_SWAPCHAIN_BUFFER_COUNT);
+        if (count && count <= RS_FLIP_SLOTS) {
+            uint32_t idx = (uint32_t)(frame % count); // the buffer this flip shows, as the flip computes it
+            g_flip_sc = sc;
+            if (!g_flip_rt[idx])
+                g_flip_rt[idx] = rt;
+            else if (g_flip_rt[idx] != rt)
+                g_flip_conflicts++;
+            if (++g_flip_seen >= 120)
+                g_flip_rec = 0;
+        }
+    }
+    Detour_Stub(&g_flip_detour, flip_fn, sc, rt);
+}
+
+// The VideoOut pixel format of a render target's CB_COLOR_INFO, 0 if the plugin cannot draw it.
+static int32_t rt_format(uint32_t info) {
+    uint32_t fmt = (info >> 2) & 0x1f, swap = (info >> 11) & 3;
+    if (fmt == 10 && swap == 1) // COLOR_8_8_8_8, SWAP_ALT: B G R A in memory
+        return (int32_t)0x80000000;
+    if (fmt == 10 && swap == 0) // COLOR_8_8_8_8, SWAP_STD: R G B A in memory
+        return (int32_t)0x80002200;
+    if (fmt == 9 && swap == 1) // COLOR_2_10_10_10, R in the top bits. ponytail: PQ (HDR) cannot be told apart here; drawn as SDR
+        return (int32_t)0x88000000;
+    return 0;
+}
+
+// A display render target at w (16 dwords): display tile mode, 8888 or 2_10_10_10, a pitch covering the swap chain's width, and a size
+// field equal to the swap chain's size (or that size - 1, or left at 0).
+static int rt_plausible(const uint32_t *w) {
+    uint32_t width = w[15] & 0xffff, height = w[15] >> 16, fmt = (w[4] >> 2) & 0x1f, tm = w[5] & 0x1f, pitch = ((w[1] & 0x7ff) + 1) * 8;
+    int size_ok = (width == g_sc_w && height == g_sc_h) || (width + 1 == g_sc_w && height + 1 == g_sc_h) || w[15] == 0;
+    return w[0] && g_sc_w && size_ok && (fmt == 9 || fmt == 10) && tm >= GNM_TM_DISPLAY_LINEAR_ALIGNED && tm <= GNM_TM_DISPLAY_2D_THIN_PRT &&
+           pitch >= g_sc_w && pitch < g_sc_w + 256;
+}
+
+// Up to max render targets with distinct bases, in [obj, obj + len) and in the first 0x200 bytes of the objects it points to.
+static int rt_search(uintptr_t obj, size_t len, uint32_t (*out)[16], uintptr_t *where, int max) {
+    int n = 0;
+    for (int level = 0; level < 2 && n < max; level++)
+        for (size_t o = 0; o + 8 <= len && n < max; o += level ? 8 : 4) {
+            uintptr_t at = obj + o, span = 0x40;
+            if (level == 1) { // follow a pointer
+                uint64_t ptr = *(const volatile uint64_t *)at;
+                if (ptr < 0x100000 || (ptr & 3) || !readable(ptr, 0x200, NULL, NULL))
+                    continue;
+                at = ptr, span = 0x200;
+            }
+            for (uintptr_t q = at; q + 0x40 <= at + span && n < max; q += 4) {
+                if (level == 0 && q != at)
+                    break; // level 0 tries every dword offset of the object itself, one per outer step
+                if (!readable(q, 0x40, NULL, NULL))
+                    break;
+                const uint32_t *w = (const uint32_t *)q;
+                if (!rt_plausible(w))
+                    continue;
+                int dup = 0;
+                for (int k = 0; k < n; k++)
+                    dup |= out[k][0] == w[0];
+                if (dup)
+                    continue;
+                memcpy(out[n], w, 0x40);
+                where[n++] = q;
+            }
+        }
+    return n;
+}
+
+// Fills what voreg_hook would have, from n render targets in buffer order and the swap chain's handle.
+static int rt_adopt(uint32_t (*rt)[16], int n, int32_t handle) {
+    const uint32_t *r = rt[0];
+    for (int i = 1; i < n; i++)
+        if (rt[i][1] != r[1] || rt[i][2] != r[2] || rt[i][4] != r[4] || rt[i][5] != r[5] || rt[i][15] != r[15]) {
+            rs_log("OrbiSkate: overlay late: render target %d is described differently from the first, not used", i);
+            return 0;
+        }
+    int32_t format = rt_format(r[4]);
+    uint32_t pitch = ((r[1] & 0x7ff) + 1) * 8;
+    int tm = (int)(r[5] & 0x1f);
+    if (!format) {
+        rs_log("OrbiSkate: overlay late: colour format (info 0x%x) not drawable, not used", r[4]);
+        return 0;
+    }
+    for (int i = 0; i < n; i++) {
+        uint64_t addr = (uint64_t)rt[i][0] << 8;
+        if (!readable(addr, 4, NULL, NULL) || !readable(addr + (uint64_t)pitch * g_sc_h * 4 - 4, 4, NULL, NULL)) {
+            rs_log("OrbiSkate: overlay late: buffer %d at 0x%llx is not mapped for the CPU, not used", i, (unsigned long long)addr);
+            return 0;
+        }
+    }
+    memset(&g_attr, 0, sizeof(g_attr));
+    g_attr.format = format;
+    g_attr.tmode = tm == GNM_TM_DISPLAY_LINEAR_ALIGNED ? 1 : 0;
+    g_attr.width = g_sc_w, g_attr.height = g_sc_h, g_attr.pixelPitch = pitch;
+    for (int i = 0; i < n; i++)
+        g_buffers[i] = (void *)(uintptr_t)((uint64_t)rt[i][0] << 8);
+    g_late_tilemode = tm;
+    g_buffer_count = n;
+    __atomic_store_n(&g_vo_handle, handle, __ATOMIC_RELEASE);
+    rs_log("OrbiSkate: overlay late: using %d buffers (%p %p %p), %ux%u pitch %u format 0x%x tile mode %d, handle 0x%x", n, g_buffers[0],
+           g_buffers[1], n > 2 ? g_buffers[2] : NULL, g_sc_w, g_sc_h, pitch, (unsigned)format, tm, (unsigned)handle);
+    return 1;
+}
+
+static int late_buffers(void) {
+    rs_log("OrbiSkate: overlay late: no RegisterBuffers call seen (plugin loaded after the game set up its display, as on a PS5)");
+    int32_t handle = -1;
+    uint32_t count = 0;
+    if (!swapchain_read(&handle, &count))
+        return 0;
+    if (count < 2 || count > RS_FLIP_SLOTS || g_sc_w < 640 || g_sc_w > 4096 || g_sc_h < 360 || g_sc_h > 2304) {
+        rs_log("OrbiSkate: overlay late: swap chain values not plausible, not used");
+        return 0;
+    }
+    static const uint8_t k_prologue[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x58};
+    uintptr_t fn = g_base + ADDR_SWAPCHAIN_FLIP;
+    if (!readable(fn, sizeof(k_prologue), NULL, NULL) || memcmp((const void *)fn, k_prologue, sizeof(k_prologue)) != 0) {
+        rs_log("OrbiSkate: overlay late: flip prologue at 0x%lx MISMATCH, not hooked", (unsigned long)fn);
+        return 0;
+    }
+    g_flip_rec = 1;
+    Detour_Construct(&g_flip_detour, DetourMode_x64);
+    if (!Detour_DetourFunction(&g_flip_detour, (uint64_t)fn, (void *)flip_hook)) {
+        g_flip_rec = 0;
+        rs_log("OrbiSkate: overlay late: flip detour failed");
+        return 0;
+    }
+    rs_log("OrbiSkate: overlay late: flip hooked at 0x%lx (displaced %zu bytes)", (unsigned long)fn, g_flip_detour.StubSize - 14);
+    for (int i = 0; i < 100 && g_flip_rec; i++) // 120 flips: 2-4 s
+        sceKernelUsleep(100 * 1000);
+    g_flip_rec = 0; // the hook stays, only passing through
+    sceKernelUsleep(50 * 1000);
+    rs_log("OrbiSkate: overlay late: %u flips seen, %u changed target, targets %p %p %p", g_flip_seen, g_flip_conflicts, g_flip_rt[0], g_flip_rt[1],
+           g_flip_rt[2]);
+    if (!g_flip_seen || !g_flip_sc)
+        return 0;
+
+    uint32_t rt[RS_FLIP_SLOTS][16];
+    uintptr_t where[RS_FLIP_SLOTS];
+    int distinct = !g_flip_conflicts;
+    for (uint32_t i = 0; i < count; i++)
+        for (uint32_t k = 0; k <= i; k++)
+            if (!g_flip_rt[i] || (k < i && g_flip_rt[k] == g_flip_rt[i]))
+                distinct = 0;
+    if (distinct) { // one presented object per buffer: one display render target in or under each
+        int ok = 1;
+        for (uint32_t i = 0; i < count && ok; i++)
+            ok = rt_search((uintptr_t)g_flip_rt[i], 0x180, &rt[i], &where[i], 1) == 1;
+        for (uint32_t i = 0; i < count && ok; i++)
+            for (uint32_t k = 0; k < i; k++)
+                ok &= rt[i][0] != rt[k][0];
+        if (ok) {
+            rs_log("OrbiSkate: overlay late: render targets found through the presented objects");
+            return rt_adopt(rt, (int)count, handle);
+        }
+    }
+    // the swap chain's own render targets, in the order they are stored (PS5 run of 2026-10-30: three objects 0x1f0 apart at +0x80)
+    int n = rt_search((uintptr_t)g_flip_sc, 0x500, rt, where, RS_FLIP_SLOTS);
+    for (int i = 0; i < n; i++)
+        rs_log("OrbiSkate: overlay late: swap chain render target %d at %p base 0x%llx", i, (void *)where[i], (unsigned long long)rt[i][0] << 8);
+    if (n != (int)count) {
+        rs_log("OrbiSkate: overlay late: %d render targets in the swap chain for %u buffers, not used", n, count);
+        return 0;
+    }
+    return rt_adopt(rt, n, handle);
+}
+#else
+static int late_buffers(void) { return 0; }
+#endif
+
 // ---- GPU path (config gpu_overlay) ----
 // The CPU path above draws into a buffer the display is already scanning. Here the panel is instead copied by the GPU: the game's
 // sceGnmSubmitAndFlipCommandBuffersForWorkload is hooked and one more command buffer is appended to the submit, after the game's own
@@ -1410,13 +1628,15 @@ static void gpu_update(uint32_t flips) {
 
 static void *overlay_thread(void *arg) {
     (void)arg;
+    sceKernelUsleep(1000 * 1000);
+    const int late = g_client != 0 && g_vo_handle < 0; // the game's client already exists a second after the plugin's init: loaded late (PS5)
     for (int i = 0; i < 300 && !g_client; i++)
         sceKernelUsleep(200 * 1000);
-    sceKernelUsleep(3 * 1000 * 1000);
-    for (int i = 0; i < 60 && g_vo_handle < 0; i++)
+    sceKernelUsleep((late ? 1 : 3) * 1000 * 1000);
+    for (int i = 0; i < (late ? 2 : 60) && g_vo_handle < 0; i++)
         sceKernelUsleep(500 * 1000);
-    if (g_vo_handle < 0) {
-        rs_log("OrbiSkate: overlay: no RegisterBuffers call seen (registered before the hook?), giving up");
+    if (g_vo_handle < 0 && !late_buffers()) {
+        rs_log("OrbiSkate: overlay: no RegisterBuffers call seen and no display buffers found, giving up");
         return NULL;
     }
     OrbisKernelEqueue eq;
@@ -1455,7 +1675,12 @@ static void *overlay_thread(void *arg) {
             if (!g_layout.valid) { // first guess, validated on the console of 2026-10-21: display 2D thin, GPU base (a linear attribute: linear)
                 // a PS4 Pro (and a PS5) running the game in Neo mode tiles its display buffers the Neo way: read as base, the panel is scrambled
                 const int neo = sceKernelIsNeoMode() == 1;
-                if (layout_init(&g_layout, g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN, neo))
+                int mode = g_attr.tmode == 1 ? GNM_TM_DISPLAY_LINEAR_ALIGNED : GNM_TM_DISPLAY_2D_THIN;
+#if defined(ADDR_SWAPCHAIN_FLIP)
+                if (g_late_tilemode >= 0)
+                    mode = g_late_tilemode; // late load: the tile mode the game's render targets name
+#endif
+                if (layout_init(&g_layout, mode, neo))
                     g_layout_gen++;
                 if (neo && !g_layout.neo4k)
                     g_detected = 0; // that guess is only validated on a base PS4: let the picture choose (the 4K layout is solved, pixel_offset)
