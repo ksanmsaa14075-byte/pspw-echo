@@ -1376,6 +1376,12 @@ static int late_buffers(void) {
         rs_log("OrbiSkate: overlay late: flip detour failed");
         return 0;
     }
+    if (g_flip_detour.StubSize != sizeof(k_prologue) + 14) { // as install_logging_hook: whole instructions, the 17 checked bytes only
+        g_flip_rec = 0;
+        rs_log("OrbiSkate: overlay late: flip detour displaced %zu bytes, not %zu, restoring", g_flip_detour.StubSize - 14, sizeof(k_prologue));
+        Detour_RestoreFunction(&g_flip_detour);
+        return 0;
+    }
     rs_log("OrbiSkate: overlay late: flip hooked at 0x%lx (displaced %zu bytes)", (unsigned long)fn, g_flip_detour.StubSize - 14);
     for (int i = 0; i < 100 && g_flip_rec; i++) // 120 flips: 2-4 s
         sceKernelUsleep(100 * 1000);
@@ -1635,7 +1641,8 @@ static void *overlay_thread(void *arg) {
     sceKernelUsleep((late ? 1 : 3) * 1000 * 1000);
     for (int i = 0; i < (late ? 2 : 60) && g_vo_handle < 0; i++)
         sceKernelUsleep(500 * 1000);
-    if (g_vo_handle < 0 && !late_buffers()) {
+    // Only on a late load: a PS4 that missed the call for another reason keeps the old behaviour (no flip hook on running code).
+    if (g_vo_handle < 0 && !(late && late_buffers())) {
         rs_log("OrbiSkate: overlay: no RegisterBuffers call seen and no display buffers found, giving up");
         return NULL;
     }

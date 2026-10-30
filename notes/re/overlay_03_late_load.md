@@ -30,9 +30,17 @@ the skater stopped and nothing was drawn. This is the "menu does not draw on PS5
 | video-out handle | `[swapchain+0x44c]` | pushed as the submit's handle (`render_fps60.md` already had it) |
 | flip mode | `[+0xa9] ? 2 : ...` | `0x47fd20`, as in `render_fps60.md` |
 
-PS5 values: handle `0x4e100300`, 3 buffers, `+0x0c` = 3840 and `+0x10` = 2160 (display size; read from a dump, not traced in IDA),
+PS5 values: handle `0x4e100300`, 3 buffers, `+0x0c` = 3840 and `+0x10` = 2160 (display size, see below),
 `+0x1c` = 59.94 (float). The presented objects are distinct per buffer and stable (120 flips, 0 changes). The swap chain holds three
 pointers at `+0x80/+0x88/+0x90`, `0x1f0` apart.
+
+## Display size and buffer count — confidence `sûr` (IDA, eboot_129.i64)
+
+The swap chain constructor `sub_4B2690` (renamed `rs_swapchain_ctor`, the only function storing the vtable `qword_BC036A8` that
+writes the fields): `*(u64 *)(sc + 0x0c) = SceVideoOutResolutionStatus.{fullWidth, fullHeight}` (from
+`sceVideoOutGetResolutionStatus` on the handle it stores at `+0x44c`) when `[sc+0x0c]` or `[sc+0x10]` is outside 1..16384:
+`+0x0c` is the width, `+0x10` the height. The same function sizes the flip command buffers `"gfxFlipDcb"` as
+`[sc+0x468] (296) * [sc+0x14]`: `+0x14` is the buffer count. It also zeroes `+0x458` (the flip's frame counter).
 
 ## Recovery (`late_buffers`, `overlay.c`)
 
