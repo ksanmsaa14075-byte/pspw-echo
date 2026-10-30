@@ -4,6 +4,8 @@
 #include "features/discord/discord.h"
 #include "plugin/notify.h"
 
+#include <orbis/SystemService.h>
+
 // The OrbiSkate application on discord.com/developers (Social SDK on, Public Client on: no secret in the plugin). Its
 // Rich Presence art asset "orbiskate" is the picture, sent by its ID: the Discord app turns an asset's name into its ID for
 // a local status, a headless session takes the ID as is (by name: a "?" picture, console test 2026-10-30). ID from
@@ -24,7 +26,7 @@
 #define DISCORD_MIN_GAP_US (15u * 1000000u)
 
 static volatile int s_state = DISCORD_UNLINKED;
-static volatile int s_link_req, s_unlink_req;
+static volatile int s_link_req, s_unlink_req, s_quit_req, s_running;
 static char s_code[16];
 static const char *volatile s_status = "Not linked";
 static char s_access[128], s_refresh[128];
@@ -47,6 +49,18 @@ const char *discord_link_code(void) { return s_state == DISCORD_LINKING && s_cod
 const char *discord_status_text(void) { return s_status; }
 void discord_request_link(void) { s_link_req = 1; }
 void discord_request_unlink(void) { s_unlink_req = 1; }
+
+static void quit_now(void) {
+    rs_log("OrbiSkate: quit from the menu");
+    sceSystemServiceLoadExec("exit", NULL);
+}
+// The Discord thread clears the status first: a game the system closed cannot, and the status would stay up 20 min.
+void discord_quit(void) {
+    if (s_running)
+        s_quit_req = 1;
+    else
+        quit_now();
+}
 
 // `"key": "value"` or `"key": number` anywhere in a reply (Discord puts a space after the colon in its OAuth replies, not
 // in the others). Values read here never hold an escape.
@@ -162,7 +176,7 @@ static int link_console(void) {
     snprintf(body, sizeof(body), "client_id=" DISCORD_APP_ID "&grant_type=urn%%3Aietf%%3Aparams%%3Aoauth%%3Agrant-type%%3Adevice_code&device_code=%s",
              device);
     uint64_t deadline = sceKernelGetProcessTime() + (uint64_t)expires * 1000000u;
-    while (sceKernelGetProcessTime() < deadline && !s_unlink_req && cfg_enabled("discord")) {
+    while (sceKernelGetProcessTime() < deadline && !s_unlink_req && !s_quit_req && cfg_enabled("discord")) {
         sceKernelUsleep((unsigned)interval * 1000000u);
         st = rs_http(1, DISCORD_API "/oauth2/token", DISCORD_FORM, body, NULL, s_reply, sizeof(s_reply), DISCORD_TIMEOUT_US);
         if (st == 200 && take_tokens(s_reply)) {
@@ -258,8 +272,15 @@ static void *discord_thread(void *arg) {
     }
     Presence sent = {0};
     uint64_t sent_at = 0;
+    s_running = 1;
     for (;;) {
-        sceKernelUsleep(1000 * 1000);
+        for (int i = 0; i < 10 && !s_quit_req; i++)
+            sceKernelUsleep(100 * 1000);
+        if (s_quit_req) {
+            s_quit_req = 0;
+            end_session();
+            quit_now();
+        }
         if (s_unlink_req) {
             s_unlink_req = s_link_req = 0;
             end_session();

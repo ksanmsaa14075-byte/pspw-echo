@@ -697,6 +697,18 @@ static void draw_home_page(void) {
                   "previous build is kept as orbiskate.prx.bak.",
                   false))
         update_request_check();
+    // Quitting from here clears the Discord status first (features/discord/); the PS button's Close leaves it up 20 min.
+    // Two presses: the first one only arms it, for 3 s.
+    place(2);
+    static double s_quit_armed = -10;
+    const bool armed = ImGui::GetTime() - s_quit_armed < 3;
+    if (home_tile("##quit", "QUIT GAME", armed ? "Press Cross again to quit" : "Clears the Discord status, then closes skate.",
+                  ImVec2(width * 3 + gap * 2, size.y), true, armed, "Closes the game. Unsaved progress is lost.", false)) {
+        if (armed)
+            discord_quit();
+        else
+            s_quit_armed = ImGui::GetTime();
+    }
 }
 
 // ReSkate's multiplayer pages (Extension/UI/Overlay/multiplayer_lobbies.cpp, multiplayer_menu.cpp host_page,

@@ -18,3 +18,4 @@ const char *discord_link_code(void); // the code to type, NULL when none is show
 const char *discord_status_text(void);
 void discord_request_link(void);
 void discord_request_unlink(void);
+void discord_quit(void); // menu: clears the status (if any), then closes the game
