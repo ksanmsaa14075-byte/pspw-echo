@@ -89,16 +89,18 @@ static int is_high_cam(const char *key) {
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
     int location = group_location(group);
-    // Diagnostic (replay editor's Advanced Edit shows no camera or effect options): which Replay* options the game reads.
+    // Diagnostic (replay editor's Advanced Edit shows no camera or effect options): the Replay* options the game reads, and
+    // every key the group does not hold.
     static volatile uint32_t replay_logged;
-    if (key && key[0] == 'R' && key[1] == 'e' && key[2] == 'p' && key[3] == 'l' && key[4] == 'a' && key[5] == 'y' &&
-        __sync_fetch_and_add(&replay_logged, 1) < 80) {
+    int missing = result == (const NativeValue *)(group + ADDR_PROFILE_SETTINGS_GROUP_EMPTY_BOX);
+    if (key && (missing || (key[0] == 'R' && key[1] == 'e' && key[2] == 'p' && key[3] == 'l' && key[4] == 'a' && key[5] == 'y')) &&
+        __sync_fetch_and_add(&replay_logged, 1) < 120) {
         char name[48] = "?";
         double value = 0;
         int kind = native_value(result, &value);
         read_cstr((uint64_t)key, name, sizeof(name));
-        rs_log("OrbiSkate: [+%lu ms] native settings: read '%s' location %d kind %d value %g", elapsed_ms(), name, location, kind,
-               value);
+        rs_log("OrbiSkate: [+%lu ms] native settings: read '%s' location %d %s kind %d value %g", elapsed_ms(), name, location,
+               missing ? "MISSING" : "held", kind, value);
     }
     SaveDbNativeOption saved;
     double current;
@@ -136,9 +138,14 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
         char name[48] = "?";
         if (key)
             read_cstr((uint64_t)key, name, sizeof(name));
-        if (__sync_fetch_and_add(&other_logged, 1) < 120)
-            rs_log("OrbiSkate: [+%lu ms] native settings: write '%s' group 0x%lx location %d changed %d not saved", elapsed_ms(),
-                   name, (unsigned long)group, location, (int)changed);
+        // Why the setter refused (0x207b88b): key not in the group, or held under another type; else the value was the same.
+        const NativeValue *held = native_get(group, key);
+        const char *why = changed ? "" : held == (const NativeValue *)(group + ADDR_PROFILE_SETTINGS_GROUP_EMPTY_BOX) ? " (MISSING)"
+                                       : held && readable((uint64_t)held, sizeof(*held), NULL, NULL) && held->type != type ? " (type)"
+                                                                                                                           : " (same)";
+        if (__sync_fetch_and_add(&other_logged, 1) < 200)
+            rs_log("OrbiSkate: [+%lu ms] native settings: write '%s' group 0x%lx location %d changed %d%s not saved", elapsed_ms(),
+                   name, (unsigned long)group, location, (int)changed, why);
         return changed;
     }
     o.location = location;
