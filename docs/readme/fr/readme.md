@@ -114,7 +114,9 @@ session, avec le nombre de joueurs. Pas besoin d'**Online**, seulement d'une con
 2. Ouvrez **discord.com/activate** connecté à votre compte Discord et saisissez le code affiché (notification et menu).
    La console reste liée à ce compte ; **Unlink Discord** l'oublie.
 
-**Discord status** coupe l'affichage sans délier. Le statut disparaît au plus tard 20 minutes après la fermeture du jeu.
+**Discord status** coupe l'affichage sans délier. Pour quitter, utilisez **QUIT GAME** sur la page d'accueil du menu (deux
+appuis) : le statut Discord est effacé aussitôt, puis le jeu se ferme. Fermé autrement (bouton PS, mode repos), la PS4 ne
+laisse pas le plugin l'effacer, et Discord ne le retire que 20 minutes plus tard.
 
 ### 60 fps (éditeur de replay désactivé)
 

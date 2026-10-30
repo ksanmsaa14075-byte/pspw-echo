@@ -114,7 +114,9 @@ with its player count. It does not need **Online**, only an internet connection.
 2. Open **discord.com/activate** while logged in to your Discord account and type the code shown (notification and menu).
    The console stays linked to that account; **Unlink Discord** forgets it.
 
-**Discord status** turns it off without unlinking. The status is gone at most 20 minutes after the game closes.
+**Discord status** turns it off without unlinking. To quit, use **QUIT GAME** on the menu's home page (press it twice): it
+clears your Discord status at once, then closes the game. Closed any other way (PS button, rest mode), the PS4 gives the
+plugin no chance to clear it, and Discord drops it only 20 minutes later.
 
 ### Settings
 
