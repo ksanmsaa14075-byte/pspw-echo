@@ -35,7 +35,9 @@ uint64_t settings_object(uint64_t type, uint64_t *cache) {
 //   EnableNeighborhoodRank (neighborhoods), BoardWearEnabled (board wear, notes/re/progression_board_wear.md);
 // - the groups of Extension/Settings/gameplay_settings_override.cpp, off by default as there: gameplay_progression,
 //   gameplay_dev_menus and party_collision (ReSkate's player_collision). gameplay_activities is on: without it the
-//   challenges have no marker in the world nor on the map (user report of 2026-10-23);
+//   challenges have no marker in the world nor on the map (user report of 2026-10-23). UseDevEnabledActivities stays the
+//   game's (0, as ReSkate): with it on, the dev prototypes showed (QualifierPrototype_02..05 at Skatepark Rolling Waves,
+//   Plot-014-Qualifier-01_Prototype at Bonski Skatepark, console 2026-10-30);
 // - client_tick.cpp apply_throwdown_modes (throwdown_modes): S.K.A.T.E., Spot Battle and the host's parameter panel
 //   on the throwdown picker, which retail gets from live config, and a 1 s join countdown (nobody to wait for offline);
 // - client_tick.cpp apply_local_connection_timeouts (local_timeouts): the game's connection is a loopback to the world
@@ -64,7 +66,6 @@ static const struct {
     {"local_bus_stops", "setting_fast_travel_points_enabled", ADDR_ADVANCE_SETTINGS_TYPE, 0x30, 1},
     {"unlock_neighborhoods", "setting_enable_neighborhood_rank", ADDR_PROGRESSION_SETTINGS_TYPE, 0x28, 1},
     {"gameplay_activities", "setting_force_all_activities_enabled", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
-    {"gameplay_activities", "setting_use_dev_enabled_activities", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
     {"gameplay_activities", "setting_enable_quest_system", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
     {"gameplay_activities", "setting_enable_action_system", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},
     {"gameplay_activities", "setting_enable_narrative", ADDR_ACTIVITY_SETTINGS_TYPE, 0x98, 1},

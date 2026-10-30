@@ -42,3 +42,9 @@ Hook installed (`gameplay_activities installed at 0x24d2380`), not a single `dev
 `ID_CHALLENGE_TYPE_QUAL` prompt still there (user screenshots). Either this function never sees those activities, or it
 sees them under another name (prefab names are lower case; the filter was case-sensitive). Next build: case-insensitive
 filter and every distinct name the hook gets logged once (`activity schedule '<name>': native|dev prototype, returned N`).
+
+## Console 2026-10-30 (304999d): never called — not the gate, hook removed
+
+Not one `activity schedule` line in the whole session (Rolling Waves and Bonski visited, prototypes still there). The
+function is not on the path of these activities; the hook and the `activity_schedule_enabled` site are gone. Next lead:
+`UseDevEnabledActivities` (+0x86) left at the game's 0 (`engine_settings.c`).

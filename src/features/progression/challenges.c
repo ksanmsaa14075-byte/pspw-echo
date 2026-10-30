@@ -12,8 +12,8 @@ typedef void (*delegate_manager_fn)(uint64_t *, const uint64_t *, int);
 typedef void (*challenge_invoke_fn)(uint64_t *, uint64_t *);
 typedef void (*request_create_fn)(uint64_t *, uint64_t);
 typedef void (*error_construct_fn)(uint64_t *, uint32_t, const char *);
-static Detour g_challenge_detour[10];
-static volatile int g_challenge_hook_installed[10];
+static Detour g_challenge_detour[9];
+static volatile int g_challenge_hook_installed[9];
 
 #define RS_MAX_PENDING_CHALLENGES 8
 #define RS_MAX_CHALLENGE_PLAYERS 16
@@ -269,7 +269,8 @@ typedef uint8_t (*challenge_available_fn)(const char *const *);
 // An id outside the local catalog, logged once each (the 32-line caps hid them): the world challenges with no catalog entry
 // (Bonski Skatepark's ID_CHALLENGE_PLOT14_QUALPROTO_001, "<n>m" markers in San Van, report of 2026-10-29) are looked for here.
 // ponytail: unlocked table, a racing duplicate line is harmless.
-static int first_seen(char seen[128][64], const char *name) {
+static int first_native(const char *name) {
+    static char seen[128][64];
     for (int i = 0; i < 128; i++) {
         if (strcmp(seen[i], name) == 0)
             return 0;
@@ -279,10 +280,6 @@ static int first_seen(char seen[128][64], const char *name) {
         }
     }
     return 0;
-}
-static int first_native(const char *name) {
-    static char seen[128][64];
-    return first_seen(seen, name);
 }
 
 static uint8_t challenge_available_hook(const char *const *id) {
@@ -337,33 +334,6 @@ static uint8_t service_has_hook(uint64_t service, const char *const *id) {
     if (name[0] && first_native(name))
         rs_log("OrbiSkate: [+%lu ms] challenge service has '%s': native, returned %u", elapsed_ms(), name, has);
     return has;
-}
-
-// rs_activity_schedule_enabled(sched, idx, ...): an activity off the live set is enabled only by ForceAllActivitiesEnabled,
-// which gameplay_activities sets (the challenges' markers need it). It also enabled the dev prototypes: bare "4m"
-// markers at Skatepark Rolling Waves (QualifierPrototype_02..05) and ID_CHALLENGE_TYPE_QUAL at Bonski Skatepark
-// (Plot-014-Qualifier-01_Prototype), console 2026-10-30. Those names get the answer ForceAll = 0 gives.
-// notes/re/progression_activity_schedule_enabled.md
-static int has_word(const char *s, const char *w) {
-    for (size_t n = strlen(w); *s; s++)
-        if (strncasecmp(s, w, n) == 0)
-            return 1;
-    return 0;
-}
-typedef uint8_t (*schedule_enabled_fn)(uint64_t, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t, uint32_t);
-static uint8_t schedule_enabled_hook(uint64_t sched, uint32_t idx, uint32_t a3, uint32_t a4, uint64_t a5, uint64_t a6, uint32_t a7) {
-    // The game's own reads, past its own bound check (called often: no readable() system calls here).
-    const uint64_t *s = (const uint64_t *)sched;
-    const char *name = idx < (uint32_t)((s[78] - s[77]) >> 5) ? ((const char *const *)s[73])[idx] : NULL;
-    // ponytail: name filter, any case (prefab names are lower case); a per-activity list if a real activity ever carries one of these words.
-    const int dev = name && (has_word(name, "prototype") || has_word(name, "test"));
-    const uint8_t enabled = dev ? 0 : ((schedule_enabled_fn)g_challenge_detour[9].StubPtr)(sched, idx, a3, a4, a5, a6, a7);
-    // Console 2026-10-30 (6f42754): no prototype was blocked here; every name seen is logged once to learn what this function gets.
-    static char seen[128][64];
-    if (name && strlen(name) < 64 && first_seen(seen, name))
-        rs_log("OrbiSkate: [+%lu ms] activity schedule '%s': %s, returned %u", elapsed_ms(), name, dev ? "dev prototype, left disabled" : "native",
-               enabled);
-    return enabled;
 }
 
 void hook_challenge_requests(void) {
@@ -428,11 +398,6 @@ void hook_challenge_requests(void) {
     if (cfg_enabled("local_challenges"))
         install_logging_hook("local_challenges", "challenge_service_has", &g_challenge_detour[8], (void *)service_has_hook, has,
                              sizeof(has), &g_challenge_hook_installed[8]);
-    // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0x1c8  (20 bytes, no RIP use)
-    static const uint8_t schedule[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                         0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x01, 0x00, 0x00};
-    install_logging_hook("gameplay_activities", "activity_schedule_enabled", &g_challenge_detour[9], (void *)schedule_enabled_hook,
-                         schedule, sizeof(schedule), &g_challenge_hook_installed[9]);
     if (cfg_enabled("local_challenges"))
         install_logging_hook("local_challenges", "challenge_available", &g_challenge_detour[3], (void *)challenge_available_hook,
                              available, sizeof(available), &g_challenge_hook_installed[3]);
