@@ -35,3 +35,10 @@ Detour: 20 bytes displaced (`push rbp; mov rbp,rsp; push r15..r12; push rbx; sub
 
 `gameplay_activities`: a name containing `Prototype` or `Test` → false (the path ForceAll = 0 takes for an activity off
 the live set), each such name logged once; anything else → the original.
+
+## Console 2026-10-30 (6f42754): no prototype blocked
+
+Hook installed (`gameplay_activities installed at 0x24d2380`), not a single `dev prototype` line, the markers and the
+`ID_CHALLENGE_TYPE_QUAL` prompt still there (user screenshots). Either this function never sees those activities, or it
+sees them under another name (prefab names are lower case; the filter was case-sensitive). Next build: case-insensitive
+filter and every distinct name the hook gets logged once (`activity schedule '<name>': native|dev prototype, returned N`).

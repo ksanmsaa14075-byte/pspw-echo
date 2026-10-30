@@ -344,19 +344,26 @@ static uint8_t service_has_hook(uint64_t service, const char *const *id) {
 // markers at Skatepark Rolling Waves (QualifierPrototype_02..05) and ID_CHALLENGE_TYPE_QUAL at Bonski Skatepark
 // (Plot-014-Qualifier-01_Prototype), console 2026-10-30. Those names get the answer ForceAll = 0 gives.
 // notes/re/progression_activity_schedule_enabled.md
+static int has_word(const char *s, const char *w) {
+    for (size_t n = strlen(w); *s; s++)
+        if (strncasecmp(s, w, n) == 0)
+            return 1;
+    return 0;
+}
 typedef uint8_t (*schedule_enabled_fn)(uint64_t, uint32_t, uint32_t, uint32_t, uint64_t, uint64_t, uint32_t);
 static uint8_t schedule_enabled_hook(uint64_t sched, uint32_t idx, uint32_t a3, uint32_t a4, uint64_t a5, uint64_t a6, uint32_t a7) {
     // The game's own reads, past its own bound check (called often: no readable() system calls here).
     const uint64_t *s = (const uint64_t *)sched;
     const char *name = idx < (uint32_t)((s[78] - s[77]) >> 5) ? ((const char *const *)s[73])[idx] : NULL;
-    // ponytail: name filter; a per-activity list if a real activity ever carries one of these words.
-    if (name && (strstr(name, "Prototype") || strstr(name, "Test"))) {
-        static char seen[128][64];
-        if (strlen(name) < 64 && first_seen(seen, name))
-            rs_log("OrbiSkate: [+%lu ms] activity '%s': dev prototype, left disabled", elapsed_ms(), name);
-        return 0;
-    }
-    return ((schedule_enabled_fn)g_challenge_detour[9].StubPtr)(sched, idx, a3, a4, a5, a6, a7);
+    // ponytail: name filter, any case (prefab names are lower case); a per-activity list if a real activity ever carries one of these words.
+    const int dev = name && (has_word(name, "prototype") || has_word(name, "test"));
+    const uint8_t enabled = dev ? 0 : ((schedule_enabled_fn)g_challenge_detour[9].StubPtr)(sched, idx, a3, a4, a5, a6, a7);
+    // Console 2026-10-30 (6f42754): no prototype was blocked here; every name seen is logged once to learn what this function gets.
+    static char seen[128][64];
+    if (name && strlen(name) < 64 && first_seen(seen, name))
+        rs_log("OrbiSkate: [+%lu ms] activity schedule '%s': %s, returned %u", elapsed_ms(), name, dev ? "dev prototype, left disabled" : "native",
+               enabled);
+    return enabled;
 }
 
 void hook_challenge_requests(void) {
