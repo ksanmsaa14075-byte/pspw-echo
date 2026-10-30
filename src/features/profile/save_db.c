@@ -487,6 +487,7 @@ static void *save_thread(void *arg) {
     load_challenge_progress(db);
     load_quests(db);
     load_rip_score(db);
+    load_selected_preset(db);
     load_entitlements(db);
     load_native_options(db);
     sqlite3 *objects_db = open_placements();
@@ -509,6 +510,7 @@ static void *save_thread(void *arg) {
         flush_challenge_progress(db);
         flush_quests(db);
         flush_rip_score(db);
+        flush_selected_preset(db);
         flush_entitlements(db);
         flush_native_options(db);
         flush_placements(objects_db);

@@ -134,6 +134,12 @@ int save_db_placed_objects(const char *map, SaveDbPlacedObject *out, int max);
 // Replaces the saved layout of `map` (thread-safe, written by the save thread). Returns 0 if not kept.
 int save_db_set_placed_objects(const char *map, const SaveDbPlacedObject *objects, int count);
 
+// Selected skater preset (ReSkate Store::selected_cosmetic_preset, customization.selected_preset_index). Thread-safe.
+// The saved index (0 when none was saved, or without a database), -1 while loading.
+int save_db_selected_preset(void);
+// Saves the index (0..9) if it changed. Returns 0 if refused (database not loaded, bad index).
+int save_db_set_selected_preset(int index);
+
 // 1 once the save thread has loaded the database (the get/record functions are live), else 0.
 int save_db_ready(void);
 

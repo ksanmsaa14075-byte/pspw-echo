@@ -5,7 +5,8 @@
 // unlock_slots=1: ReSkate Extension/Skater/skater_slot_override.cpp. Offline the preset selector has no slot to add:
 // like the live game, three presets are free and ten exist (the rest stay locked: extra slots were bought). Settings
 // first, then the slot count once the preset UI bindings exist, then a first selection if none is made
-// (notes/re/skater_slot_override.md).
+// (notes/re/skater_slot_override.md). The slot the player picks is saved (save_db_preset.c) and is the first selection
+// after the next start, as ReSkate (local_customization_selected_preset, observe_local_customization_selection).
 
 #if defined(ADDR_SETTINGS_REGISTRY)
 #define RS_SLOT_TARGET 10
@@ -82,7 +83,10 @@ void maintain_skater_slots(void) {
                (unsigned long)manager, count, (unsigned)stall_u32(manager + 0x150));
     }
     // A first selection builds every slot up to it from its saved outfit; never replace a selection the game made.
-    if (!stall_u64(manager + 0x1b0) || selected_slot(manager, s_value) != -1) {
+    int32_t selected = selected_slot(manager, s_value);
+    if (!stall_u64(manager + 0x1b0) || selected != -1) {
+        if (selected >= 0 && cfg_enabled("save_db"))
+            save_db_set_selected_preset(selected); // records a change only
         if (s_logged_manager != manager) {
             s_logged_manager = manager;
             rs_log("OrbiSkate: [+%lu ms] skater_slots: manager 0x%lx, %u slot(s), selected %d", elapsed_ms(),
@@ -100,9 +104,14 @@ void maintain_skater_slots(void) {
     uint64_t appearance = stall_u64(g_base + ADDR_APPEARANCE_MANAGER);
     if (!appearance || appearance == ~0ull || !readable(appearance, 8, NULL, NULL))
         return;
-    s_select(manager, 0);
-    rs_log("OrbiSkate: [+%lu ms] skater_slots: first selection on manager 0x%lx: slot %d", elapsed_ms(),
-           (unsigned long)manager, selected_slot(manager, s_value));
+    // The saved slot: wait for the save thread to load it (without save_db, slot 0).
+    int saved = cfg_enabled("save_db") ? save_db_selected_preset() : 0;
+    if (saved < 0)
+        return;
+    uint32_t index = (uint32_t)saved < stall_u32(manager + 0x150) ? (uint32_t)saved : 0;
+    s_select(manager, index);
+    rs_log("OrbiSkate: [+%lu ms] skater_slots: first selection on manager 0x%lx: slot %u asked (saved %d), slot %d selected",
+           elapsed_ms(), (unsigned long)manager, (unsigned)index, saved, selected_slot(manager, s_value));
 }
 #else
 void maintain_skater_slots(void) {}
