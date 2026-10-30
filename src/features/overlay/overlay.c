@@ -825,6 +825,22 @@ static int page_tile(const uint32_t *px, uint32_t t, uint32_t tile[64]) {
     return drawn;
 }
 
+// The same tile on the PS4 Pro 4K display (x2, whole tile rows inside the page): each sheet pixel a 2x2 block, no table but the
+// in-tile order. page_tile took 11..17 ms a flip there, up to 28 (Tatsuki's log of 2026-10-30, 4K HDR): the scan-out overtook the
+// writes and the page flickered; the panel, built this way, is ~4 ms. Returns 0 if the tile is not such a one (page_tile then).
+static int page_tile_x2(const uint32_t *px, uint32_t t, uint32_t tile[64], const uint8_t *order) {
+    const uint32_t x = t % g_page_cols * 8, r = t / g_page_cols * 8;
+    if (g_page_sx[1] != 0 || g_page_sy[r] < 0 || g_page_sy[r + 1] != g_page_sy[r] || g_page_sy[r + 7] != g_page_sy[r] + 3)
+        return 0; // also the first and last tile rows, where the page starts or ends mid-tile
+    const uint32_t *b = px + g_page_sy[r] * RS_PAGE_W + x / 2;
+    for (int dy = 0; dy < 8; dy++, b += (dy & 1) ? 0 : RS_PAGE_W) {
+        const uint8_t *o = order + dy * 8;
+        tile[o[0]] = tile[o[1]] = b[0], tile[o[2]] = tile[o[3]] = b[1];
+        tile[o[4]] = tile[o[5]] = b[2], tile[o[6]] = tile[o[7]] = b[3];
+    }
+    return 1;
+}
+
 // Ui thread: the band of `src` (the RGBA page) into the band rows of `dst`, tile after tile in the order of g_band_tiles, each tile's
 // pixels where the display stores them (g_intra). A pixel with no alpha becomes 0 (to_display never gives 0): the game's picture stays.
 static void band_convert(page_sheet *sh, const uint32_t *src) {
@@ -1003,11 +1019,15 @@ static void draw_page(uint8_t *buf) {
         write_sheet(buf, sh->px, RS_PAGE_W, 0, y0, RS_PAGE_W, RS_PAGE_H);
         return;
     }
+    uint8_t order[64]; // g_intra in dwords (g_intra_block: 64 distinct dwords of one 256-byte block)
+    for (int i = 0; i < 64; i++)
+        order[i] = (uint8_t)(g_intra[i] >> 2);
     for (uint32_t k = 0; k < g_band_n && g_page_scaled; k++) { // the whole page, tile by tile
         if (!sh->fill[k])
             continue;
         uint32_t tile[64];
-        page_tile(sh->px, g_band_tiles[k].idx, tile);
+        if (!page_tile_x2(sh->px, g_band_tiles[k].idx, tile, order))
+            page_tile(sh->px, g_band_tiles[k].idx, tile);
         if (sh->fill[k] == 2)
             memcpy(buf + g_band_tiles[k].off, tile, 256);
         else
