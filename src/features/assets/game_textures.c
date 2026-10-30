@@ -377,9 +377,11 @@ static int layout_offsets(const Layout *l, uint32_t w, uint32_t h, uint32_t unit
 // Level 0 as RGBA (R in the lowest byte) at half size, `(w / 2) * (h / 2) * 4` bytes (malloc'd): 4 samples of each 4x4 block. The map
 // pictures are shown at 320 x 190 and the layout test needs no more; the console's heap, in the world, has no room for 3.7 MB.
 static uint8_t *decode_level0(const uint8_t *chunk, const uint64_t *offs, Codec codec, uint32_t w, uint32_t h) {
+    // Static, not malloc: on a PS4 Pro at 4K the heap had no room left for it after the first two pictures (Tatsuki's log of
+    // 2026-10-30: [2]..[4] "decode failed" on every layout). One worker thread, one picture at a time.
+    static uint8_t out[1280 / 2 * 720 / 2 * 4];
     const uint32_t bw = (w + 3) / 4, bh = (h + 3) / 4, hw = w / 2, hh = h / 2;
-    uint8_t *out = malloc((size_t)hw * hh * 4);
-    if (!out)
+    if ((size_t)hw * hh * 4 > sizeof(out))
         return NULL;
     uint8_t tile[4 * 4 * 4];
     for (uint32_t by = 0; by < bh; by++)
@@ -528,7 +530,6 @@ static int load_picture(int index) {
             continue;
         }
         const uint64_t rough = roughness(rgba, width / 2, height / 2);
-        free(rgba);
         rs_log("OrbiSkate: game textures: [%d] layout %s roughness %lu", index, k_layouts[li].name, (unsigned long)rough);
         if (rough < best)
             best = rough, best_layout = (int)li;
@@ -552,7 +553,7 @@ static int load_picture(int index) {
     }
     ok = 1;
 out:
-    free(header_raw), free(hdr), free(chunk_raw), free(chunk), free(best_rgba), free(offs);
+    free(header_raw), free(hdr), free(chunk_raw), free(chunk), free(offs);
     bundle_free(&bu);
     return ok;
 }
