@@ -52,7 +52,8 @@ static int32_t voreg_hook(int32_t handle, int32_t start, void *const *addrs, int
 // found by trying the display modes and keeping the one that gives a smooth picture (detect_tiling).
 typedef struct {
     int mode, gpu, valid; // GnmTileMode, GnmGpuMode
-    int neo4k;            // PS4 Pro 4K display buffer: the GPU address library alone misplaces whole tiles, see pixel_offset
+    int neo4k;            // PS4 Pro 4K display buffer: the panel is drawn x2
+    int perm;             // RS_PERM_* corrections of the address library's answer, see neo_x
     GpaSurfaceContext ctx;
     uint32_t pitch;
     uint64_t size;
@@ -60,12 +61,16 @@ typedef struct {
 static layout g_layout;
 static volatile int g_layout_gen; // bumped when the layout changes: the panel offsets are rebuilt
 
+// Detection candidates above a GnmTileMode: the same mode read through the Neo permutations of pixel_offset.
+#define RS_PERM_TILES 0x100 // micro tile order 0, 2, 3, 1
+#define RS_PERM_ROWS 0x200  // 32-pixel block pairs swapped in rows 1 and 2 (mod 4)
+
 static int layout_init(layout *l, int mode, int gpu) {
     GpaTilingParams tp;
     GpaSurfaceInfo si;
     memset(&tp, 0, sizeof(tp));
     memset(l, 0, sizeof(*l));
-    tp.tilemode = (GnmTileMode)mode;
+    tp.tilemode = (GnmTileMode)(mode & 0xff);
     tp.mingpumode = (GnmGpuMode)gpu;
     tp.linearwidth = g_attr.pixelPitch ? g_attr.pixelPitch : g_attr.width;
     tp.linearheight = g_attr.height;
@@ -77,6 +82,7 @@ static int layout_init(layout *l, int mode, int gpu) {
         return 0;
     l->mode = mode, l->gpu = gpu, l->pitch = si.pitch, l->size = si.surfacesize, l->valid = 1;
     l->neo4k = mode == GNM_TM_DISPLAY_2D_THIN && gpu == GNM_GPU_NEO && g_attr.width == 3840;
+    l->perm = l->neo4k ? RS_PERM_TILES | RS_PERM_ROWS : mode & (RS_PERM_TILES | RS_PERM_ROWS);
     return 1;
 }
 
@@ -85,20 +91,23 @@ static int layout_init(layout *l, int mode, int gpu) {
 // PS4 Pro, 3840x2160, display 2D thin read the Neo way: found by solving a raw dump of the buffer (ppl_logs/display_dump.raw, 2026-10-27), then
 // checked by redrawing the dump (the picture, HUD text included, comes out clean). Two permutations of the address library's answer, both along x:
 // the 8x8 micro tiles of every group of four columns come in the order 0, 2, 3, 1; and in the rows of 32 pixels whose index is 1 or 2 (mod 4)
-// the 32-pixel blocks swap in pairs. Not validated on a 1080p Neo buffer, where the plain layout is kept.
-static uint32_t neo4k_x(uint32_t x, uint32_t y) {
+// the 32-pixel blocks swap in pairs. On a 1080p Neo buffer (PS5 photo of 2026-10-30: the panel's small blocks scrambled with the plain
+// layout) the permutations are detection candidates (k_modes), not assumed.
+static uint32_t neo_x(uint32_t x, uint32_t y, int perm) {
     static const uint8_t k_order[4] = {0, 2, 3, 1};
     uint32_t row = (y >> 5) & 3;
-    if (row == 1 || row == 2)
+    if ((perm & RS_PERM_ROWS) && (row == 1 || row == 2))
         x ^= 32;
+    if (!(perm & RS_PERM_TILES))
+        return x;
     uint32_t tile = x >> 3;
     return (((tile & ~3u) + k_order[tile & 3]) << 3) | (x & 7);
 }
 
 static uint64_t pixel_offset(const layout *l, uint32_t x, uint32_t y) {
     uint64_t off = 0, bits = 0;
-    if (l->neo4k)
-        x = neo4k_x(x, y);
+    if (l->perm)
+        x = neo_x(x, y, l->perm);
     if (sceGpaComputeSurfaceCoord(&off, &bits, &l->ctx, x, y, 0, 0) != GPA_ERR_OK || off + 4 > l->size)
         return ~0ull;
     return off;
@@ -110,7 +119,8 @@ static const struct {
 } k_modes[] = {{GNM_TM_DISPLAY_LINEAR_ALIGNED, "linear-aligned"}, {GNM_TM_DISPLAY_1D_THIN, "1d-thin"}, {GNM_TM_DISPLAY_2D_THIN, "2d-thin"},
                // PS4 Pro (testers' photo of 2026-10-27): display 2D thin read the Neo way still scrambled the panel's small blocks
                {GNM_TM_DISPLAY_THIN_PRT, "thin-prt"}, {GNM_TM_DISPLAY_2D_THIN_PRT, "2d-thin-prt"}, {GNM_TM_THIN_1D_THIN, "thin 1d-thin"},
-               {GNM_TM_THIN_2D_THIN, "thin 2d-thin"}};
+               {GNM_TM_THIN_2D_THIN, "thin 2d-thin"}, {GNM_TM_DISPLAY_2D_THIN | RS_PERM_TILES, "2d-thin tile order"},
+               {GNM_TM_DISPLAY_2D_THIN | RS_PERM_TILES | RS_PERM_ROWS, "2d-thin tile order + rows"}};
 
 // Coherence of the picture read through a layout: the sum of differences between a pixel and its right and lower neighbours (near), against
 // the same with pixels 24 away (far). A correct layout reads a picture, so near is much smaller than far; a wrong one reads scrambled memory,
