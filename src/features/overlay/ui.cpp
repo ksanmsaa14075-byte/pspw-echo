@@ -180,7 +180,6 @@ static void render(ImDrawData *dd) {
 extern "C" {
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
-void overlay_map_fetch(const char *slug); // overlay.c
 int game_map_picture(int index, uint32_t *out); // features/assets/game_textures.c
 extern "C" int travel_destination_count(void);
 extern "C" const char *travel_destination_id(int index);
@@ -379,8 +378,8 @@ extern "C" void rs_ui_travel_tick(void) {
 // A map picture scaled to cover w x h (centre crop, bilinear), decoded once. R in the lowest byte, like g_page.
 #define RS_MAP_W 320
 #define RS_MAP_H 190
-// The pictures are PNG files read at run time, not built in: /data/OrbiSkate/maps/<slug>.png, downloaded from the assets repository when
-// missing (overlay_map_fetch). A custom map's mod icon.png goes through the same decode, from its own path.
+// The pictures come from the game's own files (game_map_picture); else a PNG file /data/OrbiSkate/maps/<slug>.png. A custom map's mod
+// icon.png goes through the same decode, from its own path.
 static const char *const k_map_slug[5] = {"isle_of_grom", "san_vansterdam", "stadium_1", "stadium_2", "super_ultra_mega_resort"};
 static void blit_map(int i, int x0, int y0) {
     static uint32_t scaled[5][RS_MAP_W * RS_MAP_H];
@@ -390,7 +389,7 @@ static void blit_map(int i, int x0, int y0) {
     const uint64_t now = sceKernelGetProcessTime();
     if (!from_game[i] && game_map_picture(i, scaled[i]))
         from_game[i] = state[i] = 1;
-    if (state[i] == 0 && now - tried[i] > 2000000u) { // no picture yet: a PNG file (a custom map's icon.png later), else the assets repository
+    if (state[i] == 0 && now - tried[i] > 2000000u) { // no picture from the game yet: a PNG file (a custom map's icon.png later)
         tried[i] = now;
         char path[96];
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", k_map_slug[i]);
@@ -399,8 +398,6 @@ static void blit_map(int i, int x0, int y0) {
         const size_t size = f ? fread(file, 1, sizeof(file), f) : 0;
         if (f)
             fclose(f);
-        if (!size)
-            overlay_map_fetch(k_map_slug[i]);
         int w, h, n;
         unsigned char *rgba = size ? stbi_load_from_memory(file, (int)size, &w, &h, &n, 4) : nullptr;
         if (rgba) {

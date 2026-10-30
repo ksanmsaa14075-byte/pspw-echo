@@ -18,8 +18,6 @@ int overlay_menu_open(void);
 void overlay_menu_open_page(const char *name);
 uint32_t overlay_pad_page_buttons(void); // buttons seen down since the last call, menu open or not
 int overlay_page_captures(void);
-// Downloads /data/OrbiSkate/maps/<slug>.png from the assets repository (own thread, once per slug per boot); the page reads it when it lands.
-void overlay_map_fetch(const char *slug);
 void overlay_page_set(int slot); // the pause menu page to draw (0 Multiplayer, 1 Mod Options, 2 Mod Manager), -1: none
 int overlay_page_backdrop(void); // 0: the overlay draws no backdrop (the game's own is there, or PS4 Pro 4K display: too slow to write)
 void overlay_page_native_backdrop(int on); // 1: our pages have the game's Background_Widget (hub.c)
