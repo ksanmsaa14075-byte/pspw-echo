@@ -266,6 +266,22 @@ static uint8_t challenge_select_hook(uint64_t owner, const char *const *id) {
 // begin and end requests (console 2026-10-27: two challenges selected, no begin/end, the pause menu stuck after the second).
 // ReSkate challenge_available_hook. notes/re/progression_challenge_available.md
 typedef uint8_t (*challenge_available_fn)(const char *const *);
+// An id outside the local catalog, logged once each (the 32-line caps hid them): the world challenges with no catalog entry
+// (Bonski Skatepark's ID_CHALLENGE_PLOT14_QUALPROTO_001, "<n>m" markers in San Van, report of 2026-10-29) are looked for here.
+// ponytail: unlocked table, a racing duplicate line is harmless.
+static int first_native(const char *name) {
+    static char seen[128][64];
+    for (int i = 0; i < 128; i++) {
+        if (strcmp(seen[i], name) == 0)
+            return 0;
+        if (!seen[i][0]) {
+            strcpy(seen[i], name);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static uint8_t challenge_available_hook(const char *const *id) {
     char name[64] = {0};
     if (id)
@@ -273,7 +289,7 @@ static uint8_t challenge_available_hook(const char *const *id) {
     const int local = name[0] && strlen(name) < 63 && local_challenge(name);
     const uint8_t available = local ? 1 : ((challenge_available_fn)g_challenge_detour[3].StubPtr)(id);
     static volatile int logs;
-    if (__sync_fetch_and_add(&logs, 1) < 32)
+    if (__sync_fetch_and_add(&logs, 1) < 32 || (!local && name[0] && first_native(name)))
         rs_log("OrbiSkate: [+%lu ms] challenge available '%s': %s, returned %u", elapsed_ms(), name, local ? "local" : "native",
                available);
     return available;
@@ -314,7 +330,10 @@ static uint8_t service_has_hook(uint64_t service, const char *const *id) {
         read_cstr((uint64_t)*id, name, sizeof(name));
     if (name[0] && strlen(name) < 63 && local_challenge(name))
         return 1;
-    return ((service_has_fn)g_challenge_detour[8].StubPtr)(service, id);
+    const uint8_t has = ((service_has_fn)g_challenge_detour[8].StubPtr)(service, id);
+    if (name[0] && first_native(name))
+        rs_log("OrbiSkate: [+%lu ms] challenge service has '%s': native, returned %u", elapsed_ms(), name, has);
+    return has;
 }
 
 void hook_challenge_requests(void) {
