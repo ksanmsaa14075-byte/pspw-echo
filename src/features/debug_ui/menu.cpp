@@ -2048,7 +2048,7 @@ static void draw_settings_page(void) {
         info_row("Frame rate", buf);
         end_card();
         begin_card("GAMEPLAY", "The game's own switches");
-        cfg_toggle("Activities", "Challenges, quests and their markers in the world and on the map.", "gameplay_activities");
+        cfg_toggle("Activities", "The game's dev activity switches: also turns on unfinished prototype challenges.", "gameplay_activities");
         cfg_toggle("Throwdown modes", "S.K.A.T.E., Spot Battle and the host's parameter panel; 1 s join countdown.", "throwdown_modes");
         cfg_toggle("No idle kick", "Turns off the in-game timeouts and the inactivity kick to the title screen.", "local_timeouts");
         cfg_toggle("Skater collision", "Players collide with each other.", "party_collision");

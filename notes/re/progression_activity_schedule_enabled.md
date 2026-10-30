@@ -48,3 +48,9 @@ filter and every distinct name the hook gets logged once (`activity schedule '<n
 Not one `activity schedule` line in the whole session (Rolling Waves and Bonski visited, prototypes still there). The
 function is not on the path of these activities; the hook and the `activity_schedule_enabled` site are gone. Next lead:
 `UseDevEnabledActivities` (+0x86) left at the game's 0 (`engine_settings.c`).
+
+## Console 2026-10-30 (a538ac0): the group, not one switch
+
+UseDevEnabledActivities at 0 changed nothing (`Plot-014-Qualifier-01_Prototype` still selected and started). The user then
+turned the whole `gameplay_activities` group off from the menu (game's values back) and reloaded: the prototypes were gone,
+the real challenges still there with their markers. `gameplay_activities` is now off by default, as in ReSkate.
