@@ -42,7 +42,7 @@ static struct {
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
     // (features/online/chat.c). Nothing shows outside a session, and the touchpad does nothing then.
     {"chat", 1},
-    // Discord status (features/discord/): the map and the session on the player's Discord profile. Contacts discord.com
+    // Discord status (features/discord/, link in /data/OrbiSkate/discord/): the map and the session on the player's Discord profile. Contacts discord.com
     // only once the console is linked (menu ONLINE > STATUS > DISCORD).
     {"discord", 1},
 };

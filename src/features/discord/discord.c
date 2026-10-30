@@ -12,7 +12,11 @@
 #define DISCORD_ASSET_ID "1565511555745845341"
 #define DISCORD_API "https://discord.com/api/v10"
 #define DISCORD_SCOPE "openid%20sdk.social_layer_presence"
-#define DISCORD_TOKEN_FILE RS_LOG_DIR "/discord_token" // access token, refresh token: one per line
+// The link's tokens (access, refresh: one per line) give access to the player's Discord account: in a folder of their
+// own, owner only, never logged.
+#define DISCORD_DIR RS_LOG_DIR "/discord"
+#define DISCORD_TOKEN_FILE DISCORD_DIR "/token"
+#define DISCORD_OLD_TOKEN_FILE RS_LOG_DIR "/discord_token" // 0.1.5 test builds: moved on start
 #define DISCORD_TIMEOUT_US (8u * 1000000u)
 #define DISCORD_FORM "application/x-www-form-urlencoded"
 // A headless session lasts 20 min unless sent again: every 5 min, or after a change (at most one send per 15 s).
@@ -84,6 +88,7 @@ static uint64_t unix_ms(void) {
 }
 
 static void save_tokens(void) {
+    sceKernelMkdir(DISCORD_DIR, 0700);
     int32_t fd = sceKernelOpen(DISCORD_TOKEN_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0600);
     if (fd < 0)
         return;
@@ -96,6 +101,8 @@ static void save_tokens(void) {
 
 static void load_tokens(void) {
     char buf[sizeof(s_access) + sizeof(s_refresh) + 2] = {0};
+    sceKernelMkdir(DISCORD_DIR, 0700);
+    sceKernelRename(DISCORD_OLD_TOKEN_FILE, DISCORD_TOKEN_FILE); // fails, harmlessly, once moved
     int32_t fd = sceKernelOpen(DISCORD_TOKEN_FILE, 0, 0);
     s_access[0] = s_refresh[0] = 0;
     if (fd < 0)
