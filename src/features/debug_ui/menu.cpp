@@ -1502,7 +1502,7 @@ static void draw_map_page(void) {
         not_yet("World layers", "Turn the level's layers on and off.");
         end_card();
         begin_card("POPULATION", nullptr);
-        not_yet("Crowds", "Pedestrians and traffic.");
+        not_yet("Crowds", "EA turned moving cars and pedestrians off on PS4: they cannot be shown (notes/re/world_population.md).");
         end_card();
     }
     end_tabs();

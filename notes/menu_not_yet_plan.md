@@ -79,7 +79,7 @@ console; every "test" line is what the user has to check.
 - Test: in San Van, Vignette off → the dark edges go; Film grain off → no grain (most visible at night). If nothing changes,
   the renderer does not re-read on the version bump: log the object address and the version before/after.
 
-## 6. Crowds — (c) for turning them on; (a) for turning them off
+## 6. Crowds — (c) for turning them on; (a) for turning them off — **closed 2026-10-31: blocked; the off part is already automatic on Slim/Fat (d789ea4), the row says why**
 
 - `notes/re/world_population.md`: EA disabled moving vehicles and pedestrians on PS4/Xbox One (patch notes). The server realm
   spawns 75 cars / 300 pedestrians, nothing reaches the client; ghost relevance patches did not help. **Showing crowds is blocked.**
