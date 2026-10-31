@@ -1841,8 +1841,13 @@ static void draw_sandbox_page(void) {
             info_row("Settings", "not found yet");
         }
         end_card();
-        begin_card("MARKERS", "Saved for each map");
-        cfg_toggle("Return after a bail", "1.5 s after a wipeout, back to the TELEPORT saved spot. Needs a saved spot.", "return_after_bail");
+        begin_card("MARKERS", "Back to the TELEPORT saved spot below");
+        cfg_toggle("Return after a bail", "1.5 s after a wipeout, back to the TELEPORT saved spot. Does nothing until SET IT TO HERE.", "return_after_bail");
+        {
+            float s[3];
+            if (!rs_skater_spot(s))
+                note("No saved spot yet: press SET IT TO HERE in TELEPORT.");
+        }
         end_card();
         begin_card("TELEPORT", nullptr);
         {
