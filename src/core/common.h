@@ -81,6 +81,7 @@
 #include "features/profile/skater_slots.h"
 #include "features/profile/starter_loadout.h"
 #include "features/profile/user_values.h"
+#include "features/profile/worn_items.h"
 #include "features/progression/board_wear.h"
 #include "features/progression/bus_stops.h"
 #include "features/progression/challenges.h"

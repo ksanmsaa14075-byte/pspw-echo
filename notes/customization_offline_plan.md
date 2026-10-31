@@ -44,6 +44,8 @@ is patched.
    `ADDR_LOADOUT_MANAGER`, the `+0x1b0` selected slot, `remote_cosmetics.c`'s recipe reader, `cosmetics.c` titles.
    Test: equip a hoodie and a deck, the menu lists Top = that hoodie, Deck = that deck; change preset slot, the list
    follows. Also logs the board template key and slot hashes once (confirms the data constants).
+   *Written (SKATER > OUTFIT tab), not yet tested on console. The log line `worn_items: preset …, recipe slots | template
+   0x…: …` lists each recipe's template key and slot hashes, to compare with `0x5e61aaef` and the five board slots.*
 3. **Item browser: favorites + filter** (`src/features/profile/item_browser.c`, built on hub.c's helpers, which
    should move to a shared `ui_model.c` first rather than be copied). First commit = a probe that logs the focused
    grid's schema size, tile count and the focused item key (`schema_type(0x7422aa5b, 440)`). Test: the log names the

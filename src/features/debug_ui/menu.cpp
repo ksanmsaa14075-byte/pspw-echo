@@ -12,6 +12,7 @@ extern "C" {
 #include "core/config.h"
 #include "features/discord/discord.h"
 #include "features/profile/save_db.h"
+#include "features/profile/worn_items.h"
 #include "features/progression/bus_stops.h"
 #include "features/progression/travel.h"
 #include "features/skater/noclip.h"
@@ -1639,8 +1640,8 @@ static void draw_skater_page(void) {
     rs_noclip_fill_status(&nc);
     char buf[96];
 
-    static const char *const k_tabs[] = {"FREECAM", "FIRST PERSON", "CHEATS"};
-    const int tab = category_tabs(k_tabs, 3);
+    static const char *const k_tabs[] = {"FREECAM", "FIRST PERSON", "CHEATS", "OUTFIT"};
+    const int tab = category_tabs(k_tabs, 4);
     if (tab == 0) {
         begin_card("FREECAM", nullptr);
         bool flight = rs_freecam_requested() != 0;
@@ -1817,6 +1818,20 @@ static void draw_skater_page(void) {
             rs_skater_boost(0.0f, boost_up);
         not_yet("Revert Boost", "Speed boost when you land an auto revert or a board bend.");
         note("Dark Pop is on SANDBOX > TUNE > TRICKLINING EXTRAS.");
+        end_card();
+    }
+    if (tab == 3) {
+        static WornItem worn[RS_WORN_MAX];
+        int preset = -1;
+        const int n = worn_items_copy(worn, RS_WORN_MAX, &preset);
+        snprintf(buf, sizeof(buf), "Preset %d", preset + 1);
+        begin_card("WORN ITEMS", n >= 0 ? buf : nullptr);
+        if (n < 0)
+            note("Not read yet: the skater presets are not loaded. Untested on console.");
+        else if (!n)
+            note("The selected preset has no item.");
+        for (int i = 0; i < n; i++)
+            info_row(worn[i].slot, worn[i].name);
         end_card();
     }
     end_tabs();

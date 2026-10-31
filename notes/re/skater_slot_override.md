@@ -34,5 +34,10 @@
 5. `sub_1F73580` (the old `ADDR_SKATER_SLOT_SELECT`) is the slot load: entry `+64` flag, `"dingo.bi.events.LoadoutLoadEvent"`.
    Calling it as a select is what crashed the old `unlock_slots` path.
 6. The selected slot is read without a native (ReSkate `native_selected`): uint32 value of the `+0x1b0` binding, -1 if none.
+7. Preset records (used by `worn_items.c`, ReSkate `worn_board` / `worn_outfit`): in `rs_skater_slot_select`, when the previous
+   slot `v23` is below `954437177 * ((([a1+32] - [a1+24]) >> 3))` (= count of 0x48 entries), `v28 = [a1+24] + 72 * v23` is passed
+   as the `Record *` of `rs_save_cosmetic(a1, v28, id, "CAS", 1)`: entry stride `0x48` from `+0x18`/`+0x20`, and each entry
+   starts with the record's current `vector<Recipe>` (`profile_cosmetic_loadouts.md` layouts). Same as ReSkate (`manager + 0x18`,
+   `0x48`, `read_cosmetic_recipes(entry)`).
 
 Not validated on console.

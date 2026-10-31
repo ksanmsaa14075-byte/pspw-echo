@@ -93,6 +93,7 @@ static void on_client_tick(uint64_t client) {
         fps60_tick();
         maintain_skater_slots();
         update_cosmetics();
+        worn_items_tick(); // after update_cosmetics: item titles and categories
         deliver_object_categories();
         unlock_active_neighborhoods();
         unlock_bus_stops();

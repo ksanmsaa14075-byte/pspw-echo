@@ -477,6 +477,18 @@ uint32_t cosmetics_build_kit_hash(const char *key) {
     return 0;
 }
 
+// For worn_items.c, game thread: the installed item `hash` (djb2 of its key, the recipe item hash): its key (game case),
+// first category and catalog title (NULL when absent). 0 when unknown.
+int cosmetics_item(uint32_t hash, const char **key, const char **category, const char **title) {
+    for (int i = 0; i < g_item_count; i++)
+        if (g_items[i].hash == hash) {
+            const SaveDbCosmetic *entry = catalog_entry(g_items[i].key);
+            *key = g_items[i].key, *category = g_items[i].category, *title = entry ? entry->title : NULL;
+            return 1;
+        }
+    return 0;
+}
+
 // For the Object Browser categories (objects.c), game thread: the owned build-kit objects once the inventory is
 // published, with their key, family and catalog entry (NULL when absent). Returns the count, 0 before publication.
 int cosmetics_owned_objects(const char **keys, const char **families, const SaveDbCosmetic **entries, int max) {
@@ -535,4 +547,5 @@ int cosmetics_owned_objects(const char **keys, const char **families, const Save
 }
 const char *cosmetics_build_kit_key(uint32_t hash) { return NULL; }
 uint32_t cosmetics_build_kit_hash(const char *key) { return 0; }
+int cosmetics_item(uint32_t hash, const char **key, const char **category, const char **title) { return 0; }
 #endif
