@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // First person camera, port of ReSkate Extension/Skater/client_first_person.cpp and Engine/Game/Skater/first_person_spring.h
-// (stabilize and offsets; the spring arm, "third person on foot" and the camera cycle are not ported).
+// (stabilize, offsets and the spring arm).
 // notes/re/skater_first_person.md
 
 #include "core/common.h"
@@ -8,7 +8,8 @@
 
 #include <math.h>
 
-#define FP_DEFAULTS {.stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, .hide_head = 1, .rotation = {-15, 0, 0}} // 15 degrees down: the board in view
+#define FP_DEFAULTS {.stabilize = 1, .follow_flips = 1, .smoothing = 60, .head_pitch = 86, .bob = 25, \
+    .hide_head = 1, .up = 50, .down = 50, .left = 50, .right = 50, .rotation = {-15, 0, 0}} // 15 degrees down: the board in view
 static RsFirstPersonSettings g_set = FP_DEFAULTS;
 static volatile int g_on;
 static volatile uint32_t g_phys_state;
@@ -50,7 +51,9 @@ static volatile int g_loaded;
     X("fp_hide_head", g_set.hide_head, 0, 1) X("fp_smoothing", g_set.smoothing, 0, 100) X("fp_head_pitch", g_set.head_pitch, 0, 100)    \
     X("fp_head_roll", g_set.head_roll, 0, 100) X("fp_bob", g_set.bob, 0, 100) X("fp_off_x", g_set.offset[0], -3, 3)                      \
     X("fp_off_y", g_set.offset[1], -3, 3) X("fp_off_z", g_set.offset[2], -3, 3) X("fp_rot_p", g_set.rotation[0], -180, 180)              \
-    X("fp_rot_y", g_set.rotation[1], -180, 180) X("fp_rot_r", g_set.rotation[2], -180, 180)
+    X("fp_rot_y", g_set.rotation[1], -180, 180) X("fp_rot_r", g_set.rotation[2], -180, 180) X("fp_spring", g_set.spring, 0, 1)            \
+    X("fp_spring_up", g_set.up, 0, 100) X("fp_spring_down", g_set.down, 0, 100) X("fp_spring_left", g_set.left, 0, 100)                \
+    X("fp_spring_right", g_set.right, 0, 100)
 
 static void load_saved(void) {
 #define LOAD(key, field, lo, hi)                                                                                                         \
@@ -356,6 +359,91 @@ static void target(float *m) {
     write_rt(m, o, pos);
 }
 
+// ---- first_person_spring.h: Spring, damp, update (spring part) ----
+// Position relative to joint 1 and rotation lag behind the target, per axis of the target's frame. The elapsed time is the real
+// clock's since the last sample: the render hook and the tick fallback may both sample in one frame (or the render hook twice),
+// each only integrates the time since the previous one, so one state is enough (ReSkate's FrameSpring replays a frame because its
+// render sample reuses the tick's time).
+static struct {
+    int ready;
+    double time;
+    float pos[3], vel[3], avel[3], prev_target[3], prev_origin[3], rot[4];
+} g_sp;
+
+static float dist3(const float *a, const float *b) {
+    float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return sqrtf(dot3(d, d));
+}
+static void rotation_vector(const float *in, float *v) {
+    float q[4] = {in[0], in[1], in[2], in[3]};
+    qnorm(q);
+    if (q[3] < 0)
+        for (int i = 0; i < 4; i++)
+            q[i] = -q[i];
+    float n = sqrtf(dot3(q, q)), f = n < 0.00001f ? 2 : 2 * atan2f(n, q[3]) / n;
+    for (int i = 0; i < 3; i++)
+        v[i] = q[i] * f;
+}
+static void from_rotation_vector(const float *v, float *q) {
+    float a = sqrtf(dot3(v, v)), f = a < 0.00001f ? 0.5f : sinf(a / 2) / a;
+    q[0] = v[0] * f, q[1] = v[1] * f, q[2] = v[2] * f, q[3] = cosf(a / 2);
+    qnorm(q);
+}
+// Strength sets the lag time, not the pull toward the target; the error never grows nor crosses zero.
+static void damp(float *error, float *velocity, float strength, float seconds) {
+    if (!(strength > 0)) {
+        *error = *velocity = 0;
+        return;
+    }
+    float freq = 2 / fmaxf(fminf(strength, 100) * 0.01f, 0.001f), prev = *error, decay = expf(-freq * seconds);
+    float change = *velocity + freq * *error;
+    *error = (*error + change * seconds) * decay;
+    *velocity = (*velocity - freq * change * seconds) * decay;
+    if (*error * prev <= 0)
+        *error = *velocity = 0;
+    else if (fabsf(*error) > fabsf(prev))
+        *error = prev, *velocity = 0;
+}
+static void spring(float *m, const float *origin, double now) {
+    const RsFirstPersonSettings *c = &g_set;
+    float pos[3] = {m[12] - origin[0], m[13] - origin[1], m[14] - origin[2]}, rot[4];
+    orientation(m, rot);
+    double el = now - g_sp.time;
+    if (!g_sp.ready || !c->spring || !(el >= 0) || el > 0.25 || dist3(pos, g_sp.prev_target) > 5 || dist3(origin, g_sp.prev_origin) > 5) {
+        g_sp.ready = 1, g_sp.time = now;
+        for (int i = 0; i < 3; i++)
+            g_sp.pos[i] = g_sp.prev_target[i] = pos[i], g_sp.prev_origin[i] = origin[i], g_sp.vel[i] = g_sp.avel[i] = 0;
+        memcpy(g_sp.rot, rot, sizeof(rot));
+        return;
+    }
+    g_sp.time = now;
+    memcpy(g_sp.prev_target, pos, sizeof(pos));
+    memcpy(g_sp.prev_origin, origin, sizeof(pos));
+    float inv[4] = {-rot[0], -rot[1], -rot[2], rot[3]}, d[3], err[3], vel[3], q[4], aerr[3], avel[3];
+    for (int i = 0; i < 3; i++)
+        d[i] = g_sp.pos[i] - pos[i];
+    qrot(inv, d, err), qrot(inv, g_sp.vel, vel), qrot(inv, g_sp.avel, avel);
+    qmul(inv, g_sp.rot, q);
+    rotation_vector(q, aerr);
+    float avg = (c->up + c->down + c->left + c->right) / 4, sec = (float)el;
+    damp(&err[0], &vel[0], err[0] > 0 ? c->left : c->right, sec);
+    damp(&err[1], &vel[1], err[1] > 0 ? c->down : c->up, sec);
+    damp(&err[2], &vel[2], avg, sec);
+    damp(&aerr[0], &avel[0], aerr[0] > 0 ? c->down : c->up, sec);
+    damp(&aerr[1], &avel[1], aerr[1] > 0 ? c->right : c->left, sec);
+    damp(&aerr[2], &avel[2], avg, sec);
+    qrot(rot, err, d);
+    for (int i = 0; i < 3; i++)
+        g_sp.pos[i] = pos[i] + d[i];
+    qrot(rot, vel, g_sp.vel), qrot(rot, avel, g_sp.avel);
+    from_rotation_vector(aerr, q);
+    qmul(rot, q, g_sp.rot);
+    qnorm(g_sp.rot);
+    for (int i = 0; i < 3; i++)
+        d[i] = origin[i] + g_sp.pos[i];
+    write_rt(m, g_sp.rot, d);
+}
+
 // ---- camera (client tick) ----
 typedef void (*set_mode_fn)(uint64_t controller, uint32_t mode);
 typedef void (*set_transform_fn)(uint64_t camera, const float *matrix);
@@ -415,11 +503,13 @@ static volatile uint64_t g_render_ms; // the render path placed the camera at th
 // Head pose -> stabilized, offset camera, written to the FreeCamera. 0 when the pose is invalid.
 static int publish(set_transform_fn set_transform, const float *head, const float *origin) {
     float m[16];
+    double now = (double)sceKernelGetProcessTime() / 1000000.0;
     if (g_set.stabilize)
-        stabilize(m, head, origin, (double)sceKernelGetProcessTime() / 1000000.0);
+        stabilize(m, head, origin, now);
     else
         memcpy(m, head, sizeof(m)), g_st.ready = 0;
     target(m);
+    spring(m, origin, now);
     if (!valid_matrix(m)) {
         set_status("camera pose is invalid");
         return 0;
@@ -485,7 +575,7 @@ void rs_first_person_tick(uint64_t client) {
             set_status("the FreeCamera did not take the view, off");
             return;
         }
-        g_ctrl = ctrl, g_cam = cam, g_active = 1, g_st.ready = 0;
+        g_ctrl = ctrl, g_cam = cam, g_active = 1, g_st.ready = 0, g_sp.ready = 0;
         rs_log("OrbiSkate: first person: controller %p camera %p, game FOV %.1f, eyes %.2f %.2f %.2f, joint 1 %.2f %.2f %.2f",
                (void *)ctrl, (void *)cam, g_saved_fov, head[12], head[13], head[14], origin[0], origin[1], origin[2]);
     }

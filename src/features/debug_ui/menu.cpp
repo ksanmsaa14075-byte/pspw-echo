@@ -1736,7 +1736,9 @@ static void draw_skater_page(void) {
         note("Nod, tilt and bob are the share of the head's own movement kept.");
         end_card();
         begin_card("SPRING ARM", nullptr);
-        not_yet("Spring", "Let the camera lag behind and soften animated head movement.");
+        bool spring = set->spring != 0;
+        if (toggle_row("Spring", "Let the camera lag behind and soften animated head movement. Untested on console.", spring))
+            set->spring = spring;
         note("Position offset, metres from the head");
         static const char *const k_offset[] = {"Right", "Up", "Forward"}, *const k_rotation[] = {"Pitch", "Yaw", "Roll"};
         for (int i = 0; i < 3; i++) {
@@ -1752,8 +1754,18 @@ static void draw_skater_page(void) {
             slider_float("##rotation", &set->rotation[i], -180, 180, "%.1f", 2.5);
             ImGui::PopID();
         }
+        note("Smoothing strength");
+        float *const k_strength[] = {&set->up, &set->down, &set->left, &set->right};
+        static const char *const k_moving[] = {"Moving up", "Moving down", "Moving left", "Moving right"};
+        for (int i = 0; i < 4; i++) {
+            field(k_moving[i]);
+            ImGui::PushID(i);
+            slider_float("##strength", k_strength[i], 0, 100, "%.0f%%", 5);
+            ImGui::PopID();
+        }
         if (primary_button("RESET ARM SETTINGS"))
             rs_first_person_reset_settings();
+        note("Higher smoothing follows more slowly; 0% follows directly. Offsets work with Spring off. Depth and roll use the average strength.");
         rs_first_person_save();
         info_row("Camera", fp.active ? "ours (FreeCamera)" : "game");
         info_row("Local skater", fp.skater ? "seen" : "not seen");

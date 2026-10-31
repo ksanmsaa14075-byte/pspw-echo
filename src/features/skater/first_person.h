@@ -20,6 +20,8 @@ typedef struct {
     float smoothing, head_pitch, head_roll, bob;
     int board_only;                  /* "Third person on foot": the game camera while off the board */
     int hide_head;                   /* shrink the head joint of the drawn pose */
+    int spring;                      /* spring arm: the camera lags behind the head */
+    float up, down, left, right;     /* spring strength per direction of movement (lag time) */
 } RsFirstPersonSettings;
 
 typedef struct {

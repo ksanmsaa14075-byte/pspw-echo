@@ -116,14 +116,15 @@ console; every "test" line is what the user has to check.
 - Test: a 180 landing that auto reverts → visibly faster after; a clean 180 → no boost. Log one line per landing with the
   outcome text ReSkate uses ("boost", "no boost: clean landing", …).
 
-## 9. Spring (camera arm) — (a)
+## 9. Spring (camera arm) — (a) — **built, untested on console**
 
 - ReSkate: `Engine/Game/Skater/first_person_spring.h` (pure math: `Spring`, `FrameSpring::sample`, `Settings` up/down/left/right
   strengths), used in `client_first_person.cpp` (`arm.spring.sample(matrix, settings, origin)`). No address.
 - Step: port the header to C (`first_person_spring.c`), add `spring`, `up/down/left/right` to `RsFirstPersonSettings` and
   menu.ini, call it on the head matrix in `first_person.c` before `free_camera_set_transform`.
-- Risk: PS4 places the camera on the client tick from the pose read there (one frame late, `skater_first_person.md`), not on a
-  render hook: a spring at the tick rate may judder. Integrate with the real elapsed time and test.
+- Done: `spring()` in `first_person.c` after `target()`, in the shared `publish` (render pose path, tick as fallback). Elapsed
+  time from `sceKernelGetProcessTime`, so two samples in one frame (render + tick, or render twice) each integrate only their
+  share: one state, no FrameSpring replay. Reset on > 0.25 s, > 5 m, Spring off, or a new camera. menu.ini `fp_spring*`.
 - Test: Spring on, skate and stop: the view lags then settles, no jitter at constant speed; off = today's behaviour.
 
 ## 10. World layers — (a), plus porting a data catalog
