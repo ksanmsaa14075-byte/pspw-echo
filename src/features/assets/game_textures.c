@@ -57,7 +57,7 @@ static uint32_t le32(const uint8_t *p) { return (uint32_t)p[3] << 24 | (uint32_t
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[1] << 8 | p[0]); }
 
 // `size` bytes at `offset` of `path` (malloc'd, NULL on failure). size 0: the whole file, *got is its size.
-static uint8_t *read_at(const char *path, uint64_t offset, uint64_t size, uint64_t *got) {
+static uint8_t *read_at(const char *path, uint64_t offset, uint64_t size, uint64_t *got, uint8_t *into, uint64_t cap) {
     FILE *f = fopen(path, "rb");
     if (!f)
         return NULL;
@@ -65,9 +65,10 @@ static uint8_t *read_at(const char *path, uint64_t offset, uint64_t size, uint64
         fseek(f, 0, SEEK_END);
         size = (uint64_t)ftell(f);
     }
-    uint8_t *buf = size ? malloc(size) : NULL;
+    uint8_t *buf = !size ? NULL : into ? (size <= cap ? into : NULL) : malloc(size);
     if (buf && (fseek(f, (long)offset, SEEK_SET) != 0 || fread(buf, 1, size, f) != size)) {
-        free(buf);
+        if (buf != into)
+            free(buf);
         buf = NULL;
     }
     fclose(f);
@@ -148,9 +149,10 @@ static int huff_decode(const Huffman *h, uint32_t bit, char *out, size_t out_siz
 
 // ---- CAS blocks ----
 // Decoded bytes of one CAS payload (malloc'd), or NULL. Only raw (0) and Oodle (0x11 0x15 0x19) blocks are handled here.
-static uint8_t *cas_decode(const uint8_t *in, uint64_t in_size, uint64_t *out_size) {
-    uint64_t total = 0, cap = 1 << 16;
-    uint8_t *out = malloc(cap);
+// `into` (cap bytes, not freed) instead of the heap when given.
+static uint8_t *cas_decode(const uint8_t *in, uint64_t in_size, uint64_t *out_size, uint8_t *into, uint64_t into_cap) {
+    uint64_t total = 0, cap = into ? into_cap : 1 << 16;
+    uint8_t *out = into ? into : malloc(cap);
     uint64_t at = 0;
     while (out && at + 8 <= in_size) {
         uint32_t decoded = be32(in + at);
@@ -163,6 +165,10 @@ static uint8_t *cas_decode(const uint8_t *in, uint64_t in_size, uint64_t *out_si
         if (at + encoded > in_size)
             break;
         while (total + decoded + 0x40000 > cap) {
+            if (into) {
+                rs_log("OrbiSkate: game textures: CAS payload over %lu bytes", (unsigned long)into_cap);
+                return NULL;
+            }
             cap *= 2;
             uint8_t *bigger = realloc(out, cap);
             if (!bigger) {
@@ -187,7 +193,8 @@ static uint8_t *cas_decode(const uint8_t *in, uint64_t in_size, uint64_t *out_si
         at += encoded;
     }
     if (at != in_size) {
-        free(out);
+        if (out != into)
+            free(out);
         return NULL;
     }
     *out_size = total;
@@ -198,10 +205,10 @@ typedef struct {
     uint32_t install, archive, offset, size;
 } BundleFile;
 
-static uint8_t *read_cas(const BundleFile *f, uint64_t *got) {
+static uint8_t *read_cas(const BundleFile *f, uint64_t *got, uint8_t *into, uint64_t cap) {
     char path[160];
     snprintf(path, sizeof(path), RS_CAS_DIR "cas_%02u.cas", (unsigned)f->archive);
-    return read_at(path, f->offset, f->size, got);
+    return read_at(path, f->offset, f->size, got, into, cap);
 }
 
 // ---- globals.toc, read once ----
@@ -211,7 +218,7 @@ static uint32_t g_bundle_data, g_bundle_count, g_chunk_guids, g_chunk_count, g_c
 
 static int toc_open(void) {
     uint64_t size = 0;
-    g_toc = read_at(RS_DATA "Gen4b/globals.toc", 0, 0, &size);
+    g_toc = read_at(RS_DATA "Gen4b/globals.toc", 0, 0, &size, NULL, 0);
     if (!g_toc || size < RS_ENVELOPE + 60) {
         rs_log("OrbiSkate: game textures: cannot read globals.toc");
         return 0;
@@ -281,7 +288,7 @@ static int bundle_open(const char *name, Bundle *bu) {
         p += 8;
     }
     uint64_t manifest_size = 0;
-    bu->manifest = read_cas(&bu->files[0], &manifest_size);
+    bu->manifest = read_cas(&bu->files[0], &manifest_size, NULL, 0);
     const uint8_t *m = bu->manifest;
     if (!m || manifest_size < 36 || be32(m) != manifest_size - 4 || (le32(m + 4) ^ 0x7065636eu) != 0xed1cedb8u) {
         rs_log("OrbiSkate: game textures: manifest of %s unreadable", name);
@@ -446,6 +453,11 @@ static int load_picture(int index) {
     if (!bundle_open(k_maps[index].bundle, &bu))
         return 0;
     int ok = 0;
+    // The pixel chunk (raw and decoded) and the block offsets are static, not malloc: on a PS4 Pro at 4K the heap, in the world,
+    // had no room for them after a while (Tatsuki's log of 2026-10-31: [2]..[4] "pixels not found or not decoded"). One worker
+    // thread, one picture at a time. The maps' chunks: 942080 bytes decoded, under 900 KB raw.
+    static uint8_t s_raw[1u << 20], s_chunk[(1u << 20) + 0x40000];
+    static uint64_t s_offs[(1280 / 4) * (720 / 4)];
     uint8_t *header_raw = NULL, *hdr = NULL, *chunk_raw = NULL, *chunk = NULL, *best_rgba = NULL;
     uint64_t *offs = NULL;
     const uint8_t *m = bu.manifest;
@@ -459,8 +471,8 @@ static int load_picture(int index) {
     }
     const uint32_t version = le32(m + bu.types_at + bu.res * 4 + (uint32_t)found * 16);
     uint64_t raw_size = 0, hdr_len = 0;
-    header_raw = read_cas(&bu.files[1 + bu.ebx + (uint32_t)found], &raw_size);
-    hdr = header_raw ? cas_decode(header_raw, raw_size, &hdr_len) : NULL;
+    header_raw = read_cas(&bu.files[1 + bu.ebx + (uint32_t)found], &raw_size, NULL, 0);
+    hdr = header_raw ? cas_decode(header_raw, raw_size, &hdr_len, NULL, 0) : NULL;
     if (!hdr || (hdr_len != 144 && hdr_len != 180)) {
         rs_log("OrbiSkate: game textures: header of %s not decoded (%lu bytes)", k_maps[index].texture, (unsigned long)hdr_len);
         goto out;
@@ -495,17 +507,17 @@ static int load_picture(int index) {
         const uint64_t id = be64(d);
         BundleFile c = {(uint32_t)(id >> 16), (uint32_t)(id & 0xffff), be32(d + 8), be32(d + 12)};
         rs_log("OrbiSkate: game textures: [%d] pixels in the TOC: archive %u at %u (%u bytes)", index, c.archive, c.offset, c.size);
-        chunk_raw = read_cas(&c, &raw_size);
+        chunk_raw = read_cas(&c, &raw_size, s_raw, sizeof(s_raw));
     }
     for (uint32_t i = 0; i < bu.chunks && !chunk_raw; i++) { // a streamed texture's bundle holds only small mips; used when the TOC has none
         const uint8_t *g = m + bu.chunks_at + 24 * i;
         if (memcmp(g, h, 16))
             continue;
         rs_log("OrbiSkate: game textures: [%d] pixels in the bundle (chunk %u)", index, i);
-        chunk_raw = read_cas(&bu.files[1 + bu.ebx + bu.res + i], &raw_size);
+        chunk_raw = read_cas(&bu.files[1 + bu.ebx + bu.res + i], &raw_size, s_raw, sizeof(s_raw));
     }
     uint64_t chunk_len = 0;
-    chunk = chunk_raw ? cas_decode(chunk_raw, raw_size, &chunk_len) : NULL;
+    chunk = chunk_raw ? cas_decode(chunk_raw, raw_size, &chunk_len, s_chunk, sizeof(s_chunk)) : NULL;
     if (!chunk) {
         rs_log("OrbiSkate: game textures: [%d] pixels not found or not decoded", index);
         goto out;
@@ -514,9 +526,11 @@ static int load_picture(int index) {
            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7]);
     // the layout: the smoothest picture wins
     const uint32_t bw = (width + 3) / 4, bh = (height + 3) / 4;
-    offs = malloc((size_t)bw * bh * sizeof(uint64_t));
-    if (!offs)
+    if ((size_t)bw * bh > sizeof(s_offs) / sizeof(s_offs[0])) {
+        rs_log("OrbiSkate: game textures: [%d] %ux%u is over the 1280x720 handled", index, width, height);
         goto out;
+    }
+    offs = s_offs;
     uint64_t best = ~0ull;
     int best_layout = -1;
     for (unsigned li = 0; li < RS_LAYOUTS; li++) {
@@ -542,8 +556,6 @@ static int load_picture(int index) {
     }
     rs_log("OrbiSkate: game textures: [%d] layout %s kept", index, k_layouts[best_layout].name);
     cover_scale(best_rgba, width / 2, height / 2, g_pictures[index]);
-    free(chunk_raw), free(chunk), free(offs);
-    chunk_raw = chunk = NULL, offs = NULL; // the PNG encoder needs the heap room
     {
         char path[96];
         snprintf(path, sizeof(path), "/data/OrbiSkate/maps/game_%d.png", index);
@@ -553,7 +565,7 @@ static int load_picture(int index) {
     }
     ok = 1;
 out:
-    free(header_raw), free(hdr), free(chunk_raw), free(chunk), free(offs);
+    free(header_raw), free(hdr); // chunk_raw, chunk and offs are static
     bundle_free(&bu);
     return ok;
 }
