@@ -66,7 +66,7 @@ Each phase starts only once the previous one works on a console.
 
 - A PS4 running GoldHEN or PS5 running NexHEN or any HEN who supports PS4 prx.
 - skate. `CUSA37423` (US). Supported game updates:
-  - **1.29**: the only stable, well-supported version. [Download](https://files.lbxmb.fr/public/api/resources/download?hash=cgMdEQ6gYrbmtOO5GDrusQ)
+  - **1.29**: the only stable, well-supported version. [Download](https://files.lbxmb.fr/public/api/resources/download?hash=cgMdEQ6gYrbmtOO5GDrusQ) **(merged game base and 1.29 update, you only need this pkg for the game itself, backported to 9.00, wont work on a lower firmware)**
   - **1.30**: broken.
   - **1.25**: no longer developed, may be unstable.
 
