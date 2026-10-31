@@ -1,4 +1,4 @@
-# Post processing: GlobalPostProcessSettings (1.29) — confidence `probable`, not ported, not tested on console
+# Post processing: GlobalPostProcessSettings (1.29) — confidence `validé console` (2026-10-31: MAP > POST PROCESSING, film grain and vignette off and back)
 
 - Reference: `Extension/Rendering/local_graphics_controls.cpp` (`graphics_settings_update`: settings lookup of
   `GlobalPostProcessSettings`, bytes `+0x31e` FilmGrainEnable and `+0x352` VignetteEnable, then `DdcDirtyVersion` `+0x1a8` bumped

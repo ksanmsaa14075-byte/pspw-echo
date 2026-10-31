@@ -68,7 +68,7 @@ console; every "test" line is what the user has to check.
 - Test: on the board, R3 three times: high → low → first person → high. On foot: R3 only switches heights. Opening the menu
   does not change the camera.
 
-## 5. Post processing — (b), addresses located (`notes/re/world_post_processing.md`, `probable`)
+## 5. Post processing — (b), addresses located (`notes/re/world_post_processing.md`, `probable`) — **done, works on console (2026-10-31)**
 
 - New: `GlobalPostProcessSettings` TypeInfo pointer IDA `qword_CD6B0E0` (module `0xc96b0e0`); records FilmGrainEnable
   (module `0xbcbdc78`, `+0x31e`), VignetteEnable (`0xbcbdb40`, `+0x352`), DdcDirtyVersion (`0xbcbe6e0`, `+0x1a8`), all = PC offsets.
