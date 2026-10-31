@@ -376,6 +376,7 @@ static volatile int g_render_installed;
 
 static uint64_t render_hook(uint64_t holder, uint64_t rd) {
     uint64_t r = ((uint64_t (*)(uint64_t, uint64_t))g_render_detour.StubPtr)(holder, rd);
+    rs_first_person_on_render(holder);
     for (int s = 0; s < RS_BOARD_PEERS; s++) {
         board *b = &g_board[s];
         if (!holder || __atomic_load_n(&b->holder, __ATOMIC_ACQUIRE) != holder)

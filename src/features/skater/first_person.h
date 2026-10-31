@@ -40,6 +40,7 @@ void rs_first_person_fill_status(RsFirstPersonStatus *out);
 
 /* From the skater animation hook (multiplayer/probe.c), after the original, on the thread that ran it. */
 void rs_first_person_on_animation(uint64_t component);
+void rs_first_person_on_render(uint64_t holder); /* board_render_pose hook, after the original */
 /* Physics thread, from the no_bail hook: the state the selector chose (504 is off the board). */
 void rs_first_person_note_state(uint32_t state);
 int rs_first_person_on_foot(void); /* off the board (state 504) for 250 ms, debounced; the low camera uses it too */

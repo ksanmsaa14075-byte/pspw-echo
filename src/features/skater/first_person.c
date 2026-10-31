@@ -408,6 +408,27 @@ static void release(uint64_t ctrl, set_mode_fn set_mode) {
     set_status("off, game camera restored");
 }
 
+static OrbisPthread g_tick_thread;
+static volatile uint64_t g_render_ms; // the render path placed the camera at this time
+
+// Head pose -> stabilized, offset camera, written to the FreeCamera. 0 when the pose is invalid.
+static int publish(set_transform_fn set_transform, const float *head, const float *origin) {
+    float m[16];
+    if (g_set.stabilize)
+        stabilize(m, head, origin, (double)sceKernelGetProcessTime() / 1000000.0);
+    else
+        memcpy(m, head, sizeof(m)), g_st.ready = 0;
+    target(m);
+    if (!valid_matrix(m)) {
+        set_status("camera pose is invalid");
+        return 0;
+    }
+    set_transform(g_cam, m);
+    if (g_set.fov >= 40.0f && g_set.fov <= 120.0f)
+        put_fov(g_cam, g_set.fov); // every time: the camera may refresh its FOV from its own settings
+    return 1;
+}
+
 void rs_first_person_tick(uint64_t client) {
     if (!g_loaded)
         load_saved();
@@ -442,7 +463,7 @@ void rs_first_person_tick(uint64_t client) {
         set_status("another camera mode took the view, paused");
         return;
     }
-    float head[16], origin[3], m[16];
+    float head[16], origin[3];
     const char *why = g_comp ? head_matrix(g_comp, head, origin) : "no local skater seen (needs mp_probe=1)";
     if (why) {
         set_status(why); // keep the last pose
@@ -467,23 +488,42 @@ void rs_first_person_tick(uint64_t client) {
         rs_log("OrbiSkate: first person: controller %p camera %p, game FOV %.1f, eyes %.2f %.2f %.2f, joint 1 %.2f %.2f %.2f",
                (void *)ctrl, (void *)cam, g_saved_fov, head[12], head[13], head[14], origin[0], origin[1], origin[2]);
     }
-    if (g_set.stabilize)
-        stabilize(m, head, origin, (double)sceKernelGetProcessTime() / 1000000.0);
-    else
-        memcpy(m, head, sizeof(m)), g_st.ready = 0;
-    target(m);
-    if (!valid_matrix(m)) {
-        set_status("camera pose is invalid");
+    g_tick_thread = scePthreadSelf();
+    // The render path placed the camera from this frame's pose (ReSkate first_person_on_render): the tick only keeps the view.
+    if (g_render_ms && elapsed_ms() - g_render_ms < 100) {
+        set_status(g_set.stabilize ? "on (true first person, render pose)" : "on (follows the head, render pose)");
         return;
     }
-    set_transform(cam, m);
-    if (g_set.fov >= 40.0f && g_set.fov <= 120.0f)
-        put_fov(cam, g_set.fov); // every tick: the camera may refresh its FOV from its own settings
-    set_status(g_set.stabilize ? "on (true first person)" : "on (follows the head)");
+    if (publish(set_transform, head, origin))
+        set_status(g_set.stabilize ? "on (true first person)" : "on (follows the head)");
+}
+
+// ReSkate first_person_on_render: each frame runs the client tick (camera), then the skater's animation (often on a worker), then
+// that pose handed to the renderer (board_render_pose, the same render path for the skater's holder as for a board's). Placing the
+// camera there, from the pose about to be drawn, keeps the view on the body with no frame of lag. Only on the tick's thread, as
+// ReSkate (the camera is the game thread's): elsewhere the tick keeps doing it.
+void rs_first_person_on_render(uint64_t holder) {
+    if (!g_active || !g_comp || !holder || holder != rd64(g_comp + 0xa8))
+        return;
+    const int same = scePthreadSelf() == g_tick_thread;
+    static int logged;
+    if (!logged) {
+        logged = 1;
+        rs_log("OrbiSkate: [+%lu ms] first person: the local skater's render pose seen, holder %p, %s", elapsed_ms(), (void *)holder,
+               same ? "on the tick's thread: the camera follows the drawn pose" : "on another thread: the tick keeps the camera");
+    }
+    set_mode_fn set_mode;
+    set_transform_fn set_transform;
+    float head[16], origin[3];
+    if (!same || !functions(&set_mode, &set_transform) || head_matrix(g_comp, head, origin))
+        return;
+    if (publish(set_transform, head, origin))
+        g_render_ms = elapsed_ms();
 }
 
 #else
 void rs_first_person_on_animation(uint64_t component) { (void)component; }
+void rs_first_person_on_render(uint64_t holder) { (void)holder; }
 void rs_first_person_tick(uint64_t client) {
     (void)client;
     if (g_on) {
