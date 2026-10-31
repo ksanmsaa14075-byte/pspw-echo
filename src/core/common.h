@@ -94,6 +94,7 @@
 #include "features/skater/no_bail.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
+#include "features/skater/speed_hud.h"
 #include "features/render/fps60.h"
 #include "features/replay/export_trace.h"
 #include "features/world/fog.h"

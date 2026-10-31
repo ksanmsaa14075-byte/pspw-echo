@@ -24,6 +24,7 @@ void rs_first_person_reset_settings(void) {
 }
 RsFirstPersonSettings *rs_first_person_settings(void) { return &g_set; }
 void rs_first_person_note_state(uint32_t state) { g_phys_state = state; }
+uint32_t rs_first_person_phys_state(void) { return g_phys_state; }
 
 // "Third person on foot" (ReSkate first_person_board_tick): off the board (state 504) for 250 ms hands the camera back, on the board
 // again for 120 ms takes it. Game thread.

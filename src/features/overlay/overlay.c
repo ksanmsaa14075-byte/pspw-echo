@@ -685,6 +685,60 @@ static void draw_chat(uint8_t *buf) {
     }
 }
 
+// ---- speed and air HUD (features/skater/speed_hud.c), drawn with the menu closed ----
+// The nametags' renderer (rs_ui_labels, "value\tlabel" pills), its first RS_HUD_ROWS rows kept in two sheets of their own, written
+// at the top left.
+#define RS_HUD_ROWS 3
+typedef struct {
+    uint32_t px[RS_UI_W * RS_HUD_ROWS * RS_LABEL_H_MAX];
+    int width[RS_HUD_ROWS];
+    int row_h;
+} hud_sheet;
+static hud_sheet g_hud_sheets[2];
+static hud_sheet *volatile g_hud_front;
+
+// Ui thread, menu closed: renders the lines again when they change, 5 times a second at most.
+static void hud_ui(void) {
+    static char shown[RS_HUD_ROWS][32];
+    static uint64_t last_us;
+    static float scale;
+    float speed, air, height;
+    if (!rs_speed_hud(&speed, &air, &height)) {
+        __atomic_store_n(&g_hud_front, (hud_sheet *)NULL, __ATOMIC_RELEASE);
+        return;
+    }
+    const uint64_t now = sceKernelGetProcessTime();
+    if (g_hud_front && now - last_us < 200000u)
+        return;
+    char text[RS_HUD_ROWS][32];
+    snprintf(text[0], sizeof(text[0]), "%.0f km/h\tSPEED", (double)(speed * 3.6f));
+    snprintf(text[1], sizeof(text[1]), "%.2f s\tAIR", (double)air);
+    snprintf(text[2], sizeof(text[2]), "%.2f m\tHEIGHT", (double)height);
+    if (g_hud_front && memcmp(shown, text, sizeof(shown)) == 0 && scale == rs_ui_text_scale())
+        return;
+    scale = rs_ui_text_scale();
+    last_us = now;
+    memcpy(shown, text, sizeof(shown));
+    const char *rows[RS_HUD_ROWS] = {text[0], text[1], text[2]};
+    // ponytail: two sheets and no handshake, as the nametags
+    hud_sheet *back = g_hud_front == &g_hud_sheets[0] ? &g_hud_sheets[1] : &g_hud_sheets[0];
+    const uint32_t *img = rs_ui_labels(rows, RS_HUD_ROWS, back->width, &back->row_h);
+    memcpy(back->px, img, (size_t)RS_HUD_ROWS * (size_t)back->row_h * RS_UI_W * sizeof(uint32_t));
+    __atomic_store_n(&g_hud_front, back, __ATOMIC_RELEASE);
+}
+
+// Overlay thread, after a flip: the rows stacked down from the top left, `margin` from the edges.
+static void draw_hud(uint8_t *buf) {
+    const hud_sheet *sh = __atomic_load_n(&g_hud_front, __ATOMIC_ACQUIRE);
+    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+        return;
+    tag_tiles();
+    const int margin = (int)g_attr.width / 48, line = sheet_px(sh->row_h);
+    for (int s = 0; s < RS_HUD_ROWS; s++)
+        if (sh->width[s] > 0)
+            write_sheet(buf, sh->px + (size_t)s * sh->row_h * RS_UI_W, RS_UI_W, margin, margin + s * line, sh->width[s], sh->row_h);
+}
+
 // ---- pause-menu pages (features/profile/hub.c), drawn with the menu closed ----
 // Multiplayer, Mod Options and Mod Manager: the game's page keeps its frame, the ui thread renders the page under the title
 // (rs_ui_page) into one of two sheets and the flip thread writes the drawn pixels, as for the chat. L2 / R2 move the page's own tab.
@@ -1187,6 +1241,7 @@ static void *ui_thread(void *arg) {
             if (!overlay_menu_open() && !g_gpu_mem_ok) { // ponytail: no nametags or chat on the GPU path (its panel frame runs ImGui on the overlay thread)
                 tags_ui();
                 chat_ui();
+                hud_ui();
                 page_ui();
             }
             sceKernelUsleep((g_page_wanted ? 8 : 20) * 1000); // a pause page answers the pad as fast as the menu
@@ -1722,6 +1777,7 @@ static void *overlay_thread(void *arg) {
                 draw_ui(g_buffers[cur]);
             draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
             draw_chat(g_buffers[cur]); // the same, at the bottom right
+            draw_hud(g_buffers[cur]);  // speed and air HUD, top left
             draw_page(g_buffers[cur]); // the pause menu's Multiplayer / Mod Options / Mod Manager page, when one is selected
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)

@@ -80,6 +80,7 @@ static void on_client_tick(uint64_t client) {
     low_camera_tick(client); // after first person: it gives the camera back as soon as first person, Freecam or spectate want it
     noclip_tick(client);
     rs_skater_teleport_tick();
+    rs_speed_hud_tick(); // after rs_skater_teleport_tick: the position of this tick
     nametags_tick(client); // after the camera code: the view it projects with is final
     time_of_day_tick();
     update_hub_page();

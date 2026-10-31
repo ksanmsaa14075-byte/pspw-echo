@@ -1887,7 +1887,8 @@ static void draw_sandbox_page(void) {
     }
     if (tab == 2) {
         begin_card("HUD", nullptr);
-        not_yet("Speed and air HUD", "Speed, air time and height in the corner while you skate.");
+        cfg_toggle("Speed and air HUD", "Speed, and the last jump's air time and height, in the top-left corner while you skate (menu closed).",
+                   "speed_hud");
         end_card();
         begin_card("SCORE HUD", "The game's line score as it is written");
         RsScoreHud hud = {};
