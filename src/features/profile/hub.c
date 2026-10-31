@@ -1133,14 +1133,26 @@ static void hide_top_bar_currency(Value core) {
 }
 
 static int g_last_slot = -1; // our tab last shown by the pause menu (watch_tabs), -1: none
+static int g_pause_core_seen;
+// Every menu core of the registry comes here, and other menus share the schema: the replay editor's lost its Keyframe and
+// Effects settings while its field 0x75320e5f was cleared (console 2026-10-31). Only the pause menu, the one holding our tabs,
+// is touched.
 static void watch_tabs(Value core) {
     if (size_of(core.type) != MENU_CORE_SIZE)
         return;
-    hide_top_bar_currency(core);
     Value list = PATH(core, MENU_CONTENT, MENU_ITEMS);
     uint32_t count = array_count(list), selected = rd32(address(PATH(core, MENU_CONTENT, MENU_TARGET_INDEX)));
     uint64_t data = g_err ? 0 : rd64(address(list));
-    if (!data || selected >= count)
+    if (!data || count > MENU_MAX_TABS)
+        return;
+    int ours = 0;
+    for (uint32_t i = 0; i < count && !ours; i++)
+        ours = tab_key(data, i) == MENU_KEY_TABS;
+    if (!ours)
+        return;
+    g_pause_core_seen = 1;
+    hide_top_bar_currency(core);
+    if (selected >= count)
         return;
     uint32_t key = tab_key(data, selected);
     int slot = -1;
@@ -1282,7 +1294,12 @@ void update_hub_page(void) {
     if (!g_mgr || g_mgr == ~0ull)
         return;
     g_err = NULL;
+    g_pause_core_seen = 0;
     for_roots(MENU_CORE, watch_tabs);
+    if (!g_pause_core_seen && g_last_slot >= 0) { // the pause menu is gone: so is our page
+        overlay_page_set(-1);
+        g_last_slot = -1;
+    }
 }
 
 // Client tick (maintenance). ponytail: no model write lock (ReSkate holds it), as neighborhoods.c; a full registry scan
