@@ -8,3 +8,8 @@ the PC reference (`Build/20260929/native_throwdowns.h`, patch 0.32.2) is Windows
 - Scan done: all 4508 native records with `0xc133790` marker, flags word `0x0008`; those with >= 3 operands and `17856`/`352` in the body: only `0x2db1ab0` (`d0d59f0e`), `0x2db3780` (`e9a5bd38`) and, one call down, `0x2b543c0` (`3339e0b8` leaderboard). No match for a 4-operand `(event, payload, route, eid)` native.
 - Consequence: the throwdown event hash filter cannot be placed at a function; the choke point is the **vtable `+352` dispatcher** of the network object (class not resolved: read the vtable at run time from `net`). The event type hash is in the event's type data (`NetworkedEvent` base `+0x10` ... exact field `à vérifier`, the PC reads `meta->hash` through two pointers).
 - Also not found: `type_construct/type_destroy`, `event_allocator`, `array_append_u32`, `array_allocate`, `string_destroy` as functions (the destroy is inlined: `sub_16C9110(...)==0 && ... sub_16D5B60`), `delegate_*`, `current_context` / `GetContextForRealm` (realm map lookup is inlined everywhere: `std::map` root `xmmword_C9FF030`, header `qword_C9FF020`, key `+32` = realm hash, context `+40`, miss -> `rs_realm_map_insert` `0x1b8a140`, 528 B, `55 48 89 e5 41 57 41 56 41 55 41 54 53 50 4c 8b`).
+
+## 2026-10-31: superseded for the send function
+
+`SendNetworkedEvent` is found: `rs_send_networked_event` IDA `0x2339790` (`coop_send_networked_event.md`, `probable`). The solo
+loop-back site built on it is in `throwdowns_event_loopback.md`. The "not found" above only holds for a 4-operand scan.

@@ -8,3 +8,33 @@ the PC reference (`Build/20260929/native_throwdowns.h`, patch 0.32.2) is Windows
 - Record IDA `0xc5d0cc8`, hash `0x50b5ebff`. Entries: typed `0x23f4020` (module `0x1ff4020`, **no IDA function before this study**; I created `rs_player_info_find_typed`, 45 B, leaf, signature `u64 (u64* playerId)`), bytes `48 8b 05 a9 a2 63 0a 48 85 c0 74 1e 48 8b 17 48` (rip-relative, unique); generic `0x2fec020` (71 B, `55 48 89 e5 53 50 48 8b 05 a3 22 a4 09 48 89 f3`); fast `0x2fec070` = existing `rs_player_info_find` (65 B).
 - Why "probable" and not "sûr": the name is inferred from the PC role (same record shape, same type `rs_player_info_type` as the local-player getter `rs_player_info_local`, key = PlayerId). The PlayerId is passed **by pointer, 64-bit**, not a `u32` value as on PC.
 - Port consequence: the ReSkate `service_player_info_hook` has no analogue; hook the typed entry (and maybe the fast one) and answer from the OrbiSkate roster with a model created by `rs_model_create` (as the player card already does).
+
+## 2026-10-31: CORRECTION - the native above is not `player_info`; the real one found - confidence `sûr`
+
+Solo-layer study (read-only). Record hashes compared with the reference `Skate.exe` (`objdump`/pointer search):
+
+- PC `player_info` `0x140793080` sits in the record with hash **`0xac72da4d`**. The `0x50b5ebff` record points (PC) to `0x1407930a0`,
+  the next function: `mov rdx,rcx; ...; mov rdx,[rdx]; jmp 0x1406d9750`, a lookup keyed by a **64-bit value by pointer**. So
+  `0x23f4020` (`rs_player_info_find_typed`, model registry, key `*u64`) is that sibling, **not** GetUIPlayerInfoByPlayerId. IDA comment
+  added on it; its name is left as it was (other code may cite it).
+- PS4 record `0xac72da4d`: IDA `0xc5d06a8` (DATA). Slots `+0x30` generic `0x2beba30`, `+0x40` typed `0x1ff3ad0`, `+0x48` fast `0x2beba90`
+  (module offsets); slot addresses IDA `0xc5d06d8` / `0xc5d06e8` / `0xc5d06f0`.
+
+| Entry | IDA | module | size | first 16 bytes | IDA name |
+|---|---|---|---|---|---|
+| typed `u64(u32 playerId)` (edi, by value) | `0x23f3ad0` | `0x1ff3ad0` | 82 | `4c 8b 05 f9 a7 63 0a 4d 85 c0 74 40 41 8b 70 20` | `rs_ui_player_info_by_id` |
+| generic `(ctx, u64* out?, u32** args)` | `0x2feba30` | `0x2beba30` | ~0x60 | `4c 8b 0d 99 28 a4 09 4d 85 c9 74 49 48 8b 02 45` | `rs_ui_player_info_by_id_generic` |
+| fast `(u32* id, u64* out)` | `0x2feba90` | `0x2beba90` | 85 | `4c 8b 0d 39 28 a4 09 4d 85 c9 74 43 8b 0f 45 8b` | `rs_ui_player_info_by_id_fast` |
+
+- **None of the three was an IDA function**: created locally with `add_func` (no re-analysis). The generic one ends where the
+  existing `sub_2FEBA70` starts (IDA split its tail; harmless).
+- Proof (disassembly of `0x23f3ad0`): `r8 = [rs_ui_manager]` (`0xca2e2d0`, = PC `UIPlayerService` global `0x1471f5ef0`); null -> 0;
+  `idx = edi % [r8+0x20]`; walk `[[r8+0x18] + idx*8]`, `cmp [node], edi`, next `[node+0x10]`; returns `[node+8]` (the UI model) or 0.
+  This is the PC pair `player_info` + `service_player_info` (`0x6d9780`) inlined: **bucket array `+0x18`, count `+0x20` on PS4**
+  (PC `+0x20` / `+0x28`). The table is a member of the UI manager, as on PC.
+- `service_player_info` as a separate function: **not found** (no small function with this hash walk; scan of every function
+  <= 200 B with `div` + `+18h`/`+20h` + `cmp [r], e..` found none related). It is inlined (Clang) in its callers, including the
+  leaderboard UI builders: a hook on the native does **not** cover them. Fallback for the leaderboard row names: insert the local
+  player's `{id, model}` node into the UI manager table itself (`à vérifier`, needs the node allocator) or accept blank rows in solo.
+- Port: replace the three record slots; answer `rs_player_info_local`'s model when the id is the sole local player's and the
+  original returns 0. The first instruction is RIP-relative (`mov r8,[rip+...]`): a body hook needs relocation; slot patching avoids it.

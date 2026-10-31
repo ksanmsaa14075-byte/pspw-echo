@@ -114,3 +114,9 @@ Differences to remember (details in the fiches):
 - **Unreliable / unordered relay (1492 B)** vs the reliable ordered PC transport: reliability layer is mandatory (`throwdowns_net_design.md`).
 - No console test has validated any of this; the earlier offline question "do the stock throwdown entries start on the PS4?" (stage 0 of the
   net design) is still open and decides how much of layer 1 is needed.
+
+## 2026-10-31: solo-layer follow-up
+
+See `throwdowns_solo_plan.md`. Corrections to the table of section 2: `mode_available` **found** (`0x24c0df0`, `sûr`); `parameters` is
+copy `a` (`0x258bfa0`, `sûr`); `player_info` is **`0x23f3ad0`** (native `ac72da4d`), not `0x23f4020` (that one is native `50b5ebff`);
+`send_event` found by the coop study (`0x2339790`, `probable`).

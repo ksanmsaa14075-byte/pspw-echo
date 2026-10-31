@@ -96,3 +96,23 @@ the id, lookup in the service's map): its only callers are `rs_challenge_availab
 Hook (`local_challenges`, site `challenge_service_has`, offset `0x2f6cb00`, 17 bytes displaced, no RIP use;
 32 checked: `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 28 4c 8b 05 18 8f ed 08 49 8b 00 48 89 45 d0 48`):
 a local catalog id → 1, else the original. Not tested.
+
+## StartChallenge is a script-overridable method (IDA, 2026-10-31) — confidence `probable`
+
+Read only, no new address. `rs_challenge_start_server` (`0x2c0e6d0`) does not contain the start logic: it finds the
+coordinator's component of type `qword_CDDEC48` in the list at `[a1+0x20]+8`, takes its method table
+`**([comp+0x70]+8)`, and either calls the native pointer at `+0x40` (when non-null and byte `+0x68` is 0) with the same 9
+arguments, or packs the 9 argument addresses and calls the VM entry at `+0x30`. So the code between StartChallenge and
+`rs_challenge_begin` is game data (a script graph), not visible statically. The begin native has no static caller
+besides two thunks and four VM adapters (`0x29b6100..0x29b6250`) with no code xref nor relocation addend: it is only
+reached through the VM native table. Consequence: if `available 1` (39c0e20) still gives no `challenge begin`, the next
+probe is a run-time one (expression trace around the server-realm graph), not more static reading.
+
+`rs_challenge_service_has` hashes the id with MurmurHash3 x64-128 (constants `0x87c37b91114253d5` / `0x4cf5ad432745937f`)
+and looks it up in `[service+0x1c8]` through `sub_336F980`. The other users of that lookup: `sub_336B800` (called from
+inside `rs_challenge_begin` at `0x2440ec1`, i.e. bypassed for local ids by the begin hook), `sub_336F650`, `sub_3370070`,
+`sub_33D3B30` (not studied).
+
+Console logs present in the repo (`orbiskate.log` 2026-10-30, `ppl_logs/*` 2026-10-29/30): the `service has` hook runs
+(`native, returned 0` lines for non-local ids) but no `challenge select` / `start request` / `StartChallenge` line: the
+39c0e20 build was never tested on a challenge start.
