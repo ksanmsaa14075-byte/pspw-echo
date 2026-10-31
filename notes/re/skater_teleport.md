@@ -1,4 +1,4 @@
-# Skater teleport (1.29) — confidence `probable`
+# Skater teleport (1.29) — confidence `validé console` (2026-10-31: SANDBOX > TELEPORT, near and far)
 
 ReSkate: `Extension/Profile/local_profile_objects.cpp` (`teleport_local_skater_transform`), `Extension/Objects/local_placements_runtime.cpp`
 (`update_position_teleport`), `Build/20260929/profile.h` (`placement_teleport_contract` `0x565010`, `placement_transition_contract`),
