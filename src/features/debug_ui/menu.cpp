@@ -1994,7 +1994,10 @@ static void draw_settings_page(void) {
     }
     if (tab == 1) {
         begin_card("ON SCREEN", nullptr);
-        not_yet("Hide game UI", "Keep the view clear for riding and captures.");
+        bool hud_hidden = rs_skater_hud_hidden() != 0;
+        if (toggle_row("Hide game UI", "Keep the view clear for riding and captures. The menu stays.", hud_hidden,
+                       rs_skater_hud_ready() != 0, "WAITING"))
+            rs_skater_set_hud_hidden(hud_hidden ? 1 : 0);
         end_card();
         begin_card("MENU SIZE", "This session");
         field("Menu size");
