@@ -84,6 +84,7 @@ static void on_client_tick(uint64_t client) {
     time_of_day_tick();
     update_hub_page();
     fog_tick(); // every tick: a fog value the game rewrites is set again at once
+    post_process_tick(); // every tick, as fog: a level load rewrites the settings
     if (ticks++ % RS_TICK_MAINTENANCE_PERIOD == 0) {
         local_profile_ready(client);
         apply_engine_settings();

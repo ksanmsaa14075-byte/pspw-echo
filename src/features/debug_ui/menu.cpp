@@ -1443,7 +1443,22 @@ static void draw_map_page(void) {
                        : "Time of day is not available on this map right now.");
         end_card();
         begin_card("POST PROCESSING", nullptr);
-        not_yet("Post processing", "The game's colour grading and effects.");
+        {
+            static const char *const k_pp[] = {"LEVEL'S OWN", "OFF", "ON"};
+            static const struct {
+                const char *label, *hint, *key;
+            } k_rows[] = {{"Film grain", "The grain over the image (most visible at night).", "pp_grain"},
+                          {"Vignette", "The darker edges of the image.", "pp_vignette"}};
+            const bool ready = rs_post_process_ready() != 0;
+            for (const auto &r : k_rows) {
+                int mode = (int)cfg_value(r.key, 0);
+                if (ready && choice_row(r.label, r.hint, mode, k_pp, 3))
+                    cfg_value_set(r.key, (float)mode);
+                else if (!ready)
+                    not_yet(r.label, "Waiting for the game's post process settings.");
+            }
+            note("Chromatic aberration is not found on PS4 yet.");
+        }
         end_card();
         // The fog part of ReSkate's atmosphere menu: its fog and fog_distance controls, and the fog colour.
         begin_card("FOG", "Changes apply at once");
