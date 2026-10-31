@@ -736,6 +736,8 @@ static volatile int g_scene_state; // 0: wanted, 1: read, -1: not available (the
 // 1: hub.c gave our pages the game's own translucent backdrop (a Background_Widget, as ReSkate): the overlay draws only the content.
 static volatile int g_native_backdrop;
 void overlay_page_native_backdrop(int on) { g_native_backdrop = on; }
+static volatile int g_page_focus_known; // hub.c reads the page's focus: a menu over it sets the slot to -1, no button guess
+void overlay_page_focus_known(int on) { g_page_focus_known = on; }
 
 const uint32_t *overlay_page_scene(void) { return g_scene_state == 1 ? g_scene : NULL; }
 // The overlay's own backdrop: 1080p and 720p displays. ponytail: on the PS4 Pro's 4K one it would be ~21 MB written a flip, never measured;
@@ -894,9 +896,11 @@ static void page_ui(void) {
     // ponytail: the game's Options menu (Settings, Skatepedia, ...) is followed from the buttons: Options opens or closes it, Cross goes
     // one screen deeper, Circle one back. A Cross that opens nothing leaves the page hidden until the tab or the pause menu changes.
     // Upgrade: the menu's own model, as watch_tabs reads the tabs.
-    if (slot < 0 || slot != shown_slot)
+    if (slot < 0 || slot != shown_slot || g_page_focus_known)
         g_page_side = 0;
-    if (slot >= 0 && (press & 0x8u))
+    if (g_page_focus_known)
+        ; // hub.c's focus read covers it (a missed press at 4K left the page over the side menu)
+    else if (slot >= 0 && (press & 0x8u))
         g_page_side = !g_page_side;
     else if (g_page_side && (press & 0x4000u))
         g_page_side++;

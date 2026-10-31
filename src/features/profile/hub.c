@@ -1159,8 +1159,37 @@ static void watch_tabs(Value core) {
     for (uint32_t i = 0; i < MENU_OWN_TABS; i++)
         if (key == MENU_KEY_TABS + i * 0x100)
             slot = (int)i;
-    overlay_page_set(slot);
     g_last_slot = slot;
+    // The game's side menu (Options) and the profile (L1), with what opens from them, go over the page without closing the pause
+    // menu: the page's focused index is -1 for that long, 0 or more while the page has the player (ReSkate native_menu.cpp,
+    // tab navigation -> screen record -> index). The overlay must not draw over them (PS4 Pro 4K report, 2026-10-31).
+    if (slot >= 0) {
+        static int s_said = -1, s_covered;
+        uint64_t at = address(PATH(element(list, selected), MENU_CONTENT));
+        uint64_t handle = at && !g_err ? rd64(at + 16) : 0, t = handle ? type_of(handle) : 0;
+        int known = 0, covered = 0;
+        if (t) {
+            Value page = {handle, t};
+            Value focus = PATH(page, 0xfafda1a6u, 0x20a39d92u, 0x6b01fd01u);
+            uint64_t fa = address(focus);
+            if (!g_err && fa && size_of(focus.type) == 4)
+                known = 1, covered = (int32_t)rd32(fa) < 0;
+        }
+        g_err = NULL;
+        if (s_said != known) {
+            s_said = known;
+            rs_log("OrbiSkate: pause tabs: page focus %s", known ? "read: hidden under the side menu and the profile"
+                                                                 : "NOT readable: the page follows the buttons (Options) as before");
+        }
+        overlay_page_focus_known(known);
+        if (known && covered != s_covered) {
+            s_covered = covered;
+            rs_log("OrbiSkate: [+%lu ms] pause tabs: page %s", elapsed_ms(), covered ? "covered by another menu" : "has the focus again");
+        }
+        if (covered)
+            slot = -1;
+    }
+    overlay_page_set(slot);
 }
 
 // ---- Backdrop probe (backdrop_probe): ReSkate puts a native Background_Widget (BackgroundStyle.Black.Opaque, 0.75) behind its pages

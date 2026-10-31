@@ -20,7 +20,8 @@ uint32_t overlay_pad_page_buttons(void); // buttons seen down since the last cal
 int overlay_page_captures(void);
 void overlay_page_set(int slot); // the pause menu page to draw (0 Multiplayer, 1 Mod Options, 2 Mod Manager), -1: none
 int overlay_page_backdrop(void); // 0: the overlay draws no backdrop (the game's own is there, or PS4 Pro 4K display: too slow to write)
-void overlay_page_native_backdrop(int on); // 1: our pages have the game's Background_Widget (hub.c)
+void overlay_page_focus_known(int on);     // 1: hub.c reads whether a menu covers the page; the Options button guess is off
+void overlay_page_native_backdrop(int on);// 1: our pages have the game's Background_Widget (hub.c)
 const uint32_t *overlay_page_scene(void); // the scene behind the page when it opened: 120x68 RGBA, darkened and blurred; NULL: none
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly); // the real pad, sticks -1000..1000
 uint32_t overlay_pad_raw(void); // the real pad's buttons as last read by the game, menu open or not
