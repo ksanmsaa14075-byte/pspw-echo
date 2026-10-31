@@ -304,37 +304,8 @@ static int in_browser_graph(void) {
         rs_log("OrbiSkate: [+%lu ms] objects: online answered for the Object Browser graph", elapsed_ms());
     return 1;
 }
-// Test (replay editor's Advanced Edit shows no camera or effect options): the seven graphs that first asked
-// getIsOnlineEnabled when the replay editor opened (console log 2026-10-31, +193.7 s), told online too. Key and layout.
-static const struct {
-    uint32_t key, layout[10];
-} RS_REPLAY_GRAPHS[] = {
-    {0xad0e6ec7, {48, 208, 61, 190, 3, 0, 4, 14, 720896, 66560}},  {0x7f5d795c, {48, 160, 49, 153, 3, 0, 3, 11, 720896, 66560}},
-    {0x451da88d, {64, 160, 65, 211, 3, 0, 2, 15, 720896, 66560}},  {0x2f24789d, {64, 264, 106, 314, 3, 0, 2, 24, 720896, 66560}},
-    {0xe0fa8183, {64, 216, 84, 252, 3, 0, 2, 18, 720896, 66560}},  {0xac9b015d, {48, 344, 158, 463, 3, 0, 5, 40, 1507328, 66560}},
-    {0x0e4b1146, {48, 504, 197, 393, 3, 0, 6, 30, 720896, 66560}},
-};
-
-static int in_replay_graph(void) {
-    volatile uint64_t *slot = expression_slot();
-    uint64_t vm = slot ? *slot : 0, resource = vm ? stall_u64(vm + ADDR_VM_RESOURCE) : 0;
-    if (!resource || stall_u64(stall_u64(vm + ADDR_VM_INSTANCE)) != resource ||
-        !readable(resource + ADDR_EXPRESSION_LAYOUT, 40, NULL, NULL))
-        return 0;
-    uint32_t key = stall_u32(resource + ADDR_EXPRESSION_KEY);
-    for (size_t i = 0; i < sizeof(RS_REPLAY_GRAPHS) / sizeof(RS_REPLAY_GRAPHS[0]); i++) {
-        if (key != RS_REPLAY_GRAPHS[i].key || memcmp((const void *)(resource + ADDR_EXPRESSION_LAYOUT), RS_REPLAY_GRAPHS[i].layout, 40))
-            continue;
-        static volatile uint32_t logged;
-        if (!(__sync_fetch_and_or(&logged, 1u << i) & (1u << i)))
-            rs_log("OrbiSkate: [+%lu ms] objects: online answered for replay graph 0x%08x", elapsed_ms(), key);
-        return 1;
-    }
-    return 0;
-}
-
 static uint8_t flow_online_answer(void) {
-    uint8_t on = (uint8_t)(in_browser_graph() || in_replay_graph());
+    uint8_t on = (uint8_t)in_browser_graph();
     if (!on)
         note_offline_answer("getIsOnlineEnabled");
     return on;
