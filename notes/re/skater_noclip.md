@@ -149,3 +149,15 @@ Status substate: 5 = +0x310, 6 = +0x460, 4 = other.
 
 Confidence: `probable` (IDA only, not tested on console). Log lines to check: `noclip: motion target overridden: root (...) last
 target (...)` (root and last target should be within centimetres) and the periodic `noclip: step ... root (...) ... motion overrides N`.
+
+## Revert Boost (cfg `revert_boost`, ReSkate `trainer_revert_boost` + `track_spin`) — `à vérifier`
+
+No new address: it runs in the two physics hooks above and uses `resolve()`'s bodies. The state comes from the No Bail selector hook
+(`rs_revert_boost_note_state`, matched to the core by selector `+8` = core `+0x3c0`, both the physics context); the selector runs
+inside `core_physics_pre`'s stub, so after the stub the pre hook sees this step's choice. Air = 200..299 (ReSkate) plus 4xx;
+a landing counts as riding in 100..199.
+- Skater heading: the rig target's forward row (`rig+0x4720` `m[8]`, `m[10]`), as the boost's facing. **Not proven**: that the
+  target is rewritten every step while riding (`rs_skater_motion` copies it, the anim update reads it every PreSim; not traced).
+- Board heading: board body 0's forward row (`ADDR_BODY_TRANSFORM` `+0x20`, row 2 at `+0x40`), rows checked unit length as ReSkate.
+- Boost: XZ of board bodies 0..8 and skeleton bodies 1..23 scaled by `(speed + added) / speed`, speed from board body 0, bit 8.
+Log: `revert_boost: <ReSkate outcome> (spin, board offset, board rotation, speed, added, air ms, last air -> landed state)`, 200 lines.

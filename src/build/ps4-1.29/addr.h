@@ -828,6 +828,7 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_HOLDER_BOARD_PHYSICS 0x10
 #define ADDR_BOARD_BODY_COUNT 9
 #define ADDR_BODY_HEIGHT 0x54
+#define ADDR_BODY_TRANSFORM 0x20                      // rows right, up, forward, position (skater_noclip.md; Revert Boost reads the forward row)
 // Motion target apply (site skater_motion_apply, notes/re/skater_noclip.md 2026-10-27): rig+0x4760..0x479f the inverse rows the substate
 // writes with the target (translation row +0x4790 = -(t.x*row0 + t.y*row1 + t.z*row2)), rig+0x5870 the last applied target translation.
 // Skater root position as Falling reads it for its target: context +0x7c0 when bit 0 of u32 context+0x9c0 is set, else context +0x8e0.

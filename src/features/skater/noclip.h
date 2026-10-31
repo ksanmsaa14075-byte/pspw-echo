@@ -32,6 +32,9 @@ int rs_noclip_flying(void);
 void rs_noclip_set_fly_speed(float speed);
 /* One-shot velocity added to the skater (never the board) at the next physics step, off-board only. */
 void rs_skater_boost(float forward, float up);
+/* Revert Boost (cfg revert_boost): the state the physics selector settled on (No Bail hook, physics thread); the turn is measured
+ * and the landing judged in this file's physics hooks. */
+void rs_revert_boost_note_state(uint64_t selector, uint32_t chosen);
 
 #ifdef __cplusplus
 }

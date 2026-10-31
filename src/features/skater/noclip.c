@@ -220,6 +220,180 @@ static void ride(const Flight *f, const float in[3]) {
     g_reason = "flying (on the board)";
 }
 
+// ---- Revert Boost (cfg revert_boost) ----------------------------------------------------------------------------------------
+// ReSkate client_noclip.cpp trainer_revert_boost + no_bail.cpp track_spin. When the game auto reverts a landing the board is still
+// well out of line with the body and the game swings it round; earlier builds gained speed there, this gives it back. Measuring,
+// thresholds and sizes are AutoRevertBoost's (Sivaes, jaq and OVM, github.com/Sivaes/AutoRevertBoost, GPL-3.0), ReSkate's
+// RevertTuning defaults. The turn is measured every physics step in the pre hook, right after the state choice (ReSkate: in the
+// selector); the landing is judged in the post hook of the same step (ReSkate: after the physics update) and the boost scales the
+// XZ velocity of the bodies noclip's riding flight writes (board 0..8, skeleton 1..23), dirty bit 8 as the native writers.
+// ponytail: ReSkate's slip rule (off as shipped, min_slip 90), strength and tuning sliders are not ported: fixed defaults.
+#define RV_MIN_SPIN 90.0f    // degrees the skater must have turned in the air
+#define RV_MIN_TWIST 40.0f   // degrees the board must land out of line with the body
+#define RV_BEND_BOOST 2.0f   // m/s for a board turned 40 degrees past the body, rising to
+#define RV_FULL_BOOST 4.0f   // m/s at 360 degrees (2.6 at 140)
+#define RV_AUTO_BOOST 1.5f   // m/s past 140 degrees: an auto revert
+#define RV_MAX_SPEED 40.0f   // m/s: nothing is added above this
+#define RV_COOLDOWN_MS 500u
+#define RV_MIN_AIR_MS 250u
+#define RV_PI 3.14159265f
+
+static volatile uint64_t g_rv_ctx; // context and state of the last choice, from the No Bail selector hook (same thread)
+static volatile uint32_t g_rv_state;
+
+// Physics thread only (the selector, pre and post hooks of one core update).
+static struct {
+    int airborne, have_yaw, board_ok, landed, board_valid;
+    float yaw, spin, board_yaw, board_spin;
+    uint64_t took_off, cooldown_until, air_ms, core;
+    float spin_deg, board_spin_deg, offset_deg; // the landing, judged in the post hook of the same step
+    uint32_t last_air, to;
+    Flight f;
+} g_rv;
+
+void rs_revert_boost_note_state(uint64_t selector, uint32_t chosen) {
+#if defined(ADDR_SELECTOR_CONTEXT)
+    g_rv_ctx = *(const volatile uint64_t *)(selector + ADDR_SELECTOR_CONTEXT); // the selector itself read it this call
+    g_rv_state = chosen;
+#else
+    (void)selector, (void)chosen;
+#endif
+}
+
+static float wrap_pi(float d) {
+    while (d > RV_PI)
+        d -= 2 * RV_PI;
+    while (d < -RV_PI)
+        d += 2 * RV_PI;
+    return d;
+}
+
+// The deck's heading from board body 0's rotation rows, as ReSkate (rows unit length, forward not vertical). NaN fails.
+static int board_heading(uint64_t parts, float *yaw) {
+    const volatile float *b = (const volatile float *)(parts + ADDR_BODY_TRANSFORM);
+    for (int r = 0; r < 3; r++)
+        if (!(fabsf(b[r * 4] * b[r * 4] + b[r * 4 + 1] * b[r * 4 + 1] + b[r * 4 + 2] * b[r * 4 + 2] - 1.0f) < 0.05f))
+            return 0;
+    if (!(fabsf(b[8]) + fabsf(b[10]) > 1e-3f))
+        return 0;
+    *yaw = atan2f(b[8], b[10]);
+    return 1;
+}
+
+static void revert_watch(uint64_t core) {
+    Flight f;
+    uint64_t ctx = 0, now = elapsed_ms();
+    float yaw, board_yaw = 0.0f;
+    g_rv.landed = 0;
+    if (!cfg_enabled("revert_boost")) {
+        g_rv.airborne = g_rv.have_yaw = 0;
+        return;
+    }
+    if (!read_u64(core + ADDR_CORE_CONTEXT, &ctx) || !ctx || ctx != g_rv_ctx)
+        return; // not the core whose selector just ran
+    const char *keep = g_reason; // resolve() writes noclip's status
+    int ok = resolve(core, &f);
+    g_reason = keep;
+    if (!ok || !f.board_parts) {
+        g_rv.airborne = g_rv.have_yaw = 0;
+        return;
+    }
+    // The skater's heading: the rig target's forward row, as the boost (skater_noclip.md "Facing").
+    const volatile float *m = (const volatile float *)(f.rig + ADDR_RIG_TARGET);
+    float m8 = m[8], m10 = m[10], flat = fabsf(m8) + fabsf(m10);
+    if (!(flat > 1e-3f && flat < 10.0f)) {
+        g_rv.airborne = g_rv.have_yaw = 0;
+        return;
+    }
+    yaw = atan2f(m8, m10);
+    int board_ok = board_heading(f.board_parts, &board_yaw);
+    uint32_t chosen = g_rv_state;
+    // ReSkate: air is 200..299; on PS4 the 4xx states are in the air too (no_bail.c holds them as such).
+    int air = (chosen >= 200 && chosen < 300) || (chosen >= 400 && chosen < 500);
+    if (!g_rv.airborne) {
+        if (air && g_rv.have_yaw) { // counted from the last ground pose, so the turn begun on the takeoff step is kept
+            g_rv.airborne = 1;
+            g_rv.spin = wrap_pi(yaw - g_rv.yaw);
+            g_rv.board_spin = board_ok && g_rv.board_ok ? wrap_pi(board_yaw - g_rv.board_yaw) : 0.0f;
+            g_rv.board_ok = board_ok && g_rv.board_ok;
+            g_rv.took_off = now, g_rv.last_air = chosen;
+        }
+    } else {
+        g_rv.spin += wrap_pi(yaw - g_rv.yaw);
+        if (g_rv.board_ok && board_ok)
+            g_rv.board_spin += wrap_pi(board_yaw - g_rv.board_yaw);
+        else
+            g_rv.board_ok = 0;
+        if (air)
+            g_rv.last_air = chosen;
+        else { // the pose read here is the one the flight ended with, before the game's revert turns it
+            g_rv.landed = 1, g_rv.airborne = 0;
+            g_rv.spin_deg = g_rv.spin * 180.0f / RV_PI;
+            g_rv.board_spin_deg = g_rv.board_spin * 180.0f / RV_PI;
+            g_rv.offset_deg = wrap_pi(board_yaw - yaw) * 180.0f / RV_PI;
+            g_rv.board_valid = g_rv.board_ok;
+            g_rv.to = chosen, g_rv.air_ms = now - g_rv.took_off;
+            g_rv.core = core, g_rv.f = f;
+        }
+    }
+    g_rv.yaw = yaw, g_rv.have_yaw = 1;
+    if (!g_rv.airborne)
+        g_rv.board_ok = board_ok; // on the ground: whether the next takeoff has a board pose
+    g_rv.board_yaw = board_yaw;
+}
+
+static void scale_xz(uint64_t parts, uint32_t first, uint32_t last, float s) {
+    for (uint32_t i = first; i <= last; i++) {
+        uint64_t body = parts + i * ADDR_BODY_SIZE;
+        volatile float *vel = (volatile float *)(body + ADDR_BODY_VELOCITY);
+        float x = vel[0] * s, z = vel[2] * s;
+        if (!(fabsf(x) < 100000.0f && fabsf(z) < 100000.0f))
+            continue;
+        vel[0] = x, vel[2] = z;
+        *(volatile uint32_t *)(body + ADDR_BODY_FLAGS) |= 8u;
+    }
+}
+
+static void revert_judge(uint64_t core) {
+    if (!g_rv.landed || g_rv.core != core)
+        return;
+    g_rv.landed = 0;
+    const Flight *f = &g_rv.f;
+    const volatile float *v0 = (const volatile float *)(f->board_parts + ADDR_BODY_VELOCITY);
+    float offset = fmodf(fabsf(g_rv.offset_deg), 180.0f), spin = fabsf(g_rv.spin_deg);
+    float rotation = g_rv.board_valid ? fabsf(g_rv.board_spin_deg - g_rv.spin_deg) : 0.0f;
+    float speed = sqrtf(v0[0] * v0[0] + v0[2] * v0[2]);
+    offset = fminf(offset, 180.0f - offset); // 0: lined up, forward or fakie
+    int twisted = g_rv.board_valid && offset >= RV_MIN_TWIST;
+    // ReSkate revert_boost_amount: a bend (to 140 degrees) +2 m/s at 40 rising to +2.6 at 140; an auto revert a flat +1.5.
+    float amount = rotation > 140.0f ? RV_AUTO_BOOST
+                                     : RV_BEND_BOOST + (RV_FULL_BOOST - RV_BEND_BOOST) * clampf((rotation - 40.0f) / 320.0f, 0.0f, 1.0f);
+    if (!twisted)
+        amount = fminf(amount, RV_AUTO_BOOST);
+    float added = speed < 100000.0f ? fminf(amount, RV_MAX_SPEED - speed) : 0.0f; // NaN: 0
+    uint64_t now = elapsed_ms();
+    const char *outcome = spin < RV_MIN_SPIN                         ? "no boost: not enough spin"
+                          : !twisted                                 ? "no boost: the board landed in line with the body (a clean landing)"
+                          : g_rv.to < 100 || g_rv.to >= 200 || offboard(f) ? "no boost: not riding"
+                          : g_rv.air_ms < RV_MIN_AIR_MS              ? "no boost: too short a flight"
+                          : now < g_rv.cooldown_until                ? "no boost: too soon after the last"
+                          : !(speed >= 1.0f) || !(added > 0.005f)    ? "no boost: standing still or already at the speed limit"
+                                                                     : "boost";
+    int fire = outcome[0] == 'b';
+    static unsigned s_logged;
+    if (s_logged++ < 200)
+        rs_log("OrbiSkate: [+%lu ms] revert_boost: %s (spin %.0f, board offset %.0f, board rotation %.0f%s, speed %.1f, added %.2f, "
+               "air %lu ms, %u -> %u)",
+               elapsed_ms(), outcome, (double)spin, (double)offset, (double)rotation, g_rv.board_valid ? "" : " unread", (double)speed,
+               (double)(fire ? added : 0.0f), (unsigned long)g_rv.air_ms, (unsigned)g_rv.last_air, (unsigned)g_rv.to);
+    if (!fire)
+        return;
+    float scale = (speed + added) / speed;
+    scale_xz(f->board_parts, 0, ADDR_BOARD_BODY_COUNT - 1, scale);
+    scale_xz(f->parts, 1, ADDR_RIG_FLIGHT_BODIES, scale);
+    g_rv.cooldown_until = now + RV_COOLDOWN_MS;
+}
+
 static void flight_after(const Flight *fp, const float in[3], int flying, int active, int riding);
 
 // What the step before the movement update decided, for the step after it (same core, same tick; game thread only).
@@ -239,6 +413,7 @@ static void physics_pre_hook(uint64_t core) {
     ((core_fn)g_pre_detour.StubPtr)(core); // the state the update will run is chosen here
     g_step.core = 0;
     __sync_add_and_fetch(&g_calls, 1);
+    revert_watch(core);
     if (g_armed || g_boost_pending) {
         flying = flight_input(in);
         if ((flying || g_boost_pending) && resolve(core, &f) && owns(core)) {
@@ -266,6 +441,7 @@ static void physics_post_hook(uint64_t core) {
         g_step.core = 0;
         flight_after(&g_step.f, g_step.in, g_step.flying, g_step.active, g_step.riding);
     }
+    revert_judge(core);
     ((core_fn)g_post_detour.StubPtr)(core);
 }
 
@@ -546,5 +722,6 @@ int rs_noclip_armed(void) { return 0; }
 int rs_noclip_flying(void) { return 0; }
 void rs_noclip_set_fly_speed(float speed) { (void)speed; }
 void rs_skater_boost(float forward, float up) { (void)forward, (void)up; }
+void rs_revert_boost_note_state(uint64_t selector, uint32_t chosen) { (void)selector, (void)chosen; }
 
 #endif

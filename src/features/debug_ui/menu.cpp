@@ -1816,7 +1816,10 @@ static void draw_skater_page(void) {
             rs_skater_boost(boost_forward, 0.0f);
         if (pressed == 1)
             rs_skater_boost(0.0f, boost_up);
-        not_yet("Revert Boost", "Speed boost when you land an auto revert or a board bend.");
+        cfg_toggle("Revert Boost",
+                   "Speed boost when you land an auto revert (+1.5 m/s) or a board bend (+2 to +2.6 m/s). Needs the noclip and "
+                   "No Bail hooks. Untested on console.",
+                   "revert_boost");
         note("Dark Pop is on SANDBOX > TUNE > TRICKLINING EXTRAS.");
         end_card();
     }
