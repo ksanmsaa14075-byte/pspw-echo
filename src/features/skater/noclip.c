@@ -298,8 +298,17 @@ static void revert_watch(uint64_t core) {
         g_rv.airborne = g_rv.have_yaw = 0;
         return;
     }
-    // The skater's heading: the rig target's forward row, as the boost (skater_noclip.md "Facing").
-    const volatile float *m = (const volatile float *)(f.rig + ADDR_RIG_TARGET);
+    // The skater's heading: the entity's world matrix, as ReSkate (watch_revert_spin: transform collection [E+0x70], back pointer,
+    // matrix at +0x10 + (first + 2 * extra) * 0x20, forward row +0x20; the layout population.c and pose_sync already read).
+    // The rig target's forward row read first gave a body that turned with the board: every landing was "in line" (console 2026-10-31).
+    uint64_t e = pose_sync_local_entity(), coll = 0, back = 0, mtx = 0;
+    if (e && read_u64(e + 0x70, &coll) && coll && read_u64(coll, &back) && back == e)
+        mtx = coll + 0x10 + ((uint64_t)*(const volatile uint8_t *)(coll + 9) + 2 * (uint64_t)*(const volatile uint8_t *)(coll + 0xa)) * 0x20;
+    if (!mtx || !readable(mtx, 0x40, NULL, NULL)) {
+        g_rv.airborne = g_rv.have_yaw = 0;
+        return;
+    }
+    const volatile float *m = (const volatile float *)mtx;
     float m8 = m[8], m10 = m[10], flat = fabsf(m8) + fabsf(m10);
     if (!(flat > 1e-3f && flat < 10.0f)) {
         g_rv.airborne = g_rv.have_yaw = 0;

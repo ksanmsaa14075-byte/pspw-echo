@@ -724,6 +724,19 @@ static void hud_ui(void) {
     hud_sheet *back = g_hud_front == &g_hud_sheets[0] ? &g_hud_sheets[1] : &g_hud_sheets[0];
     const uint32_t *img = rs_ui_labels(rows, RS_HUD_ROWS, back->width, &back->row_h);
     memcpy(back->px, img, (size_t)RS_HUD_ROWS * (size_t)back->row_h * RS_UI_W * sizeof(uint32_t));
+    { // ponytail: diagnostic, the HUD came out as a white band the width of the sheet (console 2026-10-31); drop once it draws
+        static unsigned logged;
+        if (logged++ < 2) {
+            unsigned lit[RS_HUD_ROWS] = {0};
+            for (int r = 0; r < RS_HUD_ROWS; r++)
+                for (int i = 0; i < back->row_h * RS_UI_W; i++)
+                    lit[r] += back->px[(size_t)r * back->row_h * RS_UI_W + i] != 0;
+            const uint32_t *row = back->px + (size_t)(back->row_h / 2) * RS_UI_W;
+            rs_log("OrbiSkate: overlay: hud sheet row_h %d widths %d %d %d, lit %u %u %u, px[4] 0x%08x px[w0/2] 0x%08x px[1000] 0x%08x, scale %.2f",
+                   back->row_h, back->width[0], back->width[1], back->width[2], lit[0], lit[1], lit[2], row[4],
+                   row[back->width[0] > 1 ? back->width[0] / 2 : 0], row[1000], (double)scale);
+        }
+    }
     __atomic_store_n(&g_hud_front, back, __ATOMIC_RELEASE);
 }
 
@@ -734,6 +747,10 @@ static void draw_hud(uint8_t *buf) {
         return;
     tag_tiles();
     const int margin = (int)g_attr.width / 48, line = sheet_px(sh->row_h);
+    static unsigned logged;
+    if (logged++ < 1)
+        rs_log("OrbiSkate: overlay: hud drawn at %d,%d line %d, display %ux%u", margin, margin, line, (unsigned)g_attr.width,
+               (unsigned)g_attr.height);
     for (int s = 0; s < RS_HUD_ROWS; s++)
         if (sh->width[s] > 0)
             write_sheet(buf, sh->px + (size_t)s * sh->row_h * RS_UI_W, RS_UI_W, margin, margin + s * line, sh->width[s], sh->row_h);
