@@ -102,10 +102,28 @@ static volatile int g_tp_pending, g_tp_keep_heading;
 static volatile uint64_t g_tp_at_ms;
 static uint64_t g_tp_watch_ms; // request time while the manager is being watched, 0 otherwise
 static uint32_t g_tp_state;
+static float g_pos[3];
+static volatile int g_pos_ok; // g_pos read on the last game tick
 
 static int tp_sites(void) { return checked_function("teleport_request") && checked_function("object_release"); }
 int rs_skater_teleport_ready(void) { return tp_sites() != 0; }
 int rs_skater_teleport_pending(void) { return g_tp_pending || g_tp_watch_ms; }
+int rs_skater_position(float out[3]) {
+    if (!g_pos_ok)
+        return 0;
+    memcpy(out, g_pos, sizeof(g_pos));
+    return 1;
+}
+
+// The skater's position for the menu, read on the game thread each tick (zero translation = no local skater).
+static void pos_tick(void) {
+    float m[16] __attribute__((aligned(16))) = {0};
+    uint64_t st = g_world_ready ? checked_function("local_skater_transform") : 0;
+    if (st)
+        ((skater_transform_fn)st)(m);
+    g_pos[0] = m[12], g_pos[1] = m[13], g_pos[2] = m[14];
+    g_pos_ok = st && (m[12] != 0.0f || m[13] != 0.0f || m[14] != 0.0f);
+}
 
 static int tp_queue(float x, float y, float z, float heading, int keep) {
     float sh = sinf(heading), ch = cosf(heading);
@@ -152,6 +170,7 @@ static void tp_watch(void) {
 
 void rs_skater_teleport_tick(void) {
     hud_tick(); // every tick: the game may write DrawEnable back
+    pos_tick();
     uint64_t manager = 0;
     tp_watch();
     if (!g_tp_pending)
@@ -195,6 +214,7 @@ void rs_skater_teleport_tick(void) {
 #else
 int rs_skater_teleport_ready(void) { return 0; }
 int rs_skater_teleport_pending(void) { return 0; }
+int rs_skater_position(float out[3]) { (void)out; return 0; }
 int rs_skater_teleport_heading(float x, float y, float z, float heading) { (void)x, (void)y, (void)z, (void)heading; return 0; }
 int rs_skater_teleport(float x, float y, float z) { (void)x, (void)y, (void)z; return 0; }
 int rs_skater_teleport_to_freecam(void) { return 0; }

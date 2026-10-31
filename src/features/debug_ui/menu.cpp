@@ -1845,7 +1845,26 @@ static void draw_sandbox_page(void) {
         not_yet("Return after a bail", "Go back to the selected marker when the skater wipes out.");
         end_card();
         begin_card("TELEPORT", nullptr);
-        not_yet("Teleport", "No teleport native found on PS4 yet.");
+        {
+            // ReSkate trainer TELEPORT, minus waypoint and ground (not located). The spot lasts until the game closes.
+            static float spot[3];
+            static bool have_spot = false;
+            float here[3];
+            const bool there = rs_skater_position(here) != 0;
+            if (have_spot)
+                snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", (double)spot[0], (double)spot[1], (double)spot[2]);
+            info_row("Saved spot", have_spot ? buf : "none");
+            const bool idle = rs_skater_teleport_ready() && !rs_skater_teleport_pending();
+            const RowButton b[2] = {{"SET IT TO HERE", there, false, "Keep where your skater stands now."},
+                                    {"GO THERE", idle && have_spot, false, "Put your skater back on the saved spot, same heading."}};
+            const int hit = button_row("tp-spot", b, 2);
+            if (hit == 0) {
+                spot[0] = here[0], spot[1] = here[1], spot[2] = here[2];
+                have_spot = true;
+            } else if (hit == 1) {
+                rs_skater_teleport(spot[0], spot[1], spot[2]);
+            }
+        }
         end_card();
     }
     if (tab == 2) {

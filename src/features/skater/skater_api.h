@@ -49,6 +49,8 @@ int rs_skater_teleport_ready(void);
 int rs_skater_teleport(float x, float y, float z);
 int rs_skater_teleport_heading(float x, float y, float z, float heading);
 int rs_skater_teleport_pending(void);
+/* The local skater's position (x, y, z), read on the last game tick. 0 outside a level or without the site. */
+int rs_skater_position(float out[3]);
 /* Teleport to where the freecam is and give the camera back (ReSkate tp_to_freecam); 0 if the freecam is not flying. */
 int rs_skater_teleport_to_freecam(void);
 
