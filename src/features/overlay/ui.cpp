@@ -255,7 +255,9 @@ extern "C" const uint32_t *rs_ui_labels(const char *const *text, int n, int *wid
         if (!text[i] || !text[i][0])
             continue;
         // "ROLE\x1fname\tdistance": the role is a coloured badge before the name (ReSkate role_badge.h colours).
-        const char *us = strchr(text[i], '\x1f'), *role = us ? text[i] : "", *role_end = us ? us : text[i];
+        // Without a role, role and role_end are the same empty string: role_end = text[i] made rl the distance between two unrelated
+        // strings, a badge the width of the sheet (speed HUD, console 2026-10-31; nametags always carry the separator).
+        const char *us = strchr(text[i], '\x1f'), *role = us ? text[i] : "", *role_end = us ? us : role;
         const char *nm = us ? us + 1 : text[i];
         const char *tab = strchr(nm, '\t'), *name_end = tab ? tab : nm + strlen(nm);
         const char *detail = tab ? tab + 1 : "";
