@@ -1,4 +1,4 @@
-# Hide HUD (1.29) — confidence `probable`
+# Hide HUD (1.29) — confidence `validé console` (2026-10-31: SETTINGS > Hide game UI hides and gives back the HUD)
 
 ReSkate `client_debug.cpp` `set_game_ui_hidden` / `debug_ui()`: writes byte `+0x4e` (`DrawEnable`) of the settings object cached at
 `spawn::ui_settings` (`Build/20260929/client_source_spawn.h`, type `ui_settings_type` `0x77674d0`), gives the game's value back on show.

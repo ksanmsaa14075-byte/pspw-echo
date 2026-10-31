@@ -1,6 +1,9 @@
 # Offline missions and solo challenges: study and ordered plan (1.29)
 
-Status: **study only, nothing implemented, nothing tested.** Written 2026-10-31 from `reference/ReSkate`, the plugin
+Status: **2026-10-31, console: solo challenges start and run** (build `27ab4c0`, user report, no log kept). Below is the study
+as written before that test; section 3's block is gone. Missions with challenge steps still to be checked.
+
+Original status: **study only, nothing implemented, nothing tested.** Written 2026-10-31 from `reference/ReSkate`, the plugin
 sources, `notes/re/`, the console logs kept in the repo (`orbiskate.log` 2026-10-30, `ppl_logs/*` 2026-10-29/30) and
 read-only IDA work on `tools/ida/eboot_129.i64`. Addresses only from existing fiches or the new fiche
 `notes/re/progression_challenge_counts.md`. Confidence labels: `sûr` / `probable` / `à vérifier`.
