@@ -909,10 +909,19 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
             rs_log("OrbiSkate: pause tabs: page '%s' has a native label body", title);
         }
     }
-    for (uint32_t i = native; i < n && !g_err; i++) { // item 0 holds the native body when it was built
-        Widget none = {0, {0, 0}};
-        set(PATH(element(body, i), MENU_CONTENT), &none, sizeof(none));
+    // Social's body items are not kept, not even emptied: they carry Social's stack keys, and the game's widgets for those keys
+    // (the replay editor's Keyframe and Effects settings among them, console 2026-10-31) then lost their content. As ReSkate's
+    // insert, the page holds only a body of its own (the native one when built), keyed after the tab (tab key + 1).
+    uint64_t body_data = rd64(address(body));
+    if (!g_err && (!body_data || size_of(rd64(rd64(body.type) + 0x30)) != MENU_STACK_STRIDE))
+        return fail("page body stride differs");
+    static uint8_t own_body[MENU_STACK_STRIDE];
+    if (native) {
+        memcpy(own_body, (const void *)body_data, MENU_STACK_STRIDE);
+        uint32_t key = rd32(address(tab_item) + MENU_KEY_OFFSET) + 1;
+        memcpy(own_body + MENU_KEY_OFFSET, &key, 4);
     }
+    set_items(body, own_body, native ? 1 : 0);
     if (g_err)
         return;
     if (g_bg_bp) {
@@ -925,7 +934,7 @@ static void own_page(Value tab_item, Value social_item, const char *title) {
     }
     Widget w = {blueprint, {0, page.handle}};
     set(PATH(tab_item, MENU_CONTENT), &w, sizeof(w));
-    rs_log("OrbiSkate: pause tabs: page '%s' = Social's page copied (%u body items cleared)", title, n);
+    rs_log("OrbiSkate: pause tabs: page '%s' = Social's page copied (%u body items replaced by %d of its own)", title, n, native);
 }
 
 static void replace_store(Value core) {
