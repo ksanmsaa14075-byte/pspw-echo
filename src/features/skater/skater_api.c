@@ -108,6 +108,8 @@ static float g_spot[3];
 static volatile int g_spot_set;
 static volatile uint64_t g_return_at_ms; // a bail was seen: teleport to the spot at this time, 0 otherwise
 #define RETURN_DELAY_MS 1500 // ReSkate trainer return_delay default
+#define RETURN_QUIET_MS 2000 // no bail is armed this long after a return: the teleport's own state changes are not bails
+static volatile uint64_t g_return_done_ms;
 
 static int tp_sites(void) { return checked_function("teleport_request") && checked_function("object_release"); }
 int rs_skater_teleport_ready(void) { return tp_sites() != 0; }
@@ -134,10 +136,15 @@ int rs_skater_go_to_spot(void) { return g_spot_set && rs_skater_teleport(g_spot[
 // here the physics state selector's choice is the signal (called from the No Bail hook, on the physics thread: only a timestamp).
 void rs_skater_note_bail(uint32_t next, int dismounting) {
     static uint32_t last;
-    const int bail = next == 300 || (next == 504 && !dismounting); // WipeoutGround, or a fall the player did not ask for
-    if (bail && last != next && g_spot_set && cfg_enabled("return_after_bail") && !g_return_at_ms) {
+    // WipeoutGround, or a fall from the board (the No Bail hook's own rule: 200/201 or 4xx -> 504) the player did not ask for.
+    // A 504 from any other state is not a bail: the skater lands in 504 after our own teleport, which looped every 1.5 s (2026-10-31).
+    const int from_board = (last >= 200 && last <= 201) || (last >= 400 && last < 500);
+    const int bail = next == 300 || (next == 504 && from_board && !dismounting);
+    if (bail && last != next && g_spot_set && cfg_enabled("return_after_bail") && !g_return_at_ms &&
+        elapsed_ms() > g_return_done_ms + RETURN_QUIET_MS) {
         g_return_at_ms = elapsed_ms() + RETURN_DELAY_MS;
-        rs_log("OrbiSkate: [+%lu ms] return after bail: state %u, back to the spot in %d ms", elapsed_ms(), (unsigned)next, RETURN_DELAY_MS);
+        rs_log("OrbiSkate: [+%lu ms] return after bail: state %u -> %u, back to the spot in %d ms", elapsed_ms(), (unsigned)last,
+               (unsigned)next, RETURN_DELAY_MS);
     }
     last = next;
 }
@@ -200,6 +207,7 @@ void rs_skater_teleport_tick(void) {
     pos_tick();
     if (g_return_at_ms && elapsed_ms() >= g_return_at_ms && !rs_skater_teleport_pending()) {
         g_return_at_ms = 0;
+        g_return_done_ms = elapsed_ms();
         rs_skater_go_to_spot();
     }
     uint64_t manager = 0;
