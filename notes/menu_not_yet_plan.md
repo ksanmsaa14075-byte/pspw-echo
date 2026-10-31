@@ -116,7 +116,7 @@ console; every "test" line is what the user has to check.
 - Test: a 180 landing that auto reverts → visibly faster after; a clean 180 → no boost. Log one line per landing with the
   outcome text ReSkate uses ("boost", "no boost: clean landing", …).
 
-## 9. Spring (camera arm) — (a) — **built, untested on console**
+## 9. Spring (camera arm) — (a) — **done, works on console (2026-10-31)**
 
 - ReSkate: `Engine/Game/Skater/first_person_spring.h` (pure math: `Spring`, `FrameSpring::sample`, `Settings` up/down/left/right
   strengths), used in `client_first_person.cpp` (`arm.spring.sample(matrix, settings, origin)`). No address.

@@ -36,10 +36,10 @@ Not needed / not searched: `recipe_copy` (inlined on PS4, already replicated by 
 Each step: one commit, CI build, deploy, user test. Nothing goes to `addr.h` before its fiche; nothing `à vérifier`
 is patched.
 
-1. **Confirm "every item owned" (no new code).** Test: open Apparel, Accessories, Board, Tattoos, Gestures,
+1. **Confirm "every item owned" (no new code).** **Done 2026-10-31: all the free content is owned, as on ReSkate (paid content is out of scope, ReSkate does not unlock it either).** Test: open Apparel, Accessories, Board, Tattoos, Gestures,
    Appearance; every installed item is selectable, equipping then restarting the game keeps it. Log: the
    `local_cosmetics` publish lines. Validates `customization_cosmetic_catalog.md`.
-2. **Worn items, read-only, in the ImGui menu** (`src/features/profile/worn_items.c` + a "Worn items" section in
+2. **Worn items, read-only, in the ImGui menu** **Done, works on console (2026-10-31).** (`src/features/profile/worn_items.c` + a "Worn items" section in
    `menu.cpp`). Game thread only: read in `client_tick`, copy strings for the menu thread. Reuses
    `ADDR_LOADOUT_MANAGER`, the `+0x1b0` selected slot, `remote_cosmetics.c`'s recipe reader, `cosmetics.c` titles.
    Test: equip a hoodie and a deck, the menu lists Top = that hoodie, Deck = that deck; change preset slot, the list
