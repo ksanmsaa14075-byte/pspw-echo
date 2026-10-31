@@ -503,8 +503,6 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // vector of the three option groups. Boxed option types (notes/re/profile_native_settings.md).
 #define ADDR_PROFILE_SETTINGS_OWNER 0xc622418ull
 #define ADDR_PROFILE_SETTINGS_MANAGER 0x8678
-// The box the getter returns for a key its group does not hold (0x207b694: add r12, 28h; cmovz rax, r12).
-#define ADDR_PROFILE_SETTINGS_GROUP_EMPTY_BOX 0x28
 // Gameplay settings component (destructor 0x20e8000): std::map tree headers by value type, root at header+0x10, node key u32 at +0x20,
 // value at +0x24; setting asset: name char* at +0x60 (not verified, checked at run time), map index u32 at +0x70.
 #define ADDR_GAMEPLAY_MAP_BOOL 0x50

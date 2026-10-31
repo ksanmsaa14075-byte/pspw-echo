@@ -36,28 +36,6 @@ volatile uint64_t *expression_slot(void) {
     return NULL;
 }
 
-// Diagnostic (replay editor's Advanced Edit shows no camera or effect options): the first time each graph gets an offline
-// answer from one of the "online" natives (objects.c, triggers.c), its key and layout, as RS_TRIGGER_GRAPHS lists them.
-void note_offline_answer(const char *native) {
-    static volatile uint32_t seen[512]; // ponytail: full = later graphs not logged
-    volatile uint64_t *slot = expression_slot();
-    uint64_t vm = slot ? *slot : 0, resource = vm ? stall_u64(vm + ADDR_VM_RESOURCE) : 0;
-    uint32_t key = resource ? stall_u32(resource + ADDR_EXPRESSION_KEY) : 0;
-    uint32_t tag = key ^ (uint32_t)(uintptr_t)native;
-    for (int i = 0; i < 512; i++) {
-        if (seen[i] == tag)
-            return;
-        if (!seen[i] && __sync_bool_compare_and_swap(&seen[i], 0, tag)) {
-            uint32_t l[10] = {0};
-            if (resource && readable(resource + ADDR_EXPRESSION_LAYOUT, sizeof(l), NULL, NULL))
-                memcpy(l, (const void *)(resource + ADDR_EXPRESSION_LAYOUT), sizeof(l));
-            rs_log("OrbiSkate: [+%lu ms] offline answer: %s for graph 0x%08x layout {%u, %u, %u, %u, %u, %u, %u, %u, %u, %u}",
-                   elapsed_ms(), native, key, l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8], l[9]);
-            return;
-        }
-    }
-}
-
 static void execute_expression_hook(uint64_t vm, uint32_t pc) {
     starter_from_expression(vm, pc);
     unlock_neighborhood_boundary(vm, pc);

@@ -43,12 +43,12 @@
 ## Getter and setter on a missing key (IDA 1.29, 2026-10-31)
 
 - Getter `0x207b4d0`: when the FNV-1a bucket chain holds no node with the key, `r15` ends on the end sentinel and
-  `0x207b694 add r12, 28h` / `0x207b6aa cmovz rax, r12` return `group + 0x28` (`ADDR_PROFILE_SETTINGS_GROUP_EMPTY_BOX`), the
-  group's own empty box; otherwise `node + 0x18`.
+  `0x207b694 add r12, 28h` / `0x207b6aa cmovz rax, r12` return `group + 0x28` (the group's own empty
+  box); otherwise `node + 0x18`.
 - Setter `0x207b6d0` returns 0 when the key is missing (`0x207b88b cmp r14, [r15+r13*8]`), when the node's type
   `[node+0x18]` is not the type passed (`0x207b895`), or when `sub_7821670` finds the value unchanged (`0x207b8e6`); 1 after
   `byte [node+0x28] = 1` and the copy.
 - Console 2026-10-31 (`ed77021`): opening the replay editor's keyframe settings writes `FOVKeyframeSetting` to group
   `0x1005f51560` about thirty times, every one `changed 0`, and the Advanced Edit shows no camera/FOV/speed/roll or effect
-  option (also with `local_native_settings=0`). The plugin now logs which of the three cases each refusal is, and every
-  read of a missing key.
+  option (also with `local_native_settings=0`). A diagnostic build logged every refusal as `(same)`, no missing key:
+  the cause was elsewhere (`ui_pause_tabs.md`, watch_tabs), and the diagnostic was removed.

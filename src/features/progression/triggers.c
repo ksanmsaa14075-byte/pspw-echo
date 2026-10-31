@@ -43,28 +43,24 @@ typedef uint8_t (*save_ready_b_fn)(const int32_t *, uint8_t *);
 static uint8_t connected_a(uint64_t ctx, uint8_t **out) {
     if (in_trigger_graph(0))
         return **out = 1;
-    note_offline_answer("connected");
     return ((connected_a_fn)(g_base + ADDR_NATIVE_CONNECTED_A_FN))(ctx, out);
 }
 
 static uint8_t connected_b(uint8_t *out) {
     if (in_trigger_graph(0))
         return *out = 1;
-    note_offline_answer("connected");
     return ((connected_b_fn)(g_base + ADDR_NATIVE_CONNECTED_B_FN))(out);
 }
 
 static uint8_t save_ready_a(uint64_t ctx, uint8_t **out, const int32_t **hash) {
     if ((uint32_t)**hash == RS_PROFILE_SAVE_HASH && in_trigger_graph(1))
         return **out = 1;
-    note_offline_answer("service ready");
     return ((save_ready_a_fn)(g_base + ADDR_NATIVE_SAVE_READY_A_FN))(ctx, out, hash);
 }
 
 static uint8_t save_ready_b(const int32_t *hash, uint8_t *out) {
     if ((uint32_t)*hash == RS_PROFILE_SAVE_HASH && in_trigger_graph(1))
         return *out = 1;
-    note_offline_answer("service ready");
     return ((save_ready_b_fn)(g_base + ADDR_NATIVE_SAVE_READY_B_FN))(hash, out);
 }
 
@@ -77,14 +73,12 @@ typedef uint8_t (*profile_ready_b_fn)(uint8_t *);
 static uint8_t profile_ready_a(uint64_t ctx, uint8_t **out) {
     if (in_trigger_graph(1))
         return **out = 1;
-    note_offline_answer("profile save ready");
     return ((profile_ready_a_fn)(g_base + ADDR_NATIVE_PROFILE_SAVE_READY_A_FN))(ctx, out);
 }
 
 static uint8_t profile_ready_b(uint8_t *out) {
     if (in_trigger_graph(1))
         return *out = 1;
-    note_offline_answer("profile save ready");
     return ((profile_ready_b_fn)(g_base + ADDR_NATIVE_PROFILE_SAVE_READY_B_FN))(out);
 }
 #define RS_TRIGGER_SLOTS 6

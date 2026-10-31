@@ -304,14 +304,8 @@ static int in_browser_graph(void) {
         rs_log("OrbiSkate: [+%lu ms] objects: online answered for the Object Browser graph", elapsed_ms());
     return 1;
 }
-static uint8_t flow_online_answer(void) {
-    uint8_t on = (uint8_t)in_browser_graph();
-    if (!on)
-        note_offline_answer("getIsOnlineEnabled");
-    return on;
-}
-static void flow_online(uint8_t *out) { *out = flow_online_answer(); }
-static void flow_online_args(uint64_t context, uint8_t **args) { **args = flow_online_answer(); }
+static void flow_online(uint8_t *out) { *out = (uint8_t)in_browser_graph(); }
+static void flow_online_args(uint64_t context, uint8_t **args) { **args = (uint8_t)in_browser_graph(); }
 
 void hook_objects(void) {
     // push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,0xe8  (20 bytes, no RIP use)
