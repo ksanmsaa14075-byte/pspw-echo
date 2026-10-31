@@ -70,3 +70,10 @@ fields are copied over: Ref `0x22705a14`, Back action `0x10810f0b`, title `0x378
   its text `187bbd85` keeps the new model's. The stack item and the data are new models (nothing copied from Social: copied counted
   references crashed the travel, as `native_body`). Confidence: validé console (2026-10-29: black translucent full-screen veil,
   travel to SUMR Camp without crash).
+
+## Other menus share the menu core schema (console 2026-10-31, validé console)
+
+`for_roots(MENU_CORE, …)` visits every root of schema `0xde615b97`, not only the pause menu. The replay editor's menu is one:
+clearing its field `0x75320e5f` (the pause menu's top bar wallets) every 0.5 s left its Advanced Edit Keyframe and Effects
+settings empty. Found by bisect (`local_hub`, `hide_shop_tab`, `own_pages`, `hub_pages`). `watch_tabs` now only touches the
+core whose stack holds our key `RSMP`.
