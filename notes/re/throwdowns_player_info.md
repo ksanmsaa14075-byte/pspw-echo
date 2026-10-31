@@ -38,3 +38,11 @@ Solo-layer study (read-only). Record hashes compared with the reference `Skate.e
   player's `{id, model}` node into the UI manager table itself (`à vérifier`, needs the node allocator) or accept blank rows in solo.
 - Port: replace the three record slots; answer `rs_player_info_local`'s model when the id is the sole local player's and the
   original returns 0. The first instruction is RIP-relative (`mov r8,[rip+...]`): a body hook needs relocation; slot patching avoids it.
+
+## 2026-10-31: stage 0 probe (in `src/build/ps4-1.29/addr.h`)
+
+Slots used by `src/features/throwdowns/probe.c` (log only): module `0xc1d06d8` (generic `0x2beba30`) and `0xc1d06f0` (fast
+`0x2beba90`), segment DATA (RW). Disassembly: generic `(ctx, u64 **out, u32 **args)` (`rax = [rdx]; ecx = [rax]`; result
+`rax = [rsi]; [rax] = rdi`), fast `(u32 *id, u64 *out)` (`ecx = [rdi]`; `[rsi] = rdi`). 32 bytes: generic `4c 8b 0d 99 28 a4 09
+4d 85 c9 74 49 48 8b 02 45 8b 41 20 31 d2 31 ff 8b 08 89 c8 41 f7 f0 49 8b`, fast `4c 8b 0d 39 28 a4 09 4d 85 c9 74 43 8b 0f 45 8b
+41 20 31 d2 31 ff 89 c8 41 f7 f0 49 8b 41 18 48` (RIP-relative `rs_ui_manager` load: fine for a slot, not for a body hook).

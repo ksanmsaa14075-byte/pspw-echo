@@ -20,6 +20,7 @@
 #include "core/common.h"
 #include "core/version.h"
 #include "features/coop/net_probe.h"
+#include "features/throwdowns/probe.h"
 #include "features/multiplayer/remote_board.h"
 #include "features/update/update.h"
 #include "plugin/logo.h"
@@ -102,6 +103,7 @@ static int32_t do_plugin_init(void) {
     hook_client_update();
     hook_expressions();
     patch_trigger_natives(); // after hook_expressions: needs the running-expression record
+    hook_throwdown_probe();  // log only (throwdown_probe), same need
     patch_board_wear();      // same
     hook_objects();          // same (Flow records)
     hook_placements();

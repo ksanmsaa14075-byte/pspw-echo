@@ -86,3 +86,34 @@ IDA changes made by this study (no save): functions created at `0x23f3ad0`, `0x2
 re-analysis); renamed `rs_throwdown_mode_available{,_generic,_fast}`, `rs_ui_player_info_by_id{,_generic,_fast}`,
 `rs_throwdown_parameters` (was `rs_throwdowns_request_a`), `rs_throwdown_parameters_response`, `rs_throwdown_parameters_delegate_manager`;
 correction comment on `rs_player_info_find_typed` (`0x23f4020`, native `50b5ebff`, not `player_info`).
+
+## 4. Step 0 probe: implemented (2026-10-31), not tested on console
+
+Code: `src/features/throwdowns/probe.c` (switch `throwdown_probe`, default 1, log only), the send hook of
+`src/features/coop/net_probe.c` (installed by `coop_probe` **or** `throwdown_probe`), one call in each expression hook
+(`src/runtime/expressions.c`) and one in `triggers.c` `in_trigger_graph`. Sites: `ADDR_TD_*` record slots and `td_*` function bytes
+in `src/build/ps4-1.29/addr.h` (fiches `re/throwdowns_{mode_available,parameters_request,player_info,others_allowed}.md`, sections
+2026-10-31), `ADDR_CONTEXT_REALM_OFFSET` (`re/throwdowns_realm_constants.md`). Every wrapper calls the original with the same
+arguments and returns its result; nothing is written to the game except the eight slot pointers (each checked to hold its
+function, and the function its 32 bytes, before any write; one mismatch: nothing patched). Every log is deduplicated and capped
+(about 250 lines at worst for the whole run). `local_triggers` and `starter_loadout` must stay on (default): the caller graph comes
+from the running-expression record.
+
+**Console run** (offline, one boot): free roam, open the throwdown picker (Toolbox), select Jam, then Spot Battle, then S.K.A.T.E.;
+for Spot Battle open the setup / host page and confirm the placement (place the flag); press start / wait for the queue; leave.
+Then send `orbiskate.log`. Expected lines (`grep "throwdown probe\|throwdown_probe\|coop probe"`):
+
+| Log line | Answers |
+|---|---|
+| `throwdown_probe: 8 native slots wrapped (log only)` (boot) | slots and bytes matched; otherwise the `holds 0x..., expected` line names the slot |
+| `throwdown probe: mode_available(generic\|fast) '<mode>' -> 0/1, graph 0x..., layout ...` | A1: the 1.29 mode ids (`JamSession`/`SpotBattle`/`ThrowdownSkate`?), whether the original says false offline, which graph asks. No such line while the picker is open = the VM uses the typed entry (open question 5) |
+| `throwdown probe: parameters(...) callback ... -> request 0x0, graph 0x091ea871?` | A2: whether `OnPopulateTDParams` is still `0x091ea871` on 1.29 and its layout (PC `64,48,12,49,4,0,0,327682,720907,2048`), request 0 = no container offline |
+| `throwdown probe: player_info(...) id 0x... -> model 0x0, graph ...` | A3: the ids the registration looks up (local PlayerId?) and that the original answers 0 |
+| `throwdown probe: others_allowed(...) -> 0/1` | A4: the offline answer and its graphs |
+| `throwdown probe: graph 0x........ (<name>) runs, realm ..., layout ...` | A7/A8/A9: which PC keys exist on 1.29 and their 10-u32 layouts (readiness six, `0x1a0c8c31` solo start, `0xc3999b06`, EnterEnd x4, pause/quit). A missing key = renamed on 1.29: look for it in the next line type |
+| `throwdown probe: connected\|save ready asked by graph 0x..., layout ...` | A7: every graph asking IsOnline / IsSessionReady that `triggers.c` does not whitelist; the throwdown registration ones appear right after the placement |
+| `coop probe: send_networked_event hash 0x... route N realm 0x... [EID EMPTY (the game drops it)]` | A6: the 1.29 throwdown event hashes (PC `7fac81bb` Create..., `9c8de5a9` HostSet..., `303baecc` ForceStart...), which are sent by the server realm (`0x98bdf455`) with route 1 and an empty EID |
+| absence of `EnableSpotBattle` modes in the picker | open question 7 (engine_settings already writes them) |
+
+After the run: fill the 1.29 keys/layouts into this plan (A7, A8), the event hash list (A6), then step 1. `throwdown_probe` can be
+set to 0 in `RS_CONFIG` once the data is in.

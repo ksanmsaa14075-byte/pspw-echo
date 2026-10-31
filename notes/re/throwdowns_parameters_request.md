@@ -35,3 +35,12 @@ the PC reference (`Build/20260929/native_throwdowns.h`, patch 0.32.2) is Windows
 - Still `à vérifier`: the 14 bytes at `+0x10` are copied raw from the protobuf element: confirm floats (not doubles) and which byte is
   "enabled" (PC `+0x1d`). No backend answers offline, so this can only be read statically from the protobuf element filled by the
   response handler `sub_25A16A0` (not done), or trusted from the PC layout and checked on the host page (rows shown or not).
+
+## 2026-10-31: stage 0 probe (in `src/build/ps4-1.29/addr.h`)
+
+Slots used by `src/features/throwdowns/probe.c` (log only): module `0xc1a4d70` (generic `0x2a58240`) and `0xc1a4d88` (fast
+`0x2a582b0`), segment DATA (RW). Disassembly (IDA `0x2e58240` / `0x2e582b0`): generic `(ctx, Address **out, Address **args)`:
+`rs_throwdown_parameters(&tmp, args[0])`, then swaps `tmp` into `**out` and releases the old one; fast `(Address *callback,
+Address *out)`, same with `*out`. So the request (0 when the container is absent) is `**out` / `*out` after the call.
+32 bytes: generic `55 48 89 e5 41 57 41 56 53 48 83 ec 18 4c 8b 3d dc d7 3e 09 48 89 f3 4c 8d 75 d8 4c 89 f7 49 8b`,
+fast `55 48 89 e5 41 57 41 56 53 48 83 ec 18 4c 8b 3d 6c d7 3e 09 4c 8d 75 d8 48 89 f3 48 89 fe 4c 89`.

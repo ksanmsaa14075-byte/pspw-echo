@@ -35,3 +35,11 @@ through its **record hash** instead.
 - Port: replace the three record slots (DATA, as `triggers.c` does for the readiness natives) or hook the typed body (prologue
   `55 48 89 e5 ...`, no RIP-relative byte in the first 14). Answer true for `JamSession`, `SpotBattle`, `ThrowdownSkate` when the
   original says false. Whether the mode-select flow on 1.29 asks these exact ids is game data: `à vérifier` by logging the strings.
+
+## 2026-10-31: stage 0 probe (in `src/build/ps4-1.29/addr.h`)
+
+Slots used by `src/features/throwdowns/probe.c` (log only): module `0xc175d38` (generic, `0x2752010`) and `0xc175d50` (fast,
+`0x2752120`), segment DATA (RW). Signatures from the disassembly: generic `(ctx, bool **out, const char ***args)` (`r14 = [rdx]`,
+`r14 = [r14]` = the mode string), fast `(const char **mode, bool *out)` (`r14 = rdi`, `r14 = [r14]`). 32 bytes as in the table
+above (generic `... 48 89 f3 4c 8b 32 ...`, fast `... 48 89 f3 49 89 fe ...`). The typed entry and its `0xc535bc8` table are not
+wrapped: if the probe logs nothing while the picker is open, the VM reaches the native through them (open question 5 of the plan).

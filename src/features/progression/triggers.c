@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/throwdowns/probe.h"
 
 #if defined(ADDR_NATIVE_CONNECTED_A)
 static const struct {
@@ -32,6 +33,7 @@ static int in_trigger_graph(int gate) {
                    i ? "EntitlementTrigger.OnEntitlementsChanged" : "EntitlementTrigger.Activate");
         return 1;
     }
+    throwdown_probe_graph(gate ? "save ready" : "connected"); // 1.29 keys of the throwdown readiness graphs (log only)
     return 0;
 }
 

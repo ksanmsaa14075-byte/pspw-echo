@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/throwdowns/probe.h"
 
 typedef void (*execute_expression_fn)(uint64_t, uint32_t);
 typedef void (*execute_profiled_expression_fn)(uint64_t, uint32_t, uint64_t);
@@ -40,6 +41,7 @@ static void execute_expression_hook(uint64_t vm, uint32_t pc) {
     starter_from_expression(vm, pc);
     unlock_neighborhood_boundary(vm, pc);
     trace_expression(vm, pc);
+    throwdown_probe_expression(vm);
     gameplay_note_expression(vm, 0);
     volatile uint64_t *slot = g_track_expressions ? expression_slot() : NULL;
     uint64_t previous = slot ? *slot : 0;
@@ -58,6 +60,7 @@ static void execute_profiled_expression_hook(uint64_t vm, uint32_t pc, uint64_t 
     starter_from_expression(vm, pc);
     unlock_neighborhood_boundary(vm, pc);
     trace_expression(vm, pc);
+    throwdown_probe_expression(vm);
     gameplay_note_expression(vm, 0);
     volatile uint64_t *slot = g_track_expressions ? expression_slot() : NULL;
     uint64_t previous = slot ? *slot : 0;
