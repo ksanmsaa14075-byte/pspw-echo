@@ -104,6 +104,10 @@ static uint64_t g_tp_watch_ms; // request time while the manager is being watche
 static uint32_t g_tp_state;
 static float g_pos[3];
 static volatile int g_pos_ok; // g_pos read on the last game tick
+static float g_spot[3];
+static volatile int g_spot_set;
+static volatile uint64_t g_return_at_ms; // a bail was seen: teleport to the spot at this time, 0 otherwise
+#define RETURN_DELAY_MS 1500 // ReSkate trainer return_delay default
 
 static int tp_sites(void) { return checked_function("teleport_request") && checked_function("object_release"); }
 int rs_skater_teleport_ready(void) { return tp_sites() != 0; }
@@ -113,6 +117,29 @@ int rs_skater_position(float out[3]) {
         return 0;
     memcpy(out, g_pos, sizeof(g_pos));
     return 1;
+}
+
+void rs_skater_spot_set(const float at[3]) {
+    memcpy(g_spot, at, sizeof(g_spot));
+    g_spot_set = 1;
+}
+int rs_skater_spot(float out[3]) {
+    if (g_spot_set)
+        memcpy(out, g_spot, sizeof(g_spot));
+    return g_spot_set;
+}
+int rs_skater_go_to_spot(void) { return g_spot_set && rs_skater_teleport(g_spot[0], g_spot[1], g_spot[2]); }
+
+// ReSkate trainer auto_return: a bail sends the skater back to the marker after return_delay. ReSkate counts the game's wipeouts;
+// here the physics state selector's choice is the signal (called from the No Bail hook, on the physics thread: only a timestamp).
+void rs_skater_note_bail(uint32_t next, int dismounting) {
+    static uint32_t last;
+    const int bail = next == 300 || (next == 504 && !dismounting); // WipeoutGround, or a fall the player did not ask for
+    if (bail && last != next && g_spot_set && cfg_enabled("return_after_bail") && !g_return_at_ms) {
+        g_return_at_ms = elapsed_ms() + RETURN_DELAY_MS;
+        rs_log("OrbiSkate: [+%lu ms] return after bail: state %u, back to the spot in %d ms", elapsed_ms(), (unsigned)next, RETURN_DELAY_MS);
+    }
+    last = next;
 }
 
 // The skater's position for the menu, read on the game thread each tick (zero translation = no local skater).
@@ -171,6 +198,10 @@ static void tp_watch(void) {
 void rs_skater_teleport_tick(void) {
     hud_tick(); // every tick: the game may write DrawEnable back
     pos_tick();
+    if (g_return_at_ms && elapsed_ms() >= g_return_at_ms && !rs_skater_teleport_pending()) {
+        g_return_at_ms = 0;
+        rs_skater_go_to_spot();
+    }
     uint64_t manager = 0;
     tp_watch();
     if (!g_tp_pending)
@@ -215,6 +246,10 @@ void rs_skater_teleport_tick(void) {
 int rs_skater_teleport_ready(void) { return 0; }
 int rs_skater_teleport_pending(void) { return 0; }
 int rs_skater_position(float out[3]) { (void)out; return 0; }
+void rs_skater_spot_set(const float at[3]) { (void)at; }
+int rs_skater_spot(float out[3]) { (void)out; return 0; }
+int rs_skater_go_to_spot(void) { return 0; }
+void rs_skater_note_bail(uint32_t next, int dismounting) { (void)next, (void)dismounting; }
 int rs_skater_teleport_heading(float x, float y, float z, float heading) { (void)x, (void)y, (void)z, (void)heading; return 0; }
 int rs_skater_teleport(float x, float y, float z) { (void)x, (void)y, (void)z; return 0; }
 int rs_skater_teleport_to_freecam(void) { return 0; }

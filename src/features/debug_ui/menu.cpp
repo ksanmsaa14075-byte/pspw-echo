@@ -1842,14 +1842,13 @@ static void draw_sandbox_page(void) {
         }
         end_card();
         begin_card("MARKERS", "Saved for each map");
-        not_yet("Return after a bail", "Go back to the selected marker when the skater wipes out.");
+        cfg_toggle("Return after a bail", "1.5 s after a wipeout, back to the TELEPORT saved spot. Needs a saved spot.", "return_after_bail");
         end_card();
         begin_card("TELEPORT", nullptr);
         {
             // ReSkate trainer TELEPORT, minus waypoint and ground (not located). The spot lasts until the game closes.
-            static float spot[3];
-            static bool have_spot = false;
-            float here[3];
+            float spot[3], here[3];
+            const bool have_spot = rs_skater_spot(spot) != 0;
             const bool there = rs_skater_position(here) != 0;
             if (have_spot)
                 snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", (double)spot[0], (double)spot[1], (double)spot[2]);
@@ -1858,12 +1857,10 @@ static void draw_sandbox_page(void) {
             const RowButton b[2] = {{"SET IT TO HERE", there, false, "Keep where your skater stands now."},
                                     {"GO THERE", idle && have_spot, false, "Put your skater back on the saved spot, same heading."}};
             const int hit = button_row("tp-spot", b, 2);
-            if (hit == 0) {
-                spot[0] = here[0], spot[1] = here[1], spot[2] = here[2];
-                have_spot = true;
-            } else if (hit == 1) {
-                rs_skater_teleport(spot[0], spot[1], spot[2]);
-            }
+            if (hit == 0)
+                rs_skater_spot_set(here);
+            else if (hit == 1)
+                rs_skater_go_to_spot();
         }
         end_card();
     }

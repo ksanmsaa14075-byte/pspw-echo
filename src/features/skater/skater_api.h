@@ -51,6 +51,12 @@ int rs_skater_teleport_heading(float x, float y, float z, float heading);
 int rs_skater_teleport_pending(void);
 /* The local skater's position (x, y, z), read on the last game tick. 0 outside a level or without the site. */
 int rs_skater_position(float out[3]);
+/* The saved spot (SANDBOX > TELEPORT), kept until the game closes, and the teleport to it. */
+void rs_skater_spot_set(const float at[3]);
+int rs_skater_spot(float out[3]);
+int rs_skater_go_to_spot(void);
+/* The physics state the selector chose (No Bail hook): a bail arms the return to the spot when return_after_bail is on. */
+void rs_skater_note_bail(uint32_t next, int dismounting);
 /* Teleport to where the freecam is and give the camera back (ReSkate tp_to_freecam); 0 if the freecam is not flying. */
 int rs_skater_teleport_to_freecam(void);
 

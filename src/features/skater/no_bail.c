@@ -7,6 +7,7 @@
 #include "features/skater/no_bail.h"
 #include "features/skater/dark_pop.h"
 #include "features/skater/first_person.h"
+#include "features/skater/skater_api.h"
 
 enum { kWipeoutGround = 300 };
 
@@ -52,6 +53,7 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
     }
     rs_score_hud_note_state(next);
     rs_first_person_note_state(next);
+    rs_skater_note_bail(next, next == 504 && rs_no_bail_dismounting(selector));
     return next;
 }
 
