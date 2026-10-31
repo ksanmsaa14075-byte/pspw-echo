@@ -23,7 +23,7 @@ console; every "test" line is what the user has to check.
 
 ---
 
-## 1. Hide game UI — (a), already built
+## 1. Hide game UI — (a), already built — **done, works on console (2026-10-31, 27ab4c0)**
 
 - Addresses: `ADDR_RIME_SETTINGS_TYPE`, site `setting_ui_draw` (`notes/re/skater_hide_hud.md`, `probable`).
 - Already implemented: `rs_skater_set_hud_hidden` / `rs_skater_hud_hidden` (`skater_api.c` `hud_tick`), already on the HOME tile
@@ -33,7 +33,7 @@ console; every "test" line is what the user has to check.
 - Test: toggle on in a level → HUD (d-pad corner, score HUD) gone, OrbiSkate menu still drawn; toggle off → HUD back. Log
   `hide hud: RimeSettings … DrawEnable was 1, now 0` then `back to 1`. Also check that the pause menu still draws (known risk).
 
-## 2. Teleport — (a), already built; the row text is stale
+## 2. Teleport — (a), already built; the row text is stale — **done, works on console (2026-10-31, 7a96e5f): one saved spot**
 
 - Addresses: site `teleport_request`, `local_skater_transform`, `ADDR_TELEPORT_MANAGER` (`notes/re/skater_teleport.md`, `probable`).
   The menu says "No teleport native found on PS4 yet": wrong since `3fa55e9`; `rs_skater_teleport*` exist and TELEPORT TO FREECAM uses them.
@@ -44,7 +44,7 @@ console; every "test" line is what the user has to check.
 - Test: SET IT TO HERE, skate away 50 m and 300 m, GO THERE: skater back at the spot, same heading; log `teleport … mode 0` (near)
   then `mode 1` (far) with the state changes.
 
-## 3. Return after a bail — (a), after row 2
+## 3. Return after a bail — (a), after row 2 — **done, works on console for a ground wipeout (300) (2026-10-31): back to the TELEPORT spot, no markers per map**
 
 - Addresses: those of row 2 + the No Bail selector hook (`choose_physics_state`, `notes/re/skater_no_bail.md`), which already fans
   the chosen state out to `rs_score_hud_note_state` / `rs_first_person_note_state`.
@@ -55,7 +55,7 @@ console; every "test" line is what the user has to check.
 - Test: place a marker, turn the option on with No Bail off, bail: skater put back at the marker after the delay; with No
   Bail on, nothing happens (no wipeout). Log one `markers: return after bail` line per bail.
 
-## 4. First person in the camera cycle — (a)
+## 4. First person in the camera cycle — (a) — **done, works on console (2026-10-31)**
 
 - Addresses: none new. UseHighCam writes go through `native_set_hook` (`src/features/profile/native_settings.c`,
   `notes/re/profile_native_settings.md`, `skater_low_camera.md`); first person exists (`first_person.c`).

@@ -60,7 +60,10 @@ From the skater animation hook (`multiplayer_skater_anim_update.md`, installed b
 
 - PC captures the head on a render hook (`first_person_on_render`) and hands it to the camera in the same frame; PS4 reads the pose in the
   client tick (one frame late, possibly while a worker evaluates it: the finite and shape checks refuse a torn pose, the last view is kept).
-- Spring arm, "third person on foot" (`board_only`), first person in the R3 camera cycle: not ported.
+  **2026-10-31, console**: ported. The local skater's holder (component `+0xa8`) goes through `board_render_pose` on the client tick's
+  thread (`first person: the local skater's render pose seen … on the tick's thread`); the camera is placed there from the drawn pose,
+  and the user reports a clean view. The tick still places it when the render path has not run for 100 ms.
+- Spring arm: not ported. "Third person on foot" (`board_only`) is ported; first person in the R3 camera cycle is ported and works on console (2026-10-31).
 - Settings are not saved (PC `ReSkate.FirstPerson.*` in the profile); the toggle is off each boot.
 - Freecam (`freecam.c`) and first person share the FreeCamera: each takes it only from mode 0 and lets go when the mode is no longer 1,
   so the one that holds it keeps it and the other waits.
