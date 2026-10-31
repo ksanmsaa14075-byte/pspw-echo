@@ -22,6 +22,7 @@ typedef int32_t (*pad_state_fn)(int32_t, OrbisPadData *);
 static pad_read_fn g_orig_read;
 static pad_state_fn g_orig_state;
 static volatile int g_open;
+static volatile uint64_t g_toggle_ms; // elapsed_ms of the last open or close by the combo
 static volatile uint64_t g_eat_until;
 static volatile uint32_t g_page_pressed; // buttons seen down since the pause-menu page last asked (menu closed)
 static volatile uint32_t g_buttons, g_pressed; // g_pressed: every button seen down since the menu last read the pad
@@ -236,6 +237,7 @@ static volatile int g_chat_scroll;
 int overlay_pad_chat_scroll(void) { return __sync_lock_test_and_set(&g_chat_scroll, 0); }
 
 int overlay_menu_open(void) { return g_open; }
+uint64_t overlay_menu_toggled_ms(void) { return g_toggle_ms; }
 
 void overlay_menu_open_page(const char *name) {
     if (g_open || !g_world_ready)
@@ -317,6 +319,7 @@ static void process(int32_t handle, OrbisPadData *d) {
     } else if (combo && !held && now - last_toggle > RS_PAD_DEBOUNCE_US) {
         g_open = !g_open;
         last_toggle = now;
+        g_toggle_ms = elapsed_ms();
         if (!g_open)
             g_eat_until = now + RS_PAD_DEBOUNCE_US;
         rs_log("OrbiSkate: [+%lu ms] overlay: menu %s", elapsed_ms(), g_open ? "OPEN" : "CLOSED");
@@ -388,6 +391,7 @@ void hook_overlay_pad(void) {
 
 #else
 int overlay_menu_open(void) { return 0; }
+uint64_t overlay_menu_toggled_ms(void) { return 0; }
 void overlay_menu_open_page(const char *name) {}
 uint32_t overlay_pad_raw(void) { return 0; }
 void overlay_pad_right(int *rx, int *ry) { *rx = *ry = 0; }

@@ -14,6 +14,7 @@ int overlay_grab_frame(const void *buf, uint8_t *dst, int dw, int dh);
 
 // Controller (pad.c): the chosen combo (L3+R3 by default) opens and closes the overlay menu. While it is open the game gets an idle pad.
 int overlay_menu_open(void);
+uint64_t overlay_menu_toggled_ms(void); // elapsed_ms of the last open or close by the combo, 0 never
 // Opens the menu on the page `name` (debug_ui k_page_names) as the combo would; ignored when it is open or no level is up.
 void overlay_menu_open_page(const char *name);
 uint32_t overlay_pad_page_buttons(void); // buttons seen down since the last call, menu open or not

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "features/overlay/overlay.h"
+#include "features/skater/first_person.h"
+#include "features/skater/freecam.h"
 
 // local_native_settings=1: ReSkate Extension/Settings/local_native_settings.cpp. The profile settings manager keeps
 // three option groups: LocalPerDevice (0), saved by the game itself on PC, and the two cloud groups (1, 2) only by the backend.
@@ -103,11 +106,36 @@ static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     return native_get(group, key); // the box may have been replaced
 }
 
+// "First person in the camera cycle" (ReSkate Engine/Game/Skater/first_person_cycle.h cycle_height_write, without the plugin camera):
+// R3 on the board goes high -> low -> first person -> high. The step into first person keeps the low camera behind it; the step out
+// always lands on the high camera. The press of the menu combo also writes UseHighCam (39 ms after `menu OPEN`, skater_low_camera.md):
+// a write within 300 ms of a menu open or close, or with the menu open, is left to the game. Returns 1 when it chose the height.
+static int first_person_cycle(int game_high, uint8_t *out_high) {
+    const uint64_t toggled = overlay_menu_toggled_ms();
+    if (!cfg_enabled("first_person_cycle") || overlay_menu_open() || (toggled && elapsed_ms() < toggled + 300))
+        return 0;
+    if (rs_first_person()) {
+        rs_first_person_set(0);
+        *out_high = 1;
+    } else if (game_high && cfg_enabled("first_person") && !rs_first_person_on_foot() && !rs_freecam_active()) {
+        rs_first_person_set(1);
+        *out_high = 0;
+    } else {
+        return 0;
+    }
+    rs_log("OrbiSkate: [+%lu ms] first person cycle: game wrote %s, first person %s", elapsed_ms(), game_high ? "high" : "low",
+           *out_high ? "off, high camera" : "on, low camera behind");
+    return 1;
+}
+
 static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, const NativeValue *value) {
-    uint8_t low = 0;
+    uint8_t low = 0, cycled = 0;
     const NativeValue low_box = {type, (uint64_t)&low}; // the setter clones the boxed value
+    const NativeValue cycle_box = {type, (uint64_t)&cycled};
     double high;
-    if (key && cfg_enabled("low_camera") && is_high_cam(key) && native_value(value, &high) == 1 && high != 0) {
+    if (key && is_high_cam(key) && native_value(value, &high) == 1 && first_person_cycle(high != 0, &cycled)) {
+        value = &cycle_box;
+    } else if (key && cfg_enabled("low_camera") && is_high_cam(key) && native_value(value, &high) == 1 && high != 0) {
         value = &low_box;
         static volatile uint32_t low_logged;
         if (__sync_fetch_and_add(&low_logged, 1) < 5)

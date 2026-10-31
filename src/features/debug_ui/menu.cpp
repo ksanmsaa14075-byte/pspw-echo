@@ -1716,7 +1716,7 @@ static void draw_skater_page(void) {
         bool board_only = set->board_only != 0;
         if (toggle_row("Third person on foot", "Use the game's camera while walking; first person comes back when you get on the board.", board_only))
             set->board_only = board_only;
-        not_yet("First person in the camera cycle", "R3 on the board: high camera, low camera, first person.");
+        cfg_toggle("First person in the camera cycle", "R3 on the board: high camera, low camera, first person, then high again. Untested on console.", "first_person_cycle");
         note("Nod, tilt and bob are the share of the head's own movement kept.");
         end_card();
         begin_card("SPRING ARM", nullptr);
