@@ -30,6 +30,7 @@ extern "C" {
 #include "features/replay/video_export.h"
 #include "features/world/time_of_day.h"
 #include "features/world/fog.h"
+#include "features/world/post_process.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stddef.h>
 #include <stdint.h>
