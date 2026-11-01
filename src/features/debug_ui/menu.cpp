@@ -37,6 +37,7 @@ extern "C" {
 #include "features/world/time_of_day.h"
 #include "features/world/fog.h"
 #include "features/world/post_process.h"
+#include "features/world/park_rotation.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stddef.h>
 #include <stdint.h>
@@ -1434,7 +1435,9 @@ static void draw_map_page(void) {
     }
     if (tab == 1) {
         begin_card("ROTATING PARKS", "San Vansterdam");
-        not_yet("Randomize on launch", "A random layout in every slot once each time the game starts.");
+        cfg_toggle("Randomize on launch", "A random layout in every slot once each time the game starts. Untested on console.",
+                   "park_randomize");
+        info_row("Status", rs_park_rotation_status());
         end_card();
     }
     if (tab == 2) {

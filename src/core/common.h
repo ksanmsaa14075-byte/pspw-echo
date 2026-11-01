@@ -101,6 +101,7 @@
 #include "features/replay/export_trace.h"
 #include "features/world/fog.h"
 #include "features/world/post_process.h"
+#include "features/world/park_rotation.h"
 #include "features/world/population.h"
 #include "features/world/time_of_day.h"
 #include "runtime/client_tick.h"
