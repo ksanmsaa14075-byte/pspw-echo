@@ -84,6 +84,7 @@ static void invoke_delegate(uint64_t value) {
 #define RS_MOST_PLACES 16384
 #define RS_SONG_PLAYLISTS 8
 #define RS_TEXT 256
+#define RS_LOCAL_PLAYLIST "OrbiSkate"
 #define RS_WAIT_TICKS 600 // the registry is waited for this many ticks, then the lists are published empty
 
 typedef struct {
@@ -210,6 +211,42 @@ static int read_catalog(Catalog *c) {
     return result;
 }
 
+// The local player's files (RS_MUSIC_DIR) as songs of their own playlist: "Artist - Title" names split, others under
+// the playlist's name. Display only for now: picking one does not play it yet.
+static void add_local_tracks(Catalog *c) {
+    int added = 0;
+    for (int i = 0; i < music_track_count() && c->song_count < RS_MOST_SONGS && c->places < RS_MOST_PLACES; i++) {
+        const char *name = music_track_name(i), *dash = strstr(name, " - ");
+        Song *song = &c->songs[c->song_count];
+        memset(song, 0, sizeof(*song));
+        if (dash && dash > name && dash[3]) {
+            snprintf(song->artist, RS_TEXT, "%.*s", (int)(dash - name), name);
+            snprintf(song->title, RS_TEXT, "%s", dash + 3);
+        } else {
+            snprintf(song->artist, RS_TEXT, "%s", RS_LOCAL_PLAYLIST);
+            snprintf(song->title, RS_TEXT, "%s", name);
+        }
+        snprintf(song->id, sizeof(song->id), "%s - %s", song->artist, song->title);
+        int taken = 0;
+        for (int k = 0; k < c->song_count && !taken; k++)
+            taken = !strcmp(c->songs[k].id, song->id);
+        if (taken || !song->title[0])
+            continue;
+        song->playlists[song->playlist_count++] = 0;
+        c->places++;
+        c->song_count++;
+        added++;
+    }
+    if (!added) { // a playlist with no song is not one the screen takes
+        memmove(&c->playlists[0], &c->playlists[1], (size_t)(c->playlist_count - 1) * sizeof(Playlist));
+        c->playlist_count--;
+        for (int i = 0; i < c->song_count; i++)
+            for (int k = 0; k < c->songs[i].playlist_count; k++)
+                c->songs[i].playlists[k]--;
+    }
+    rs_log("OrbiSkate: music_ui: %d local track(s) in the '%s' playlist", added, RS_LOCAL_PLAYLIST);
+}
+
 static int song_order(const void *a, const void *b) { return strcmp(((const Song *)a)->id, ((const Song *)b)->id); }
 
 // The message blocks the game builds inline (playlist IDA 0x31197f9, song 0x3127419): control block, body, context
@@ -323,6 +360,8 @@ void music_ui_tick(void) {
     publish_list_fn songs = (publish_list_fn)checked_function("music_publish_songs");
     publish_list_fn playlists = (publish_list_fn)checked_function("music_publish_playlists");
     Catalog c = {calloc(RS_MOST_SONGS, sizeof(Song)), calloc(RS_MOST_PLAYLISTS, sizeof(Playlist)), 0, 0, 0, 0};
+    if (c.playlists)
+        strcpy(c.playlists[c.playlist_count++].id, RS_LOCAL_PLAYLIST); // first, so first on the screen
     int read = c.songs && c.playlists ? read_catalog(&c) : -1;
     if (!read && ++g_wait_ticks < RS_WAIT_TICKS) {
         free(c.songs);
@@ -333,6 +372,7 @@ void music_ui_tick(void) {
     g_wait_ticks = 0;
     int published = 0;
     if (read > 0 && songs && playlists) {
+        add_local_tracks(&c);
         qsort(c.songs, (size_t)c.song_count, sizeof(Song), song_order);
         published = publish_catalog(manager, &c, songs, playlists);
         rs_log("OrbiSkate: music_ui: catalog %s: %d song(s) (%d left out), %d playlist(s), %d place(s); manager counts "
