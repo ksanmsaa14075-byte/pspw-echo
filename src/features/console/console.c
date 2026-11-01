@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Developer console: ReSkate Extension/Console/commands.cpp (help, commands, clear, history, echo, status) and the commands
-// whose features exist on the PS4 (movement, game speed, teleport, progression, session, perf). A command line comes
+// whose features exist on the PS4 (movement, game speed, teleport, progression, session, perf, items). A command line comes
 // from the menu (any thread), waits in one slot and runs in console_tick on the game thread (client tick). Every command goes
 // through the setters the menu uses; none calls a game function itself. Untested on console.
 
@@ -329,6 +329,30 @@ static void cmd_set(int argc, char **argv) {
     out("%s %d", argv[1], cfg_enabled(argv[1]));
 }
 
+// `needle` in `text`, ignoring ASCII case.
+static int has_text(const char *text, const char *needle) {
+    for (size_t n = strlen(needle); *text; text++)
+        if (!strncasecmp(text, needle, n))
+            return 1;
+    return 0;
+}
+
+// The cosmetic catalogue (cosmetics.json) by key or title, with where each item comes from (cosmetics_origin).
+static void cmd_items(int argc, char **argv) {
+    const SaveDbCosmetic *items = NULL;
+    const int total = save_db_cosmetics(&items);
+    if (total < 0) {
+        out("Catalog still loading.");
+        return;
+    }
+    int found = 0;
+    for (int i = 0; i < total; i++)
+        if (argc < 2 || has_text(items[i].key, argv[1]) || (items[i].title && has_text(items[i].title, argv[1])))
+            if (found++ < 20)
+                out("%s '%s' [%s]", items[i].key, items[i].title ? items[i].title : "", cosmetics_origin(&items[i]));
+    out("%d of %d items.", found, total);
+}
+
 static const Command k_commands[] = {
     {"help", "[command]", "Show command syntax", cmd_help},
     {"commands", "[prefix]", "List commands, optionally filtered by prefix", cmd_commands},
@@ -349,6 +373,7 @@ static const Command k_commands[] = {
     {"session", "", "Online state and the current session", cmd_session},
     {"perf", "", "Frame rate, render scale and simulation clock", cmd_perf},
     {"set", "<key> [0|1]", "Read or change an OrbiSkate switch (saved to menu.ini)", cmd_set},
+    {"items", "[text]", "Search the cosmetic catalogue by key or title", cmd_items},
     {NULL, NULL, NULL, NULL},
 };
 

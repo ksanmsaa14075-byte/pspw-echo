@@ -12,6 +12,7 @@ extern "C" {
 #include "core/config.h"
 #include "features/discord/discord.h"
 #include "features/console/console.h"
+#include "features/profile/cosmetics.h"
 #include "features/profile/save_db.h"
 #include "features/profile/placements.h"
 #include "features/profile/park_editor.h"
@@ -721,9 +722,10 @@ static void draw_home_page(void) {
 // multiplayer_session.cpp session_page) on one page: the session we are in and its players, or the host form and the browser.
 // Text (name, passwords) comes from the system keyboard (features/online/ime.c).
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
-                 IME_FOR_CONSOLE, IME_FOR_RIP }; // IME_FOR_RIP + i: s_rip_edit[i]
+                 IME_FOR_CONSOLE, IME_FOR_ITEMS, IME_FOR_RIP }; // IME_FOR_RIP + i: s_rip_edit[i]
 static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
 static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
+static char s_item_search[65];           // SKATER > OUTFIT > ITEM BROWSER
 static int s_ime_for;
 static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
 static int s_host_capacity = 8;
@@ -779,6 +781,8 @@ static bool keyboard_running(void) {
             s_code_join = online_request_join_code(s_join_code, text) ? 1 : 0;
         else if (s_ime_for == IME_FOR_CONSOLE)
             s_console_busy = text[0] && !console_submit(text);
+        else if (s_ime_for == IME_FOR_ITEMS)
+            snprintf(s_item_search, sizeof(s_item_search), "%s", text);
         else if (s_ime_for >= IME_FOR_RIP && s_ime_for < IME_FOR_RIP + 3 && text[0] >= '0' && text[0] <= '9') {
             static const long k_low[3] = {0, 1, 1}, k_high[3] = {1000000000, 1000000000, 10000}; // the rip_score table's bounds
             const int i = s_ime_for - IME_FOR_RIP;
@@ -1794,6 +1798,60 @@ static void draw_progress_page(void) {
     end_tabs();
 }
 
+// ReSkate's item browser (Extension/Customization/item_browser.cpp) with item_origins.cpp's origin, read-only over the
+// catalogue (cosmetics.json): search on the system keyboard, filter by origin. ReSkate filters and reorders the game's own
+// item grids; here it is a list in the menu. Without mods on the PS4 the origin is the game or the store (cosmetics_origin).
+static void draw_item_browser_card(void) {
+    begin_card("ITEM BROWSER", "The cosmetic catalogue and where each item comes from");
+    keyboard_running(); // a typed search lands in s_item_search
+    const SaveDbCosmetic *items = nullptr;
+    const int total = save_db_cosmetics(&items);
+    if (total < 0) {
+        note("Catalog still loading...");
+        end_card();
+        return;
+    }
+    if (total == 0) {
+        note("No cosmetics.json on the console.");
+        end_card();
+        return;
+    }
+    static int origin;
+    static const char *const k_origins[] = {"ALL", "GAME", "STORE"};
+    choice_row("Origin", "Game: owned by every profile. Store: bought or granted live, never owned offline.", origin, k_origins, 3);
+    char label[96];
+    snprintf(label, sizeof(label), "Search: %s", s_item_search[0] ? s_item_search : "(none)");
+    const RowButton search[2] = {{"SEARCH", s_ime_for <= IME_FOR_NONE, false, "Key or title, any case."},
+                                 {"CLEAR", s_item_search[0] != 0, false, "Show every item."}};
+    note(label);
+    const int hit = button_row("item-search", search, 2);
+    if (hit == 0)
+        open_keyboard(IME_FOR_ITEMS, "Search items", s_item_search, 64);
+    else if (hit == 1)
+        s_item_search[0] = 0;
+    const size_t len = strlen(s_item_search);
+    auto has = [len](const char *text) {
+        for (; text && *text; text++)
+            if (!strncasecmp(text, s_item_search, len))
+                return true;
+        return false;
+    };
+    int found = 0;
+    for (int i = 0; i < total; i++) {
+        const SaveDbCosmetic &it = items[i];
+        if ((origin == 1 && it.reserved) || (origin == 2 && !it.reserved) || (len && !has(it.key) && !has(it.title)))
+            continue;
+        if (found++ >= 60)
+            continue;
+        snprintf(label, sizeof(label), "%s  %s", it.browser_category ? it.browser_category : it.group ? it.group : "-",
+                 cosmetics_origin(&it));
+        list_row(it.key, it.title ? it.title : it.key, label, false, true);
+    }
+    snprintf(label, sizeof(label), found > 60 ? "%d items, the first 60 shown." : "%d items.", found);
+    note(label);
+    end_card();
+}
+
 static void draw_skater_page(void) {
     RsNoclipStatus nc = {};
     rs_noclip_fill_status(&nc);
@@ -1995,6 +2053,7 @@ static void draw_skater_page(void) {
         for (int i = 0; i < n; i++)
             info_row(worn[i].slot, worn[i].name);
         end_card();
+        draw_item_browser_card();
     }
     end_tabs();
 }

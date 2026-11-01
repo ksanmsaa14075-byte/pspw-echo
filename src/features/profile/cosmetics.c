@@ -188,6 +188,8 @@ static int owned(const Item *it, const SaveDbCosmetic *entry, int catalog, int c
     return catalog > 0 && (it->build_kit ? objects_on : cosmetics_on) && !(entry && entry->reserved);
 }
 
+const char *cosmetics_origin(const SaveDbCosmetic *entry) { return entry->reserved ? "store" : "game"; }
+
 // ---- OwnableData wire (ReSkate cosmetic_ownable_message) ----
 typedef struct {
     uint8_t *p;
