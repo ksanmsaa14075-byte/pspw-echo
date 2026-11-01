@@ -24,3 +24,20 @@ void placements_restore_again(void);
 const char *placements_map(void); // the current map key ("bam"...), "" outside a known map
 // 1 when the hooks and functions the session objects need are all in place.
 int placements_live_sync(void);
+
+// BUILD > SAVED OBJECTS (ReSkate skate_menu_world.cpp saved_objects). Any thread: a copy of the current map's layout,
+// refreshed by the client tick while it is asked for (so the first calls may return 0). state: 0 saved only, 1 in the
+// level, 2 being placed.
+#define PLACEMENTS_MAX_ROWS 256
+typedef struct {
+    uint64_t id;
+    char item[80];
+    float position[3];
+    int state;
+} PlacementRow;
+int placements_rows(PlacementRow *out, int max);
+// Any thread: asks the client tick to place a saved object again (only if not in the level) or to delete it from the
+// level and the save. Returns 0 while an earlier request is still pending.
+#define PLACEMENTS_PLACE_AGAIN 1
+#define PLACEMENTS_DELETE 2
+int placements_request(uint64_t id, int op);

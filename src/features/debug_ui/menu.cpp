@@ -12,6 +12,7 @@ extern "C" {
 #include "core/config.h"
 #include "features/discord/discord.h"
 #include "features/profile/save_db.h"
+#include "features/profile/placements.h"
 #include "features/profile/worn_items.h"
 #include "features/progression/bus_stops.h"
 #include "features/progression/travel.h"
@@ -1526,6 +1527,39 @@ static void draw_build_page(void) {
         begin_card("OBJECT PERSISTENCE", "objects.sqlite3");
         cfg_toggle("Save and restore placed objects", "Placed objects come back after a map load (local_placements).", "local_placements");
         cfg_toggle("Log placement events", "Verbose placement hooks in the log (log_placements).", "log_placements");
+        end_card();
+        // ReSkate skate_menu_world.cpp saved_objects: the current level's saved objects, each placed again or deleted.
+        begin_card("SAVED OBJECTS", "Untested on console");
+        static PlacementRow s_rows[PLACEMENTS_MAX_ROWS];
+        static uint64_t s_selected;
+        const int count = placements_rows(s_rows, PLACEMENTS_MAX_ROWS);
+        const char *map = placements_map();
+        if (!cfg_enabled("local_placements"))
+            note("Turn on Save and restore placed objects (takes effect at the next start).");
+        else if (!*map)
+            note("Load a level to manage its saved objects.");
+        else if (!count)
+            note("No saved objects in this level.");
+        for (int i = 0; i < count; i++) {
+            const PlacementRow &row = s_rows[i];
+            // ReSkate's label: the item key without "own_", underscores as spaces.
+            char label[96], id[24];
+            snprintf(label, sizeof(label), "%s", strncmp(row.item, "own_", 4) == 0 ? row.item + 4 : row.item);
+            for (char *c = label; *c; c++)
+                if (*c == '_')
+                    *c = ' ';
+            snprintf(id, sizeof(id), "object-%llu", (unsigned long long)row.id);
+            if (list_row(id, label, row.state == 2 ? "Placing..." : row.state ? "In the level" : "Saved", row.id == s_selected, true))
+                s_selected = row.id == s_selected ? 0 : row.id;
+            if (row.id != s_selected)
+                continue;
+            const RowButton buttons[2] = {
+                {"PLACE AGAIN", row.state == 0, false, "Spawn this saved object at its saved position."},
+                {"DELETE", row.state != 2, false, "Remove this object from the level and its saved layout."}};
+            const int pressed = button_row(id, buttons, 2);
+            if (pressed >= 0 && placements_request(row.id, pressed ? PLACEMENTS_DELETE : PLACEMENTS_PLACE_AGAIN) && pressed)
+                s_selected = 0;
+        }
         end_card();
     }
     end_tabs();

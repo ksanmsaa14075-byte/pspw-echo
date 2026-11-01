@@ -170,6 +170,8 @@ static void fill_recipe(Recipe *r, uint32_t hash, const float *position, const f
 // A restore create prepared by the client tick, sent from the placement tick hook on the server thread (the client tick
 // is another thread on 1.29). The game waits for the create there.
 static Recipe g_send_recipe;
+// A menu delete's entity, removed by the placement tick hook (server thread), as the session objects' deletes.
+static volatile uint64_t g_delete_entity, g_delete_manager;
 static volatile int g_send_ready;
 static volatile uint64_t g_send_manager, g_send_player;
 static volatile int g_send_index;
@@ -279,6 +281,15 @@ static uint64_t tick_hook(uint64_t manager, float delta) {
         g_batch_thread = previous;
         rs_log("OrbiSkate: [+%lu ms] placements: restore create %d sent from the placement tick (player 0x%llx)", elapsed_ms(),
                g_send_index, (unsigned long long)g_send_player);
+    }
+    if (ready && g_delete_entity && manager == g_delete_manager) { // a saved object deleted from the menu
+        uint64_t entity = g_delete_entity;
+        int n = placements_delete(manager, &entity, 1);
+        if (n >= 0) {
+            g_delete_entity = 0;
+            rs_log("OrbiSkate: [+%lu ms] placements: entity 0x%llx deleted from the menu (%d removed)", elapsed_ms(),
+                   (unsigned long long)entity, n);
+        }
     }
     if (manager)
         session_objects_server_tick(manager, ready);
@@ -410,6 +421,7 @@ static void drain_queue(const char *level, const char *lm) {
         g_layout_manager = manager;
         g_manager_since = sceKernelGetProcessTime();
         g_inflight = -1;
+        g_delete_entity = 0; // gone with the level
     }
     if (dropped)
         rs_log("OrbiSkate: placements: %d applied recipe(s) dropped (queue full)", dropped);
@@ -546,6 +558,83 @@ static void restore_next(void) {
            elapsed_ms(), g_map, (unsigned long long)o->id, o->item, (unsigned long long)player, (unsigned long long)owner);
 }
 
+// BUILD > SAVED OBJECTS: one menu request at a time, handled by the client tick; the rows copied for the menu.
+static volatile int g_request_op, g_view_lock, g_view_count;
+static volatile uint64_t g_request_id, g_view_wanted_us;
+static PlacementRow g_view[PLACEMENTS_MAX_ROWS];
+
+int placements_request(uint64_t id, int op) {
+    if (g_request_op)
+        return 0;
+    g_request_id = id;
+    __sync_synchronize();
+    g_request_op = op;
+    return 1;
+}
+
+int placements_rows(PlacementRow *out, int max) {
+    g_view_wanted_us = sceKernelGetProcessTime();
+    while (__sync_lock_test_and_set(&g_view_lock, 1))
+        ;
+    int n = g_view_count < max ? g_view_count : max;
+    memcpy(out, g_view, n * sizeof(out[0]));
+    __sync_lock_release(&g_view_lock);
+    return n;
+}
+
+static void handle_request(void) {
+    int op = g_request_op;
+    __sync_synchronize();
+    uint64_t id = g_request_id;
+    if (!op)
+        return;
+    int i = 0;
+    while (i < g_layout_count && g_layout[i].object.id != id)
+        i++;
+    if (i == g_layout_count || session_objects_owns_world()) {
+        g_request_op = 0; // unknown object or a session's world: nothing to do
+        return;
+    }
+    if (i == g_inflight || (op == PLACEMENTS_DELETE && g_layout[i].entity && g_delete_entity))
+        return; // its create or an earlier delete is still on the way: wait
+    if (op == PLACEMENTS_PLACE_AGAIN) {
+        if (!g_layout[i].entity)
+            g_layout[i].restore_tried = 0; // restore_next sends it again
+    } else {
+        if (g_layout[i].entity) {
+            g_delete_manager = g_layout_manager;
+            __sync_synchronize();
+            g_delete_entity = g_layout[i].entity;
+        }
+        rs_log("OrbiSkate: [+%lu ms] placements: '%s' object %llu %s deleted from the menu", elapsed_ms(), g_map,
+               (unsigned long long)id, g_layout[i].object.item);
+        memmove(&g_layout[i], &g_layout[i + 1], (g_layout_count - i - 1) * sizeof(g_layout[0]));
+        g_layout_count--;
+        if (g_inflight > i)
+            g_inflight--;
+        save_layout();
+    }
+    g_request_op = 0;
+}
+
+static void publish_view(void) {
+    if (sceKernelGetProcessTime() - g_view_wanted_us > 1000000u)
+        return; // the menu is not looking
+    while (__sync_lock_test_and_set(&g_view_lock, 1))
+        ;
+    // ponytail: the first PLACEMENTS_MAX_ROWS objects only; page through the layout if a map ever holds more.
+    int n = *g_map && g_layout_loaded ? (g_layout_count < PLACEMENTS_MAX_ROWS ? g_layout_count : PLACEMENTS_MAX_ROWS) : 0;
+    for (int i = 0; i < n; i++) {
+        PlacementRow *row = &g_view[i];
+        row->id = g_layout[i].object.id;
+        memcpy(row->item, g_layout[i].object.item, sizeof(row->item));
+        memcpy(row->position, g_layout[i].object.position, sizeof(row->position));
+        row->state = i == g_inflight ? 2 : g_layout[i].entity ? 1 : 0;
+    }
+    g_view_count = n;
+    __sync_lock_release(&g_view_lock);
+}
+
 // Client tick: the map's saved layout once per map, the queued messages, then the restore.
 void update_placements(uint64_t client) {
     if (!g_message_installed || !g_apply_installed)
@@ -579,9 +668,11 @@ void update_placements(uint64_t client) {
     }
     drain_queue(level, lm);
     if (*g_map && g_layout_loaded) {
+        handle_request();
         restore_next();
         drain_queue(level, lm); // a synchronous create's apply
     }
+    publish_view();
 }
 
 int placements_take_spawned(PlacementPose *poses, uint64_t *entities, int max) {
@@ -648,4 +739,6 @@ int placements_take_spawned(PlacementPose *poses, uint64_t *entities, int max) {
 void placements_restore_again(void) {}
 const char *placements_map(void) { return ""; }
 int placements_live_sync(void) { return 0; }
+int placements_rows(PlacementRow *out, int max) { return 0; }
+int placements_request(uint64_t id, int op) { return 0; }
 #endif
