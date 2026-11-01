@@ -87,6 +87,25 @@ static int tod_slot(const char *bundle) {
     return leaf[4] >= '1' && leaf[4] <= '7' && leaf[5] == '_' ? leaf[4] - '0' : 0;
 }
 
+// A reference the player may switch (ReSkate world_layer_scan.cpp add_map / essential_layer): not a whole level
+// (".../X/X": the map itself or another level, unloading it removed the world and crashed the game, console 2026-11-01),
+// not one the game drives (activity presentations, commercial lots), not the core game assets.
+static int switchable_layer(const char *bundle) {
+    char low[128];
+    unsigned long n = 0;
+    for (; bundle[n] && n < sizeof(low) - 1; n++)
+        low[n] = bundle[n] >= 'A' && bundle[n] <= 'Z' ? bundle[n] + 32 : bundle[n];
+    low[n] = 0;
+    if (strstr(low, "activitypresentation") || strstr(low, "commlot") || strstr(low, "coregameassets"))
+        return 0;
+    char *leaf = strrchr(low, '/');
+    if (!leaf)
+        return 0;
+    *leaf++ = 0;
+    const char *dir = strrchr(low, '/');
+    return strcmp(dir ? dir + 1 : low, leaf) != 0;
+}
+
 static uint64_t ctor_hook(uint64_t entity, uint64_t info, uint64_t data) {
     static volatile unsigned logs;
     uint64_t r = ((ctor_fn)g_ctor_detour.StubPtr)(entity, info, data);
@@ -98,7 +117,7 @@ static uint64_t ctor_hook(uint64_t entity, uint64_t info, uint64_t data) {
     if (__sync_fetch_and_add(&logs, 1) < TOD_BUNDLE_LOGS || slot)
         rs_log("OrbiSkate: time_of_day: subworld reference 0x%lx bundle '%s'%s", (unsigned long)entity, bundle,
                slot ? " (time of day)" : "");
-    if (!slot && (!bundle[0] || !cfg_enabled("world_layers")))
+    if (!slot && (!bundle[0] || !cfg_enabled("world_layers") || !switchable_layer(bundle)))
         return r;
     int took = lock_enter(), at = -1;
     // A world layer's own row first (its choice), else the first dead row that holds no choice.
