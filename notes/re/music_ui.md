@@ -80,3 +80,18 @@ returns node +8 `&~4`, taking a reference (+0x10) unless `byte [asset+0x15] & 0x
 links its own node at a bucket's head and increments the count +0x74, under the registry lock. The asset is ReSkate
 `spotify_rows::ensure`'s copy (16 identity bytes before, 0x200 copied, metadata +0x18 artist / +0x20 title, graph
 +0x20 metadata, +0x28 tags 0). Confidence: à vérifier (whether the screen's rows read this map is the test).
+
+## rs_music_request_song — module 0x123a0a0 (IDA 0x163a0a0)
+
+Reference: `addr::local_music::song_request_contract` (PC 0x14f8060), ReSkate `spotify_rows::request_hook`.
+First 16 bytes: `55 48 89 e5 41 57 41 56 41 55 41 54 53 50 49 89` (32 in `addr.h`).
+
+Proof: the script native with parameters `TargetMusicPlaylistAsset`, `MusicHandle`, `MusicAssets` (param table IDA
+0xbcff560, descriptor IDA 0xc4c3348 → module 0x1221080 = IDA 0x1621080, same native hash 0x873b65f800030008 as the PC
+descriptor next to PC 0x14155a0b0) calls this function once per asset, `(queue, asset & ~4)` — its only caller, as PC
+0x14155a21c is PC request_song's only caller. Body as PC: check (IDA 0x16371a0), loop over the u32 list +0x58..+0x60
+of indices into `[[queue+0x30]+0x60]`, 16-byte identity compare (flag `byte +0x15 & 1` = PC word +0x14 & 0x100), then
+under the mutex +0x130 push_back of the index into the vector +0x78.
+SysV: rdi queue, rsi asset. Prologue displaced by the hook: `push rbp; mov rbp,rsp; push r15..r12; push rbx; push rax`
+(14 bytes, no RIP use). OrbiSkate: a local file's row plays through the local player, the game is not called.
+Confidence: probable.

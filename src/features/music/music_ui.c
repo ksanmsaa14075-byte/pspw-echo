@@ -95,6 +95,7 @@ typedef struct {
     const char *art; // RS_MUSIC_CACHE_SONGS file, or 0
     uint16_t playlists[RS_SONG_PLAYLISTS];
     uint8_t playlist_count;
+    int16_t track; // the local player's file index + 1, 0 for a game song
 } Song;
 
 typedef struct {
@@ -133,6 +134,8 @@ static int text(uint64_t p, char *out, size_t cap) {
 static uint64_t ptr(uint64_t a) { return readable(a, 8, NULL, NULL) ? q64(a) & ~4ull : 0; }
 
 static uint64_t g_template_graph; // a registered song's asset, copied for the local files' rows
+#define RS_MOST_ROWS 256           // music.c RS_MUSIC_MAX
+static uint64_t g_row_graph[RS_MOST_ROWS]; // each local file's row asset, by file index (game thread only)
 
 // The registry's lock as the game takes it (rs_music_asset_register IDA 0x36a8cb0): trylock of the mutex at +0x20,
 // then its depth +0x28.
@@ -247,6 +250,8 @@ static int register_row(uint64_t reg, const Song *song) {
     for (uint64_t node = *bucket; node; node = q64(node + 0x10))
         if (*(const volatile uint32_t *)node == hash)
             return 1; // already there (the screen opened again)
+    if (song->track < 1 || song->track > RS_MOST_ROWS)
+        return 0;
     uint8_t *g = malloc(header + copied), *m = malloc(header + copied);
     uint64_t *node = malloc(0x18);
     char *artist = strdup(song->artist), *title = strdup(song->title);
@@ -269,11 +274,12 @@ static int register_row(uint64_t reg, const Song *song) {
     node[2] = *bucket;
     *bucket = (uint64_t)node;
     ++*(volatile uint32_t *)(reg + 0x74);
+    g_row_graph[song->track - 1] = node[1];
     return 1;
 }
 
 // The local player's files (RS_MUSIC_DIR) as songs of their own playlist: "Artist - Title" names split, others under
-// the playlist's name. Display only for now: picking one does not play it yet.
+// the playlist's name. Picking one is caught by request_hook.
 static void add_local_tracks(Catalog *c) {
     int added = 0;
     for (int i = 0; i < music_track_count() && c->song_count < RS_MOST_SONGS && c->places < RS_MOST_PLACES; i++) {
@@ -294,6 +300,7 @@ static void add_local_tracks(Catalog *c) {
         if (taken || !song->title[0])
             continue;
         song->playlists[song->playlist_count++] = 0;
+        song->track = (int16_t)(i + 1);
         c->places++;
         c->song_count++;
         added++;
@@ -519,6 +526,23 @@ void music_ui_tick(void) {
     rs_log("OrbiSkate: music_ui: callback invoked");
 }
 
+// The game asked to play a picked song (rs_music_request_song, IDA 0x163a0a0, ReSkate spotify_rows request_hook): a row
+// of ours plays its file through the local player. The game is not asked: its queue would play the template's sound
+// (the row is a copy of it) or nothing.
+static Detour g_request_detour;
+static volatile int g_request_hooked;
+typedef void (*request_fn)(uint64_t queue, uint64_t asset);
+static void request_hook(uint64_t queue, uint64_t asset) {
+    uint64_t graph = asset & ~4ull;
+    for (int i = 0; graph && i < RS_MOST_ROWS; i++)
+        if (g_row_graph[i] == graph) {
+            rs_log("OrbiSkate: music_ui: row '%s' picked, played by the local player", music_track_name(i));
+            music_play(i);
+            return;
+        }
+    ((request_fn)g_request_detour.StubPtr)(queue, asset);
+}
+
 void hook_music_ui(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x298  (20 bytes, no RIP use)
     static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
@@ -529,4 +553,9 @@ void hook_music_ui(void) {
     }
     install_logging_hook("music_ui", "music_manager_initialize", &g_init_detour, (void *)init_hook, displaced,
                          sizeof(displaced), &g_init_hooked);
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; push rax  (14 bytes, no RIP use)
+    static const uint8_t request_displaced[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41,
+                                                  0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
+    install_logging_hook("music_ui", "music_request_song", &g_request_detour, (void *)request_hook, request_displaced,
+                         sizeof(request_displaced), &g_request_hooked);
 }
