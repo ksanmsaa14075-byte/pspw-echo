@@ -16,7 +16,9 @@ static int g_event_count;
 static volatile uint32_t g_events_revision;
 
 
-void save_db_record_play_event(const char *id) {
+// count < 0: one more send; else the saved count becomes `count`, or stays if at_least and already higher
+// (ReSkate Store::set_bus_stop_state).
+static void update_play_event(const char *id, int count, int at_least) {
     if (g_events_state != 1 || !id[0] || strlen(id) >= sizeof(g_events[0].ev.id))
         return;
     for (const char *c = id; *c; c++)
@@ -35,7 +37,10 @@ void save_db_record_play_event(const char *id) {
             strcpy(g_events[i].ev.id, id);
             g_event_count++;
         }
-        if (g_events[i].ev.count < 2147483647)
+        if (count >= 0) {
+            if (!at_least || g_events[i].ev.count < count)
+                g_events[i].ev.count = count;
+        } else if (g_events[i].ev.count < 2147483647)
             g_events[i].ev.count++;
         g_events[i].dirty = 1;
         g_events_revision++;
@@ -43,6 +48,11 @@ void save_db_record_play_event(const char *id) {
     events_unlock();
     if (full)
         rs_log("OrbiSkate: save db: event table full (%d), play event '%s' not saved", RS_MAX_EVENTS, id);
+}
+
+void save_db_record_play_event(const char *id) { update_play_event(id, -1, 0); }
+void save_db_set_play_event_count(const char *id, int count, int at_least) {
+    update_play_event(id, count < 0 ? 0 : count, at_least);
 }
 
 int save_db_play_events(SaveDbEvent *out, int max, uint32_t *revision) {

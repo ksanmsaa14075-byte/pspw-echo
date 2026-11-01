@@ -175,7 +175,7 @@ These are not "NOT YET" rows: the card is drawn, it just shows less.
 | Card | OrbiSkate today | ReSkate |
 |---|---|---|
 | PROGRESS > CHALLENGES | `N challenges, M fully complete`, then up to 40 rows whose label is the **challenge id**, and `done / total`. No search, no type filter, no hide toggle, no reward. The catalogue only carries localisation keys (`title_key`, `description_key` in `save_db.h`), and the game's string table is not wired, hence the ids. | Search field, type filter, hide/show toggle, readable names and descriptions, goal rows. |
-| PROGRESS > BUS STOPS | One `Unlock all bus stops` toggle that re-grants missing entitlements. | Per-stop list, filtered by map, with individual unlock/lock. |
+| PROGRESS > BUS STOPS | `Unlock all` toggle, map filter, one row per stop cycling Hidden / Locked / Unlocked (ReSkate `set_bus_stop_state`), `written, untested`. | Same, plus the stop's map as a subtitle. |
 | PROGRESS > PROFILE | District levels toggle, then a **read-only** RIP score (score, cap, level). | Editable RIP score (console command), plus the rest of the progression profile. |
 | ONLINE > PLAYERS | `Slot 0`…`Slot 7` with a status word and a SPECTATE button; no names (the relay only addresses slots). | Player rows with names, host mark, voice volume, badge. |
 | ONLINE > SESSIONS | Name, host, map, players, full/locked, map filter, sort, refresh. | Plus join code, name search, ping, dedicated/server tags, password popup, ban shortcut. |

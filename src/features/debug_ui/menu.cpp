@@ -1585,10 +1585,33 @@ static void draw_progress_page(void) {
     if (tab == 2) {
         begin_card("BUS STOPS", nullptr);
         bool bus = cfg_enabled("unlock_bus_stops") != 0;
-        if (toggle_row("Unlock all bus stops", "Turning it on again grants any missing stop entitlements.", bus)) {
+        if (toggle_row("Unlock all bus stops", "Unlocks every stop now and at each start. Untested on console.", bus)) {
             cfg_set("unlock_bus_stops", bus ? 1 : 0);
-            if (bus)
-                unlock_bus_stops();
+            if (bus && save_db_ready())
+                unlock_all_bus_stops();
+        }
+        // ReSkate progression_menu.cpp bus_stops: one row per stop, filtered by map.
+        static int s_bus_map;
+        static const char *const k_maps[] = {"All maps", "San Vansterdam", "Isle of Grom", "Mega Resort"};
+        static const char *const k_states[] = {"Hidden", "Locked", "Unlocked"};
+        choice_row("Map", "Which map's stops are listed.", s_bus_map, k_maps, 4);
+        if (!save_db_ready()) {
+            note("Save not ready.");
+        } else {
+            note("Saved locally. Reload the level after edits to refresh their icons. Untested on console.");
+            for (int number = 1; number <= 68; number++) {
+                const int world = bus_stop_world(number);
+                if (world < 0 || (s_bus_map && world + 1 != s_bus_map))
+                    continue;
+                char label[48];
+                snprintf(label, sizeof(label), "Bus stop %03d (%s)", number, k_maps[world + 1]);
+                int state = bus_stop_state(number);
+                if (choice_row(label, "Cross cycles Hidden, Locked, Unlocked.", state, k_states, 3)) {
+                    if (state < 2 && bus)
+                        cfg_set("unlock_bus_stops", 0); // else the next start unlocks it again
+                    set_bus_stop_state(number, state);
+                }
+            }
         }
         end_card();
     }

@@ -28,6 +28,8 @@ typedef struct {
 // Counts one send of a play event (thread-safe, never blocks on SQLite). The save thread writes it
 // within a second. Ignored until the database is loaded.
 void save_db_record_play_event(const char *id);
+// Sets a play event's saved count (same rules; the row is created if missing). at_least: never lowers it.
+void save_db_set_play_event_count(const char *id, int count, int at_least);
 
 // Challenge catalog, written on the PC by pc/catalog/challenges.py (ReSkate ChallengeDefinition).
 #define RS_CHALLENGES_PATH "/data/OrbiSkate/challenges.json"
