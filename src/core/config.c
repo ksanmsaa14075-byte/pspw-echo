@@ -20,7 +20,7 @@ static struct {
     {"local_user_values", 1}, {"local_loadouts", 1}, {"local_quests", 1}, {"local_triggers", 1}, {"local_news", 1},
     {"local_rip_score", 1}, {"local_player_card", 1}, {"local_hub", 1}, {"local_travel", 1}, {"local_bus_stops", 1}, {"unlock_bus_stops", 1},
     {"offline_settings", 1}, {"board_wear", 1}, {"ea_block", 1}, {"local_native_settings", 1}, {"local_gameplay_settings", 1}, {"local_cosmetics", 1}, {"local_objects", 1}, {"complete_challenges", 1},
-    {"pause_tabs_probe", 0}, {"texture_probe", 1}, {"game_texture_probe", 1}, {"load_screen_probe", 1}, {"own_pages", 1}, {"native_body", 0}, {"tab_overlay", 0}, {"hub_pages", 1}, {"page_probe", 0}, {"backdrop_probe", 0}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"mp_remote", 1}, {"mp_cosmetics", 1}, {"mp_objects", 1}, {"voice", 1}, {"mp_collision", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 0}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"coop_probe", 0}, {"gpu_overlay", 0}, {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"return_after_bail", 0}, {"low_camera", 0}, {"first_person_cycle", 0}, {"low_camera_board", 1}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"trace_export", 1}, {"log_placements", 1}, {"local_placements", 1}, {"park_editor", 0}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"atmosphere", 0}, {"crash_log", 1},
+    {"pause_tabs_probe", 0}, {"texture_probe", 1}, {"game_texture_probe", 1}, {"load_screen_probe", 1}, {"own_pages", 1}, {"native_body", 0}, {"tab_overlay", 0}, {"hub_pages", 1}, {"page_probe", 0}, {"backdrop_probe", 0}, {"hide_shop_tab", 1}, {"mp_probe", 1}, {"mp_probe_create", 1}, {"mp_sync", 1}, {"mp_remote", 1}, {"mp_cosmetics", 1}, {"mp_objects", 1}, {"voice", 1}, {"mp_collision", 1}, {"online", 0}, {"online_selftest", 0}, {"online_pair_on_boot", 1}, {"gameplay_activities", 0}, {"gameplay_progression", 0}, {"gameplay_dev_menus", 0}, {"party_collision", 0}, {"probe_load_screen_exit", 0}, {"overlay_probe", 1}, {"coop_probe", 0}, {"gpu_overlay", 0}, {"noclip_hooks", 1}, {"no_bail_hooks", 1}, {"no_bail", 0}, {"return_after_bail", 0}, {"low_camera", 0}, {"first_person_cycle", 0}, {"low_camera_board", 1}, {"dark_pop", 0}, {"freecam", 1}, {"replay_drafts", 1}, {"trace_export", 1}, {"log_placements", 1}, {"local_placements", 1}, {"park_editor", 0}, {"population", 0}, {"population_all_ghosts", 0}, {"fog", 0}, {"atmosphere", 1}, {"crash_log", 1},
     // Update of the plugin itself (features/update/): the check and the download run on their own thread. auto_update=0
     // only announces a new build (toast + menu); a downloaded one is installed at the next start either way.
     {"update_check", 1}, {"auto_update", 1},
@@ -41,7 +41,7 @@ static struct {
     // Local music player (ADDONS > MUSIC, features/music/): its own audio port, no hook. Untested on console.
     {"music", 0},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
-    {"park_randomize", 0},
+    {"park_randomize", 1},
     // World layers (features/world/time_of_day.c): Default / On / Off per layer of the level, MAP > LAYERS AND CROWDS. Untested on console.
     {"world_layers", 0},
     // Online sessions on the host's map (features/online/session_map.c): the host publishes it, guests follow, a guest's own
@@ -52,7 +52,7 @@ static struct {
     {"nametag_dots", 1}, // far and off-screen players as dots (ReSkate nametag_dots)
     // Replay keyframe smoothing (features/replay/key_smooth.c): the session rebuild hook and two component slot swaps, at boot.
     // Untested on console. Smoothness kept as the menu value key_smooth_amount.
-    {"key_smooth", 0},
+    {"key_smooth", 1},
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
