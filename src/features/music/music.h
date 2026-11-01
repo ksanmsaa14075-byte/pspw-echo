@@ -2,7 +2,7 @@
 #pragma once
 
 // Local music player (ADDONS > MUSIC): Ogg Vorbis and 16-bit PCM WAV files from RS_MUSIC_DIR, played by a plugin thread on
-// its own system audio port (sceAudioOut), next to the game's own music. Config key `music` (off by default).
+// its own system audio port (sceAudioOut), next to the game's own music. Config key `music` (on by default).
 // Every call is from the menu; no game function is called.
 
 #ifdef __cplusplus
@@ -18,6 +18,7 @@ void music_ui_tick(void); // client tick: the deferred script callback
 int music_enabled(void);
 void music_set_enabled(int on); // saved; off stops the playback
 int music_track_count(void);
+int music_scanned(void); // the folder was read once (starts the player thread)
 const char *music_track_name(int index); // file name without its extension
 int music_current(void);                 // the track playing or paused, -1 for none
 int music_paused(void);

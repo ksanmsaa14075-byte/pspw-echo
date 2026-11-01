@@ -363,6 +363,8 @@ void music_ui_tick(void) {
     if (c.playlists)
         strcpy(c.playlists[c.playlist_count++].id, RS_LOCAL_PLAYLIST); // first, so first on the screen
     int read = c.songs && c.playlists ? read_catalog(&c) : -1;
+    if (read > 0 && music_enabled() && !music_scanned())
+        read = 0; // the local files are listed too: their folder first
     if (!read && ++g_wait_ticks < RS_WAIT_TICKS) {
         free(c.songs);
         free(c.playlists);

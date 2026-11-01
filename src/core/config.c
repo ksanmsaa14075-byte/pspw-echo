@@ -39,7 +39,7 @@ static struct {
     // a time is picked in MAP > TIME AND WEATHER or on the HOME tile (Default each boot).
     {"time_of_day_hooks", 1},
     // Local music player (ADDONS > MUSIC, features/music/): its own audio port, no hook. Untested on console.
-    {"music", 0},
+    {"music", 1},
     // Native music screen offline (features/music/music_ui.c): the init sends no request and its callback is invoked from
     // the client tick, so Back works. Untested on console.
     {"music_ui", 1},

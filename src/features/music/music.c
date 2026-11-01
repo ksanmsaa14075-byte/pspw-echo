@@ -28,7 +28,7 @@
 
 static char g_name[RS_MUSIC_MAX][96]; // written by the music thread on a scan
 static char g_ext[RS_MUSIC_MAX];      // 'o' ogg, 'w' wav
-static volatile int g_count, g_current = -1, g_paused, g_shuffle, g_volume = -1, g_on = -1, g_started;
+static volatile int g_count, g_current = -1, g_paused, g_shuffle, g_volume = -1, g_on = -1, g_started, g_scanned;
 static volatile int g_cmd, g_cmd_arg; // a request from the menu, taken by the music thread
 static volatile int g_pos, g_len, g_error;
 enum { CMD_NONE, CMD_PLAY, CMD_NEXT, CMD_PREVIOUS, CMD_STOP, CMD_RESCAN };
@@ -80,6 +80,7 @@ static void scan(void) {
         snprintf(g_name[i], sizeof(g_name[i]), "%.*s", (int)(len - 4), names[i]);
     }
     g_count = n;
+    __atomic_store_n(&g_scanned, 1, __ATOMIC_RELEASE);
     rs_log("OrbiSkate: music: %d track(s) in %s", n, RS_MUSIC_DIR);
 }
 
@@ -281,6 +282,10 @@ int music_track_count(void) {
     if (!g_started)
         post(CMD_RESCAN, 0); // the first look at the MUSIC tab while the player is on starts the thread
     return g_count;
+}
+int music_scanned(void) {
+    music_track_count();
+    return __atomic_load_n(&g_scanned, __ATOMIC_ACQUIRE);
 }
 const char *music_track_name(int i) { return i >= 0 && i < g_count ? g_name[i] : ""; }
 int music_current(void) { return g_current; }
