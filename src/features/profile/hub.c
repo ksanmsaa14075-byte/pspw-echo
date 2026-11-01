@@ -322,8 +322,8 @@ static void for_roots(uint32_t hash, root_fn fn) {
 static void remove_tiles(Value root) {
     Value list = field(root, TILE_ITEMS);
     uint32_t count = array_count(list);
-    if (g_err || count > MAX_TILES)
-        return fail("Hub list exceeds its limit");
+    if (g_err || count > MAX_TILES) // a longer list of this type is not the Hub's (the music screen's 55 playlists)
+        return;
     uint64_t data = rd64(address(list));
     unsigned stride = size_of(rd64(rd64(list.type) + 0x30));
     uint8_t unwanted[MAX_TILES] = {0};
