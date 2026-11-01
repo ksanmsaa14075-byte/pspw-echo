@@ -18,6 +18,8 @@ extern "C" {
 #include "features/profile/park_editor.h"
 #include "features/profile/worn_items.h"
 #include "features/progression/bus_stops.h"
+#include "features/progression/challenges.h"
+#include "features/progression/quests.h"
 #include "features/progression/travel.h"
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
@@ -54,6 +56,7 @@ extern const unsigned char rs_font_brush[], rs_font_brush_end[];
 #include "imgui.h"
 #include "imgui_internal.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -723,7 +726,10 @@ static void draw_home_page(void) {
 // multiplayer_session.cpp session_page) on one page: the session we are in and its players, or the host form and the browser.
 // Text (name, passwords) comes from the system keyboard (features/online/ime.c).
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
-                 IME_FOR_CONSOLE, IME_FOR_ITEMS, IME_FOR_RIP }; // IME_FOR_RIP + i: s_rip_edit[i]
+                 IME_FOR_CONSOLE, IME_FOR_ITEMS,
+                 IME_FOR_RIP, // IME_FOR_RIP + i: s_rip_edit[i]
+                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH };
+static char s_challenge_search[65], s_mission_search[65]; // PROGRESS search fields (system keyboard)
 static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
 static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
 static char s_item_search[65];           // SKATER > OUTFIT > ITEM BROWSER
@@ -789,7 +795,10 @@ static bool keyboard_running(void) {
             const int i = s_ime_for - IME_FOR_RIP;
             const long v = strtol(text, nullptr, 10);
             s_rip_edit[i] = (int)(v < k_low[i] ? k_low[i] : v > k_high[i] ? k_high[i] : v);
-        }
+        } else if (s_ime_for == IME_FOR_CHALLENGE_SEARCH)
+            snprintf(s_challenge_search, sizeof(s_challenge_search), "%s", text);
+        else if (s_ime_for == IME_FOR_MISSION_SEARCH)
+            snprintf(s_mission_search, sizeof(s_mission_search), "%s", text);
     }
     wipe(text, sizeof(text));
     s_ime_for = IME_FOR_NONE;
@@ -1730,57 +1739,144 @@ static void draw_build_page(void) {
     end_tabs();
 }
 
+// ReSkate progression_menu readable(): '_' as a space.
+static void readable(const char *id, char *out, size_t size) {
+    size_t n = 0;
+    for (; *id && n + 1 < size; id++)
+        out[n++] = *id == '_' ? ' ' : *id;
+    out[n] = 0;
+}
+
+// Case-insensitive substring; an empty query matches everything.
+static bool contains(const char *text, const char *query) {
+    if (!query[0])
+        return true;
+    for (; text && *text; text++) {
+        size_t i = 0;
+        while (query[i] && text[i] && tolower((unsigned char)text[i]) == tolower((unsigned char)query[i]))
+            i++;
+        if (!query[i])
+            return true;
+    }
+    return false;
+}
+
+// Cross opens the system keyboard, Square clears the search.
+static void search_row(const char *id, char *query, int target, const char *title) {
+    if (list_row(id, query[0] ? query : "Search...", "Cross: type, Square: clear", false, true))
+        open_keyboard(target, title, query, 64);
+    if (item_focused()) {
+        s_hint = "Filter by name or id. Untested on console.";
+        if (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceLeft, false))
+            query[0] = 0;
+    }
+}
+
+static void draw_missions_card(void) {
+    begin_card("MISSIONS", nullptr);
+    cfg_toggle("Local missions", "Save and restore the main missions on the console (local_quests).", "local_quests");
+    static const char *const k_groups[] = {"All missions", "Story", "Districts", "Onboarding"};
+    static int group;
+    choice_row("Group", "Which missions are listed.", group, k_groups, 4);
+    search_row("mission-search", s_mission_search, IME_FOR_MISSION_SEARCH, "Search missions");
+    const char *const *ids = nullptr;
+    const int total = quest_ids(&ids);
+    const bool usable = cfg_enabled("local_quests") && save_db_ready();
+    if (!usable)
+        note(save_db_ready() ? "Turn on Local missions to change them." : "Save not ready.");
+    note("Cross switches a mission between done and not done (played again). Reload the level to refresh it.");
+    int shown = 0;
+    for (int i = 0; i < total; i++) {
+        const int g = !strncmp(ids[i], "Base_", 5) ? 1 : !strncmp(ids[i], "Neighborhood_", 13) ? 2 : 3;
+        char name[96];
+        readable(ids[i], name, sizeof(name));
+        if ((group && g != group) || !contains(name, s_mission_search))
+            continue;
+        shown++;
+        const int saved = usable ? save_db_quest(ids[i]) : -1; // -1: nothing saved, the game's own progress
+        if (list_row(ids[i], name, saved < 0 ? "Game progress" : saved == 5 ? "Done" : "Not done", saved == 5, usable))
+            quest_set_saved(ids[i], saved == 5 ? 0 : 5);
+        if (item_focused())
+            s_hint = "Not done resets the mission once, to play it again. Untested on console.";
+    }
+    if (!shown)
+        note("No matching missions.");
+    not_yet("Start a mission", "Starting goes through the server's activateQuests (notes/re/progression_mission_start.md).");
+    end_card();
+}
+
+static void draw_challenges_card(void) {
+    begin_card("CHALLENGES", nullptr);
+    cfg_toggle("Local challenges", "Catalog and saved progress on the console (local_challenges).", "local_challenges");
+    cfg_toggle("Start every goal completed", "Marks every criterion done in-game, all districts. Takes effect next tick.",
+               "complete_challenges");
+    const bool usable = cfg_enabled("local_challenges") && save_db_ready();
+    const SaveDbChallenge *list = nullptr;
+    const int total = usable ? save_db_challenges(&list) : 0;
+    if (total <= 0) {
+        if (usable)
+            note(total < 0 ? "Catalog still loading..." : "No challenges.json on the console.");
+        end_card();
+        return;
+    }
+    static const char *const k_types[] = {"All types", "OTS", "Slam", "Line", "Session", "Stunt", "OTL", "Speedline"};
+    static int type;
+    static bool hide_done;
+    choice_row("Type", "Which challenge type is listed. Untested on console.", type, k_types, 8);
+    toggle_row("Hide completed", "Leave fully completed challenges out of the list. Untested on console.", hide_done);
+    search_row("challenge-search", s_challenge_search, IME_FOR_CHALLENGE_SEARCH, "Search challenges");
+    const int force = cfg_enabled("complete_challenges") != 0;
+    auto done_goals = [&](const SaveDbChallenge &c) {
+        int done = 0;
+        for (int g = 0; g < c.goal_count; g++)
+            if (force || save_db_challenge_goal_done(c.id, c.goals[g].id))
+                done++;
+        return done;
+    };
+    auto listed = [&](int i, bool complete) {
+        const SaveDbChallenge &c = list[i];
+        return (!type || (c.type && !strcmp(c.type, k_types[type]))) && !(hide_done && complete) &&
+               (contains(c.id, s_challenge_search) || contains(challenge_text(i, 0), s_challenge_search));
+    };
+    int fully = 0, shown = 0;
+    for (int i = 0; i < total; i++) {
+        const bool complete = list[i].goal_count > 0 && done_goals(list[i]) >= list[i].goal_count;
+        fully += complete;
+        shown += listed(i, complete);
+    }
+    char summary[160];
+    snprintf(summary, sizeof(summary), "%d of %d listed, %d fully complete (%s). Names come from the game's text once loaded.",
+             shown, total, fully, force ? "forced" : "saved");
+    note(summary);
+    for (int i = 0; i < total; i++) {
+        const SaveDbChallenge &c = list[i];
+        const int done = done_goals(c);
+        const bool complete = c.goal_count > 0 && done >= c.goal_count;
+        if (!listed(i, complete))
+            continue;
+        const char *name = challenge_text(i, 0);
+        char side[48];
+        snprintf(side, sizeof(side), "%s  %d / %d", c.type ? c.type : "", done, c.goal_count);
+        list_row(c.id, name ? name : c.id, side, complete, true);
+        if (item_focused()) {
+            const char *description = challenge_text(i, 1);
+            s_hint = description ? description : c.id;
+        }
+    }
+    if (!shown)
+        note("No matching challenges.");
+    not_yet("Rewards", "The challenge catalog (challenges.json) carries no reward.");
+    end_card();
+}
+
 static void draw_progress_page(void) {
     static const char *const k_tabs[] = {"MISSIONS", "CHALLENGES", "BUS STOPS", "PROFILE"};
     const int tab = category_tabs(k_tabs, 4);
-    if (tab == 0) {
-        begin_card("MISSIONS", nullptr);
-        not_yet("Missions", "The game's missions, started and replayed from here.");
-        end_card();
-    }
-    if (tab == 1) {
-        begin_card("CHALLENGES", nullptr);
-        cfg_toggle("Local challenges", "Catalog and saved progress on the console (local_challenges).", "local_challenges");
-        cfg_toggle("Start every goal completed", "Marks every criterion done in-game, all districts. Takes effect next tick.",
-                   "complete_challenges");
-        if (cfg_enabled("local_challenges") && save_db_ready()) {
-            const SaveDbChallenge *list = nullptr;
-            int total = save_db_challenges(&list);
-            if (total < 0)
-                note("Catalog still loading...");
-            else if (total == 0)
-                note("No challenges.json on the console.");
-            else {
-                const int force = cfg_enabled("complete_challenges") != 0;
-                char summary[96], side[32];
-                int fully = 0;
-                for (int i = 0; i < total; i++) {
-                    int done = 0;
-                    for (int g = 0; g < list[i].goal_count; g++)
-                        if (force || save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
-                            done++;
-                    if (list[i].goal_count > 0 && done >= list[i].goal_count)
-                        fully++;
-                }
-                snprintf(summary, sizeof(summary), "%d challenges, %d fully complete (%s)", total, fully, force ? "forced" : "saved");
-                note(summary);
-                const int show = total < 40 ? total : 40;
-                for (int i = 0; i < show; i++) {
-                    int done = 0;
-                    for (int g = 0; g < list[i].goal_count; g++)
-                        if (force || save_db_challenge_goal_done(list[i].id, list[i].goals[g].id))
-                            done++;
-                    snprintf(side, sizeof(side), "%d / %d", done, list[i].goal_count);
-                    list_row(list[i].id, list[i].id, side, list[i].goal_count > 0 && done >= list[i].goal_count, true);
-                }
-                if (total > show) {
-                    snprintf(summary, sizeof(summary), "...and %d more", total - show);
-                    note(summary);
-                }
-            }
-        }
-        end_card();
-    }
+    keyboard_running(); // a typed search lands in s_challenge_search / s_mission_search
+    if (tab == 0)
+        draw_missions_card();
+    if (tab == 1)
+        draw_challenges_card();
     if (tab == 2) {
         begin_card("BUS STOPS", nullptr);
         bool bus = cfg_enabled("unlock_bus_stops") != 0;
