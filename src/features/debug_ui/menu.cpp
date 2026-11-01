@@ -24,6 +24,7 @@ extern "C" {
 #include "features/multiplayer/spectate.h"
 #include "features/update/update.h"
 #include "features/multiplayer/voice.h"
+#include "features/music/music.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
@@ -2117,9 +2118,54 @@ static void draw_addons_page(void) {
         end_card();
     }
     if (tab == 1) {
-        begin_card("NOW PLAYING", nullptr);
-        not_yet("Music player", "Not on PS4 yet.");
+        begin_card("NOW PLAYING", "Untested on console");
+        bool on = music_enabled() != 0;
+        if (toggle_row("Music player", "Plays your .ogg and .wav files from /data/OrbiSkate/music/ (16-bit WAV). Untested on console.", on))
+            music_set_enabled(on);
+        if (on) {
+            const int count = music_track_count(), current = music_current();
+            char buf[128];
+            int pos, len;
+            music_position(&pos, &len);
+            info_row("Track", current >= 0 ? music_track_name(current) : "-");
+            snprintf(buf, sizeof(buf), "%d:%02d / %d:%02d", pos / 60, pos % 60, len / 60, len % 60);
+            info_row("Time", current >= 0 ? buf : "-");
+            info_row("Status", music_status());
+            const RowButton controls[] = {{"PREVIOUS", count > 0, false, "Start of the track, or the one before in its first 3 s."},
+                                          {music_paused() ? "RESUME" : "PAUSE", current >= 0, music_paused() != 0, nullptr},
+                                          {"NEXT", count > 0, false, nullptr},
+                                          {"STOP", current >= 0, false, nullptr}};
+            switch (button_row("##music-controls", controls, 4)) {
+            case 0: music_previous(); break;
+            case 1: music_pause_toggle(); break;
+            case 2: music_next(); break;
+            case 3: music_stop(); break;
+            }
+            int v = music_volume();
+            field("Volume", "On top of the console volume.");
+            if (stepper("##music-volume", &v, 0, 100, "%d%%", 5.0))
+                music_volume_set(v);
+            bool shuffle = music_shuffle() != 0;
+            if (toggle_row("Shuffle", "The next track is picked at random (this boot).", shuffle))
+                music_shuffle_set(shuffle);
+            note("The game's own music keeps playing: turn it down in the game's audio options.");
+        }
         end_card();
+        if (on) {
+            begin_card("QUEUE", "/data/OrbiSkate/music/, in name order");
+            const int count = music_track_count(), current = music_current();
+            for (int i = 0; i < count; i++) {
+                char id[16];
+                snprintf(id, sizeof(id), "##track-%d", i);
+                if (list_row(id, music_track_name(i), i == current ? (music_paused() ? "paused" : "playing") : "", i == current, true))
+                    music_play(i);
+            }
+            if (!count)
+                note("No .ogg or .wav file in /data/OrbiSkate/music/ (copy them by FTP).");
+            if (primary_button("RESCAN FOLDER", true, "Read the folder again (stops the music)."))
+                music_rescan();
+            end_card();
+        }
     }
     end_tabs();
 }

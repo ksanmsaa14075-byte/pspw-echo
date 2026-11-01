@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+// Local music player (ADDONS > MUSIC): Ogg Vorbis and 16-bit PCM WAV files from RS_MUSIC_DIR, played by a plugin thread on
+// its own system audio port (sceAudioOut), next to the game's own music. Config key `music` (off by default).
+// Every call is from the menu; no game function is called.
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define RS_MUSIC_DIR "/data/OrbiSkate/music"
+
+int music_enabled(void);
+void music_set_enabled(int on); // saved; off stops the playback
+int music_track_count(void);
+const char *music_track_name(int index); // file name without its extension
+int music_current(void);                 // the track playing or paused, -1 for none
+int music_paused(void);
+void music_play(int index);
+void music_next(void);
+void music_previous(void); // the start of the track after 3 s, else the track before
+void music_pause_toggle(void);
+void music_stop(void);
+void music_rescan(void);
+int music_volume(void); // percent 0..100, saved as music_volume
+void music_volume_set(int pct);
+int music_shuffle(void);
+void music_shuffle_set(int on);
+void music_position(int *seconds, int *length); // length 0 when unknown
+const char *music_status(void);
+
+#ifdef __cplusplus
+}
+#endif

@@ -38,6 +38,8 @@ static struct {
     // Time of day: the SubWorldReference constructor / destructor hooks only record the time layers; nothing changes until
     // a time is picked in MAP > TIME AND WEATHER or on the HOME tile (Default each boot).
     {"time_of_day_hooks", 1},
+    // Local music player (ADDONS > MUSIC, features/music/): its own audio port, no hook. Untested on console.
+    {"music", 0},
     // Online sessions on the host's map (features/online/session_map.c): the host publishes it, guests follow, a guest's own
     // travel is refused.
     {"mp_host_map", 1},

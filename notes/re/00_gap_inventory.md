@@ -39,7 +39,7 @@ loadouts, board wear, news, RIP card, bus stops, placed objects restored after a
 | 4 | Practice markers, and return to the selected marker after a bail | `Trainer/trainer_waypoint.*` | NOT YET row on SANDBOX > PRACTICE. | `not started` |
 | 5 | Teleport, and teleport to Freecam | Trainer + Skater teleport | Teleport native found (`skater_teleport.md`): Teleport to Freecam wired, the TRAINER Teleport card still NOT YET. | `probable` |
 | 6 | Speed and air HUD (speed, air time, height in a corner) | `Extension/Trainer/trainer_view.cpp` (the skating HUD) | NOT YET row on SANDBOX > MAP & HUD. The line score HUD exists but is not this. | `not started` |
-| 7 | Local music player (files, Spotify, YouTube, Plex) through the game's music player | `Extension/Music/`, `SpotifyHelper/` | ADDONS > MUSIC is empty (`menu.cpp`), no `src/features/music`. | `not started` (PC audio and web APIs; a local-file player would be new work, not a port) |
+| 7 | Local music player (files, Spotify, YouTube, Plex) through the game's music player | `Extension/Music/`, `SpotifyHelper/` | Local files only: `src/features/music/music.c` plays `/data/OrbiSkate/music/*.ogg and *.wav` on its own sceAudioOut port (config `music`, off by default), NOW PLAYING / QUEUE in ADDONS > MUSIC. Not injected into the game's music player (its audio path, ReSkate `addr::audio_core`, is not reversed on PS4); no switch for the game's music, the player turns it down in the game's audio options. No Spotify / YouTube / Plex, no MP3. | `partial` (untested on console) |
 | 8 | Park Editor: place, move, snap, undo, save a selection as a set | `Extension/UI/Overlay/park_editor*.cpp` | BUILD > PARK EDITOR is NOT YET. | `not started` |
 | 9 | Park mods (parks made by others), loaded from the mod layer | `park_previews.cpp`, `Assets/mod_layers.cpp` | BUILD > PARK MODS is NOT YET (it is phase 3 work anyway). | `not started` |
 | 10 | Saved objects browser: list, place again, delete, with names | `skate_menu_world.cpp` `saved_objects` | BUILD > SAVED OBJECTS: the two switches, then the level's saved objects (label from the item key, Saved / In the level / Placing...), PLACE AGAIN (restore path) and DELETE (layout + placement tick server delete). No search, no teleport, no clear-all. | Restore path `validated console` (2026-10-24); browser `written, untested` |
@@ -162,7 +162,6 @@ All are visible to the player today. None of them has a control behind it.
 | SANDBOX > TUNE | Presets and dials |
 | SANDBOX > PRACTICE | Return after a bail; Teleport |
 | SANDBOX > MAP & HUD | Speed and air HUD |
-| ADDONS > MUSIC | Music player |
 | MODS | Mods |
 | SETTINGS > CONTROLS | Controller binds |
 | SETTINGS > SCREEN | Hide game UI |
