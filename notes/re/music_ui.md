@@ -70,3 +70,13 @@ Publish: `publish(manager, &{response, 0})`, response = {begin, end, cap} of 16-
 them (ReSkate releases its own after).
 
 Confidence: probable (à vérifier on console).
+
+## Local file rows (registry song map)
+
+Lookup native IDA 0x2951710 (`Name` -> `ReturnValue`): djb2-xor of the name, bucket `hash % [reg+0x70]` in
+`[reg+0x68]`, chain on node +0x10 until 0, stops at the bucket array's end marker `buckets[count]` (EASTL hashtable);
+returns node +8 `&~4`, taking a reference (+0x10) unless `byte [asset+0x15] & 0x20` (= u16 +0x14 flag 0x2000, ReSkate
+`never_freed`). The insert is inlined in the batch register IDA 0x36a8cb0 (not callable for one asset), so OrbiSkate
+links its own node at a bucket's head and increments the count +0x74, under the registry lock. The asset is ReSkate
+`spotify_rows::ensure`'s copy (16 identity bytes before, 0x200 copied, metadata +0x18 artist / +0x20 title, graph
++0x20 metadata, +0x28 tags 0). Confidence: à vérifier (whether the screen's rows read this map is the test).

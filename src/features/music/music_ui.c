@@ -132,6 +132,23 @@ static int text(uint64_t p, char *out, size_t cap) {
 
 static uint64_t ptr(uint64_t a) { return readable(a, 8, NULL, NULL) ? q64(a) & ~4ull : 0; }
 
+static uint64_t g_template_graph; // a registered song's asset, copied for the local files' rows
+
+// The registry's lock as the game takes it (rs_music_asset_register IDA 0x36a8cb0): trylock of the mutex at +0x20,
+// then its depth +0x28.
+static uint64_t lock_registry(void) {
+    uint64_t reg = readable(g_base + ADDR_MUSIC_REGISTRY, 8, NULL, NULL) ? q64(g_base + ADDR_MUSIC_REGISTRY) : 0;
+    if (!reg || reg == ~0ull || !readable(reg, 0x78, NULL, NULL) || scePthreadMutexTrylock((OrbisPthreadMutex *)(reg + 0x20)))
+        return 0;
+    ++*(volatile uint32_t *)(reg + 0x28);
+    return reg;
+}
+
+static void unlock_registry(uint64_t reg) {
+    --*(volatile uint32_t *)(reg + 0x28);
+    scePthreadMutexUnlock((OrbisPthreadMutex *)(reg + 0x20));
+}
+
 // A song's playlists: its tags whose enumeration is the playlist filter (PC layout, logged once for the first song).
 static void song_playlists(Catalog *c, Song *song, uint64_t graph, int diagnose) {
     uint64_t tags = ptr(graph + 0x28);
@@ -172,12 +189,9 @@ static void song_playlists(Catalog *c, Song *song, uint64_t graph, int diagnose)
 // count +0x74, nodes {u32 hash, +8 graph, +0x10 next}, keyed by djb2("artist - title"). Read under its lock (+0x20
 // mutex, +0x28 depth). 1: read, 0: not ready yet (try again), -1: unreadable.
 static int read_catalog(Catalog *c) {
-    uint64_t reg = readable(g_base + ADDR_MUSIC_REGISTRY, 8, NULL, NULL) ? q64(g_base + ADDR_MUSIC_REGISTRY) : 0;
-    if (!reg || reg == ~0ull || !readable(reg, 0x78, NULL, NULL))
+    uint64_t reg = lock_registry();
+    if (!reg)
         return 0;
-    if (scePthreadMutexTrylock((OrbisPthreadMutex *)(reg + 0x20)))
-        return 0;
-    ++*(volatile uint32_t *)(reg + 0x28);
     uint64_t buckets = q64(reg + 0x68);
     uint32_t bucket_count = *(const volatile uint32_t *)(reg + 0x70), count = *(const volatile uint32_t *)(reg + 0x74);
     int result = count ? 1 : 0, visited = 0;
@@ -206,14 +220,56 @@ static int read_catalog(Catalog *c) {
                 continue;
             }
             song_playlists(c, song, graph, c->song_count == 0);
+            if (!g_template_graph && readable(graph - 0x10, 0x210, NULL, NULL) && readable(metadata - 0x10, 0x210, NULL, NULL))
+                g_template_graph = graph;
             c->song_count++;
         }
     }
     if (result > 0 && visited != (int)count)
         result = -1;
-    --*(volatile uint32_t *)(reg + 0x28);
-    scePthreadMutexUnlock((OrbisPthreadMutex *)(reg + 0x20));
+    unlock_registry(reg);
     return result;
+}
+
+// A local file's row, as ReSkate spotify_rows::ensure: a copy of a registered song's asset and metadata (16 random
+// identity bytes before each, never freed: flag 0x2000 of u16 +0x14, which the lookup reads as +0x15 & 0x20), with its
+// own artist and title and no tags, put in the registry's song map so the screen's lookup (IDA 0x2951710, djb2 of
+// "artist - title") finds it. The game's insert is inlined in its batch register (IDA 0x36a8cb0), so the node is
+// linked here: EASTL hashtable, nodes {u32 hash, +8 asset, +0x10 next}, bucket chains end with 0, count u32 +0x74.
+// ponytail: never freed (a few hundred bytes a file, once per game); a rehash relinks nodes without freeing them.
+static int register_row(uint64_t reg, const Song *song) {
+    enum { header = 0x10, copied = 0x200 };
+    uint64_t buckets = q64(reg + 0x68), graph = g_template_graph, metadata = graph ? ptr(graph + 0x20) : 0;
+    uint32_t bucket_count = *(const volatile uint32_t *)(reg + 0x70), hash = djb2(song->id);
+    if (!metadata || !buckets || !bucket_count || bucket_count > 16384)
+        return 0;
+    uint64_t *bucket = (uint64_t *)(buckets + (hash % bucket_count) * 8ull);
+    for (uint64_t node = *bucket; node; node = q64(node + 0x10))
+        if (*(const volatile uint32_t *)node == hash)
+            return 1; // already there (the screen opened again)
+    uint8_t *g = malloc(header + copied), *m = malloc(header + copied);
+    uint64_t *node = malloc(0x18);
+    char *artist = strdup(song->artist), *title = strdup(song->title);
+    if (!g || !m || !node || !artist || !title)
+        return 0;
+    memcpy(g + header, (const void *)graph, copied);
+    memcpy(m + header, (const void *)metadata, copied);
+    for (int i = 0; i < header; i++) {
+        g[i] = (uint8_t)rand();
+        m[i] = (uint8_t)rand();
+    }
+    *(uint16_t *)(g + header + 0x14) |= 0x2000;
+    *(uint16_t *)(m + header + 0x14) |= 0x2000;
+    *(uint64_t *)(m + header + 0x18) = (uint64_t)artist;
+    *(uint64_t *)(m + header + 0x20) = (uint64_t)title;
+    *(uint64_t *)(g + header + 0x20) = (uint64_t)(m + header);
+    *(uint64_t *)(g + header + 0x28) = 0;
+    node[0] = hash;
+    node[1] = (uint64_t)(g + header);
+    node[2] = *bucket;
+    *bucket = (uint64_t)node;
+    ++*(volatile uint32_t *)(reg + 0x74);
+    return 1;
 }
 
 // The local player's files (RS_MUSIC_DIR) as songs of their own playlist: "Artist - Title" names split, others under
@@ -249,7 +305,15 @@ static void add_local_tracks(Catalog *c) {
             for (int k = 0; k < c->songs[i].playlist_count; k++)
                 c->songs[i].playlists[k]--;
     }
-    rs_log("OrbiSkate: music_ui: %d local track(s) in the '%s' playlist", added, RS_LOCAL_PLAYLIST);
+    int rows = 0;
+    uint64_t reg = added ? lock_registry() : 0;
+    for (int i = 0; reg && i < c->song_count; i++)
+        if (c->songs[i].playlist_count && c->songs[i].playlists[0] == 0 && !strcmp(c->playlists[0].id, RS_LOCAL_PLAYLIST))
+            rows += register_row(reg, &c->songs[i]);
+    if (reg)
+        unlock_registry(reg);
+    rs_log("OrbiSkate: music_ui: %d local track(s) in the '%s' playlist, %d registered as rows (template 0x%lx%s)", added,
+           RS_LOCAL_PLAYLIST, rows, (unsigned long)g_template_graph, added && !reg ? ", registry busy" : "");
 }
 
 // ReSkate read_music_catalog's merge: the content cache's playlists (the licensed stations, and display names and covers
