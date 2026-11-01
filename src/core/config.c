@@ -32,6 +32,9 @@ static struct {
     // is set; then it calls the camera controller. Needs mp_probe=1 (its animation hook gives the skater pose).
     {"first_person", 1},
     {"throwdown_modes", 1}, {"local_timeouts", 1}, {"throwdown_probe", 1}, // throwdown_probe: log only, capped (features/throwdowns/probe.c)
+    // Offline throwdown picker (features/throwdowns/probe.c, solo plan steps 1-2): stock modes and others-allowed answered
+    // true when no backend answers. Untested on console.
+    {"throwdown_offline", 0},
     // Time of day: the SubWorldReference constructor / destructor hooks only record the time layers; nothing changes until
     // a time is picked in MAP > TIME AND WEATHER or on the HOME tile (Default each boot).
     {"time_of_day_hooks", 1},

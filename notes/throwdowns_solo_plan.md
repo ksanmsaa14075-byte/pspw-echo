@@ -117,3 +117,16 @@ Then send `orbiskate.log`. Expected lines (`grep "throwdown probe\|throwdown_pro
 
 After the run: fill the 1.29 keys/layouts into this plan (A7, A8), the event hash list (A6), then step 1. `throwdown_probe` can be
 set to 0 in `RS_CONFIG` once the data is in.
+
+## 5. Steps 1-2 (A1 catalogue, A4 others allowed): implemented (2026-11-01), not tested on console
+
+Merged as section 2 allows. Switch `throwdown_offline` (default 0, `RS_CONFIG`). Same eight slot wrappers as the probe
+(`src/features/throwdowns/probe.c`), installed when `throwdown_probe` **or** `throwdown_offline` is on; no new address. After the
+original native: A1 writes 1 to the output byte when it is 0 and the mode string is `JamSession` / `SpotBattle` /
+`ThrowdownSkate` (PC ids, ReSkate `mode_available_hook`); A4 writes 1 when the answer is 0 (`others_allowed_hook`).
+
+**Console run**: `throwdown_offline=1` with `throwdown_probe=1`, same run as section 4. Expected lines:
+`throwdown_probe: 8 native slots wrapped (log on, offline catalogue + others allowed on)` at boot,
+`throwdown_offline: SpotBattle: no backend answer, reported true offline` (and `ThrowdownSkate`, `JamSession`, `others_allowed`).
+Picking Spot Battle / S.K.A.T.E. must keep that mode. No `throwdown_offline:` mode line while the probe logs
+`mode_available(...) '<id>' -> 0` = the 1.29 ids differ from the PC ones: put them in `stock_mode()`.

@@ -9,6 +9,12 @@
 // ten-u32 layout) that called it. The expression hooks log the PC throwdown graph keys once each when they run; the
 // connection / save natives of triggers.c log the graphs they do not whitelist; the send_networked_event hook
 // (net_probe.c) logs each distinct event hash / route / realm. Every log is deduplicated and capped.
+//
+// throwdown_offline=1: steps 1-2 of the solo plan (ReSkate native_throwdowns.cpp mode_available_hook / others_allowed_hook),
+// through the same slot wrappers. A1: the catalogue map behind mode_available is filled from the backend's throwdowns_v1
+// records, empty offline, so every throwdown became a Jam; when the original says false for JamSession / SpotBattle /
+// ThrowdownSkate the wrapper answers true. A4: the others-allowed answer never comes offline; the wrapper answers true.
+// Untested on console.
 
 // Returns 1 the first time `key` enters `seen` (n slots, 0 = free); 0 when already there or the table is full.
 int throwdown_probe_first(volatile uint32_t *seen, uint32_t n, uint32_t key) {
@@ -40,7 +46,28 @@ uint32_t throwdown_probe_realm(void) {
 }
 
 #if defined(ADDR_TD_MODE_AVAILABLE_GENERIC)
-static volatile int g_probe_on;
+static volatile int g_probe_on, g_offline;
+
+// A1: the three stock mode ids of ReSkate (PC 0.32.2 game data; the probe's mode_available lines give the 1.29 ids).
+static int stock_mode(const char *mode) {
+    if (!mode)
+        return 0;
+    static const char *const ids[] = {"JamSession", "SpotBattle", "ThrowdownSkate"};
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
+        if (!strcmp(mode, ids[i]))
+            return 1;
+    return 0;
+}
+
+// Once per kind (A1 per mode id, A4 once): what was overridden.
+static void log_override(const char *what) {
+    static volatile uint32_t seen[8];
+    uint32_t h = 5381;
+    for (const char *c = what; *c; c++)
+        h = (uint8_t)*c ^ (h * 33);
+    if (throwdown_probe_first(seen, 8, h))
+        rs_log("OrbiSkate: [+%lu ms] throwdown_offline: %s: no backend answer, reported true offline", elapsed_ms(), what);
+}
 
 #define LAYOUT_FMT "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u"
 #define LAYOUT_ARGS(l) l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8], l[9]
@@ -127,6 +154,8 @@ typedef uint64_t (*native1_fn)(uint64_t);
 // A1 catalogue: each (mode string, answer) once, 32 max. The original has just hashed the whole string and written *out.
 static void log_mode(const char *entry, const char *mode, uint8_t answer) {
     static volatile uint32_t seen[32];
+    if (!g_probe_on)
+        return;
     char s[48];
     size_t n = 0;
     for (; mode && mode[n] && n < sizeof(s) - 1; n++)
@@ -144,15 +173,26 @@ static void log_mode(const char *entry, const char *mode, uint8_t answer) {
            elapsed_ms(), entry, s, answer, key, throwdown_probe_realm(), LAYOUT_ARGS(l));
 }
 
+// A1 offline answer: true for a stock mode the original refused. `answer` is the native's output byte.
+static void offline_mode(const char *mode, volatile uint8_t *answer) {
+    if (!g_offline || *answer || !stock_mode(mode))
+        return;
+    *answer = 1;
+    log_override(mode);
+}
+
 static uint64_t mode_available_generic(uint64_t ctx, uint64_t out, uint64_t args) {
     uint64_t r = ((native3_fn)ORIGINAL(MODE_AVAILABLE_GENERIC))(ctx, out, args);
-    log_mode("generic", **(const char *const *const *)args, **(const uint8_t *const *)out); // args[0] -> const char *
+    const char *mode = **(const char *const *const *)args; // args[0] -> const char *
+    log_mode("generic", mode, **(const uint8_t *const *)out);
+    offline_mode(mode, *(volatile uint8_t **)out);
     return r;
 }
 
 static uint64_t mode_available_fast(uint64_t mode, uint64_t out) {
     uint64_t r = ((native2_fn)ORIGINAL(MODE_AVAILABLE_FAST))(mode, out);
     log_mode("fast", *(const char *const *)mode, *(const uint8_t *)out);
+    offline_mode(*(const char *const *)mode, (volatile uint8_t *)out);
     return r;
 }
 
@@ -160,6 +200,8 @@ static uint64_t mode_available_fast(uint64_t mode, uint64_t out) {
 // (graph, request null or not) once, 16 max.
 static void log_parameters(const char *entry, uint64_t callback, uint64_t request) {
     static volatile uint32_t seen[16];
+    if (!g_probe_on)
+        return;
     uint64_t res = caller_resource();
     uint32_t l[10], key = graph_key(res);
     if (!throwdown_probe_first(seen, 16, key ^ (request ? 0x80000000u : 0)))
@@ -186,7 +228,7 @@ static uint64_t parameters_fast(uint64_t callback, uint64_t out) {
 // A3 UI player lookup: each (id, found or not) once, 32 max.
 static void log_player_info(const char *entry, uint32_t id, uint64_t model) {
     static volatile uint32_t seen[32];
-    if (!throwdown_probe_first(seen, 32, id ^ (model ? 0x80000000u : 0)))
+    if (!g_probe_on || !throwdown_probe_first(seen, 32, id ^ (model ? 0x80000000u : 0)))
         return;
     uint64_t res = caller_resource();
     uint32_t l[10], key = graph_key(res);
@@ -211,6 +253,8 @@ static uint64_t player_info_fast(uint64_t id, uint64_t out) {
 // A4 others allowed: each (graph, answer) once, 16 max.
 static void log_others(const char *entry, uint8_t answer) {
     static volatile uint32_t seen[16];
+    if (!g_probe_on)
+        return;
     uint64_t res = caller_resource();
     uint32_t l[10], key = graph_key(res);
     if (!throwdown_probe_first(seen, 16, key ^ answer))
@@ -220,15 +264,25 @@ static void log_others(const char *entry, uint8_t answer) {
            elapsed_ms(), entry, answer, key, throwdown_probe_realm(), LAYOUT_ARGS(l));
 }
 
+// A4 offline answer: nobody to restrict offline.
+static void offline_others(volatile uint8_t *answer) {
+    if (!g_offline || *answer)
+        return;
+    *answer = 1;
+    log_override("others_allowed");
+}
+
 static uint64_t others_allowed_generic(uint64_t ctx, uint64_t out) {
     uint64_t r = ((native2_fn)ORIGINAL(OTHERS_ALLOWED_GENERIC))(ctx, out);
     log_others("generic", **(const uint8_t *const *)out);
+    offline_others(*(volatile uint8_t **)out);
     return r;
 }
 
 static uint64_t others_allowed_fast(uint64_t out) {
     uint64_t r = ((native1_fn)ORIGINAL(OTHERS_ALLOWED_FAST))(out);
     log_others("fast", *(const uint8_t *)out);
+    offline_others((volatile uint8_t *)out);
     return r;
 }
 
@@ -249,8 +303,9 @@ void hook_throwdown_probe(void) {
         {ADDR_TD_OTHERS_ALLOWED_FAST, ADDR_TD_OTHERS_ALLOWED_FAST_FN, "td_others_allowed_fast", (void *)others_allowed_fast},
     };
     const size_t count = sizeof(slots) / sizeof(slots[0]);
-    if (!cfg_enabled("throwdown_probe")) {
-        rs_log("OrbiSkate: throwdown_probe disabled (throwdown_probe=0)");
+    int probe = cfg_enabled("throwdown_probe"), offline = cfg_enabled("throwdown_offline");
+    if (!probe && !offline) {
+        rs_log("OrbiSkate: throwdown_probe and throwdown_offline disabled");
         return;
     }
     for (size_t i = 0; i < count; i++) {
@@ -263,15 +318,17 @@ void hook_throwdown_probe(void) {
             return;
         }
     }
-    if (g_expr_hook_installed && g_expr_profiled_hook_installed)
+    if (probe && g_expr_hook_installed && g_expr_profiled_hook_installed)
         g_track_expressions = 1;
-    else
+    else if (probe)
         rs_log("OrbiSkate: throwdown_probe: expression hooks not installed, graph keys will read 0");
-    g_probe_on = 1;
+    g_probe_on = probe;
+    g_offline = offline;
     __sync_synchronize();
     for (size_t i = 0; i < count; i++)
         *(volatile uint64_t *)(g_base + slots[i].slot) = (uint64_t)slots[i].hook;
-    rs_log("OrbiSkate: throwdown_probe: %zu native slots wrapped (log only)", count);
+    rs_log("OrbiSkate: throwdown_probe: %zu native slots wrapped (log %s, offline catalogue + others allowed %s)", count,
+           probe ? "on" : "off", offline ? "on" : "off");
 }
 #else
 void throwdown_probe_expression(uint64_t vm) { (void)vm; }
