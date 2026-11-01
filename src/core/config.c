@@ -42,6 +42,8 @@ static struct {
     {"music", 0},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
     {"park_randomize", 0},
+    // World layers (features/world/time_of_day.c): Default / On / Off per layer of the level, MAP > LAYERS AND CROWDS. Untested on console.
+    {"world_layers", 0},
     // Online sessions on the host's map (features/online/session_map.c): the host publishes it, guests follow, a guest's own
     // travel is refused.
     {"mp_host_map", 1},

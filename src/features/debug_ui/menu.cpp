@@ -1552,7 +1552,25 @@ static void draw_map_page(void) {
     }
     if (tab == 3) {
         begin_card("WORLD LAYERS", nullptr);
-        not_yet("World layers", "Turn the level's layers on and off.");
+        cfg_toggle("World layers", "Turn the level's layers on and off. Load a map after turning it on. Untested on console.",
+                   "world_layers");
+        if (cfg_enabled("world_layers")) {
+            static const char *const k_layer_modes[3] = {"DEFAULT", "ON", "OFF"};
+            int rows = 0;
+            for (int i = 0; i < RS_WORLD_LAYER_ROWS; i++) {
+                char name[64];
+                int mode = 0, loaded = 0;
+                if (!rs_world_layer_get(i, name, sizeof(name), &mode, &loaded))
+                    continue;
+                rows++;
+                ImGui::PushID(i);
+                if (choice_row(name, loaded ? "Loaded now." : "Not loaded now.", mode, k_layer_modes, 3))
+                    rs_world_layer_set(i, mode);
+                ImGui::PopID();
+            }
+            if (!rows)
+                note("No layer seen yet: load a map.");
+        }
         end_card();
         begin_card("POPULATION", nullptr);
         not_yet("Crowds", "EA turned moving cars and pedestrians off on PS4: they cannot be shown (notes/re/world_population.md).");

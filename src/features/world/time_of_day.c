@@ -12,13 +12,18 @@
 // every entity this module changed back to the state it had before the first change.
 // PS4 simplifications: no world-layer catalog (the time layers are told by their bundle leaf), no parent layers, and the
 // choice is kept for this boot only (ReSkate saves it per map in the profile).
+//
+// World layers (MAP > LAYERS AND CROWDS, cfg world_layers, off by default, untested on console): ReSkate's
+// update_world_layers for the level's other SubWorldReference entities, with the same load / unload events. ReSkate reads
+// its catalog from the installed level data; here a row is any reference the level has built (so its parent is loaded),
+// named by its bundle. Default, On or Off per bundle, kept for this boot; Default hands the layer back as it was.
 
 #include "core/common.h"
 #include "features/world/time_of_day.h"
 
 #if defined(ADDR_SUBWORLD_REFERENCE_VTABLE)
 
-#define TOD_NODES 32
+#define TOD_NODES RS_WORLD_LAYER_ROWS // the seven time layers and, with world_layers on, the level's other references
 #define TOD_POLL_MS 250ul
 #define TOD_STREAM_TIMEOUT_MS 30000ul
 #define TOD_EVENT_LOAD 0xd27bc17eu
@@ -27,7 +32,9 @@
 
 typedef struct {
     uint64_t entity, data;
-    int slot;     // 1..7
+    int slot;     // 1..7, 0 another world layer
+    int choice;   // world layer: -1 default, 0 off, 1 on (kept across levels with its bundle)
+    char bundle[64];
     int original; // -1 untouched, else requested||loaded before the first change
     int pending;  // -1 none, else the state asked for
     unsigned long pending_ms;
@@ -91,14 +98,27 @@ static uint64_t ctor_hook(uint64_t entity, uint64_t info, uint64_t data) {
     if (__sync_fetch_and_add(&logs, 1) < TOD_BUNDLE_LOGS || slot)
         rs_log("OrbiSkate: time_of_day: subworld reference 0x%lx bundle '%s'%s", (unsigned long)entity, bundle,
                slot ? " (time of day)" : "");
-    if (!slot)
+    if (!slot && (!bundle[0] || !cfg_enabled("world_layers")))
         return r;
-    int took = lock_enter();
-    for (int i = 0; i < TOD_NODES; i++)
-        if (!g_nodes[i].entity) {
-            g_nodes[i] = (TodNode){entity, data, slot, -1, -1, 0};
+    int took = lock_enter(), at = -1;
+    // A world layer's own row first (its choice), else the first dead row that holds no choice.
+    for (int i = 0; i < TOD_NODES; i++) {
+        const TodNode *n = &g_nodes[i];
+        if (n->entity)
+            continue;
+        if (!slot && !n->slot && !strcmp(n->bundle, bundle)) {
+            at = i;
             break;
         }
+        if (at < 0 && (n->slot || n->choice < 0 || !n->bundle[0]))
+            at = i;
+    }
+    if (at >= 0) {
+        TodNode *n = &g_nodes[at];
+        int choice = !slot && !n->slot && !strcmp(n->bundle, bundle) ? n->choice : -1;
+        *n = (TodNode){.entity = entity, .data = data, .slot = slot, .choice = choice, .original = -1, .pending = -1};
+        snprintf(n->bundle, sizeof(n->bundle), "%s", bundle);
+    }
     lock_leave(took);
     return r;
 }
@@ -219,7 +239,7 @@ void time_of_day_tick(void) {
         for (int i = 0; i < TOD_NODES && !sent; i++) {
             TodNode *n = &g_nodes[i];
             int want = choice ? n->slot == choice : n->original;
-            if (!valid[i] || want != pass)
+            if (!valid[i] || !n->slot || want != pass)
                 continue;
             if (ensure(n, want, state[i][0], state[i][1], &sent, &status)) {
                 if (!choice)
@@ -228,6 +248,16 @@ void time_of_day_tick(void) {
                 done = 0;
             }
         }
+    // World layers, once the time of day is settled: the choice, or back to the state before the first change.
+    for (int i = 0; i < TOD_NODES && done && !sent; i++) {
+        TodNode *n = &g_nodes[i];
+        int want = n->choice >= 0 ? n->choice : n->original;
+        if (!valid[i] || n->slot || want < 0)
+            continue;
+        const char *layer_status; // not the time of day's
+        if (ensure(n, want, state[i][0], state[i][1], &sent, &layer_status) && n->choice < 0)
+            n->original = -1;
+    }
     lock_leave(took);
     g_status = (seen & 0xfe) != 0xfe ? "This level has no time-of-day layers (or they are not loaded yet)." : status;
     static int logged_seen = -1;
@@ -252,6 +282,29 @@ int rs_time_of_day_available(void) {
 }
 const char *rs_time_of_day_status(void) { return g_status; }
 
+int rs_world_layer_get(int index, char *name, unsigned long size, int *mode, int *loaded) {
+    if (index < 0 || index >= TOD_NODES || !g_ready)
+        return 0;
+    int took = lock_enter(), requested = 0, ok = 0;
+    TodNode *n = &g_nodes[index];
+    if (!n->slot && node_state(n, &requested, loaded)) {
+        const char *leaf = strrchr(n->bundle, '/');
+        snprintf(name, size, "%s", leaf ? leaf + 1 : n->bundle);
+        *mode = n->choice < 0 ? 0 : n->choice ? 1 : 2;
+        ok = 1;
+    }
+    lock_leave(took);
+    return ok;
+}
+void rs_world_layer_set(int index, int mode) {
+    if (index < 0 || index >= TOD_NODES)
+        return;
+    int took = lock_enter();
+    if (!g_nodes[index].slot)
+        g_nodes[index].choice = mode == 1 ? 1 : mode == 2 ? 0 : -1;
+    lock_leave(took);
+}
+
 #else
 void hook_time_of_day(void) {}
 void time_of_day_tick(void) {}
@@ -259,4 +312,6 @@ int rs_time_of_day(void) { return 0; }
 void rs_time_of_day_set(int choice) { (void)choice; }
 int rs_time_of_day_available(void) { return 0; }
 const char *rs_time_of_day_status(void) { return "Not on this game version."; }
+int rs_world_layer_get(int index, char *name, unsigned long size, int *mode, int *loaded) { return 0; }
+void rs_world_layer_set(int index, int mode) {}
 #endif
