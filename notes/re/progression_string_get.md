@@ -2,7 +2,7 @@
 
 - Reference: `addr::localization` (PC `Engine/Game/Build/20260929/localization.h`): getString `0x3322fd0`, hasString
   `string_exists` `0x3320c70`, id hash `0x3325670`; and `addr::trick_rewrite::resolve_localized_key` `0x2e1ac10`.
-- IDA ea `0x68111b0`, offset `0x64111b0`, renamed `rs_string_get`. Confidence: `probable`.
+- IDA ea `0x68111b0`, offset `0x64111b0`, renamed `rs_string_get`. Confidence: `validé console` (2026-11-01: PROGRESS > CHALLENGES shows the game names).
 - Signature: `const char *rs_string_get(uint32_t hash, int32_t *database_out, bool fallback)`. Returns the UTF-8 text,
   or NULL when the id is in no override layer and no loaded database (and, with `fallback`, no fallback string is set).
 

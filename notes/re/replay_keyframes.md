@@ -1,4 +1,4 @@
-# Replay keyframes: framing segments (1.29) — confidence `probable`, ported (`key_smooth`, untested on console)
+# Replay keyframes: framing segments (1.29) — confidence `validé console` (2026-11-01: `key_smooth: hooked`, free camera keys smoothed in the replay editor)
 
 - Reference: `Extension/ReplayKeyframes/replay_keyframes.cpp`, `replay_curve.{h,cpp}` (σ smoothing), `replay_settings.cpp`;
   `Engine/Game/Build/20260929/replay_keyframes.h` (`session_rebuild` PC `0x62c500`, `segment_build` `0x60c7a0`, `slot_build`

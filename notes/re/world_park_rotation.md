@@ -1,4 +1,4 @@
-# World: rotating parks (park manager and zone/park notification, 1.29) — confidence `probable`, not tested on console
+# World: rotating parks (park manager and zone/park notification, 1.29) — confidence `validé console` (2026-11-01: `Random layouts sent`, lots streetpark9 / streetpark1 / streetpark1)
 
 - Reference: `Extension/World/local_park_rotation.cpp` (`park_owner_ready`, `update_park_rotation`, `start_park_rotation`),
   `Engine/Game/World/park_rotation.h` (lots, families, `park_native_name`), `park_randomization.h` (`random_park_choices`,
