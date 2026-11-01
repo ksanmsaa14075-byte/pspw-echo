@@ -9,6 +9,10 @@
 extern "C" {
 #endif
 
+// Native MUSIQUE screen filled offline (music_ui.c, config key `music_ui`).
+void hook_music_ui(void);
+void music_ui_tick(void); // client tick: the deferred script callback
+
 #define RS_MUSIC_DIR "/data/OrbiSkate/music"
 
 int music_enabled(void);

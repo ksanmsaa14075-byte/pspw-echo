@@ -40,6 +40,9 @@ static struct {
     {"time_of_day_hooks", 1},
     // Local music player (ADDONS > MUSIC, features/music/): its own audio port, no hook. Untested on console.
     {"music", 0},
+    // Native music screen offline (features/music/music_ui.c): the init sends no request and its callback is invoked from
+    // the client tick, so Back works. Untested on console.
+    {"music_ui", 1},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
     {"park_randomize", 1},
     // World layers (features/world/time_of_day.c): Default / On / Off per layer of the level, MAP > LAYERS AND CROWDS. Untested on console.
