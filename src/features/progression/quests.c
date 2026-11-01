@@ -16,6 +16,21 @@ static const char *const RS_QUESTS[] = {
     "Ent_Intro_Q03_A", "Ent_Intro_Q03_B"};
 #define RS_QUEST_COUNT (sizeof(RS_QUESTS) / sizeof(RS_QUESTS[0]))
 #define RS_QUEST_CLAIMED 5
+static volatile int g_quests_reseed; // the menu changed a saved state: apply it again to the quests already seen
+
+int quest_ids(const char *const **out) {
+    *out = RS_QUESTS;
+    return (int)RS_QUEST_COUNT;
+}
+
+// PROGRESS > MISSIONS (ReSkate set_local_mission_completed): 5 done, 0 not done. A quest saved as 0 is set back to 0 once
+// per entity (ReSkate apply_persisted_state), so it can be played again; completing it saves 5 again.
+int quest_set_saved(const char *id, int state) {
+    if (!save_db_set_quest(id, state))
+        return 0;
+    g_quests_reseed = 1;
+    return 1;
+}
 
 // The game's map lookup (inlined in rs_flow_quest_lookup): lower bound by strcmp, 0 if absent.
 static uint64_t quest_handle(uint64_t manager, const char *id) {
@@ -58,6 +73,8 @@ void sync_quests(uint64_t client) {
     uint64_t manager = ctx + off;
     if (stall_u8(manager + ADDR_QUEST_READY) != 1)
         return;
+    if (__atomic_exchange_n(&g_quests_reseed, 0, __ATOMIC_ACQ_REL))
+        memset(seen, 0, sizeof(seen));
     for (size_t i = 0; i < RS_QUEST_COUNT; i++) {
         uint64_t handle = quest_handle(manager, RS_QUESTS[i]);
         if (!(handle >> 32))
@@ -81,6 +98,11 @@ void sync_quests(uint64_t client) {
                 rs_log("OrbiSkate: [+%lu ms] quests: '%s' restored as claimed (was %d)", elapsed_ms(), RS_QUESTS[i], now);
                 continue;
             }
+            if (saved == 0 && now != 0) {
+                *quest_state = 0;
+                rs_log("OrbiSkate: [+%lu ms] quests: '%s' reset for replay (was %d)", elapsed_ms(), RS_QUESTS[i], now);
+                continue;
+            }
         }
         if (now >= 4 && saved != RS_QUEST_CLAIMED && save_db_set_quest(RS_QUESTS[i], RS_QUEST_CLAIMED))
             rs_log("OrbiSkate: [+%lu ms] quests: '%s' state %d saved as claimed", elapsed_ms(), RS_QUESTS[i], now);
@@ -88,4 +110,9 @@ void sync_quests(uint64_t client) {
 }
 #else
 void sync_quests(uint64_t client) {}
+int quest_ids(const char *const **out) {
+    *out = NULL;
+    return 0;
+}
+int quest_set_saved(const char *id, int state) { return 0; }
 #endif
