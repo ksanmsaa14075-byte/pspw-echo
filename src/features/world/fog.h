@@ -18,13 +18,28 @@ typedef struct {
 
 typedef struct {
     int hooked;              /* the slot swaps are in place */
-    unsigned tracked, live;  /* FogComponents seen / registered with the renderer */
+    unsigned tracked, live;  /* components seen / registered with the renderer */
     unsigned failed;         /* changes the game did not take, since boot */
 } RsFogStatus;
 
+/* Sky and wind (ReSkate's atmosphere menu, a few of its Sky / Wind rows): multipliers of the level's values, 1 = the level's,
+ * 0..5. Config key `atmosphere` (default 0) allows the slot swaps that track the SkyComponents and WindComponents.
+ * notes/re/world_atmosphere.md. Same threads as RsFogSettings; kept in menu.ini with the fog settings. */
+typedef struct {
+    float sky_brightness; /* Sky.LuminanceScale */
+    float sun_size;       /* Sky.SunSize */
+    float cloud_speed;    /* Sky.CloudLayer1Speed and CloudLayer2Speed */
+    float cloud_opacity;  /* Sky.CloudLayer1AlphaMul and CloudLayer2AlphaMul */
+    float wind_strength;  /* Wind.WindStrength */
+    float wind_turbulence; /* Wind.TurbulenceMultiplier */
+} RsAtmosphereSettings;
+
+enum { RS_ENV_FOG, RS_ENV_SKY, RS_ENV_WIND };
+
 RsFogSettings *rs_fog_settings(void);
-void rs_fog_save(void); /* menu thread: keeps the settings in menu.ini (only the changed ones are written) */
-void rs_fog_fill_status(RsFogStatus *out);
+RsAtmosphereSettings *rs_atmosphere_settings(void);
+void rs_fog_save(void); /* menu thread: keeps the fog and atmosphere settings in menu.ini (only the changed ones are written) */
+void rs_fog_fill_status(int kind, RsFogStatus *out); /* kind: RS_ENV_* */
 /* Client tick, game thread, every tick. */
 void fog_tick(void);
 

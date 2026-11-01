@@ -1478,7 +1478,7 @@ static void draw_map_page(void) {
         cfg_toggle("Fog controls", "Track the level's fog components (fog=1). Load a map after turning it on. Untested on console.", "fog");
         RsFogSettings *fog = rs_fog_settings();
         RsFogStatus fog_status = {};
-        rs_fog_fill_status(&fog_status);
+        rs_fog_fill_status(RS_ENV_FOG, &fog_status);
         static const char *const k_fog_modes[3] = {"Level's own", "Off", "On"};
         field("Fog", "The level's fog, or forced off or on.");
         slider_int("##fog-mode", &fog->mode, 0, 2, k_fog_modes[fog->mode < 0 || fog->mode > 2 ? 0 : fog->mode]);
@@ -1506,6 +1506,44 @@ static void draw_map_page(void) {
             snprintf(fog_line, sizeof(fog_line), "%u components, %u live, %u refused", fog_status.tracked, fog_status.live,
                      fog_status.failed);
         info_row("Status", fog_line);
+        end_card();
+        // A few of the Sky and Wind rows of ReSkate's atmosphere menu, as multipliers of the level's values.
+        begin_card("SKY AND WIND", "Changes apply at once");
+        cfg_toggle("Sky and wind controls",
+                   "Track the level's sky and wind components (atmosphere=1). Load a map after turning it on. Untested on console.",
+                   "atmosphere");
+        RsAtmosphereSettings *atm = rs_atmosphere_settings();
+        static const struct {
+            const char *label, *hint, *id;
+            size_t at;
+        } k_atm_rows[] = {
+            {"Sky brightness", "Sky luminance scale.", "##sky-brightness", offsetof(RsAtmosphereSettings, sky_brightness)},
+            {"Sun size", "Size of the sun disc.", "##sun-size", offsetof(RsAtmosphereSettings, sun_size)},
+            {"Cloud speed", "Speed of both cloud layers.", "##cloud-speed", offsetof(RsAtmosphereSettings, cloud_speed)},
+            {"Cloud opacity", "Opacity of both cloud layers.", "##cloud-opacity", offsetof(RsAtmosphereSettings, cloud_opacity)},
+            {"Wind strength", "Wind strength (trees, flags, particles).", "##wind-strength", offsetof(RsAtmosphereSettings, wind_strength)},
+            {"Wind turbulence", "Wind turbulence multiplier.", "##wind-turbulence", offsetof(RsAtmosphereSettings, wind_turbulence)},
+        };
+        bool atm_changed = false;
+        for (const auto &r : k_atm_rows) {
+            float *v = (float *)((char *)atm + r.at);
+            field(r.label, r.hint);
+            slider_float(r.id, v, 0.0f, 5.0f, "x%.2f", 0.05);
+            atm_changed |= *v != 1.0f;
+        }
+        if (primary_button("RESTORE DEFAULTS##atmosphere", atm_changed, "Sky and wind back to the level's own values."))
+            *atm = RsAtmosphereSettings{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+        char atm_line[128];
+        if (!cfg_enabled("atmosphere"))
+            snprintf(atm_line, sizeof(atm_line), "off (atmosphere=0)");
+        else {
+            RsFogStatus sky = {}, wind = {};
+            rs_fog_fill_status(RS_ENV_SKY, &sky);
+            rs_fog_fill_status(RS_ENV_WIND, &wind);
+            snprintf(atm_line, sizeof(atm_line), "sky %s%u live, %u refused; wind %s%u live, %u refused",
+                     sky.hooked ? "" : "not hooked, ", sky.live, sky.failed, wind.hooked ? "" : "not hooked, ", wind.live, wind.failed);
+        }
+        info_row("Status", atm_line);
         rs_fog_save(); // writes menu.ini only for a value that changed
         end_card();
     }
