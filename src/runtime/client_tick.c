@@ -111,6 +111,7 @@ static void on_client_tick(uint64_t client) {
         session_map_tick(client);
         discord_tick(); // after session_map_tick: the map it found
         update_placements(client);
+        park_editor_tick();
         update_population();
         crash_watch();
         update_replay_drafts(*(const volatile uint32_t *)(client + ADDR_CLIENT_STATE));

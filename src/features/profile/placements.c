@@ -176,6 +176,18 @@ static volatile int g_send_ready;
 static volatile uint64_t g_send_manager, g_send_player;
 static volatile int g_send_index;
 
+// A park editor edit (features/profile/park_editor.c, placements_edit): prepared by the client tick, run by the placement
+// tick hook (server delete of `entity`, then a server create of `pose` when `create`), finished by the client tick.
+static struct {
+    volatile int state; // 0 idle, 1 queued for the tick, 2 ran (deleted / created are set)
+    uint64_t manager, entity, created;
+    int create, deleted;
+    PlacementPose pose;
+} g_edit;
+static uint64_t g_edit_id;
+static SaveDbPlacedObject g_edit_object;
+static int g_edit_keeps; // the edit leaves g_edit_object in the layout (0: a delete)
+
 static uint64_t apply_hook(const uint32_t *recipe, EntityRef entity) {
     uint64_t r = ((apply_fn)g_apply_detour.StubPtr)(recipe, entity);
     if (g_create_thread && g_create_thread == (uint64_t)scePthreadSelf()) { // placements_create's own: not an edit
@@ -290,6 +302,12 @@ static uint64_t tick_hook(uint64_t manager, float delta) {
             rs_log("OrbiSkate: [+%lu ms] placements: entity 0x%llx deleted from the menu (%d removed)", elapsed_ms(),
                    (unsigned long long)entity, n);
         }
+    }
+    if (ready && g_edit.state == 1 && manager == g_edit.manager) {
+        g_edit.deleted = g_edit.entity ? placements_delete(manager, &g_edit.entity, 1) : 0;
+        g_edit.created = g_edit.create && g_edit.deleted >= 0 ? placements_create(manager, &g_edit.pose) : 0;
+        __sync_synchronize();
+        g_edit.state = 2;
     }
     if (manager)
         session_objects_server_tick(manager, ready);
@@ -635,6 +653,94 @@ static void publish_view(void) {
     __sync_lock_release(&g_view_lock);
 }
 
+static int layout_index(uint64_t id) {
+    for (int i = 0; i < g_layout_count; i++)
+        if (g_layout[i].object.id == id)
+            return i;
+    return -1;
+}
+
+uint64_t placements_edit(uint64_t id, const SaveDbPlacedObject *object) {
+    int i = id ? layout_index(id) : -1;
+    SaveDbPlacedObject o;
+    if (object) {
+        o = *object;
+        o.id = id ? id : g_next_id;
+        strcpy(o.map, g_map);
+    }
+    uint32_t hash = object ? cosmetics_build_kit_hash(o.item) : 0;
+    if (g_edit.state || session_objects_owns_world() || !g_layout_loaded || !g_layout_manager ||
+        g_layout_manager != g_ready_manager || g_send_ready || g_inflight >= 0 || !g_tick_installed || !g_server_create ||
+        !g_server_delete || (!object && i < 0) || (object && (!hash || !valid_object(&o))) ||
+        (object && i < 0 && g_layout_count == SAVE_DB_MAX_PLACED_PER_MAP))
+        return 0;
+    if (object && !id)
+        g_next_id++;
+    else if (object && o.id >= g_next_id)
+        g_next_id = o.id + 1;
+    g_edit_id = object ? o.id : id;
+    g_edit_keeps = object != NULL;
+    if (object)
+        g_edit_object = o;
+    g_edit.manager = g_layout_manager;
+    g_edit.entity = i >= 0 ? g_layout[i].entity : 0;
+    g_edit.create = object != NULL;
+    g_edit.created = 0;
+    g_edit.deleted = 0;
+    if (object) {
+        g_edit.pose.hash = hash;
+        memcpy(g_edit.pose.position, o.position, sizeof(o.position));
+        memcpy(g_edit.pose.rotation, o.rotation, sizeof(o.rotation));
+    }
+    __sync_synchronize();
+    g_edit.state = 1;
+    return g_edit_id;
+}
+
+int placements_edit_busy(void) { return g_edit.state != 0; }
+
+// Client tick: the edit the placement tick ran, into the layout. A failed create keeps the object (entity 0): the restore
+// sends it again.
+static void finish_edit(void) {
+    if (g_edit.state != 2)
+        return;
+    __sync_synchronize();
+    g_edit.state = 0;
+    int i = layout_index(g_edit_id);
+    rs_log("OrbiSkate: [+%lu ms] park editor: object %llu %s: delete %d, create entity 0x%llx", elapsed_ms(),
+           (unsigned long long)g_edit_id, g_edit_keeps ? "replaced" : "deleted", g_edit.deleted,
+           (unsigned long long)g_edit.created);
+    if (g_edit.deleted < 0 || !*g_map || !g_layout_loaded)
+        return; // the table could not be read: nothing changed
+    if (!g_edit_keeps) {
+        if (i < 0)
+            return;
+        memmove(&g_layout[i], &g_layout[i + 1], (size_t)(g_layout_count - i - 1) * sizeof(g_layout[0]));
+        g_layout_count--;
+    } else {
+        if (i < 0) {
+            if (g_layout_count == SAVE_DB_MAX_PLACED_PER_MAP)
+                return;
+            i = g_layout_count++;
+        }
+        g_layout[i].object = g_edit_object;
+        g_layout[i].entity = g_edit.created;
+        g_layout[i].restore_tried = g_edit.created != 0;
+    }
+    save_layout();
+}
+
+int placements_layout(SaveDbPlacedObject *out, uint64_t *entities, int max) {
+    if (!*g_map || !g_layout_loaded)
+        return -1;
+    int n = g_layout_count < max ? g_layout_count : max;
+    for (int i = 0; i < n; i++) {
+        out[i] = g_layout[i].object;
+        entities[i] = g_layout[i].entity;
+    }
+    return n;
+}
+
 // Client tick: the map's saved layout once per map, the queued messages, then the restore.
 void update_placements(uint64_t client) {
     if (!g_message_installed || !g_apply_installed)
@@ -650,6 +756,7 @@ void update_placements(uint64_t client) {
         g_inflight = -1;
     }
     session_objects_tick();
+    finish_edit();
     if (*g_map && !g_layout_loaded) {
         static SaveDbPlacedObject saved[SAVE_DB_MAX_PLACED_PER_MAP];
         int n = save_db_placed_objects(g_map, saved, SAVE_DB_MAX_PLACED_PER_MAP);
@@ -741,4 +848,7 @@ const char *placements_map(void) { return ""; }
 int placements_live_sync(void) { return 0; }
 int placements_rows(PlacementRow *out, int max) { return 0; }
 int placements_request(uint64_t id, int op) { return 0; }
+uint64_t placements_edit(uint64_t id, const SaveDbPlacedObject *object) { return 0; }
+int placements_edit_busy(void) { return 0; }
+int placements_layout(SaveDbPlacedObject *out, uint64_t *entities, int max) { return -1; }
 #endif

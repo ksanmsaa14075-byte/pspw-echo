@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "features/profile/save_db.h"
+
 void hook_placements(void);
 void update_placements(uint64_t client);
 
@@ -41,3 +43,11 @@ int placements_rows(PlacementRow *out, int max);
 #define PLACEMENTS_PLACE_AGAIN 1
 #define PLACEMENTS_DELETE 2
 int placements_request(uint64_t id, int op);
+// Park editor (features/profile/park_editor.c), client tick only. Replaces saved object `id` in the world and the layout:
+// server delete of its entity, then a server create of `object`, both from the placement tick. object NULL deletes it;
+// an id not in the layout adds the object (id 0 gives it a new one). Returns the object's id, 0 if refused (an edit or a
+// restore in flight, an online session, no ready level, an item not installed).
+uint64_t placements_edit(uint64_t id, const SaveDbPlacedObject *object);
+int placements_edit_busy(void);
+// Copies the current map's layout and each object's entity (0 when not in the world). -1 outside a known map.
+int placements_layout(SaveDbPlacedObject *out, uint64_t *entities, int max);

@@ -13,6 +13,7 @@ extern "C" {
 #include "features/discord/discord.h"
 #include "features/profile/save_db.h"
 #include "features/profile/placements.h"
+#include "features/profile/park_editor.h"
 #include "features/profile/worn_items.h"
 #include "features/progression/bus_stops.h"
 #include "features/progression/travel.h"
@@ -1510,13 +1511,109 @@ static void draw_map_page(void) {
     end_tabs();
 }
 
+// BUILD > PARK EDITOR (features/profile/park_editor.c): the saved objects of this map, nearest first, edited from the pad.
+static void draw_park_editor(void) {
+    static ParkEditorView view;
+    static float s_step = 0.5f, s_angle = 15.0f;
+    char buf[160];
+    begin_card("PARK EDITOR", "Untested on console");
+    cfg_toggle("Park editor", "Move, turn, copy and delete the objects you placed (park_editor). Offline only.", "park_editor");
+    if (!cfg_enabled("park_editor") || !cfg_enabled("local_placements")) {
+        if (!cfg_enabled("local_placements"))
+            note("Needs \"Save and restore placed objects\" (SAVED OBJECTS).");
+        end_card();
+        return;
+    }
+    park_editor_view(&view);
+    if (!view.available) {
+        note("Go to a map with saved objects (bam, grom, mpr...).");
+        end_card();
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%s, %d object(s)%s", view.map, view.total, view.busy ? ", editing..." : "");
+    info_row("Map", buf);
+    if (view.selected) {
+        const ParkEditorRow &r = view.selection;
+        info_row("Selected", r.item);
+        snprintf(buf, sizeof(buf), "%.2f  %.2f  %.2f   %.0f deg   %.1f m away%s", (double)r.position[0], (double)r.position[1],
+                 (double)r.position[2], (double)r.yaw, (double)r.distance, r.spawned ? "" : "   (not in the world)");
+        info_row("Pose", buf);
+    } else
+        info_row("Selected", "nothing");
+    if (view.status[0])
+        info_row("Last", view.status);
+    const bool on = view.selected != 0 && !view.busy;
+    {
+        const RowButton b[3] = {{"< PREVIOUS", view.total > 0, false, "Select the next object closer to your skater."},
+                                {"NEAREST", view.total > 0, false, "Select the object nearest your skater."},
+                                {"NEXT >", view.total > 0, false, "Select the next object farther from your skater."}};
+        const int hit = button_row("pe-select", b, 3);
+        if (hit == 0 || hit == 2)
+            park_editor_request(PARK_EDIT_CYCLE, 0, hit ? 1.0f : -1.0f, 0, 0);
+        if (hit == 1)
+            park_editor_request(PARK_EDIT_NEAREST, 0, 0, 0, 0);
+    }
+    field("Step", "How far one move goes, and the snap grid.");
+    slider_float("##pe-step", &s_step, 0.05f, 5.0f, "%.2f m", 0.05);
+    field("Angle", "How far one turn goes, and the snap angle.");
+    slider_float("##pe-angle", &s_angle, 5.0f, 90.0f, "%.0f deg", 5.0);
+    {
+        const RowButton b[4] = {{"FORWARD", on, false, "Move it the way your skater faces."},
+                                {"BACK", on, false, "Move it toward your skater's back."},
+                                {"LEFT", on, false, "Move it to your skater's left."},
+                                {"RIGHT", on, false, "Move it to your skater's right."}};
+        const int hit = button_row("pe-move", b, 4);
+        if (hit >= 0)
+            park_editor_request(PARK_EDIT_MOVE, 0, hit == 0 ? s_step : hit == 1 ? -s_step : 0,
+                                hit == 2 ? -s_step : hit == 3 ? s_step : 0, 0);
+    }
+    {
+        const RowButton b[4] = {{"UP", on, false, "Raise it one step."},
+                                {"DOWN", on, false, "Lower it one step."},
+                                {"TURN LEFT", on, false, "Turn it one angle step."},
+                                {"TURN RIGHT", on, false, "Turn it one angle step the other way."}};
+        const int hit = button_row("pe-lift", b, 4);
+        if (hit == 0 || hit == 1)
+            park_editor_request(PARK_EDIT_MOVE, 0, 0, 0, hit ? -s_step : s_step);
+        if (hit == 2 || hit == 3)
+            park_editor_request(PARK_EDIT_ROTATE, 0, hit == 2 ? s_angle : -s_angle, 0, 0);
+    }
+    {
+        const RowButton b[4] = {{"SNAP", on, false, "Round its position to the step grid and its heading to the angle."},
+                                {"COPY HERE", on, false, "Place a copy of it where your skater stands."},
+                                {"DELETE", on, false, "Remove it from the world and the save."},
+                                {"UNDO", view.undo_count > 0 && !view.busy, false, "Undo the last edit."}};
+        const int hit = button_row("pe-edit", b, 4);
+        if (hit == 0)
+            park_editor_request(PARK_EDIT_SNAP, 0, s_step, s_angle, 0);
+        if (hit == 1)
+            park_editor_request(PARK_EDIT_DUPLICATE, 0, 0, 0, 0);
+        if (hit == 2)
+            park_editor_request(PARK_EDIT_DELETE, 0, 0, 0, 0);
+        if (hit == 3)
+            park_editor_request(PARK_EDIT_UNDO, 0, 0, 0, 0);
+    }
+    note("Each edit removes the object and places it again: it can take a moment to show.");
+    end_card();
+    begin_card("OBJECTS", "nearest first");
+    if (!view.count)
+        note("No saved object on this map. Place some with the game's Build Kit.");
+    for (int i = 0; i < view.count; i++) {
+        const ParkEditorRow &r = view.rows[i];
+        char id[24], side[32];
+        snprintf(id, sizeof(id), "pe-%llu", (unsigned long long)r.id);
+        snprintf(side, sizeof(side), "%.1f m", (double)r.distance);
+        if (list_row(id, r.item, side, r.id == view.selected, true))
+            park_editor_request(PARK_EDIT_SELECT, r.id, 0, 0, 0);
+    }
+    end_card();
+}
+
 static void draw_build_page(void) {
     static const char *const k_tabs[] = {"PARK EDITOR", "PARK MODS", "SAVED OBJECTS"};
     const int tab = category_tabs(k_tabs, 3);
     if (tab == 0) {
-        begin_card("PARK EDITOR", nullptr);
-        not_yet("Park editor", "Place, move and save park objects.");
-        end_card();
+        draw_park_editor();
     }
     if (tab == 1) {
         begin_card("PARK MODS", nullptr);
