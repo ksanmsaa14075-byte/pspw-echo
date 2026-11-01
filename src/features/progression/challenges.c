@@ -744,3 +744,55 @@ void deliver_challenge_completion(uint64_t vm, uint32_t pc) {}
 void probe_challenge_owner(uint64_t client) {}
 void hydrate_challenges(uint64_t client) {}
 #endif
+
+// Localized challenge names and descriptions for the menu (PROGRESS > CHALLENGES). The catalog only carries string ids; the
+// game's string_get turns their hash (h * 33 + byte from 0xffffffff, as its own resolve_localized_key) into UTF-8. Game thread
+// only (client tick); the menu reads the copies once g_texts_ready is set. notes/re/progression_string_get.md
+#define RS_TEXT_MAX 192
+typedef const char *(*string_get_fn)(uint32_t hash, int32_t *database, uint8_t fallback);
+static char (*g_texts)[2][RS_TEXT_MAX];
+static volatile int g_texts_ready;
+
+static int copy_localized(string_get_fn get, const char *key, char *out) {
+    uint32_t h = 0xffffffffu;
+    for (const char *c = key; c && *c; c++)
+        h = h * 33 + (uint8_t)*c;
+    int32_t database;
+    const char *text = key && *key ? get(h, &database, 0) : NULL;
+    if (!text || !readable((uintptr_t)text, 1, NULL, NULL))
+        return 0;
+    read_cstr((uint64_t)text, out, RS_TEXT_MAX);
+    return out[0] != 0;
+}
+
+void resolve_challenge_texts(void) {
+    static int state; // 0 unchecked, 1 ready, -1 refused
+    static string_get_fn get;
+    const SaveDbChallenge *list;
+    int total = save_db_challenges(&list);
+    if (g_texts_ready || state < 0 || total <= 0)
+        return;
+    if (!state && !(get = (string_get_fn)checked_function("string_get"))) {
+        state = -1;
+        return;
+    }
+    state = 1;
+    if (!g_texts && !(g_texts = calloc((size_t)total, sizeof(*g_texts))))
+        return;
+    int found = 0;
+    for (int i = 0; i < total; i++) {
+        found += copy_localized(get, list[i].title_key, g_texts[i][0]);
+        copy_localized(get, list[i].description_key, g_texts[i][1]);
+    }
+    if (found) { // else the string database is not loaded yet: next maintenance tick
+        __atomic_store_n(&g_texts_ready, 1, __ATOMIC_RELEASE);
+        rs_log("OrbiSkate: [+%lu ms] challenge texts: %d of %d names resolved", elapsed_ms(), found, total);
+    }
+}
+
+const char *challenge_text(int index, int description) {
+    if (!__atomic_load_n(&g_texts_ready, __ATOMIC_ACQUIRE) || index < 0)
+        return NULL;
+    const char *text = g_texts[index][description ? 1 : 0];
+    return text[0] ? text : NULL;
+}

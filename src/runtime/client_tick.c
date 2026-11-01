@@ -102,8 +102,10 @@ static void on_client_tick(uint64_t client) {
         unlock_bus_stops();
         if (cfg_enabled("log_challenges"))
             probe_challenge_owner(client);
-        if (cfg_enabled("local_challenges"))
+        if (cfg_enabled("local_challenges")) {
             hydrate_challenges(client);
+            resolve_challenge_texts();
+        }
         hydrate_user_values();
         gameplay_settings_tick();
         sync_quests(client);
