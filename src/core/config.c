@@ -47,6 +47,7 @@ static struct {
     {"nametags", 1},
     {"nametag_dots", 1}, // far and off-screen players as dots (ReSkate nametag_dots)
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
+    {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
     // (features/online/chat.c). Nothing shows outside a session, and the touchpad does nothing then.
     {"chat", 1},

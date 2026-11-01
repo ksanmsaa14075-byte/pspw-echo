@@ -2419,7 +2419,10 @@ static void draw_settings_page(void) {
                    "gameplay_dev_menus");
         end_card();
         begin_card("PERFORMANCE", nullptr);
-        not_yet("Performance HUD", "Client update and frame timing.");
+        cfg_toggle("Performance HUD",
+                   "Client updates a second and their time (the game's, then OrbiSkate's), and the frame rate, top left with the menu "
+                   "closed. Untested on console.",
+                   "perf_hud");
         RsDebugUiStatus st = {};
         rs_debug_ui_fill_status(&st);
         snprintf(buf, sizeof(buf), "%llu ms", (unsigned long long)st.elapsed_ms);

@@ -181,9 +181,50 @@ static void on_client_tick(uint64_t client) {
     request_menu_bam(client);
 }
 
+// Performance HUD (perf_hud, SETTINGS > PERFORMANCE): ReSkate Runtime/frame_timing.cpp and Extension/UI/Overlay/perf_overlay.cpp,
+// timed here around the game's client update and this plugin's tick (no frame job hook). Published once a second.
+static volatile RsPerf g_perf;
+static void perf_record(uint64_t t0, uint64_t t1, uint64_t t2) {
+    static uint64_t window_t0, last_t0, game_sum, own_sum, game_max, own_max, gap_max;
+    static unsigned n;
+    if (last_t0 && t0 - last_t0 > gap_max)
+        gap_max = t0 - last_t0;
+    last_t0 = t0;
+    game_sum += t1 - t0, own_sum += t2 - t1;
+    game_max = t1 - t0 > game_max ? t1 - t0 : game_max;
+    own_max = t2 - t1 > own_max ? t2 - t1 : own_max;
+    n++;
+    if (!window_t0)
+        window_t0 = t0;
+    if (t2 - window_t0 < 1000000u)
+        return;
+    g_perf.updates = (float)n * 1e6f / (float)(t2 - window_t0);
+    g_perf.game_ms = (float)game_sum / (float)n / 1000.0f, g_perf.game_max_ms = (float)game_max / 1000.0f;
+    g_perf.own_ms = (float)own_sum / (float)n / 1000.0f, g_perf.own_max_ms = (float)own_max / 1000.0f;
+    g_perf.gap_max_ms = (float)gap_max / 1000.0f;
+    g_perf.valid = 1;
+    window_t0 = t2, n = 0, game_sum = own_sum = game_max = own_max = gap_max = 0;
+}
+
+int rs_perf(RsPerf *out) {
+    if (!cfg_enabled("perf_hud") || !g_perf.valid)
+        return 0;
+    memcpy(out, (const void *)&g_perf, sizeof(*out));
+    return 1;
+}
+
 static void client_update_hook(uint64_t client, uint64_t update) {
+    if (!cfg_enabled("perf_hud")) {
+        g_perf.valid = 0;
+        ((client_update_fn)g_update_detour.StubPtr)(client, update);
+        on_client_tick(client);
+        return;
+    }
+    const uint64_t t0 = sceKernelGetProcessTime();
     ((client_update_fn)g_update_detour.StubPtr)(client, update);
+    const uint64_t t1 = sceKernelGetProcessTime();
     on_client_tick(client);
+    perf_record(t0, t1, sceKernelGetProcessTime());
 }
 
 void hook_client_update(void) {

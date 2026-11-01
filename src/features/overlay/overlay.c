@@ -26,6 +26,7 @@ typedef int32_t (*voreg_fn)(int32_t, int32_t, void *const *, int32_t, const Orbi
 static voreg_fn g_orig_voreg;
 static volatile int32_t g_vo_handle = -1;
 static volatile float g_flip_rate; // flips a second, measured by the flip watcher
+static volatile float g_flip_gap_ms; // the longest time between two flips over the same second (performance HUD)
 float overlay_flip_rate(void) { return g_flip_rate; }
 static void *g_buffers[RS_OVERLAY_MAX_BUFFERS];
 static volatile int g_buffer_count;
@@ -685,10 +686,11 @@ static void draw_chat(uint8_t *buf) {
     }
 }
 
-// ---- speed and air HUD (features/skater/speed_hud.c), drawn with the menu closed ----
+// ---- speed and air HUD (features/skater/speed_hud.c) and performance HUD (rs_perf, runtime/client_tick.c), menu closed ----
 // The nametags' renderer (rs_ui_labels, "value\tlabel" pills), its first RS_HUD_ROWS rows kept in two sheets of their own, written
 // at the top left.
-#define RS_HUD_ROWS 3
+#define RS_HUD_ROWS 6
+#define RS_HUD_TEXT 48
 typedef struct {
     uint32_t px[RS_UI_W * RS_HUD_ROWS * RS_LABEL_H_MAX];
     int width[RS_HUD_ROWS];
@@ -699,27 +701,41 @@ static hud_sheet *volatile g_hud_front;
 
 // Ui thread, menu closed: renders the lines again when they change, 5 times a second at most.
 static void hud_ui(void) {
-    static char shown[RS_HUD_ROWS][32];
+    static char shown[RS_HUD_ROWS][RS_HUD_TEXT];
     static uint64_t last_us;
     static float scale;
     float speed, air, height;
-    if (!rs_speed_hud(&speed, &air, &height)) {
+    RsPerf perf;
+    const int speed_on = rs_speed_hud(&speed, &air, &height), perf_on = rs_perf(&perf);
+    if (!speed_on && !perf_on) {
         __atomic_store_n(&g_hud_front, (hud_sheet *)NULL, __ATOMIC_RELEASE);
         return;
     }
     const uint64_t now = sceKernelGetProcessTime();
     if (g_hud_front && now - last_us < 200000u)
         return;
-    char text[RS_HUD_ROWS][32];
-    snprintf(text[0], sizeof(text[0]), "%.0f km/h\tSPEED", (double)(speed * 3.6f));
-    snprintf(text[1], sizeof(text[1]), "%.2f s\tAIR", (double)air);
-    snprintf(text[2], sizeof(text[2]), "%.2f m\tHEIGHT", (double)height);
+    char text[RS_HUD_ROWS][RS_HUD_TEXT];
+    memset(text, 0, sizeof(text));
+    int n = 0;
+    if (speed_on) {
+        snprintf(text[n++], RS_HUD_TEXT, "%.0f km/h\tSPEED", (double)(speed * 3.6f));
+        snprintf(text[n++], RS_HUD_TEXT, "%.2f s\tAIR", (double)air);
+        snprintf(text[n++], RS_HUD_TEXT, "%.2f m\tHEIGHT", (double)height);
+    }
+    if (perf_on) { // ReSkate perf_overlay.cpp's CLIENT / FRAMES lines, with this plugin's own tick on a line of its own
+        snprintf(text[n++], RS_HUD_TEXT, "%.0f/s  %.1f ms, max %.1f, gap %.0f\tCLIENT", (double)perf.updates, (double)perf.game_ms,
+                 (double)perf.game_max_ms, (double)perf.gap_max_ms);
+        snprintf(text[n++], RS_HUD_TEXT, "%.2f ms, max %.1f\tORBISKATE", (double)perf.own_ms, (double)perf.own_max_ms);
+        snprintf(text[n++], RS_HUD_TEXT, "%.0f/s, gap %.0f ms\tFRAMES", (double)g_flip_rate, (double)g_flip_gap_ms);
+    }
     if (g_hud_front && memcmp(shown, text, sizeof(shown)) == 0 && scale == rs_ui_text_scale())
         return;
     scale = rs_ui_text_scale();
     last_us = now;
     memcpy(shown, text, sizeof(shown));
-    const char *rows[RS_HUD_ROWS] = {text[0], text[1], text[2]};
+    const char *rows[RS_HUD_ROWS];
+    for (int i = 0; i < RS_HUD_ROWS; i++)
+        rows[i] = text[i];
     // ponytail: two sheets and no handshake, as the nametags
     hud_sheet *back = g_hud_front == &g_hud_sheets[0] ? &g_hud_sheets[1] : &g_hud_sheets[0];
     const uint32_t *img = rs_ui_labels(rows, RS_HUD_ROWS, back->width, &back->row_h);
@@ -1725,6 +1741,7 @@ static void *overlay_thread(void *arg) {
     uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
     uint64_t rate_t0 = sceKernelGetProcessTime();
     uint32_t rate_flips = 0;
+    uint64_t last_flip_us = 0, flip_gap_us = 0;
     for (;;) {
         OrbisKernelEvent ev;
         int32_t n = 0;
@@ -1737,9 +1754,14 @@ static void *overlay_thread(void *arg) {
             continue;
         flips++;
         uint64_t now = sceKernelGetProcessTime();
+        // ponytail: the gap is seen from this thread's wake-ups (flip events may come grouped), close enough for a HUD
+        if (last_flip_us && now - last_flip_us > flip_gap_us)
+            flip_gap_us = now - last_flip_us;
+        last_flip_us = now;
         if (now - rate_t0 >= 1000000) { // the game's frame rate: its flips over the last second
             g_flip_rate = (float)(flips - rate_flips) * 1e6f / (float)(now - rate_t0);
-            rate_t0 = now, rate_flips = flips;
+            g_flip_gap_ms = (float)flip_gap_us / 1000.0f;
+            rate_t0 = now, rate_flips = flips, flip_gap_us = 0;
         }
         if (g_gpu_mem_ok && !g_gpu_active && flips % 120 == 1 && gpu_tries < 5) {
             gpu_tries++;
