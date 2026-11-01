@@ -2,6 +2,7 @@
 
 #include "core/common.h"
 #include "features/assets/game_textures.h"
+#include "features/console/console.h"
 #include "features/multiplayer/nametags.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
@@ -79,6 +80,7 @@ static void on_client_tick(uint64_t client) {
     rs_first_person_tick(client); // every tick: the camera pose is set after each client update
     low_camera_tick(client); // after first person: it gives the camera back as soon as first person, Freecam or spectate want it
     noclip_tick(client);
+    console_tick(); // before rs_skater_teleport_tick: a tp command is sent this tick
     rs_skater_teleport_tick();
     rs_speed_hud_tick(); // after rs_skater_teleport_tick: the position of this tick
     nametags_tick(client); // after the camera code: the view it projects with is final

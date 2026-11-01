@@ -11,6 +11,7 @@
 extern "C" {
 #include "core/config.h"
 #include "features/discord/discord.h"
+#include "features/console/console.h"
 #include "features/profile/save_db.h"
 #include "features/profile/placements.h"
 #include "features/profile/park_editor.h"
@@ -720,8 +721,9 @@ static void draw_home_page(void) {
 // multiplayer_session.cpp session_page) on one page: the session we are in and its players, or the host form and the browser.
 // Text (name, passwords) comes from the system keyboard (features/online/ime.c).
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
-                 IME_FOR_RIP }; // IME_FOR_RIP + i: s_rip_edit[i]
+                 IME_FOR_CONSOLE, IME_FOR_RIP }; // IME_FOR_RIP + i: s_rip_edit[i]
 static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
+static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
 static int s_ime_for;
 static char s_host_name[49] = "OrbiSkate", s_host_pass[65];
 static int s_host_capacity = 8;
@@ -775,6 +777,8 @@ static bool keyboard_running(void) {
                     *c = (char)(*c - 'a' + 'A');
         } else if (s_ime_for == IME_FOR_CODE_PASSWORD && text[0])
             s_code_join = online_request_join_code(s_join_code, text) ? 1 : 0;
+        else if (s_ime_for == IME_FOR_CONSOLE)
+            s_console_busy = text[0] && !console_submit(text);
         else if (s_ime_for >= IME_FOR_RIP && s_ime_for < IME_FOR_RIP + 3 && text[0] >= '0' && text[0] <= '9') {
             static const long k_low[3] = {0, 1, 1}, k_high[3] = {1000000000, 1000000000, 10000}; // the rip_score table's bounds
             const int i = s_ime_for - IME_FOR_RIP;
@@ -2176,9 +2180,37 @@ static void draw_mods_page(void) {
     end_card();
 }
 
+// ReSkate's developer console (Extension/Console/commands.cpp, overlay_console.cpp): the command line comes from the system
+// keyboard, runs on the next client tick (features/console), and its output stays here. Untested on console.
+static void draw_console_card(void) {
+    begin_card("CONSOLE", "Commands run on the game thread");
+    keyboard_running(); // a typed line goes to console_submit
+    if (primary_button("TYPE A COMMAND", s_ime_for <= IME_FOR_NONE, "Opens the keyboard. Try: commands, help tp, noclip 1."))
+        open_keyboard(IME_FOR_CONSOLE, "Console command", "", 64);
+    if (s_console_busy)
+        warn("The previous command has not run yet: is a level loaded?");
+    char rows[8][RS_CONSOLE_TEXT];
+    const int recent = console_history(rows, 8);
+    for (int i = 0; i < recent; i++) {
+        char id[16];
+        snprintf(id, sizeof(id), "hist%d", i);
+        if (list_row(id, rows[i], "Cross: run again", false, true))
+            s_console_busy = !console_submit(rows[i]);
+    }
+    end_card();
+    begin_card("OUTPUT", nullptr);
+    static char lines[RS_CONSOLE_LINES][RS_CONSOLE_TEXT];
+    const int n = console_lines(lines, RS_CONSOLE_LINES);
+    if (!n)
+        note("Nothing yet.");
+    for (int i = n - 1; i >= 0; i--) // newest first: no scrolling to see what a command printed
+        (strncmp(lines[i], "error:", 6) ? note : warn)(lines[i]);
+    end_card();
+}
+
 static void draw_settings_page(void) {
-    static const char *const k_tabs[] = {"CONTROLS", "SCREEN", "PERFORMANCE"};
-    const int tab = category_tabs(k_tabs, 3);
+    static const char *const k_tabs[] = {"CONTROLS", "SCREEN", "PERFORMANCE", "CONSOLE"};
+    const int tab = category_tabs(k_tabs, 4);
     char buf[96];
     if (tab == 0) {
         begin_card("MENU", nullptr);
@@ -2338,6 +2370,8 @@ static void draw_settings_page(void) {
         info_row("menu_expression", st.menu_hook_installed ? "hooked" : "no");
         end_card();
     }
+    if (tab == 3)
+        draw_console_card();
     end_tabs();
 }
 
