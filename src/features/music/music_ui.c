@@ -2,6 +2,8 @@
 
 #include "core/common.h"
 #include "core/wire.h"
+#include "core/download.h"
+#include "features/music/music_catalog.h"
 
 // music_ui=1: ReSkate Extension/Music/local_music_ui.cpp (music_ui_initialize_hook, update_music_catalog). Offline the
 // music screen's initializer waits for two server answers that never come, and its script callback is only invoked from
@@ -82,19 +84,22 @@ static void invoke_delegate(uint64_t value) {
 #define RS_MOST_SONGS 2000
 #define RS_MOST_PLAYLISTS 256
 #define RS_MOST_PLACES 16384
-#define RS_SONG_PLAYLISTS 8
+#define RS_SONG_PLAYLISTS 16
+#define RS_MUSIC_ART RS_ASSETS_URL "/music/" // covers mirrored from the game's CDN by pc/catalog/music.py
 #define RS_TEXT 256
 #define RS_LOCAL_PLAYLIST "OrbiSkate"
 #define RS_WAIT_TICKS 600 // the registry is waited for this many ticks, then the lists are published empty
 
 typedef struct {
     char id[RS_TEXT * 2 + 4], artist[RS_TEXT], title[RS_TEXT];
+    const char *art; // RS_MUSIC_CACHE_SONGS file, or 0
     uint16_t playlists[RS_SONG_PLAYLISTS];
     uint8_t playlist_count;
 } Song;
 
 typedef struct {
     char id[RS_TEXT];
+    const char *name, *art; // RS_MUSIC_CACHE_PLAYLISTS display name and file, or 0
 } Playlist;
 
 typedef struct {
@@ -247,6 +252,53 @@ static void add_local_tracks(Catalog *c) {
     rs_log("OrbiSkate: music_ui: %d local track(s) in the '%s' playlist", added, RS_LOCAL_PLAYLIST);
 }
 
+// ReSkate read_music_catalog's merge: the content cache's playlists (the licensed stations, and display names and covers
+// of the tag playlists), intersected with the registered songs, and each song's cover.
+static void add_cache_catalog(Catalog *c) {
+    int songs_with_art = 0, matched = 0, unmatched = 0;
+    for (int i = 0; i < c->song_count; i++)
+        for (size_t k = 0; k < sizeof(RS_MUSIC_CACHE_SONGS) / sizeof(RS_MUSIC_CACHE_SONGS[0]); k++)
+            if (!strcmp(c->songs[i].id, RS_MUSIC_CACHE_SONGS[k].id)) {
+                c->songs[i].art = RS_MUSIC_CACHE_SONGS[k].art;
+                songs_with_art++;
+                break;
+            }
+    for (size_t k = 0; k < sizeof(RS_MUSIC_CACHE_PLAYLISTS) / sizeof(RS_MUSIC_CACHE_PLAYLISTS[0]); k++) {
+        const MusicCachePlaylist *cache = &RS_MUSIC_CACHE_PLAYLISTS[k];
+        int p = 0;
+        while (p < c->playlist_count && strcmp(c->playlists[p].id, cache->id))
+            p++;
+        for (const char *const *track = cache->tracks; *track; track++) {
+            Song *song = 0;
+            for (int i = 0; i < c->song_count && !song; i++)
+                song = strcmp(c->songs[i].id, *track) ? 0 : &c->songs[i];
+            if (!song) {
+                unmatched++;
+                continue;
+            }
+            matched++;
+            if (p == c->playlist_count) { // created with its first registered song
+                if (p == RS_MOST_PLAYLISTS || strlen(cache->id) >= RS_TEXT)
+                    break;
+                snprintf(c->playlists[c->playlist_count++].id, RS_TEXT, "%s", cache->id);
+            }
+            int seen = 0;
+            for (int n = 0; n < song->playlist_count; n++)
+                seen |= song->playlists[n] == p;
+            if (!seen && song->playlist_count < RS_SONG_PLAYLISTS && c->places < RS_MOST_PLACES) {
+                song->playlists[song->playlist_count++] = (uint16_t)p;
+                c->places++;
+            }
+        }
+        if (p < c->playlist_count) {
+            c->playlists[p].name = cache->name;
+            c->playlists[p].art = cache->art[0] ? cache->art : 0;
+        }
+    }
+    rs_log("OrbiSkate: music_ui: content cache: %d song cover(s), %d station track(s) matched, %d not registered",
+           songs_with_art, matched, unmatched);
+}
+
 static int song_order(const void *a, const void *b) { return strcmp(((const Song *)a)->id, ((const Song *)b)->id); }
 
 // The message blocks the game builds inline (playlist IDA 0x31197f9, song 0x3127419): control block, body, context
@@ -285,11 +337,16 @@ static int make_dto(int is_playlist, const uint8_t *wire, size_t len, Shared *ou
            decode(body, reader) && reader[2] == len;
 }
 
-// ReSkate music_ui_wire: playlist {1 id, 2 song ids, 3 = 1, 10 {10 name, 12 0}}, song {1 id, 10 {10 artist, 11 title}}.
+// ReSkate music_ui_wire: playlist {1 id, 2 song ids, 3 = 1, 10 {10 name, 11 cover, 12 0}}, song {1 id, 10 {10 artist,
+// 11 title, 12 cover}}.
 static size_t playlist_wire(Buf *out, const Catalog *c, int p) {
-    uint8_t pres_data[RS_TEXT + 16];
+    const Playlist *playlist = &c->playlists[p];
+    char url[RS_TEXT];
+    uint8_t pres_data[RS_TEXT * 2 + 16];
     Buf pres = {pres_data, 0, sizeof(pres_data), 1};
-    wire_string(&pres, 10, c->playlists[p].id);
+    wire_string(&pres, 10, playlist->name ? playlist->name : playlist->id);
+    if (playlist->art && snprintf(url, sizeof(url), RS_MUSIC_ART "%s", playlist->art) < (int)sizeof(url))
+        wire_string(&pres, 11, url);
     wire_number(&pres, 12, 0);
     wire_string(out, 1, c->playlists[p].id);
     for (int i = 0; i < c->song_count; i++) // sorted songs: sorted members
@@ -302,10 +359,13 @@ static size_t playlist_wire(Buf *out, const Catalog *c, int p) {
 }
 
 static size_t song_wire(Buf *out, const Song *song) {
-    uint8_t pres_data[RS_TEXT * 2 + 16];
+    char url[RS_TEXT];
+    uint8_t pres_data[RS_TEXT * 3 + 16];
     Buf pres = {pres_data, 0, sizeof(pres_data), 1};
     wire_string(&pres, 10, song->artist);
     wire_string(&pres, 11, song->title);
+    if (song->art && snprintf(url, sizeof(url), RS_MUSIC_ART "%s", song->art) < (int)sizeof(url))
+        wire_string(&pres, 12, url);
     wire_string(out, 1, song->id);
     wire_bytes(out, 10, pres.p, pres.len);
     return pres.ok && out->ok ? out->len : 0;
@@ -374,6 +434,7 @@ void music_ui_tick(void) {
     g_wait_ticks = 0;
     int published = 0;
     if (read > 0 && songs && playlists) {
+        add_cache_catalog(&c);
         add_local_tracks(&c);
         qsort(c.songs, (size_t)c.song_count, sizeof(Song), song_order);
         published = publish_catalog(manager, &c, songs, playlists);
