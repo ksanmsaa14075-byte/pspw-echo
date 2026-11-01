@@ -50,6 +50,9 @@ static struct {
     // Nametags: names over the remote skaters (menu ONLINE > CONNECTION). Reads only; drawn by the overlay with the menu closed.
     {"nametags", 1},
     {"nametag_dots", 1}, // far and off-screen players as dots (ReSkate nametag_dots)
+    // Replay keyframe smoothing (features/replay/key_smooth.c): the session rebuild hook and two component slot swaps, at boot.
+    // Untested on console. Smoothness kept as the menu value key_smooth_amount.
+    {"key_smooth", 0},
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard

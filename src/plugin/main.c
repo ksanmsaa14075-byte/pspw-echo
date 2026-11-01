@@ -134,6 +134,7 @@ static int32_t do_plugin_init(void) {
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
     hook_export_trace();        // observe-only: the files a replay export opens, writes, unlinks (trace_export)
+    hook_key_smooth();          // key_smooth: free camera replay keys smoothed at their rebuild
     hook_coop_net_probe();      // observe-only: rs_send_networked_event (coop_probe)
 
     uint64_t backend_services = 0;

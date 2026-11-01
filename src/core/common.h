@@ -99,6 +99,7 @@
 #include "features/skater/speed_hud.h"
 #include "features/render/fps60.h"
 #include "features/replay/export_trace.h"
+#include "features/replay/key_smooth.h"
 #include "features/world/fog.h"
 #include "features/world/post_process.h"
 #include "features/world/park_rotation.h"

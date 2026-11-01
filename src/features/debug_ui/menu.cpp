@@ -36,6 +36,7 @@ extern "C" {
 #include "features/render/fps60.h"
 #include "features/overlay/overlay.h"
 #include "features/replay/video_export.h"
+#include "features/replay/key_smooth.h"
 #include "features/world/time_of_day.h"
 #include "features/world/fog.h"
 #include "features/world/post_process.h"
@@ -2065,7 +2066,23 @@ static void draw_skater_page(void) {
             note("Close the menu to fly. Left stick moves, right stick looks, R2 / L2 up / down, L3 boost.");
         end_card();
         begin_card("REPLAY EDITOR", nullptr);
-        not_yet("Keyframe smoothing", "The free camera glides through its keys instead of changing speed at each one.");
+        cfg_toggle("Keyframe smoothing",
+                   "The free camera glides through its keys instead of changing speed at each one. Hooks at boot: restart the game"
+                   " after turning it on; applies at the next key edit. Untested on console.",
+                   "key_smooth");
+        float key_smooth = cfg_value("key_smooth_amount", 1.0f);
+        field("Smoothness", "0 is the game's own curve, 1 the smoothest.");
+        if (slider_float("##key-smooth", &key_smooth, 0.0f, 1.0f, "%.2f", 0.05))
+            cfg_value_set("key_smooth_amount", key_smooth);
+        unsigned smoothed = 0, stock = 0, mismatch = 0;
+        rs_key_smooth_counts(&smoothed, &stock, &mismatch);
+        char smooth_line[96];
+        if (!rs_key_smooth_hooked())
+            snprintf(smooth_line, sizeof(smooth_line), cfg_enabled("key_smooth") ? "not hooked: restart the game, or see the log"
+                                                                                 : "off (key_smooth=0)");
+        else
+            snprintf(smooth_line, sizeof(smooth_line), "%u segments smoothed, %u left, %u not matching", smoothed, stock, mismatch);
+        info_row("Status", smooth_line);
         end_card();
     }
     if (tab == 1) {
