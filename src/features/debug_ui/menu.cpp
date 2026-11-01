@@ -446,6 +446,12 @@ static bool list_row(const char *id, const char *text, const char *side, bool cu
     ImGui::BeginDisabled(!enabled);
     const bool clicked = ImGui::InvisibleButton("##row", ImVec2(width, height), ImGuiButtonFlags_EnableNav);
     ImGui::EndDisabled();
+    // Off screen: the button stays (D-pad reaches it), nothing is drawn. Drawing every row of the full challenge list
+    // ran the draw list's allocation out and crashed the plugin (console 2026-11-01).
+    if (!ImGui::IsItemVisible()) {
+        ImGui::PopID();
+        return clicked && enabled;
+    }
     const bool lit = enabled && item_focused();
     ImDrawList *draw = ImGui::GetWindowDrawList();
     const ImVec2 end(at.x + width, at.y + height);
