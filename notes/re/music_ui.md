@@ -47,4 +47,26 @@ if `[impl+0x40]` and `byte [impl+0x68] == 0`: `call [impl+0x40]`; else
 `call [impl+0x30](&&ctx, &0, &0, ctx)` with ctx = `[impl+0x38]`. Same test as PC `complete_delegate`.
 When `*callback & 1` the initializer copies 16 bytes to the heap first: not handled, the hook forwards.
 
+## Catalog (step 2): registry and DTOs
+
+Music asset registry: global module 0xc6a26b0 (IDA `qword_CAA26B0`), found through the " - " string (IDA 0xa5a4ee8)
+used by `rs_music_asset_register` (IDA 0x36a8cb0) and unregister (IDA 0x36a9690). Lock as the game does: trylock of the
+mutex at +0x20 (`scePthreadMutexTrylock(reg+0x20)`, then `++[reg+0x28]`), unlock `--[reg+0x28]`,
+`scePthreadMutexUnlock(reg+0x20)` (decompiled register function, 0x36a8cb0). Song map: buckets +0x68, bucket count u32
++0x70, count u32 +0x74; node {u32 hash, +8 graph (&~4), +0x10 next}; hash = djb2-xor of "artist - title". graph+0x20
+(&~4) = metadata, metadata +0x18 artist, +0x20 title (char*). Tags graph+0x28 (native array, &~4 each, tag +0x18
+enumeration (+0x18 path), +0x20 selection (+0x18 name)): PC layout, not checked on PS4, logged for the first song.
+
+Playlist DTO block (inline, IDA 0x31197f9), 0xf0 bytes: control vtable module 0xba443b0 (slots 0x2d1b760..), strong/weak
++8, heap at +0xe8, body +0x10 vtable module 0xbab0db8, name module 0xa1c7678 "dingo.data.common.music.v1.Playlist",
+strings allocator at +0x28/+0x40/+0x48/+0x68/+0x70/+0x98/+0xc0, SSO flags 0x0f at +0x27/+0x97. Decoder = body vtable
+slot 3 = module 0x3ab6130 (IDA 0x3eb6130, bytes `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 18 48 c7 47 70 00 00
+00 00 48 8d 47 78 48 89 f3`).
+Song DTO block (inline, IDA 0x3127419), 0xc0 bytes: control vtable module 0xba44ef0, heap +0xb8, body vtable module
+0xbab0e00, name module 0xa1c76bd "dingo.data.common.music.v1.Song", decoder module 0x3ab6ed0 (IDA 0x3eb6ed0).
+Wire (decoders read, same as PC `music_ui_wire`, unframed): playlist {1 id, 2 song ids, 3 = 1, 10 {10 name, 11
+artwork, 12 0}}, song {1 "artist - title", 10 {10 artist, 11 title, 12 artwork}}.
+Publish: `publish(manager, &{response, 0})`, response = {begin, end, cap} of 16-byte {body, control}; the game copies
+them (ReSkate releases its own after).
+
 Confidence: probable (à vérifier on console).

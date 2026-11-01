@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "core/wire.h"
 
 // music_ui=1: ReSkate Extension/Music/local_music_ui.cpp (music_ui_initialize_hook, update_music_catalog). Offline the
 // music screen's initializer waits for two server answers that never come, and its script callback is only invoked from
 // the playlists answer: the screen stays empty and Back does nothing. The hook does the initializer's local part (the
 // contexts and the Favorites playlist, as the game writes them) without the requests, and the client tick then
-// publishes the lists and invokes the callback as the playlists answer would. notes/re/music_ui.md
+// publishes the lists and invokes the callback as the playlists answer would. The lists are the game's own registered
+// songs (ReSkate read_music_catalog): artist and title from each song's asset, playlists from its
+// DGO_MUS_Playlist_FilterTags tags. notes/re/music_ui.md
 
 typedef struct {
     uint64_t liked, discovered;
@@ -76,24 +79,277 @@ static void invoke_delegate(uint64_t value) {
     ((void (*)(uint64_t **, uint64_t *, uint64_t *, uint64_t))q64(impl + 0x30))(&pctx, &a, &b, ctx);
 }
 
+#define RS_MOST_SONGS 2000
+#define RS_MOST_PLAYLISTS 256
+#define RS_MOST_PLACES 16384
+#define RS_SONG_PLAYLISTS 8
+#define RS_TEXT 256
+#define RS_WAIT_TICKS 600 // the registry is waited for this many ticks, then the lists are published empty
+
+typedef struct {
+    char id[RS_TEXT * 2 + 4], artist[RS_TEXT], title[RS_TEXT];
+    uint16_t playlists[RS_SONG_PLAYLISTS];
+    uint8_t playlist_count;
+} Song;
+
+typedef struct {
+    char id[RS_TEXT];
+} Playlist;
+
+typedef struct {
+    Song *songs;
+    Playlist *playlists;
+    int song_count, playlist_count, places, skipped;
+} Catalog;
+
+static uint32_t djb2(const char *s) {
+    uint32_t h = 5381;
+    while (*s)
+        h = h * 33 ^ (uint8_t)*s++;
+    return h;
+}
+
+// Printable text of at most `cap - 1` bytes, 0 if unreadable, empty or too long.
+static int text(uint64_t p, char *out, size_t cap) {
+    for (size_t i = 0; p && i < cap; i++) {
+        if (!readable(p + i, 1, NULL, NULL))
+            return 0;
+        uint8_t c = *(const volatile uint8_t *)(p + i);
+        out[i] = (char)c;
+        if (!c)
+            return i > 0;
+        if (c < 32 || c == 127)
+            return 0;
+    }
+    return 0;
+}
+
+static uint64_t ptr(uint64_t a) { return readable(a, 8, NULL, NULL) ? q64(a) & ~4ull : 0; }
+
+// A song's playlists: its tags whose enumeration is the playlist filter (PC layout, logged once for the first song).
+static void song_playlists(Catalog *c, Song *song, uint64_t graph, int diagnose) {
+    uint64_t tags = ptr(graph + 0x28);
+    uint32_t count = tags && readable(tags - 4, 4, NULL, NULL) ? (uint32_t)stall_u32(tags - 4) & 0x7fffffff : 0;
+    if (count > 128 || (count && !readable(tags, count * 8, NULL, NULL)))
+        count = 0;
+    if (diagnose)
+        rs_log("OrbiSkate: music_ui: first song '%s': tags 0x%lx, %u tag(s)", song->id, (unsigned long)tags, count);
+    for (uint32_t i = 0; i < count; i++) {
+        uint64_t tag = ptr(tags + i * 8), enumeration = tag ? ptr(tag + 0x18) : 0, selection = tag ? ptr(tag + 0x20) : 0;
+        char path[RS_TEXT] = "", name[RS_TEXT] = "";
+        int has_path = enumeration && text(q64(enumeration + 0x18), path, sizeof(path));
+        int has_name = selection && readable(selection + 0x18, 8, NULL, NULL) && text(q64(selection + 0x18), name, sizeof(name));
+        if (diagnose)
+            rs_log("OrbiSkate: music_ui:   tag %u: '%s' = '%s'", i, has_path ? path : "?", has_name ? name : "?");
+        if (!has_path || !has_name || strcasecmp(path, "Audio/Music/Playlist/DGO_MUS_Playlist_FilterTags") ||
+            !strcmp(name, "Invalid") || !strcmp(name, "ChallengeMusic_Test"))
+            continue;
+        int p = 0;
+        while (p < c->playlist_count && strcmp(c->playlists[p].id, name))
+            p++;
+        if (p == c->playlist_count) {
+            if (p == RS_MOST_PLAYLISTS)
+                continue;
+            strcpy(c->playlists[c->playlist_count++].id, name);
+        }
+        int seen = 0;
+        for (int k = 0; k < song->playlist_count; k++)
+            seen |= song->playlists[k] == p;
+        if (!seen && song->playlist_count < RS_SONG_PLAYLISTS && c->places < RS_MOST_PLACES) {
+            song->playlists[song->playlist_count++] = (uint16_t)p;
+            c->places++;
+        }
+    }
+}
+
+// The music asset registry's song map (rs_music_asset_register IDA 0x36a8cb0): buckets +0x68, bucket count +0x70,
+// count +0x74, nodes {u32 hash, +8 graph, +0x10 next}, keyed by djb2("artist - title"). Read under its lock (+0x20
+// mutex, +0x28 depth). 1: read, 0: not ready yet (try again), -1: unreadable.
+static int read_catalog(Catalog *c) {
+    uint64_t reg = readable(g_base + ADDR_MUSIC_REGISTRY, 8, NULL, NULL) ? q64(g_base + ADDR_MUSIC_REGISTRY) : 0;
+    if (!reg || reg == ~0ull || !readable(reg, 0x78, NULL, NULL))
+        return 0;
+    if (scePthreadMutexTrylock((OrbisPthreadMutex *)(reg + 0x20)))
+        return 0;
+    ++*(volatile uint32_t *)(reg + 0x28);
+    uint64_t buckets = q64(reg + 0x68);
+    uint32_t bucket_count = *(const volatile uint32_t *)(reg + 0x70), count = *(const volatile uint32_t *)(reg + 0x74);
+    int result = count ? 1 : 0, visited = 0;
+    if (!buckets || !bucket_count || bucket_count > 16384 || count > 8192 ||
+        !readable(buckets, (bucket_count + 1) * 8ull, NULL, NULL))
+        result = count ? -1 : 0;
+    uint64_t sentinel = result > 0 ? q64(buckets + bucket_count * 8ull) : 0;
+    for (uint32_t b = 0; result > 0 && b < bucket_count; b++) {
+        for (uint64_t node = q64(buckets + b * 8ull); node && node != sentinel; node = q64(node + 0x10)) {
+            if (++visited > (int)count || !readable(node, 0x18, NULL, NULL)) {
+                result = -1;
+                break;
+            }
+            uint32_t hash = *(const volatile uint32_t *)node;
+            uint64_t graph = q64(node + 8) & ~4ull, metadata = graph ? ptr(graph + 0x20) : 0;
+            Song *song = &c->songs[c->song_count];
+            memset(song, 0, sizeof(*song));
+            if (c->song_count == RS_MOST_SONGS || !metadata || !readable(metadata + 0x18, 0x10, NULL, NULL) ||
+                !text(q64(metadata + 0x18), song->artist, RS_TEXT) || !text(q64(metadata + 0x20), song->title, RS_TEXT)) {
+                c->skipped++;
+                continue;
+            }
+            snprintf(song->id, sizeof(song->id), "%s - %s", song->artist, song->title);
+            if (djb2(song->id) != hash) { // not this registration's name: left out, as ReSkate does
+                c->skipped++;
+                continue;
+            }
+            song_playlists(c, song, graph, c->song_count == 0);
+            c->song_count++;
+        }
+    }
+    if (result > 0 && visited != (int)count)
+        result = -1;
+    --*(volatile uint32_t *)(reg + 0x28);
+    scePthreadMutexUnlock((OrbisPthreadMutex *)(reg + 0x20));
+    return result;
+}
+
+static int song_order(const void *a, const void *b) { return strcmp(((const Song *)a)->id, ((const Song *)b)->id); }
+
+// The message blocks the game builds inline (playlist IDA 0x31197f9, song 0x3127419): control block, body, context
+// {allocator, allocator, 0}, then decoded with the body's own decoder (vtable slot 3).
+static int make_dto(int is_playlist, const uint8_t *wire, size_t len, Shared *out) {
+    typedef void *(*alloc_fn)(uint64_t *, uint64_t, uint32_t);
+    typedef uint8_t (*decode_fn)(uint64_t, uint64_t *);
+    const size_t size = is_playlist ? 0xf0 : 0xc0;
+    uint64_t heap = 0, strings = stall_u64(g_base + ADDR_STRING_ALLOCATOR);
+    uint8_t *b = ((alloc_fn)stall_u64(g_base + ADDR_GAME_ALLOC_DEFAULT))(&heap, size, 0);
+    if (!b)
+        return 0;
+    memset(b, 0, size);
+#define Q(o) (*(uint64_t *)(b + (o)))
+    Q(0) = g_base + (is_playlist ? ADDR_MUSIC_PLAYLIST_CONTROL_VTABLE : ADDR_MUSIC_SONG_CONTROL_VTABLE);
+    Q(8) = 0x100000001ull; // strong 1, weak 1
+    Q(size - 8) = heap;
+    Q(0x10) = g_base + (is_playlist ? ADDR_MUSIC_PLAYLIST_VTABLE : ADDR_MUSIC_SONG_VTABLE);
+    b[0x27] = 0x0f;
+    Q(0x28) = strings;
+    Q(0x38) = g_base + (is_playlist ? ADDR_MUSIC_PLAYLIST_NAME : ADDR_MUSIC_SONG_NAME);
+    Q(0x40) = strings;
+    Q(0x48) = strings;
+    Q(0x68) = strings; // context {allocator, allocator, 0}
+    Q(0x70) = strings;
+    b[0x97] = 0x0f;
+    Q(0x98) = strings;
+    if (is_playlist)
+        Q(0xc0) = strings;
+#undef Q
+    uint64_t body = (uint64_t)(b + 0x10), reader[4] = {(uint64_t)wire, len, 0, 0};
+    decode_fn decode = (decode_fn)stall_u64(stall_u64(body) + 0x18);
+    out->body = body;
+    out->control = (uint64_t)b;
+    return decode == (decode_fn)(g_base + (is_playlist ? ADDR_MUSIC_PLAYLIST_DECODE : ADDR_MUSIC_SONG_DECODE)) &&
+           decode(body, reader) && reader[2] == len;
+}
+
+// ReSkate music_ui_wire: playlist {1 id, 2 song ids, 3 = 1, 10 {10 name, 12 0}}, song {1 id, 10 {10 artist, 11 title}}.
+static size_t playlist_wire(Buf *out, const Catalog *c, int p) {
+    uint8_t pres_data[RS_TEXT + 16];
+    Buf pres = {pres_data, 0, sizeof(pres_data), 1};
+    wire_string(&pres, 10, c->playlists[p].id);
+    wire_number(&pres, 12, 0);
+    wire_string(out, 1, c->playlists[p].id);
+    for (int i = 0; i < c->song_count; i++) // sorted songs: sorted members
+        for (int k = 0; k < c->songs[i].playlist_count; k++)
+            if (c->songs[i].playlists[k] == p)
+                wire_string(out, 2, c->songs[i].id);
+    wire_number(out, 3, 1);
+    wire_bytes(out, 10, pres.p, pres.len);
+    return pres.ok && out->ok ? out->len : 0;
+}
+
+static size_t song_wire(Buf *out, const Song *song) {
+    uint8_t pres_data[RS_TEXT * 2 + 16];
+    Buf pres = {pres_data, 0, sizeof(pres_data), 1};
+    wire_string(&pres, 10, song->artist);
+    wire_string(&pres, 11, song->title);
+    wire_string(out, 1, song->id);
+    wire_bytes(out, 10, pres.p, pres.len);
+    return pres.ok && out->ok ? out->len : 0;
+}
+
+// Builds every DTO; the publish functions copy the shared pointers, ours are released after.
+static int publish_catalog(uint64_t manager, const Catalog *c, publish_list_fn songs, publish_list_fn playlists) {
+    size_t total = (size_t)c->song_count + (size_t)c->playlist_count, built = 0, wire_cap = 512 * 1024;
+    Shared *items = calloc(total ? total : 1, sizeof(Shared));
+    uint8_t *wire = malloc(wire_cap);
+    int ok = items && wire;
+    for (int p = 0; ok && p < c->playlist_count; p++, built++) {
+        Buf b = {wire, 0, wire_cap, 1};
+        size_t len = playlist_wire(&b, c, p);
+        ok = len && make_dto(1, wire, len, &items[built]);
+        if (!ok)
+            rs_log("OrbiSkate: music_ui: playlist '%s' not built (wire %zu byte(s))", c->playlists[p].id, len);
+    }
+    for (int i = 0; ok && i < c->song_count; i++, built++) {
+        Buf b = {wire, 0, wire_cap, 1};
+        size_t len = song_wire(&b, &c->songs[i]);
+        ok = len && make_dto(0, wire, len, &items[built]);
+        if (!ok)
+            rs_log("OrbiSkate: music_ui: song '%s' not built (wire %zu byte(s))", c->songs[i].id, len);
+    }
+    if (ok) { // playlists then songs, as ReSkate
+        Shared *end_p = items + c->playlist_count, *end_s = items + total;
+        uint64_t list_p[3] = {(uint64_t)items, (uint64_t)end_p, (uint64_t)end_p};
+        uint64_t list_s[3] = {(uint64_t)end_p, (uint64_t)end_s, (uint64_t)end_s};
+        uint64_t answer_p[2] = {(uint64_t)list_p, 0}, answer_s[2] = {(uint64_t)list_s, 0};
+        playlists(manager, answer_p);
+        songs(manager, answer_s);
+    }
+    for (size_t i = 0; items && i < total; i++)
+        release(&items[i]);
+    free(items);
+    free(wire);
+    return ok;
+}
+
+static int g_wait_ticks;
+
 void music_ui_tick(void) {
     uint64_t manager = g_pending_manager, delegate = g_pending_delegate;
     if (!manager)
         return;
-    g_pending_manager = 0;
     if (!manager_ok(manager) || !readable(delegate, 8, NULL, NULL) || !readable(q64(delegate), 0x70, NULL, NULL)) {
+        g_pending_manager = 0;
         rs_log("OrbiSkate: music_ui: the music screen went away before its callback, nothing invoked");
         return;
     }
     publish_list_fn songs = (publish_list_fn)checked_function("music_publish_songs");
     publish_list_fn playlists = (publish_list_fn)checked_function("music_publish_playlists");
-    const uint64_t none[2] = {0, 0}; // no answer body: the game's lists are cleared
-    if (songs && playlists) {
+    Catalog c = {calloc(RS_MOST_SONGS, sizeof(Song)), calloc(RS_MOST_PLAYLISTS, sizeof(Playlist)), 0, 0, 0, 0};
+    int read = c.songs && c.playlists ? read_catalog(&c) : -1;
+    if (!read && ++g_wait_ticks < RS_WAIT_TICKS) {
+        free(c.songs);
+        free(c.playlists);
+        return; // registry not there or busy: next tick
+    }
+    g_pending_manager = 0;
+    g_wait_ticks = 0;
+    int published = 0;
+    if (read > 0 && songs && playlists) {
+        qsort(c.songs, (size_t)c.song_count, sizeof(Song), song_order);
+        published = publish_catalog(manager, &c, songs, playlists);
+        rs_log("OrbiSkate: music_ui: catalog %s: %d song(s) (%d left out), %d playlist(s), %d place(s); manager counts "
+               "+0x1b8 %u, +0x1e8 %u",
+               published ? "published" : "NOT built", c.song_count, c.skipped, c.playlist_count, c.places,
+               *(const volatile uint32_t *)(manager + 0x1b8), *(const volatile uint32_t *)(manager + 0x1e8));
+    } else
+        rs_log("OrbiSkate: music_ui: song registry %s, lists left empty", read < 0 ? "unreadable" : "not ready");
+    if (!published && songs && playlists) {
+        const uint64_t none[2] = {0, 0}; // no answer body: the game's lists are cleared
         songs(manager, none);
         playlists(manager, none);
     }
+    free(c.songs);
+    free(c.playlists);
     invoke_delegate(delegate);
-    rs_log("OrbiSkate: music_ui: callback invoked (empty lists)");
+    rs_log("OrbiSkate: music_ui: callback invoked");
 }
 
 void hook_music_ui(void) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
+#include "core/wire.h"
 
 // local_cosmetics=1: ReSkate Extension/Customization/local_cosmetic_catalog.cpp (refresh_cosmetic_catalog,
 // publish_cosmetic_catalog, publish_cosmetic_inventory). Offline the OwnableData (UI ownable) manager is never created,
@@ -21,10 +22,6 @@ typedef struct {
     uint8_t build_kit;
     char key[RS_KEY_MAX], category[48];
 } Item;
-
-typedef struct {
-    uint64_t body, control;
-} Shared;
 
 typedef struct Node {
     uint32_t hash, padding;
@@ -191,38 +188,6 @@ static int owned(const Item *it, const SaveDbCosmetic *entry, int catalog, int c
 const char *cosmetics_origin(const SaveDbCosmetic *entry) { return entry->reserved ? "store" : "game"; }
 
 // ---- OwnableData wire (ReSkate cosmetic_ownable_message) ----
-typedef struct {
-    uint8_t *p;
-    size_t len, cap;
-    int ok;
-} Buf;
-
-static void put(Buf *b, const void *d, size_t n) {
-    if (!b->ok || b->len + n > b->cap) {
-        b->ok = 0;
-        return;
-    }
-    memcpy(b->p + b->len, d, n);
-    b->len += n;
-}
-static void varint(Buf *b, uint64_t v) {
-    do {
-        uint8_t c = (uint8_t)(v & 0x7f) | (v > 0x7f ? 0x80 : 0);
-        put(b, &c, 1);
-        v >>= 7;
-    } while (v);
-}
-static void wire_number(Buf *b, unsigned field, uint64_t v) {
-    varint(b, field << 3);
-    varint(b, v);
-}
-static void wire_bytes(Buf *b, unsigned field, const void *d, size_t n) {
-    varint(b, field << 3 | 2);
-    varint(b, n);
-    put(b, d, n);
-}
-static void wire_string(Buf *b, unsigned field, const char *s) { wire_bytes(b, field, s, strlen(s)); }
-
 static size_t ownable_message(uint8_t *out, size_t cap, const Item *it, const SaveDbCosmetic *entry, int is_owned,
                               int catalog) {
     uint8_t pres_data[1024];
@@ -291,20 +256,6 @@ static int make_message(const uint8_t *wire, size_t len, Shared *out) {
     out->body = body;
     out->control = (uint64_t)b;
     return decode == (decode_fn)(g_base + ADDR_OWNABLE_DATA_DECODE) && decode(body, reader) && reader[2] == len;
-}
-
-// PS4 shared control blocks: +0x10 destroys the object with the last strong reference, +0x18 frees the block with the
-// last weak one.
-static void release(Shared *s) {
-    uint64_t c = s->control;
-    s->body = s->control = 0;
-    if (!c)
-        return;
-    const uint64_t *table = *(const uint64_t *const *)c;
-    if (__sync_sub_and_fetch((volatile int32_t *)(c + 8), 1) == 0)
-        ((void (*)(uint64_t))table[2])(c);
-    if (__sync_sub_and_fetch((volatile int32_t *)(c + 12), 1) == 0)
-        ((void (*)(uint64_t))table[3])(c);
 }
 
 static void owner_destroy(Owner *o) {

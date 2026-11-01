@@ -389,6 +389,15 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 // Music screen manager (constructor IDA 0x220c110, "Favorites" at +8, model at +0x80) and its global (notes/re/music_ui.md).
 #define ADDR_MUSIC_MANAGER 0xc62d790ull
 #define ADDR_MUSIC_MANAGER_VTABLE 0xb996378ull
+#define ADDR_MUSIC_REGISTRY 0xc6a26b0ull                // music asset registry (IDA qword_CAA26B0), song map +0x68
+#define ADDR_MUSIC_PLAYLIST_CONTROL_VTABLE 0xba443b0ull // shared block of a Playlist DTO (0xf0)
+#define ADDR_MUSIC_PLAYLIST_VTABLE 0xbab0db8ull         // Playlist body
+#define ADDR_MUSIC_PLAYLIST_NAME 0xa1c7678ull           // "dingo.data.common.music.v1.Playlist"
+#define ADDR_MUSIC_PLAYLIST_DECODE 0x3ab6130ull         // body vtable slot 3 (body, reader) -> bool
+#define ADDR_MUSIC_SONG_CONTROL_VTABLE 0xba44ef0ull     // shared block of a Song DTO (0xc0)
+#define ADDR_MUSIC_SONG_VTABLE 0xbab0e00ull             // Song body
+#define ADDR_MUSIC_SONG_NAME 0xa1c76bdull               // "dingo.data.common.music.v1.Song"
+#define ADDR_MUSIC_SONG_DECODE 0x3ab6ed0ull             // body vtable slot 3
 #define ADDR_SAVE_SERVICE_USER_VALUES 0x60 // user value service inside each save service
 // Native recipe (0x28): resource, scalars u32[], items Item[], transient mask u32[], word u32 +0x20, flag u8 +0x24.
 // Arrays: element pointer, count u32 at -4 (bit 31 masked). Item (0x18): asset char*, params u32[], hash u32, slot u32.
