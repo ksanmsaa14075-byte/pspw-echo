@@ -89,6 +89,19 @@ static int is_high_cam(const char *key) {
     return 1;
 }
 
+// The replay editor's keyframe options (FOVKeyframeSetting, Tilt, Roll, X/YOffsetKeyframe...) live in the profile group but are
+// per-edit state: saving them made the getter "restore" the old value on every read, so a FOV change snapped back at once.
+static int is_replay_keyframe(const char *key) {
+    char name[48] = "";
+    if (!key)
+        return 0;
+    read_cstr((uint64_t)key, name, sizeof(name));
+    for (const char *p = name; *p; p++)
+        if (p[0] == 'K' && p[1] == 'e' && p[2] == 'y' && p[3] == 'f' && p[4] == 'r' && p[5] == 'a' && p[6] == 'm' && p[7] == 'e')
+            return 1;
+    return 0;
+}
+
 static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     const NativeValue *result = native_get(group, key);
     int location = group_location(group);
@@ -96,7 +109,7 @@ static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     double current;
     int kind;
     if (location < 0 || !g_set_installed || save_db_native_option(location, key, &saved) != 1 || !(kind = native_value(result, &current)) ||
-        current == saved.value)
+        current == saved.value || is_replay_keyframe(key))
         return result;
     if (!restore(group, key, result->type, kind, &saved))
         return result;
@@ -143,7 +156,7 @@ static uint8_t native_set_hook(uint64_t group, const char *key, uint64_t type, c
     }
     uint8_t changed = native_set(group, key, type, value);
     int location = cfg_enabled("save_db") ? group_location(group) : -1;
-    if ((location > 0 && !changed) || (location == 0 && !gameplay_user_edit()))
+    if ((location > 0 && !changed) || (location == 0 && !gameplay_user_edit()) || is_replay_keyframe(key))
         location = -1;
     SaveDbNativeOption o;
     memset(&o, 0, sizeof(o));
