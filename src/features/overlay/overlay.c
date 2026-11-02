@@ -967,11 +967,11 @@ static void page_ui(void) {
     // ponytail: the game's Options menu (Settings, Skatepedia, ...) is followed from the buttons: Options opens or closes it, Cross goes
     // one screen deeper, Circle one back. A Cross that opens nothing leaves the page hidden until the tab or the pause menu changes.
     // Upgrade: the menu's own model, as watch_tabs reads the tabs.
-    if (slot < 0 || slot != shown_slot || g_page_focus_known)
+    // The focus read (hub.c) hides the page under the side menu and the profile, but it stayed >= 0 under the Start popup (Experimental menu,
+    // Skatepedia: 0.1.7 report), so the buttons are always followed too; either one hides the page.
+    if (slot < 0 || slot != shown_slot)
         g_page_side = 0;
-    if (g_page_focus_known)
-        ; // hub.c's focus read covers it (a missed press at 4K left the page over the side menu)
-    else if (slot >= 0 && (press & 0x8u))
+    if (slot >= 0 && (press & 0x8u))
         g_page_side = !g_page_side;
     else if (g_page_side && (press & 0x4000u))
         g_page_side++;
