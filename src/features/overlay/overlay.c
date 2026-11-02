@@ -718,9 +718,10 @@ static void hud_ui(void) {
     memset(text, 0, sizeof(text));
     int n = 0;
     if (speed_on) {
-        snprintf(text[n++], RS_HUD_TEXT, "%.0f km/h\tSPEED", (double)(speed * 3.6f));
+        const int imp = cfg_enabled("speed_hud_imperial");
+        snprintf(text[n++], RS_HUD_TEXT, imp ? "%.0f mph\tSPEED" : "%.0f km/h\tSPEED", (double)(speed * (imp ? 2.23694f : 3.6f)));
         snprintf(text[n++], RS_HUD_TEXT, "%.2f s\tAIR", (double)air);
-        snprintf(text[n++], RS_HUD_TEXT, "%.2f m\tHEIGHT", (double)height);
+        snprintf(text[n++], RS_HUD_TEXT, imp ? "%.1f ft\tHEIGHT" : "%.2f m\tHEIGHT", (double)(height * (imp ? 3.28084f : 1.0f)));
     }
     if (perf_on) { // ReSkate perf_overlay.cpp's CLIENT / FRAMES lines, with this plugin's own tick on a line of its own
         snprintf(text[n++], RS_HUD_TEXT, "%.0f/s  %.1f ms, max %.1f, gap %.0f\tCLIENT", (double)perf.updates, (double)perf.game_ms,

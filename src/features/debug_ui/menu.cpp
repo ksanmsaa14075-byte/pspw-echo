@@ -2315,6 +2315,7 @@ static void draw_sandbox_page(void) {
         begin_card("HUD", nullptr);
         cfg_toggle("Speed and air HUD", "Speed, and the last jump's air time and height, in the top-left corner while you skate (menu closed).",
                    "speed_hud");
+        cfg_toggle("Imperial units", "Speed in mph and height in feet instead of km/h and metres.", "speed_hud_imperial");
         end_card();
         begin_card("SCORE HUD", "The game's line score as it is written");
         RsScoreHud hud = {};

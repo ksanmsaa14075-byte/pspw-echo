@@ -38,8 +38,8 @@ static struct {
     // Time of day: the SubWorldReference constructor / destructor hooks only record the time layers; nothing changes until
     // a time is picked in MAP > TIME AND WEATHER or on the HOME tile (Default each boot).
     {"time_of_day_hooks", 1},
-    // Local music player (ADDONS > MUSIC, features/music/): its own audio port, no hook. Untested on console.
-    {"music", 1},
+    // Local music player (ADDONS > MUSIC, features/music/): its own audio port, no hook. Off by default (the game's own music only). Untested on console.
+    {"music", 0},
     // Native music screen offline (features/music/music_ui.c): the init sends no request and its callback is invoked from
     // the client tick, so Back works. Untested on console.
     {"music_ui", 1},
@@ -56,6 +56,7 @@ static struct {
     // Replay keyframe smoothing (features/replay/key_smooth.c): the session rebuild hook and two component slot swaps, at boot.
     // Untested on console. Smoothness kept as the menu value key_smooth_amount.
     {"key_smooth", 1},
+    {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
     // Chat: the session's log and the players' messages in the bottom-right corner, a touchpad press opens the system keyboard
