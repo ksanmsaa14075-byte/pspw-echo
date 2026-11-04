@@ -17,6 +17,8 @@ enum {
     PARK_EDIT_DUPLICATE, // a copy of the selected object at the skater's feet
     PARK_EDIT_DELETE,
     PARK_EDIT_UNDO,
+    PARK_EDIT_SET_SAVE,  // a: radius (m) around the selected object; saved in memory, relative to it
+    PARK_EDIT_SET_PLACE, // the saved set, its anchor at the skater's feet, one object per tick
 };
 
 #define PARK_EDITOR_ROWS 48
@@ -27,7 +29,7 @@ typedef struct {
     int spawned;
 } ParkEditorRow;
 typedef struct {
-    int available, busy, undo_count;
+    int available, busy, undo_count, set_count;
     int count, total; // rows shown (nearest first), objects on the map
     char map[16], status[128];
     uint64_t selected;

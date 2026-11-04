@@ -30,6 +30,10 @@ static struct {
     SaveDbPlacedObject before;
 } g_undo[RS_UNDO];
 static int g_undo_count;
+// The saved set (in memory, one slot; ponytail: lost at restart, a file per named set when wanted) and its placement queue.
+static SaveDbPlacedObject g_set[SAVE_DB_MAX_PLACED_PER_MAP];
+static int g_set_count, g_set_next; // g_set_next < g_set_count: objects still to place
+static float g_set_at[3];
 static char g_status[128];
 
 static void lock(void) {
@@ -109,6 +113,38 @@ static int edit(uint64_t id, const SaveDbPlacedObject *before, const SaveDbPlace
     return 1;
 }
 
+// A set is the selected object and every object within `radius` of it, stored relative to the selected one (the anchor).
+static void set_save(const SaveDbPlacedObject *layout, int sel, int n, float radius) {
+    g_set_count = g_set_next = 0;
+    for (int i = 0; i < n; i++) {
+        float d = 0;
+        for (int k = 0; k < 3; k++)
+            d += (layout[i].position[k] - layout[sel].position[k]) * (layout[i].position[k] - layout[sel].position[k]);
+        if (sqrtf(d) > radius)
+            continue;
+        g_set[g_set_count] = layout[i];
+        for (int k = 0; k < 3; k++)
+            g_set[g_set_count].position[k] -= layout[sel].position[k];
+        g_set_count++;
+    }
+    char t[64];
+    snprintf(t, sizeof(t), "Set saved: %d object(s).", g_set_count);
+    status(t);
+}
+
+// One object of the set per call: placements_edit takes one edit at a time, so the queue waits for the previous one.
+static void set_place_step(void) {
+    if (g_set_next >= g_set_count || placements_edit_busy())
+        return;
+    SaveDbPlacedObject o = g_set[g_set_next];
+    for (int k = 0; k < 3; k++)
+        o.position[k] += g_set_at[k];
+    if (edit(0, NULL, &o, 1))
+        g_set_next++;
+    else
+        g_set_next = g_set_count; // refused (wrong map, restore running): drop the rest
+}
+
 static void undo(const SaveDbPlacedObject *layout, int n) {
     if (!g_undo_count) {
         status("Nothing to undo.");
@@ -142,6 +178,7 @@ void park_editor_tick(void) {
     memcpy(v, g_request.value, sizeof(v));
     g_request.pending = 0;
     unlock();
+    set_place_step();
     if (!request && sceKernelGetProcessTime() - g_view_wanted > RS_VIEW_US)
         return;
     int n = placements_layout(layout, entities, SAVE_DB_MAX_PLACED_PER_MAP);
@@ -179,6 +216,21 @@ void park_editor_tick(void) {
         case PARK_EDIT_CYCLE:
             if (n)
                 g_selected = rows[at < 0 ? 0 : (at + (v[0] < 0 ? n - 1 : 1)) % n].id;
+            break;
+        case PARK_EDIT_SET_SAVE:
+            if (sel < 0)
+                status("Select an object first.");
+            else
+                set_save(layout, sel, n, v[0]);
+            break;
+        case PARK_EDIT_SET_PLACE:
+            if (!g_set_count || !have_here)
+                status(g_set_count ? "No skater position." : "No saved set.");
+            else {
+                memcpy(g_set_at, here, sizeof(here));
+                g_set_next = 0;
+                status("Placing the set...");
+            }
             break;
         case PARK_EDIT_UNDO:
             undo(layout, n);
@@ -227,6 +279,7 @@ void park_editor_tick(void) {
     g_view.available = n >= 0;
     g_view.busy = placements_edit_busy();
     g_view.undo_count = g_undo_count;
+    g_view.set_count = g_set_count;
     g_view.total = n < 0 ? 0 : n;
     g_view.count = n < 0 ? 0 : n < PARK_EDITOR_ROWS ? n : PARK_EDITOR_ROWS;
     snprintf(g_view.map, sizeof(g_view.map), "%s", placements_map());
