@@ -14,7 +14,9 @@
 // through the same slot wrappers. A1: the catalogue map behind mode_available is filled from the backend's throwdowns_v1
 // records, empty offline, so every throwdown became a Jam; when the original says false for JamSession / SpotBattle /
 // ThrowdownSkate the wrapper answers true. A4: the others-allowed answer never comes offline; the wrapper answers true.
-// Untested on console.
+// A3: the UI player lookup (native ac72da4d) finds no model for the local player offline, so the placed throwdown's client
+// registration retries QueryValidHostPlayer forever; when the original answers 0 in the client realm the wrapper answers the
+// local UIPlayerInfo handle (ReSkate player_info_hook; needs local_player_card). Untested on console.
 
 // Returns 1 the first time `key` enters `seen` (n slots, 0 = free); 0 when already there or the table is full.
 int throwdown_probe_first(volatile uint32_t *seen, uint32_t n, uint32_t key) {
@@ -238,14 +240,46 @@ static void log_player_info(const char *entry, uint32_t id, uint64_t model) {
            elapsed_ms(), entry, id, (unsigned long)model, key, throwdown_probe_realm(), LAYOUT_ARGS(l));
 }
 
+// True when the calling thread's game context is the client realm. Same TLS read as throwdown_probe_realm but with plain
+// loads (script hot path, and the native has just used the same TLS context).
+static int on_client_realm(void) {
+    uint64_t fs0;
+    __asm__ volatile("movq %%fs:0, %0" : "=r"(fs0));
+    if (*(const volatile uint8_t *)(fs0 - 1160) != 1)
+        return 0;
+    uint64_t ctx = *(const volatile uint64_t *)(fs0 - 1168);
+    return ctx && *(const volatile uint32_t *)(ctx + *(const volatile uint32_t *)(g_base + ADDR_CONTEXT_REALM_OFFSET)) == 0xbf0f9789u;
+}
+
+// A3 offline answer: the original found no UI model for `id`; hand out the local player's. Offline the client realm knows
+// one native player and no relayed ones, so any id the registry misses is the local player's.
+// ponytail: no sole-player id check (PC compares with the server participant id, whose PS4 offset is not located); add it
+// when throwdown_relay gives other ids a model.
+extern uint64_t local_player_info(void); // features/profile/player_card.c, 0 when the card is off or has no model yet
+static void offline_player_info(uint32_t id, volatile uint64_t *out) {
+    if (!g_offline || *out || !id || !on_client_realm())
+        return;
+    uint64_t info = local_player_info();
+    if (!info)
+        return;
+    *out = info;
+    static volatile uint32_t seen[4];
+    if (throwdown_probe_first(seen, 4, id))
+        rs_log("OrbiSkate: [+%lu ms] throwdown_offline: player_info id 0x%x: no UI model, answered the local player %#lx",
+               elapsed_ms(), id, (unsigned long)info);
+}
+
 static uint64_t player_info_generic(uint64_t ctx, uint64_t out, uint64_t args) {
     uint64_t r = ((native3_fn)ORIGINAL(PLAYER_INFO_GENERIC))(ctx, out, args);
-    log_player_info("generic", **(const uint32_t *const *)args, **(const uint64_t *const *)out);
+    uint32_t id = **(const uint32_t *const *)args;
+    offline_player_info(id, *(volatile uint64_t **)out);
+    log_player_info("generic", id, **(const uint64_t *const *)out);
     return r;
 }
 
 static uint64_t player_info_fast(uint64_t id, uint64_t out) {
     uint64_t r = ((native2_fn)ORIGINAL(PLAYER_INFO_FAST))(id, out);
+    offline_player_info(*(const uint32_t *)id, (volatile uint64_t *)out);
     log_player_info("fast", *(const uint32_t *)id, *(const uint64_t *)out);
     return r;
 }

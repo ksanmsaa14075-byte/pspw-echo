@@ -36,6 +36,11 @@ static uint64_t player_info_local_hook(uint64_t ui_manager) {
     return model && model == g_card_model ? g_card_handle : 0;
 }
 
+// Local UIPlayerInfo handle for the throwdown host lookup (features/throwdowns/probe.c), 0 when the card is off.
+uint64_t local_player_info(void) {
+    return g_info_local ? player_info_local_hook(*(const volatile uint64_t *)(g_base + ADDR_UI_MANAGER)) : 0;
+}
+
 void hook_player_card(void) {
     if (!cfg_enabled("local_player_card")) {
         rs_log("OrbiSkate: local_player_card disabled (local_player_card=0)");
@@ -355,4 +360,5 @@ static void update_card_recipe(void) {}
 #else
 void hook_player_card(void) { rs_log("OrbiSkate: local_player_card: no address for this game version"); }
 void update_player_card(void) {}
+uint64_t local_player_info(void) { return 0; }
 #endif

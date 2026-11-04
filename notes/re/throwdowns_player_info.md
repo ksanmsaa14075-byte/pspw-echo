@@ -46,3 +46,16 @@ Slots used by `src/features/throwdowns/probe.c` (log only): module `0xc1d06d8` (
 `rax = [rsi]; [rax] = rdi`), fast `(u32 *id, u64 *out)` (`ecx = [rdi]`; `[rsi] = rdi`). 32 bytes: generic `4c 8b 0d 99 28 a4 09
 4d 85 c9 74 49 48 8b 02 45 8b 41 20 31 d2 31 ff 8b 08 89 c8 41 f7 f0 49 8b`, fast `4c 8b 0d 39 28 a4 09 4d 85 c9 74 43 8b 0f 45 8b
 41 20 31 d2 31 ff 89 c8 41 f7 f0 49 8b 41 18 48` (RIP-relative `rs_ui_manager` load: fine for a slot, not for a body hook).
+
+## 2026-11-04: offline host lookup implemented (A3) - not tested on console
+
+`src/features/throwdowns/probe.c` (`throwdown_offline=1`): the generic / fast slot wrappers already present call the original, then
+when it left 0 for a nonzero id on the client realm (TLS `[fs:0-1168]` guard `[fs:0-1160]`, realm dword `ADDR_CONTEXT_REALM_OFFSET`
+== `0xbf0f9789`, plain loads), they write the local UIPlayerInfo handle (`local_player_info()` in `player_card.c`, the
+`player_info_local` handle already used by the card; 0 when `local_player_card` is off). Output slot sizes: generic `**out`, fast `*out`
+are u64, as the original stores. No new address. Decompile of the typed entry re-read 2026-11-04: bucket walk as above.
+Deviation from ReSkate: no sole-player id check (the PC compares with the server participant id at player+0x48, whose PS4 field and
+server context source are not located; native `rs_find_player_by_id` compares the client PlayerId `+232` / server `+104`, a
+different domain). Offline there is one native player so any missed id is hers. Confidence: `probable` (behaviour unknown until the
+console log shows `throwdown_offline: player_info id ...`). The typed entry `0x23f3ad0` is not wrapped (leaf with RIP-relative first
+instruction): a VM call through the `0xc535bc8` table would bypass this.
