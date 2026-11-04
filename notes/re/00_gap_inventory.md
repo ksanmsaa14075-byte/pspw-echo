@@ -1,5 +1,10 @@
 # Gap inventory: what OrbiSkate still lacks against ReSkate (2026-10-25)
 
+Update 2026-11-04 (user report, build `795fa93`): `validated console` for the freecam and noclip binds, the park editor
+(SAVE SET / PLACE SET), the console (`tod`, `uiscale`, `freecamfov`, touchpad keyboard) and the Discord status shown
+only once the skater is in a level. The Throwdowns host lookup (`throwdown_offline` + `local_player_card`) was not reported.
+Several rows below (Hide HUD, Revert Boost, Missions, Park editor, binds, Console) are older than this and already done.
+
 Comparison basis:
 
 - `reference/ReSkate` at **v2.1.2-73** (commit `788eb98`, 2026-10-24), its `README.md` feature list, and the code under
