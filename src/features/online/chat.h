@@ -36,3 +36,6 @@ int chat_rows(ChatLine *out, uint64_t *at_us, int max);
 #define RS_CHAT_KEEP 100
 int chat_history(ChatLine *out, uint64_t *at_us, int max, unsigned *written);
 int chat_enabled(void);
+// Any thread: one line of the developer console's output into the feed (features/console), drawn like a session line (red when
+// `error`). The touchpad keyboard feeds the console outside a session, or inside one when the text starts with '/'.
+void chat_console_line(const char *text, int error);

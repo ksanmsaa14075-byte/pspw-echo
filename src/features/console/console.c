@@ -7,6 +7,9 @@
 #include "core/common.h"
 
 #include "features/console/console.h"
+#include "features/online/chat.h"
+#include "features/overlay/ui.h"
+#include "features/world/time_of_day.h"
 #include "features/render/fps60.h"
 #include "features/skater/freecam.h"
 #include "features/skater/noclip.h"
@@ -41,6 +44,7 @@ static void out(const char *fmt, ...) {
     lock();
     memcpy(s_lines[s_written++ % RS_CONSOLE_LINES], line, sizeof(line));
     unlock();
+    chat_console_line(line, !strncmp(line, "error:", 6)); // the on-screen panel (chat feed), touchpad keyboard
 }
 
 int console_submit(const char *line) {
@@ -317,6 +321,46 @@ static void cmd_perf(int argc, char **argv) {
         out("time scale %.3f, sim rate %u/s, max sim fps %.0f", (double)sim.time_scale, sim.sim_rate, (double)sim.max_sim_fps);
 }
 
+static void cmd_tod(int argc, char **argv) {
+    static const char *const k_names[] = {"default", "morning", "noon", "afternoon", "evening", "night", "weatherday", "weathernight"};
+    if (argc > 1) {
+        int i = 0;
+        while (i < 8 && strcasecmp(argv[1], k_names[i]))
+            i++;
+        if (i == 8 || !rs_time_of_day_available()) {
+            out("error: %s", i == 8 ? "tod: default morning noon afternoon evening night weatherday weathernight" : "Time of day is not available (level not ready).");
+            return;
+        }
+        rs_time_of_day_set(i);
+    }
+    out("tod %s (%s)", k_names[rs_time_of_day() & 7], rs_time_of_day_status());
+}
+
+// Nametags and chat text size: ReSkate's `ui scale`, here the three steps of SETTINGS > SCREEN (overlay_text_size 0..2).
+static void cmd_uiscale(int argc, char **argv) {
+    float v;
+    if (argc > 1) {
+        if (!number(argv[1], &v) || (v != 100.0f && v != 125.0f && v != 150.0f)) {
+            out("error: uiscale: 100, 125 or 150.");
+            return;
+        }
+        cfg_value_set("overlay_text_size", v == 100.0f ? 0.0f : v == 125.0f ? 1.0f : 2.0f);
+    }
+    out("uiscale %d", (int)(100.0f * rs_ui_text_scale() + 0.5f));
+}
+
+static void cmd_freecamfov(int argc, char **argv) {
+    float v;
+    if (argc > 1) {
+        if (!number(argv[1], &v) || (v != 0.0f && (v < 40.0f || v > 120.0f))) {
+            out("error: freecamfov: 40 to 120, 0 for the game's own.");
+            return;
+        }
+        rs_freecam_set_fov(v);
+    }
+    out("freecamfov %.0f (game %.0f)", (double)rs_freecam_fov(), (double)rs_freecam_game_fov());
+}
+
 // A switch of RS_CONFIG, as the menu's cfg_toggle (saved to menu.ini).
 static void cmd_set(int argc, char **argv) {
     int on;
@@ -372,6 +416,9 @@ static const Command k_commands[] = {
     {"challenges", "[id filter]", "Local challenge catalog and progress", cmd_challenges},
     {"session", "", "Online state and the current session", cmd_session},
     {"perf", "", "Frame rate, render scale and simulation clock", cmd_perf},
+    {"tod", "[name]", "Time of day: default, morning, noon, afternoon, evening, night, weatherday, weathernight", cmd_tod},
+    {"uiscale", "[100|125|150]", "Nametag and chat text size in percent", cmd_uiscale},
+    {"freecamfov", "[40-120|0]", "Freecam field of view in degrees; 0 is the game's own", cmd_freecamfov},
     {"set", "<key> [0|1]", "Read or change an OrbiSkate switch (saved to menu.ini)", cmd_set},
     {"items", "[text]", "Search the cosmetic catalogue by key or title", cmd_items},
     {NULL, NULL, NULL, NULL},
