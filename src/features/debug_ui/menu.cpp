@@ -2497,7 +2497,9 @@ static void draw_settings_page(void) {
         } k_binds[] = {{OVERLAY_BIND_PTT, "Push to talk", "Open the microphone while held (VOICE > Push to talk). Untested on console."},
                        {OVERLAY_BIND_VOICE_MUTE, "Toggle voice mute", "Mute or unmute your microphone."},
                        {OVERLAY_BIND_NAMETAGS, "Toggle nametags", "Nametags on or off."},
-                       {OVERLAY_BIND_NAMETAG_DOTS, "Toggle nametag dots", "Nametag dots on or off."}};
+                       {OVERLAY_BIND_NAMETAG_DOTS, "Toggle nametag dots", "Nametag dots on or off."},
+                       {OVERLAY_BIND_FREECAM, "Toggle freecam", "Leave your skater and fly the camera, or give it back."},
+                       {OVERLAY_BIND_NOCLIP, "Toggle noclip", "Fly through anything (SKATER > NOCLIP)."}};
         static const char *const k_clash[] = {"", "That is the menu combo.", "That is the chat scroll (L1 + R1).", "Another bind uses it."};
         static int clash = 0;
         uint32_t bind_mask = 0;

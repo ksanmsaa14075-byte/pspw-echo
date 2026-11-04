@@ -73,6 +73,10 @@ static void on_client_tick(uint64_t client) {
         cfg_set("nametags", !cfg_enabled("nametags"));
     if (overlay_pad_bind_pressed(OVERLAY_BIND_NAMETAG_DOTS))
         cfg_set("nametag_dots", !cfg_enabled("nametag_dots"));
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_FREECAM)) // same requests as the menu tiles
+        rs_freecam_request(!rs_freecam_requested());
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_NOCLIP))
+        rs_skater_set_noclip(!rs_skater_noclip());
     remote_collision_tick(); // after pose_sync_tick: the remote skaters of this tick exist
     rs_score_hud_tick();
     spectate_observe(client); // before the Freecam: the view still is the game's camera of the previous tick
