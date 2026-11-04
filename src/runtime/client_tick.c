@@ -75,7 +75,7 @@ static void on_client_tick(uint64_t client) {
         cfg_set("nametag_dots", !cfg_enabled("nametag_dots"));
     if (overlay_pad_bind_pressed(OVERLAY_BIND_FREECAM)) // same requests as the menu tiles
         rs_freecam_request(!rs_freecam_requested());
-    if (overlay_pad_bind_pressed(OVERLAY_BIND_NOCLIP))
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_NOCLIP) && (rs_skater_noclip() || rs_skater_noclip_ready())) // as the tile: not armed without its hook
         rs_skater_set_noclip(!rs_skater_noclip());
     remote_collision_tick(); // after pose_sync_tick: the remote skaters of this tick exist
     rs_score_hud_tick();
