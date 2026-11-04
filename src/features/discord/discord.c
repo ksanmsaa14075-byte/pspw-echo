@@ -304,8 +304,14 @@ static void *discord_thread(void *arg) {
         wanted_lock();
         now = s_wanted;
         wanted_unlock();
-        if (!now.details[0])
-            continue; // the game has not said yet
+        if (!now.details[0]) { // no skater in a level (boot, splash, loading, menus): nothing shown
+            if (sent.details[0]) {
+                end_session();
+                memset(&sent, 0, sizeof(sent));
+                sent_at = 0;
+            }
+            continue;
+        }
         uint64_t t = sceKernelGetProcessTime();
         int changed = memcmp(&now, &sent, sizeof(now)) != 0;
         if (sent_at && t - sent_at < (changed ? DISCORD_MIN_GAP_US : DISCORD_RESEND_US))
@@ -332,6 +338,18 @@ void discord_tick(void) {
         return;
     s_next = t + 2u * 1000000u;
     Presence p = {0};
+    static int s_was_ready;
+    if (!g_world_ready) { // the status is up only while the skater is in a level, not at boot or an update restart
+        s_was_ready = 0;
+        wanted_lock();
+        s_wanted = p;
+        wanted_unlock();
+        return;
+    }
+    if (!s_was_ready) {
+        s_was_ready = 1;
+        s_started_ms = unix_ms(); // "elapsed" counts from entering the world
+    }
     OnlineSession s;
     int here = session_map_here(), session = online_current(&s);
     char name[80];
