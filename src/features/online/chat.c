@@ -10,6 +10,7 @@
 
 #include "core/common.h"
 
+#include "features/console/console.h"
 #include "features/online/chat.h"
 #include "features/online/ime.h"
 
@@ -61,6 +62,8 @@ static void clean(char *dst, size_t cap, const char *src, size_t len) {
         n--;
     dst[n] = 0;
 }
+
+void chat_console_line(const char *text, int error) { add_line("", text, error ? 0xff7a7affu : RS_CHAT_COLOUR); }
 
 int chat_enabled(void) { return cfg_enabled("chat"); }
 
@@ -123,14 +126,19 @@ void chat_input_tick(void) {
         overlay_pad_chat_press(); // same, for the press that closed the keyboard
         typing = 0;
         overlay_pad_chat_capture(0); // the game gets its pad back, and the next press only counts once the touchpad is up
-        if (r == IME_DONE)
-            chat_say(text);
+        if (r == IME_DONE) {
+            const int slash = text[0] == '/';
+            if (slash || online_state() != ONLINE_IN_SESSION)
+                console_submit(text + slash); // a developer console line (untested on console)
+            else
+                chat_say(text);
+        }
         return;
     }
     const int pressed = overlay_pad_chat_press(); // read whatever happens: a press outside a session is not kept for later
-    if (!pressed || !chat_enabled() || online_state() != ONLINE_IN_SESSION || overlay_menu_open())
+    if (!pressed || !chat_enabled() || overlay_menu_open())
         return;
-    if (ime_open("Chat", "", RS_CHAT_TEXT)) {
+    if (ime_open(online_state() == ONLINE_IN_SESSION ? "Chat (/ for a console command)" : "Console", "", RS_CHAT_TEXT)) {
         typing = 1;
         overlay_pad_chat_capture(1); // the game keeps an idle pad while typing
     } else if (!warned++) {

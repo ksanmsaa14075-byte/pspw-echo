@@ -146,3 +146,13 @@ Fix on a PS4 Slim/Fat (`sceKernelIsNeoMode() != 1`), `population_off_base=1`: th
 `88 88 51 01 00 00` at +22 of `population_enable_traffic` / `_pedestrians` (bytes checked by `apply_patch`) becomes NOPs, so the
 switches stay at 0 and the server never spawns. Pro and PS5 (neo mode) keep the game's behaviour. The log line
 `population: console PS4 Slim / Fat` or `PS4 Pro / PS5 (neo mode)` says which was detected.
+
+## Review 2026-11-04 (notes only, no new IDA query, no code change)
+
+Why no car or pedestrian ever shows, from the runs above: (1) the manager switches are not the cause (the game sets them itself, 75 cars
+and 300 pedestrians exist as real entities in the server realm); (2) replication works (client ghosts arrive) but none of the population
+reaches realm 0, even with the relevance bit forced (`population_all_ghosts`, no effect); (3) EA's patch notes state moving vehicles and
+pedestrians were disabled on PS4 / Xbox One for performance. Deduced, not proven: the client side of the population (client entity
+containers / the spawn path realm 0 runs) is compiled out or gated by a platform check in the console build, so nothing can be fixed from
+the plugin switches. The cause is not proven to the instruction level; no code is changed. Open: find the platform gate in the
+client-realm materialisation (xrefs of `rs_population_manager_vtable` slots writing `+0xa8` in realm 0) if this is ever picked up again.
