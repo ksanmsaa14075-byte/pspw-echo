@@ -1677,6 +1677,17 @@ static void draw_park_editor(void) {
         if (hit == 3)
             park_editor_request(PARK_EDIT_UNDO, 0, 0, 0, 0);
     }
+    {
+        char label[48];
+        snprintf(label, sizeof(label), "PLACE SET (%d)", view.set_count);
+        const RowButton b[2] = {{"SAVE SET", on, false, "Save the selected object and the ones within the step distance as a set."},
+                                {label, view.set_count > 0 && !view.busy, false, "Place the saved set where your skater stands."}};
+        const int hit = button_row("pe-set", b, 2);
+        if (hit == 0)
+            park_editor_request(PARK_EDIT_SET_SAVE, 0, s_step * 4.0f, 0, 0);
+        if (hit == 1)
+            park_editor_request(PARK_EDIT_SET_PLACE, 0, 0, 0, 0);
+    }
     note("Each edit removes the object and places it again: it can take a moment to show.");
     end_card();
     begin_card("OBJECTS", "nearest first");
