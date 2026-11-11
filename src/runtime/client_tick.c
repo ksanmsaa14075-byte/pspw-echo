@@ -8,9 +8,11 @@
 #include "features/multiplayer/voice.h"
 #include "features/overlay/overlay.h"
 #include "features/multiplayer/remote_collision.h"
+#include "features/skater/first_person.h"
 #include "features/skater/freecam.h"
 #include "features/skater/low_camera.h"
 #include "features/skater/skater_api.h"
+#include "features/world/time_of_day.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
 volatile int g_world_ready;
@@ -77,6 +79,21 @@ static void on_client_tick(uint64_t client) {
         rs_freecam_request(!rs_freecam_requested());
     if (overlay_pad_bind_pressed(OVERLAY_BIND_NOCLIP) && (rs_skater_noclip() || rs_skater_noclip_ready())) // as the tile: not armed without its hook
         rs_skater_set_noclip(!rs_skater_noclip());
+    // Same setters as the HOME tiles; each is skipped when its tile would be greyed.
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_HIDE_HUD))
+        rs_skater_set_hud_hidden(!rs_skater_hud_hidden());
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_CHALLENGES))
+        cfg_set("hide_challenges", !cfg_enabled("hide_challenges"));
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_TIME_OF_DAY) && rs_time_of_day_available())
+        rs_time_of_day_set((rs_time_of_day() + 1) % 8);
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_FIRST_PERSON) && cfg_enabled("first_person"))
+        rs_first_person_set(!rs_first_person());
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_NO_BAIL) && rs_skater_no_bail_ready())
+        rs_skater_set_no_bail(!rs_skater_no_bail());
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_BOOST_FORWARD)) // amounts of SKATER > CHEATS > BOOSTS
+        rs_skater_boost_now(cfg_value("boost_forward", 15.0f), 0.0f);
+    if (overlay_pad_bind_pressed(OVERLAY_BIND_BOOST_UP))
+        rs_skater_boost_now(0.0f, cfg_value("boost_up", 8.0f));
     remote_collision_tick(); // after pose_sync_tick: the remote skaters of this tick exist
     rs_score_hud_tick();
     spectate_observe(client); // before the Freecam: the view still is the game's camera of the previous tick

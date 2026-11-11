@@ -1894,6 +1894,12 @@ static void draw_missions_card(void) {
 static void draw_challenges_card(void) {
     begin_card("CHALLENGES", nullptr);
     cfg_toggle("Local challenges", "Catalog and saved progress on the console (local_challenges).", "local_challenges");
+    {
+        bool shown = !cfg_enabled("hide_challenges");
+        if (toggle_row("Show challenges", "Challenges in the world, on the compass and on the map; saved progress is kept. Markers refresh when the level loads. Untested on console.",
+                       shown))
+            cfg_set("hide_challenges", shown ? 0 : 1);
+    }
     cfg_toggle("Start every goal completed", "Marks every criterion done in-game, all districts. Takes effect next tick.",
                "complete_challenges");
     const bool usable = cfg_enabled("local_challenges") && save_db_ready();
@@ -2278,11 +2284,13 @@ static void draw_skater_page(void) {
     }
     if (tab == 2) {
         begin_card("BOOSTS", "Off the board only for now. Untested on console.");
-        static float boost_forward = 15.0f, boost_up = 8.0f;
+        float boost_forward = cfg_value("boost_forward", 15.0f), boost_up = cfg_value("boost_up", 8.0f); // the binds use the same amounts
         field("Forward boost");
-        slider_float("##forward-velocity", &boost_forward, 1.0f, 100.0f, "+%.0f", 1);
+        if (slider_float("##forward-velocity", &boost_forward, 1.0f, 100.0f, "+%.0f", 1))
+            cfg_value_set("boost_forward", boost_forward);
         field("Up boost");
-        slider_float("##up-velocity", &boost_up, 1.0f, 60.0f, "+%.0f", 1);
+        if (slider_float("##up-velocity", &boost_up, 1.0f, 60.0f, "+%.0f", 1))
+            cfg_value_set("boost_up", boost_up);
         const RowButton buttons[2] = {{"FORWARD BOOST", true, false, "Adds the forward speed once."},
                                       {"UP BOOST", true, false, "Adds the up speed once."}};
         const int pressed = button_row("boosts", buttons, 2);
@@ -2607,7 +2615,14 @@ static void draw_settings_page(void) {
                        {OVERLAY_BIND_NAMETAGS, "Toggle nametags", "Nametags on or off."},
                        {OVERLAY_BIND_NAMETAG_DOTS, "Toggle nametag dots", "Nametag dots on or off."},
                        {OVERLAY_BIND_FREECAM, "Toggle freecam", "Leave your skater and fly the camera, or give it back."},
-                       {OVERLAY_BIND_NOCLIP, "Toggle noclip", "Fly through anything (SKATER > NOCLIP)."}};
+                       {OVERLAY_BIND_NOCLIP, "Toggle noclip", "Fly through anything (SKATER > NOCLIP)."},
+                       {OVERLAY_BIND_HIDE_HUD, "Hide HUD", "Hide or show the game's interface. Untested as a bind."},
+                       {OVERLAY_BIND_CHALLENGES, "Show / hide challenges", "Challenges on or off in the world (PROGRESS > CHALLENGES). Saved progress is kept. Untested."},
+                       {OVERLAY_BIND_TIME_OF_DAY, "Next time of day", "Next of the eight times of day (needs a level)."},
+                       {OVERLAY_BIND_FIRST_PERSON, "First person", "See through your skater's eyes, or give the camera back."},
+                       {OVERLAY_BIND_NO_BAIL, "No Bail", "Never wipe out, on or off."},
+                       {OVERLAY_BIND_BOOST_FORWARD, "Forward Boost", "SKATER > CHEATS > BOOSTS forward amount, once. Off the board only. Untested."},
+                       {OVERLAY_BIND_BOOST_UP, "Up Boost", "SKATER > CHEATS > BOOSTS up amount, once. Off the board only. Untested."}};
         static const char *const k_clash[] = {"", "That is the menu combo.", "That is the chat scroll (L1 + R1).", "Another bind uses it."};
         static int clash = 0;
         uint32_t bind_mask = 0;
