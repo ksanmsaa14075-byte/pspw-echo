@@ -13,6 +13,9 @@ extern "C" {
 void hook_music_ui(void);
 void music_ui_tick(void); // client tick: the deferred script callback
 
+// Read-only probe of the system music modules (service_probe.c, key music_service_probe, off). Returns 0 if the thread failed.
+int music_service_probe_start(void);
+
 #define RS_MUSIC_DIR "/data/OrbiSkate/music"
 
 int music_enabled(void);
