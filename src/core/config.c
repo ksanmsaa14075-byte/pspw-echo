@@ -44,7 +44,7 @@ static struct {
     // the client tick, so Back works. Untested on console.
     {"music_ui", 1},
     // Read-only probe of the system music modules (features/music/service_probe.c): loads them, resolves names, calls nothing.
-    {"music_service_probe", 1},
+    {"music_service_probe", 0},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
     {"park_randomize", 1},
     // World layers (features/world/time_of_day.c): Default / On / Off per layer of the level, MAP > LAYERS AND CROWDS. Untested on console.
