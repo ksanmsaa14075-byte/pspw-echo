@@ -201,10 +201,12 @@ static int deliver_one(const uint64_t delegate[2]) {
     uint8_t *cats = calloc((size_t)nc + 1, RS_CATEGORY_SIZE);
     uint8_t *subs = calloc((size_t)(nc ? g_categories[nc - 1].first + g_categories[nc - 1].count : 0) + 1, RS_TILE_SIZE);
     char (*icons)[112] = calloc((size_t)(nc ? g_categories[nc - 1].first + g_categories[nc - 1].count : 0) + 1, 112);
-    if (!cats || !subs || !icons) {
+    char (*cat_icons)[112] = calloc((size_t)nc + 1, 112); // borrowed by the DTOs until the parse has copied them
+    if (!cats || !subs || !icons || !cat_icons) {
         free(cats);
         free(subs);
         free(icons);
+        free(cat_icons);
         return 0;
     }
     for (int c = 0; c < nc; c++) {
@@ -213,7 +215,13 @@ static int deliver_one(const uint64_t delegate[2]) {
         *(uint32_t *)(p + 0x18) = djb2(g_categories[c].id);
         set_string(p + 0x20, g_categories[c].title);
         set_string(p + 0x38, NULL);
-        set_string(p + 0x50, NULL); // the cache's icons are cdn:/ links, drawn as text offline
+        // The cache's icons are cdn:/ links (text offline): the tab shows its first tile's thumbnail instead (ReSkate does the same),
+        // else every tab draws the game's empty-icon placeholder.
+        if (g_categories[c].count > 0) {
+            snprintf(cat_icons[c], sizeof(cat_icons[c]), "baseitem:%s", g_tiles[g_categories[c].first].icon_key);
+            set_string(p + 0x50, cat_icons[c]);
+        } else
+            set_string(p + 0x50, NULL);
         for (int t = 0; t < g_categories[c].count; t++) {
             int i = g_categories[c].first + t;
             uint8_t *s = subs + (size_t)i * RS_TILE_SIZE;
@@ -236,6 +244,7 @@ static int deliver_one(const uint64_t delegate[2]) {
         free(cats);
         free(subs);
         free(icons);
+        free(cat_icons);
         return 0;
     }
     *(uint64_t *)result = g_base + ADDR_OBJECT_RESULT_VTABLE;
@@ -254,6 +263,7 @@ static int deliver_one(const uint64_t delegate[2]) {
     free(cats);
     free(subs);
     free(icons);
+    free(cat_icons);
     uint64_t value = result;
     __sync_add_and_fetch((volatile int32_t *)(result + 16), 1);
     uint64_t fast = *(const uint64_t *)(desc + 0x40);

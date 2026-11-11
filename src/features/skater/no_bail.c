@@ -49,7 +49,7 @@ static uint32_t choose_hook(uint64_t selector, uint32_t current, double x0, doub
         // 2026-10-31); drop once both hold
         static uint32_t s_last;
         static unsigned s_logged;
-        if (next != s_last && (cfg_enabled("no_bail") || cfg_enabled("return_after_bail")) && s_logged++ < 120)
+        if (next != s_last && (cfg_enabled("no_bail") || cfg_enabled("return_after_bail") || cfg_enabled("speed_hud")) && s_logged++ < 250)
             rs_log("OrbiSkate: [+%lu ms] no_bail: state %u -> %u (current %u), selector 0x%lx", elapsed_ms(), (unsigned)s_last, (unsigned)next,
                    (unsigned)current, (unsigned long)selector);
         s_last = next;
