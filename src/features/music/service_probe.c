@@ -38,15 +38,11 @@ static void try_symbols(int32_t handle, const char *label) {
 
 static void *probe_thread(void *arg) {
     (void)arg;
-    static const struct {
-        int id;
-        const char *name;
-    } mods[] = {{ORBIS_SYSMODULE_MUSIC_PLAYER_SERVICE, "MUSIC_PLAYER_SERVICE"},
-                {ORBIS_SYSMODULE_CUSTOM_MUSIC_CORE, "CUSTOM_MUSIC_CORE"},
-                {ORBIS_SYSMODULE_CUSTOM_MUSIC_SERVICE, "CUSTOM_MUSIC_SERVICE"}};
-    for (size_t i = 0; i < sizeof(mods) / sizeof(mods[0]); i++)
-        rs_log("OrbiSkate: music service: sceSysmoduleLoadModule(%s) -> 0x%x", mods[i].name,
-               (unsigned)sceSysmoduleLoadModule((enum OrbisSysModule)mods[i].id));
+    // Only MUSIC_PLAYER_SERVICE (0xDD): it loads fine and pulls in libSceMusicCoreServerClientJsEx. CUSTOM_MUSIC_CORE (0xE6) must NOT
+    // be loaded: its init makes an IPMI call the game process may not do -> SYSTEM_INTERNAL_SERVICE_CALL_FATAL (console crash,
+    // klog 2026-11-11). Same for 0xF8 and the guessed LoadStartModule below, so both are gone.
+    rs_log("OrbiSkate: music service: sceSysmoduleLoadModule(MUSIC_PLAYER_SERVICE) -> 0x%x",
+           (unsigned)sceSysmoduleLoadModule(ORBIS_SYSMODULE_MUSIC_PLAYER_SERVICE));
 
     OrbisKernelModule handles[256];
     size_t count = 0;
@@ -64,11 +60,6 @@ static void *probe_thread(void *arg) {
         rs_log("OrbiSkate: music service: module '%s' handle %d", info.name, (int)handles[i]);
         try_symbols(handles[i], info.name);
     }
-    // MusicCoreServerClient has no sysmodule id in the header: by name, as overlay.c does for GnmDriver. The name is a guess.
-    int32_t h = (int32_t)sceKernelLoadStartModule("libSceMusicCoreServerClient.sprx", 0, NULL, 0, NULL, NULL);
-    rs_log("OrbiSkate: music service: LoadStartModule(libSceMusicCoreServerClient.sprx) -> %d (0x%x)", h, (unsigned)h);
-    if (h > 0)
-        try_symbols(h, "MusicCoreServerClient");
     rs_log("OrbiSkate: music service: probe done");
     return NULL;
 }
