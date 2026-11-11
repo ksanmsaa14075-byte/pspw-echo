@@ -33,6 +33,7 @@ extern "C" {
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
+#include "features/skater/speed_hud.h"
 #include "features/render/fps60.h"
 #include "features/overlay/overlay.h"
 #include "features/replay/video_export.h"
@@ -2294,39 +2295,68 @@ static void draw_sandbox_page(void) {
             info_row("Settings", "not found yet");
         }
         end_card();
-        begin_card("MARKERS", "Back to the TELEPORT saved spot below");
-        cfg_toggle("Return after a bail", "1.5 s after a wipeout, back to the TELEPORT saved spot. Does nothing until SET IT TO HERE.", "return_after_bail");
+        begin_card("MARKERS", "Five spots per map, kept between sessions");
+        cfg_toggle("Return after a bail", "1.5 s after a wipeout, back to the selected marker. Does nothing while that slot is empty. Untested on console.",
+                   "return_after_bail");
         {
-            float s[3];
-            if (!rs_skater_spot(s))
-                note("No saved spot yet: press SET IT TO HERE in TELEPORT.");
-        }
-        end_card();
-        begin_card("TELEPORT", nullptr);
-        {
-            // ReSkate trainer TELEPORT, minus waypoint and ground (not located). The spot lasts until the game closes.
-            float spot[3], here[3];
-            const bool have_spot = rs_skater_spot(spot) != 0;
-            const bool there = rs_skater_position(here) != 0;
-            if (have_spot)
-                snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", (double)spot[0], (double)spot[1], (double)spot[2]);
-            info_row("Saved spot", have_spot ? buf : "none");
+            // ReSkate trainer markers (trainer.cpp marker save / go / clear / slot), per map. The waypoint of the pause map is not located.
+            const char *map = rs_skater_map();
+            info_row("Map", *map ? map : "no level");
+            int slot = rs_skater_marker_slot() + 1;
+            field("Slot", "The marker the buttons and the return after a bail use.");
+            if (stepper("##marker-slot", &slot, 1, RS_MARKER_SLOTS, "%d", 1.0))
+                rs_skater_marker_select(slot - 1);
+            float at[3], here[3];
+            for (int i = 0; i < RS_MARKER_SLOTS; i++) {
+                char name[16];
+                snprintf(name, sizeof(name), "Marker %d%s", i + 1, i == rs_skater_marker_slot() ? " *" : "");
+                if (rs_skater_marker(i, at))
+                    snprintf(buf, sizeof(buf), "%.1f  %.1f  %.1f", (double)at[0], (double)at[1], (double)at[2]);
+                info_row(name, rs_skater_marker(i, nullptr) ? buf : "empty");
+            }
+            const int sel = rs_skater_marker_slot();
+            const bool there = rs_skater_position(here) != 0 && *map;
             const bool idle = rs_skater_teleport_ready() && !rs_skater_teleport_pending();
-            const RowButton b[2] = {{"SET IT TO HERE", there, false, "Keep where your skater stands now."},
-                                    {"GO THERE", idle && have_spot, false, "Put your skater back on the saved spot, same heading."}};
-            const int hit = button_row("tp-spot", b, 2);
+            const RowButton b[3] = {{"SAVE HERE", there, false, "Keep where your skater stands now in the selected slot."},
+                                    {"GO THERE", idle && rs_skater_marker(sel, nullptr), false, "Put your skater on the selected marker, same heading."},
+                                    {"CLEAR", rs_skater_marker(sel, nullptr) != 0, false, "Empty the selected slot."}};
+            const int hit = button_row("tp-marker", b, 3);
             if (hit == 0)
-                rs_skater_spot_set(here);
+                rs_skater_marker_set(sel, here);
             else if (hit == 1)
                 rs_skater_go_to_spot();
+            else if (hit == 2)
+                rs_skater_marker_clear(sel);
         }
         end_card();
     }
     if (tab == 2) {
-        begin_card("HUD", nullptr);
+        begin_card("HUD AND LAST JUMP", "Measured from the skater's position each tick. Untested on console.");
         cfg_toggle("Speed and air HUD", "Speed, and the last jump's air time and height, in the top-left corner while you skate (menu closed).",
                    "speed_hud");
         cfg_toggle("Imperial units", "Speed in mph and height in feet instead of km/h and metres.", "speed_hud_imperial");
+        {
+            // ReSkate Trainer jump read-out, measured from the skater's position each tick (speed_hud.c); needs the HUD switch above.
+            RsJump j = {};
+            const bool imperial = cfg_enabled("speed_hud_imperial");
+            const double sp = imperial ? 2.23694 : 3.6, ln = imperial ? 3.28084 : 1.0;
+            const char *su = imperial ? "mph" : "km/h", *lu = imperial ? "ft" : "m";
+            if (rs_speed_hud_jump(&j)) {
+                snprintf(buf, sizeof(buf), "%.1f %s at %.0f deg", (double)j.takeoff_speed * sp, su, (double)j.takeoff_angle);
+                info_row("Takeoff", buf);
+                snprintf(buf, sizeof(buf), "%.2f s, %.2f %s high", (double)j.air, (double)j.height * ln, lu);
+                info_row("Air", buf);
+                snprintf(buf, sizeof(buf), "%.1f %s (best %.1f), drop %.1f %s", (double)j.distance * ln, lu, (double)j.best_distance * ln,
+                         (double)j.drop * ln, lu);
+                info_row("Distance", buf);
+                snprintf(buf, sizeof(buf), "%.1f %s", (double)j.landing_speed * sp, su);
+                info_row("Landing", buf);
+                snprintf(buf, sizeof(buf), "spin %.0f deg, flip %.0f deg", (double)j.spin, (double)j.flip);
+                info_row("Turned", buf);
+            } else {
+                note(cfg_enabled("speed_hud") ? "No jump yet (0.25 s in the air or more)." : "Turn on the Speed and air HUD to measure jumps.");
+            }
+        }
         end_card();
         begin_card("SCORE HUD", "The game's line score as it is written");
         RsScoreHud hud = {};

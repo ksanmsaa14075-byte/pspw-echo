@@ -104,8 +104,20 @@ static uint64_t g_tp_watch_ms; // request time while the manager is being watche
 static uint32_t g_tp_state;
 static float g_pos[3];
 static volatile int g_pos_ok; // g_pos read on the last game tick
-static float g_spot[3];
-static volatile int g_spot_set;
+static float g_mat[16]; // the whole transform of that tick: rows right, up, forward, translation
+// Practice markers (ReSkate trainer.cpp: marker_slots per map, save / go / clear, one slot selected). A map is the level the game
+// reports (client description: lm_level, else asset); the table is kept in RS_MARKER_FILE, one "slot x y z map" line per marker.
+// The old single saved spot is the selected slot of the current map. Untested on console.
+#define RS_MARKER_FILE RS_LOG_DIR "/markers.txt"
+#define MARKER_MAPS 16
+typedef struct {
+    char map[96];
+    float at[RS_MARKER_SLOTS][3];
+    uint8_t set[RS_MARKER_SLOTS];
+} MarkerMap;
+static MarkerMap g_markers[MARKER_MAPS];
+static int g_marker_maps, g_marker_loaded, g_slot;
+static char g_map[96]; // the current map, read each tick; "" outside a level
 static volatile uint64_t g_return_at_ms; // a bail was seen: teleport to the spot at this time, 0 otherwise
 #define RETURN_DELAY_MS 1500 // ReSkate trainer return_delay default
 #define RETURN_QUIET_MS 2000 // no bail is armed this long after a return: the teleport's own state changes are not bails
@@ -121,16 +133,106 @@ int rs_skater_position(float out[3]) {
     return 1;
 }
 
-void rs_skater_spot_set(const float at[3]) {
-    memcpy(g_spot, at, sizeof(g_spot));
-    g_spot_set = 1;
+static MarkerMap *marker_map(int add) {
+    for (int i = 0; i < g_marker_maps; i++)
+        if (strcmp(g_markers[i].map, g_map) == 0)
+            return &g_markers[i];
+    if (!add || !*g_map || g_marker_maps == MARKER_MAPS)
+        return NULL;
+    MarkerMap *m = &g_markers[g_marker_maps++];
+    memset(m, 0, sizeof(*m));
+    strcpy(m->map, g_map);
+    return m;
 }
-int rs_skater_spot(float out[3]) {
-    if (g_spot_set)
-        memcpy(out, g_spot, sizeof(g_spot));
-    return g_spot_set;
+static void marker_save(void) {
+    char buf[4096];
+    size_t len = 0;
+    for (int i = 0; i < g_marker_maps; i++)
+        for (int s = 0; s < RS_MARKER_SLOTS && len < sizeof(buf) - 160; s++)
+            if (g_markers[i].set[s])
+                len += (size_t)snprintf(buf + len, sizeof(buf) - len, "%d %.3f %.3f %.3f %s\n", s, (double)g_markers[i].at[s][0],
+                                        (double)g_markers[i].at[s][1], (double)g_markers[i].at[s][2], g_markers[i].map);
+    int32_t fd = sceKernelOpen(RS_MARKER_FILE, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd < 0) {
+        rs_log("OrbiSkate: markers: cannot write %s (0x%x)", RS_MARKER_FILE, fd);
+        return;
+    }
+    sceKernelWrite(fd, buf, len);
+    sceKernelClose(fd);
 }
-int rs_skater_go_to_spot(void) { return g_spot_set && rs_skater_teleport(g_spot[0], g_spot[1], g_spot[2]); }
+static void marker_load(void) {
+    g_marker_loaded = 1;
+    int32_t fd = sceKernelOpen(RS_MARKER_FILE, 0, 0);
+    if (fd < 0)
+        return;
+    static char buf[4096];
+    int64_t n = (int64_t)sceKernelRead(fd, buf, sizeof(buf) - 1); // the SDK declares size_t, errors are negative
+    sceKernelClose(fd);
+    if (n <= 0)
+        return;
+    buf[n] = 0;
+    const char *saved = *g_map ? g_map : NULL;
+    char keep[96];
+    if (saved)
+        strcpy(keep, saved);
+    for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n")) {
+        int slot, at = 0;
+        float p[3];
+        if (sscanf(line, "%d %f %f %f %n", &slot, &p[0], &p[1], &p[2], &at) < 4 || slot < 0 || slot >= RS_MARKER_SLOTS || !line[at] ||
+            strlen(line + at) >= sizeof(g_map))
+            continue;
+        strcpy(g_map, line + at);
+        MarkerMap *m = marker_map(1);
+        if (m)
+            memcpy(m->at[slot], p, sizeof(p)), m->set[slot] = 1;
+    }
+    strcpy(g_map, saved ? keep : "");
+}
+int rs_skater_marker(int slot, float out[3]) {
+    if (!g_marker_loaded)
+        marker_load();
+    const MarkerMap *m = slot >= 0 && slot < RS_MARKER_SLOTS ? marker_map(0) : NULL;
+    if (!m || !m->set[slot])
+        return 0;
+    if (out)
+        memcpy(out, m->at[slot], sizeof(m->at[slot]));
+    return 1;
+}
+void rs_skater_marker_set(int slot, const float at[3]) {
+    if (!g_marker_loaded)
+        marker_load();
+    MarkerMap *m = slot >= 0 && slot < RS_MARKER_SLOTS ? marker_map(1) : NULL;
+    if (!m)
+        return;
+    memcpy(m->at[slot], at, sizeof(m->at[slot])), m->set[slot] = 1;
+    marker_save();
+}
+void rs_skater_marker_clear(int slot) {
+    MarkerMap *m = slot >= 0 && slot < RS_MARKER_SLOTS ? marker_map(0) : NULL;
+    if (m && m->set[slot])
+        m->set[slot] = 0, marker_save();
+}
+int rs_skater_marker_slot(void) { return g_slot; }
+void rs_skater_marker_select(int slot) {
+    if (slot >= 0 && slot < RS_MARKER_SLOTS)
+        g_slot = slot;
+}
+const char *rs_skater_map(void) { return g_map; }
+
+// The saved spot is the selected slot of the current map.
+int rs_skater_transform(float out[16]) {
+    if (!g_pos_ok)
+        return 0;
+    memcpy(out, g_mat, sizeof(g_mat));
+    return 1;
+}
+
+void rs_skater_spot_set(const float at[3]) { rs_skater_marker_set(g_slot, at); }
+int rs_skater_spot(float out[3]) { return rs_skater_marker(g_slot, out); }
+int rs_skater_go_to_spot(void) {
+    float at[3];
+    return rs_skater_marker(g_slot, at) && rs_skater_teleport(at[0], at[1], at[2]);
+}
 
 // ReSkate trainer auto_return: a bail sends the skater back to the marker after return_delay. ReSkate counts the game's wipeouts;
 // here the physics state selector's choice is the signal (called from the No Bail hook, on the physics thread: only a timestamp).
@@ -140,7 +242,7 @@ void rs_skater_note_bail(uint32_t next, int dismounting) {
     // A 504 from any other state is not a bail: the skater lands in 504 after our own teleport, which looped every 1.5 s (2026-10-31).
     const int from_board = (last >= 200 && last <= 201) || (last >= 400 && last < 500);
     const int bail = next == 300 || (next == 504 && from_board && !dismounting);
-    if (bail && last != next && g_spot_set && cfg_enabled("return_after_bail") && !g_return_at_ms &&
+    if (bail && last != next && rs_skater_marker(g_slot, NULL) && cfg_enabled("return_after_bail") && !g_return_at_ms &&
         elapsed_ms() > g_return_done_ms + RETURN_QUIET_MS) {
         g_return_at_ms = elapsed_ms() + RETURN_DELAY_MS;
         rs_log("OrbiSkate: [+%lu ms] return after bail: state %u -> %u, back to the spot in %d ms", elapsed_ms(), (unsigned)last,
@@ -151,11 +253,24 @@ void rs_skater_note_bail(uint32_t next, int dismounting) {
 
 // The skater's position for the menu, read on the game thread each tick (zero translation = no local skater).
 static void pos_tick(void) {
+    {
+        const uint64_t client = g_client;
+        char lm[160] = "", asset[160] = "";
+        if (client && g_world_ready) {
+            read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+            if (!*lm)
+                read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10), asset, sizeof(asset));
+        }
+        const char *map = *lm ? lm : asset;
+        if (strlen(map) < sizeof(g_map) && strcmp(map, g_map) != 0)
+            strcpy(g_map, map);
+    }
     float m[16] __attribute__((aligned(16))) = {0};
     uint64_t st = g_world_ready ? checked_function("local_skater_transform") : 0;
     if (st)
         ((skater_transform_fn)st)(m);
     g_pos[0] = m[12], g_pos[1] = m[13], g_pos[2] = m[14];
+    memcpy(g_mat, m, sizeof(g_mat));
     g_pos_ok = st && (m[12] != 0.0f || m[13] != 0.0f || m[14] != 0.0f);
 }
 
@@ -254,9 +369,16 @@ void rs_skater_teleport_tick(void) {
 int rs_skater_teleport_ready(void) { return 0; }
 int rs_skater_teleport_pending(void) { return 0; }
 int rs_skater_position(float out[3]) { (void)out; return 0; }
+int rs_skater_transform(float out[16]) { (void)out; return 0; }
 void rs_skater_spot_set(const float at[3]) { (void)at; }
 int rs_skater_spot(float out[3]) { (void)out; return 0; }
 int rs_skater_go_to_spot(void) { return 0; }
+const char *rs_skater_map(void) { return ""; }
+int rs_skater_marker(int slot, float out[3]) { (void)slot, (void)out; return 0; }
+void rs_skater_marker_set(int slot, const float at[3]) { (void)slot, (void)at; }
+void rs_skater_marker_clear(int slot) { (void)slot; }
+int rs_skater_marker_slot(void) { return 0; }
+void rs_skater_marker_select(int slot) { (void)slot; }
 void rs_skater_note_bail(uint32_t next, int dismounting) { (void)next, (void)dismounting; }
 int rs_skater_teleport_heading(float x, float y, float z, float heading) { (void)x, (void)y, (void)z, (void)heading; return 0; }
 int rs_skater_teleport(float x, float y, float z) { (void)x, (void)y, (void)z; return 0; }

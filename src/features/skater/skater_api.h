@@ -51,7 +51,18 @@ int rs_skater_teleport_heading(float x, float y, float z, float heading);
 int rs_skater_teleport_pending(void);
 /* The local skater's position (x, y, z), read on the last game tick. 0 outside a level or without the site. */
 int rs_skater_position(float out[3]);
-/* The saved spot (SANDBOX > TELEPORT), kept until the game closes, and the teleport to it. */
+/* The same tick's whole transform (16 floats: right, up, forward, translation), for the jump read-out. */
+int rs_skater_transform(float out[16]);
+/* Practice markers: RS_MARKER_SLOTS per map (the level the game reports), kept in /data/OrbiSkate/markers.txt; one slot is selected.
+ * A marker needs a level (rs_skater_map() is "" outside one). rs_skater_marker returns 1 and fills out (may be NULL) if the slot is set. */
+#define RS_MARKER_SLOTS 5
+const char *rs_skater_map(void);
+int rs_skater_marker(int slot, float out[3]);
+void rs_skater_marker_set(int slot, const float at[3]);
+void rs_skater_marker_clear(int slot);
+int rs_skater_marker_slot(void);
+void rs_skater_marker_select(int slot);
+/* The saved spot (SANDBOX > TELEPORT), the selected marker of the current map, and the teleport to it. */
 void rs_skater_spot_set(const float at[3]);
 int rs_skater_spot(float out[3]);
 int rs_skater_go_to_spot(void);
