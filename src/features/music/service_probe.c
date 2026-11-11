@@ -44,22 +44,21 @@ static void *probe_thread(void *arg) {
     rs_log("OrbiSkate: music service: sceSysmoduleLoadModule(MUSIC_PLAYER_SERVICE) -> 0x%x",
            (unsigned)sceSysmoduleLoadModule(ORBIS_SYSMODULE_MUSIC_PLAYER_SERVICE));
 
-    OrbisKernelModule handles[256];
-    size_t count = 0;
-    if (sceKernelGetModuleList(handles, sizeof(handles) / sizeof(handles[0]), &count) != 0) {
-        rs_log("OrbiSkate: music service: sceKernelGetModuleList failed");
-        return NULL;
-    }
-    rs_log("OrbiSkate: music service: %zu modules in the list", count);
-    for (size_t i = 0; i < count; i++) {
+    // sceKernelGetModuleList reported 1 module on console (2026-11-11, klog2), so walk the handles instead: they are small ints.
+    int loaded = 0;
+    for (int h = 0; h < 512; h++) {
         OrbisKernelModuleInfo info;
         memset(&info, 0, sizeof(info));
         info.size = sizeof(info);
-        if (sceKernelGetModuleInfo(handles[i], &info) != 0 || !strstr(info.name, "Music"))
+        if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) != 0)
             continue;
-        rs_log("OrbiSkate: music service: module '%s' handle %d", info.name, (int)handles[i]);
-        try_symbols(handles[i], info.name);
+        loaded++;
+        if (!strstr(info.name, "Music"))
+            continue;
+        rs_log("OrbiSkate: music service: module '%s' handle %d", info.name, h);
+        try_symbols(h, info.name);
     }
+    rs_log("OrbiSkate: music service: %d modules found by handle", loaded);
     rs_log("OrbiSkate: music service: probe done");
     return NULL;
 }
