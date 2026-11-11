@@ -86,7 +86,9 @@ void overlay_pad_mask_name(uint32_t m, char *out, size_t size) {
 // Named binds (SETTINGS > CONTROLS > BINDS): a mask of two buttons or more per id, kept in menu.ini as bind_<name>, 0 = unbound. Set with
 // the capture above. Evaluated in the pad hook for every connected handle (the game reads two); ignored while the menu is open or a
 // capture runs. Nothing is hidden from the game: the masks must not be contained in the menu combo or L1+R1 (see bind_set).
-static const char *const k_bind_keys[OVERLAY_BIND_COUNT] = {"bind_ptt", "bind_voice_mute", "bind_nametags", "bind_nametag_dots", "bind_freecam", "bind_noclip"};
+static const char *const k_bind_keys[OVERLAY_BIND_COUNT] = {"bind_ptt", "bind_voice_mute", "bind_nametags", "bind_nametag_dots", "bind_freecam", "bind_noclip",
+                                                         "bind_hide_hud", "bind_challenges", "bind_time_of_day", "bind_first_person", "bind_no_bail",
+                                                         "bind_boost_forward", "bind_boost_up"};
 static volatile uint32_t g_bind_mask[OVERLAY_BIND_COUNT];
 static volatile uint32_t g_bind_held, g_bind_pressed; // one bit per id
 static int g_bind_loaded;

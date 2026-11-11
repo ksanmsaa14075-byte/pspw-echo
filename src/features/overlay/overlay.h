@@ -52,7 +52,9 @@ int overlay_pad_chat_scroll(void);
 // Named binds (two buttons or more each, saved as bind_<name> in menu.ini, 0 = unbound). Set with the combo capture above.
 // Held / pressed are false while the menu is open. bind_set: 0 kept, 1 clashes with the menu combo, 2 with L1+R1 (chat scroll),
 // 3 with another bind; mask 0 clears.
-enum { OVERLAY_BIND_PTT, OVERLAY_BIND_VOICE_MUTE, OVERLAY_BIND_NAMETAGS, OVERLAY_BIND_NAMETAG_DOTS, OVERLAY_BIND_FREECAM, OVERLAY_BIND_NOCLIP, OVERLAY_BIND_COUNT };
+enum { OVERLAY_BIND_PTT, OVERLAY_BIND_VOICE_MUTE, OVERLAY_BIND_NAMETAGS, OVERLAY_BIND_NAMETAG_DOTS, OVERLAY_BIND_FREECAM, OVERLAY_BIND_NOCLIP,
+       OVERLAY_BIND_HIDE_HUD, OVERLAY_BIND_CHALLENGES, OVERLAY_BIND_TIME_OF_DAY, OVERLAY_BIND_FIRST_PERSON, OVERLAY_BIND_NO_BAIL,
+       OVERLAY_BIND_BOOST_FORWARD, OVERLAY_BIND_BOOST_UP, OVERLAY_BIND_COUNT };
 uint32_t overlay_pad_bind_mask(int id);
 int overlay_pad_bind_set(int id, uint32_t mask);
 int overlay_pad_bind_held(int id);    // any thread

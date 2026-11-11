@@ -36,7 +36,10 @@ begin and its end flow waits for a request that never comes.
 
 `challenge_available_hook` (`local_challenges`): a local catalog challenge (`available` in `challenges.json`) → `1`,
 else the original. Logs the first 32 answers: `challenge available '<id>': local|native, returned N`. ReSkate's
-`hidden_challenges` switch is not ported.
+`hidden_challenges` switch is ported as the key `hide_challenges` (off by default; PROGRESS > CHALLENGES > Show challenges, bind
+Show / hide challenges): a local challenge then answers `0`, and a hydrate that runs afterwards writes `visible = 0` and
+`available = 0` in the ActivityData (ReSkate also rewrites those two fields of the live catalog on a toggle: not done, markers refresh
+at the next hydrate). No new address. Untested on console.
 
 ## Console 2026-10-27 (build of bc340a3): not enough
 

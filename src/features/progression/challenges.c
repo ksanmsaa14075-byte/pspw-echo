@@ -287,7 +287,7 @@ static uint8_t challenge_available_hook(const char *const *id) {
     if (id)
         read_cstr((uint64_t)*id, name, sizeof(name));
     const int local = name[0] && strlen(name) < 63 && local_challenge(name);
-    const uint8_t available = local ? 1 : ((challenge_available_fn)g_challenge_detour[3].StubPtr)(id);
+    const uint8_t available = local ? !cfg_enabled("hide_challenges") : ((challenge_available_fn)g_challenge_detour[3].StubPtr)(id);
     static volatile int logs;
     if (__sync_fetch_and_add(&logs, 1) < 32 || (!local && name[0] && first_native(name)))
         rs_log("OrbiSkate: [+%lu ms] challenge available '%s': %s, returned %u", elapsed_ms(), name, local ? "local" : "native",
@@ -705,7 +705,8 @@ void hydrate_challenges(uint64_t client) {
         uint64_t group = 0, activity = 0;
         RS_CREATE(group, ADDR_CRITERION_GROUP_TYPE, &group_value);
         ActivityData data = {empty, kind, c->id, "", 0, empty, group, c->title_key[0] ? c->title_key : c->id,
-                             c->description_key, c->neighborhood, 1, 0, 0, 1, 0, (uint8_t)(c->available != 0), 0, 0, {0}};
+                             c->description_key, c->neighborhood, 1, 0, 0, (uint8_t)!cfg_enabled("hide_challenges"), 0,
+                             (uint8_t)(c->available != 0 && !cfg_enabled("hide_challenges")), 0, 0, {0}};
         if (group)
             RS_CREATE(activity, ADDR_ACTIVITY_DATA_TYPE, &data);
         if (!activity) {

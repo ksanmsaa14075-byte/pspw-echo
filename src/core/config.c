@@ -52,6 +52,7 @@ static struct {
     {"mp_host_map", 1},
     // Nametags: names over the remote skaters (menu ONLINE > CONNECTION). Reads only; drawn by the overlay with the menu closed.
     {"nametags", 1},
+    {"hide_challenges", 0}, // ReSkate hidden_challenges: local challenges answer "not available" (features/progression/challenges.c)
     {"nametag_dots", 1}, // far and off-screen players as dots (ReSkate nametag_dots)
     // Replay keyframe smoothing (features/replay/key_smooth.c): the session rebuild hook and two component slot swaps, at boot.
     // Untested on console. Smoothness kept as the menu value key_smooth_amount.
