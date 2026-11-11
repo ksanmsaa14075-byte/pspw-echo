@@ -220,6 +220,8 @@ static int deliver_one(const uint64_t delegate[2]) {
         if (g_categories[c].count > 0) {
             snprintf(cat_icons[c], sizeof(cat_icons[c]), "baseitem:%s", g_tiles[g_categories[c].first].icon_key);
             set_string(p + 0x50, cat_icons[c]);
+            rs_log("OrbiSkate: objects: tab %d '%s' (%s) icon %s, %d tile(s)", c, g_categories[c].title, g_categories[c].id, cat_icons[c],
+                   g_categories[c].count);
         } else
             set_string(p + 0x50, NULL);
         for (int t = 0; t < g_categories[c].count; t++) {
