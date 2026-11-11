@@ -167,6 +167,20 @@ static int browser_layout(char titles[][96]) {
 
 // ---- Service DTOs read by the native parser (rs_object_parse 0x2499480): category 0xb0, subcategory 0x70,
 // strings {data, u32 size, u32 capacity | 1 << 31, allocator} (heap form), an empty one as an empty short string.
+// The game has no localised title for the bk* asset categories: show a readable one instead of the raw id.
+static const char *pretty_title(const char *id, const char *fallback) {
+    static const char *const k[][2] = {
+        {"bkinteractive", "Interactive"}, {"bkledges", "Ledges"},       {"bkpads", "Pads"},
+        {"bkprops", "Props"},             {"bkpropsfurniture", "Furniture"}, {"bkpropshome", "Home"},
+        {"bkpropsindustrial", "Industrial"}, {"bkrails", "Rails"},       {"bkramps", "Ramps"},
+        {"bkstairs", "Stairs"},           {"bkvert", "Vert"},
+    };
+    for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
+        if (!strcmp(id, k[i][0]))
+            return k[i][1];
+    return fallback;
+}
+
 static void set_string(uint8_t *p, const char *s) {
     size_t n = s ? strlen(s) : 0;
     memset(p, 0, 0x18);
@@ -213,12 +227,19 @@ static int deliver_one(const uint64_t delegate[2]) {
         uint8_t *p = cats + (size_t)c * RS_CATEGORY_SIZE;
         set_string(p, g_categories[c].id);
         *(uint32_t *)(p + 0x18) = djb2(g_categories[c].id);
-        set_string(p + 0x20, g_categories[c].title);
+        set_string(p + 0x20, pretty_title(g_categories[c].id, g_categories[c].title));
         set_string(p + 0x38, NULL);
         // The cache's icons are cdn:/ links (text offline): the tab shows its first tile's thumbnail instead (ReSkate does the same),
         // else every tab draws the game's empty-icon placeholder.
         if (g_categories[c].count > 0) {
-            snprintf(cat_icons[c], sizeof(cat_icons[c]), "baseitem:%s", g_tiles[g_categories[c].first].icon_key);
+            // These two categories' first tile has no thumbnail in the game data (black tile with its name, tab shows the missing-icon
+            // cross on console 2026-11-11): borrow one that has.
+            const char *key = g_tiles[g_categories[c].first].icon_key;
+            if (!strcmp(g_categories[c].id, "bkinteractive"))
+                key = "own_bkinteractive_generic_fasttravelflag_00001";
+            else if (!strcmp(g_categories[c].id, "bkprops"))
+                key = "own_bkpropsfurniture_generic_benchpark01_long_00002";
+            snprintf(cat_icons[c], sizeof(cat_icons[c]), "baseitem:%s", key);
             set_string(p + 0x50, cat_icons[c]);
             rs_log("OrbiSkate: objects: tab %d '%s' (%s) icon %s, %d tile(s)", c, g_categories[c].title, g_categories[c].id, cat_icons[c],
                    g_categories[c].count);
