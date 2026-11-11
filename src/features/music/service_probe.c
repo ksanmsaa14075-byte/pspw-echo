@@ -38,7 +38,7 @@ static void try_symbols(int32_t handle, const char *label) {
 
 // Writes each readable segment of the module to /data/OrbiSkate/modules/<name>.seg<i> (read-only on the game's memory), so the exports'
 // signatures can be worked out offline in IDA. The files are the system's own code: they stay on the console and out of git.
-static void dump_segments(const OrbisKernelModuleInfo *info) {
+__attribute__((unused)) static void dump_segments(const OrbisKernelModuleInfo *info) {
     sceKernelMkdir("/data/OrbiSkate/modules", 0777);
     for (uint32_t i = 0; i < info->segmentCount && i < 4; i++) {
         const OrbisKernelModuleSegmentInfo *sg = &info->segmentInfo[i];
@@ -56,6 +56,31 @@ static void dump_segments(const OrbisKernelModuleInfo *info) {
             sceKernelClose(fd);
         rs_log("OrbiSkate: music service: dump %s base %p size 0x%x prot %d: %zu bytes (fd %d)", path, sg->address, (unsigned)sg->size,
                (int)sg->prot, done, fd);
+    }
+}
+
+// First guarded calls (disassembly of the dump, notes/re/music_ps4_service.md): both exports are thin wrappers over a singleton and
+// return error codes (0x812f0001 = not initialised, 0x812f0004 = null out) instead of crashing. Initialize() takes no argument.
+// Each call is logged BEFORE it runs, so a crash is attributable. The out buffer is oversized and zeroed: its layout is unknown.
+static void call_player_service(int32_t handle) {
+    void *init = NULL, *status = NULL;
+    sceKernelDlsym(handle, "sceMusicPlayerServiceInitialize", &init);
+    sceKernelDlsym(handle, "sceMusicPlayerServiceGetCurrentPlayStatus", &status);
+    if (!init || !status)
+        return;
+    rs_log("OrbiSkate: music service: calling sceMusicPlayerServiceInitialize()");
+    int32_t rc = ((int32_t (*)(void))init)();
+    rs_log("OrbiSkate: music service: Initialize -> 0x%x", (unsigned)rc);
+    static uint8_t buf[4096];
+    memset(buf, 0, sizeof(buf));
+    rs_log("OrbiSkate: music service: calling GetCurrentPlayStatus(buf)");
+    rc = ((int32_t (*)(void *))status)(buf);
+    rs_log("OrbiSkate: music service: GetCurrentPlayStatus -> 0x%x", (unsigned)rc);
+    for (int r = 0; r < 8; r++) {
+        const uint8_t *b = buf + r * 32;
+        rs_log("OrbiSkate: music service: out+%03x: %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x",
+               r * 32, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15], b[16], b[17],
+               b[18], b[19], b[20], b[21], b[22], b[23], b[24], b[25], b[26], b[27], b[28], b[29], b[30], b[31]);
     }
 }
 
@@ -80,7 +105,8 @@ static void *probe_thread(void *arg) {
             continue;
         rs_log("OrbiSkate: music service: module '%s' handle %d", info.name, h);
         try_symbols(h, info.name);
-        dump_segments(&info);
+        if (strstr(info.name, "MusicPlayerService"))
+            call_player_service(h);
     }
     rs_log("OrbiSkate: music service: %d modules found by handle", loaded);
     rs_log("OrbiSkate: music service: probe done");
