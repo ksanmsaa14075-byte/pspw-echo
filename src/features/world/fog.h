@@ -32,12 +32,33 @@ typedef struct {
     float cloud_opacity;  /* Sky.CloudLayer1AlphaMul and CloudLayer2AlphaMul */
     float wind_strength;  /* Wind.WindStrength */
     float wind_turbulence; /* Wind.TurbulenceMultiplier */
+    /* More multipliers (same order as k_atm_keys in fog.c, RS_ATM_MULTIPLIERS in all, 1 = the level's). */
+    float sun_scale;                  /* Sky.SunScale */
+    float cloud_altitude;             /* Sky.CloudLayer1Altitude and CloudLayer2Altitude */
+    float cloud_thickness;            /* Sky.CloudLayer1Thickness and CloudLayer2Thickness */
+    float cloud_tile;                 /* Sky.CloudLayer1TileFactor and CloudLayer2TileFactor */
+    float cloud_light;                /* Sky.CloudLayer1SunLightIntensity and CloudLayer2SunLightIntensity */
+    float cloud_ambient;              /* Sky.CloudLayer1AmbientLightIntensity and CloudLayer2AmbientLightIntensity */
+    float wind_variation;             /* Wind.WindVariationMultiplier */
+    float wind_variation_rate;        /* Wind.WindVariationRateMultiplier */
+    float wind_micro_variation;       /* Wind.WindMicroVariationMultiplier */
+    float wind_oscillation_amplitude; /* Wind.WindOscillationAmplitude */
+    float wind_oscillation_frequency; /* Wind.WindOscillationFrequency */
+    float wind_turbulence_scale;      /* Wind.TurbulenceScale */
+    float wind_dir_variation;         /* Wind.WindDirectionVariationMultiplier */
+    float wind_direction;             /* Wind.WindDirection in degrees (ReSkate wind_direction, 0..360), -1 = the level's own */
 } RsAtmosphereSettings;
+#define RS_ATM_MULTIPLIERS 19
+#define RS_ATMOSPHERE_DEFAULTS                                                                                               \
+    {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, -1.0f}
 
-enum { RS_ENV_FOG, RS_ENV_SKY, RS_ENV_WIND };
+/* RS_ENV_FILMIC: the Filmic components, config key `filmic` (default 1). rs_chromatic_mode() is the chromatic aberration choice
+ * (ReSkate pp_chromatic): 0 the level's own, 1 off, 2 on; notes/re/world_filmic.md. */
+enum { RS_ENV_FOG, RS_ENV_SKY, RS_ENV_WIND, RS_ENV_FILMIC };
 
 RsFogSettings *rs_fog_settings(void);
 RsAtmosphereSettings *rs_atmosphere_settings(void);
+volatile int *rs_chromatic_mode(void); /* menu thread: 0 the level's own, 1 off, 2 on */
 void rs_fog_save(void); /* menu thread: keeps the fog and atmosphere settings in menu.ini (only the changed ones are written) */
 void rs_fog_fill_status(int kind, RsFogStatus *out); /* kind: RS_ENV_* */
 /* Client tick, game thread, every tick. */
