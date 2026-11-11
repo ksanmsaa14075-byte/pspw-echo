@@ -62,10 +62,43 @@ Read in the two set_field switches (component offset = cache offset + 0x40 sky /
 | Wind.TurbulenceMultiplier | `0xbff3190b` | `0x4c` | 4 | `u16 0x62` | `0x100` |
 
 Sky mask ids `0xd421d5af - g` write groups 0..3 at `0x1f0`, `0x290`, `0x1e0`, `0x298`. Wind has one group, a `u16` at
-`0x62`, written by `0xd421d5af`; each wind field set also ORs `0x400` into the dirty `u16` at `0x60`. The other eight Wind
-fields and the remaining Sky fields (`atmosphere.h`) are not wired yet: the menu only exposes the six multipliers above.
+`0x62`, written by `0xd421d5af`; each wind field set also ORs `0x400` into the dirty `u16` at `0x60`.
+
+### More fields (added 2026-11-11, `probable`, not tested on console)
+
+Read in the same two set_field switches; hash, component offset, mask group and bit all equal PC `atmosphere.h` (the Sky
+cloud-2 tile factor is `0x1f8`, as PC: its store is `rsi+0x1b8` in the cache). The menu exposes each as a multiplier (x0..5) of
+the level's value; Wind.WindDirection is an absolute angle in degrees (0..360, -1 the level's own) as ReSkate's `wind_direction`.
+
+| Field | Hash | Offset | Mask group | Bit |
+|---|---|---|---|---|
+| Sky.SunScale | `0x83ae3355` | `0x220` | 0 | `0x2000` |
+| Sky.CloudLayer1Altitude | `0x7ad9af56` | `0x2b0` | 1 | `0x2` |
+| Sky.CloudLayer2Altitude | `0x775fd355` | `0x214` | 1 | `0x8000` |
+| Sky.CloudLayer1Thickness | `0x81b98690` | `0x27c` | 1 | `0x4000` |
+| Sky.CloudLayer2Thickness | `0x57d9b473` | `0x28c` | 1 | `0x10000000` |
+| Sky.CloudLayer1TileFactor | `0x4412351f` | `0x248` | 1 | `0x4` |
+| Sky.CloudLayer2TileFactor | `0x9dfca59c` | `0x1f8` | 1 | `0x10000` |
+| Sky.CloudLayer1SunLightIntensity | `0x6c30401f` | `0x1d8` | 1 | `0x20` |
+| Sky.CloudLayer2SunLightIntensity | `0x2eebddbc` | `0x1b0` | 1 | `0x80000` |
+| Sky.CloudLayer1AmbientLightIntensity | `0x543001af` | `0x2d0` | 1 | `0x80` |
+| Sky.CloudLayer2AmbientLightIntensity | `0x3a9a798c` | `0x20c` | 1 | `0x200000` |
+| Wind.WindDirection | `0xbb9fa0d4` | `0x40` | 0 | `0x1` |
+| Wind.WindDirectionVariationMultiplier | `0x1995362e` | `0x54` | 0 | `0x2` |
+| Wind.WindVariationMultiplier | `0x5543330b` | `0x58` | 0 | `0x8` |
+| Wind.WindVariationRateMultiplier | `0x9993e529` | `0x50` | 0 | `0x10` |
+| Wind.WindMicroVariationMultiplier | `0x463725d1` | `0x38` | 0 | `0x20` |
+| Wind.WindOscillationAmplitude | `0x62d41de3` | `0x48` | 0 | `0x40` |
+| Wind.WindOscillationFrequency | `0x8b89cdfe` | `0x3c` | 0 | `0x80` |
+| Wind.TurbulenceScale | `0x044bbbf8` | `0x44` | 0 | `0x200` |
+
+Menu.ini keys: `sun_scale`, `cloud_altitude`, `cloud_thickness`, `cloud_tile`, `cloud_light`, `cloud_ambient`, `wind_variation`,
+`wind_variation_rate`, `wind_micro`, `wind_osc_amplitude`, `wind_osc_frequency`, `wind_turb_scale`, `wind_dir_variation`,
+`wind_direction`. `RS_VALUE_MAX` went from 64 to 128 in `src/core/config.c` for them.
 
 ## Not found / not done
 
 - Colour grading: ReSkate has no colour grading control either.
-- Chromatic aberration (Filmic component): not located on PS4 (`world_post_processing.md`).
+- Chromatic aberration (Filmic component): found, `world_filmic.md`.
+- Not ported: ReSkate's SkyType rule for LuminanceScale and the physical-atmosphere fields (`atmosphere.h` Sky entries beyond
+  the table above); the menu shows multipliers only, no per-layer split.

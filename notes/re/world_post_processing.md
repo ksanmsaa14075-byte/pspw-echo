@@ -25,10 +25,10 @@ Renamed in IDA: `rs_GlobalPostProcessSettings_type` with the `addr::` comment; c
 
 ## Not found / not ported
 
-- Chromatic aberration: ReSkate filters the `DingoVideoFilterRenderPass` mask (`+0x890`) and the Filmic components
-  (`filmic_vtable`, property setter). The PS4 string `ChromaticAberrationEnable` (`0xa572ad3`) is used by `sub_28FC620`
-  (another class, the same one that names VignetteEnable / FilmGrainEnable at `0x28fd62c` / `0x28fdaec`: probably the
-  Filmic component data). Not located: drop it from the first port.
+- Chromatic aberration: found since, in the Filmic component (not in GlobalPostProcessSettings): `world_filmic.md`
+  (`filmic_vtable` `0xbdf2150`, property setter `0x97e13c0`, field `0x2ae38bab`). The MAP > POST PROCESSING row uses it.
+  The `DingoVideoFilterRenderPass` mask (`+0x890`) is PC-only. The PS4 string `ChromaticAberrationEnable` (`0xa572ad3`)
+  in `sub_28FC620` is another class and was a dead end.
 - Whether the PS4 renderer re-reads the settings after a `DdcDirtyVersion` bump is not checked in the code (PC: the renderer
   settings service caches by that version). The console test settles it.
 

@@ -1489,7 +1489,20 @@ static void draw_map_page(void) {
                 else if (!ready)
                     not_yet(r.label, "Waiting for the game's post process settings.");
             }
-            note("Chromatic aberration is not found on PS4 yet.");
+            // Chromatic aberration lives in the Filmic component (notes/re/world_filmic.md), not in the post process settings.
+            RsFogStatus filmic = {};
+            rs_fog_fill_status(RS_ENV_FILMIC, &filmic);
+            if (!cfg_enabled("filmic"))
+                not_yet("Chromatic aberration", "Filmic tracking is off (filmic=0).");
+            else if (!filmic.hooked)
+                not_yet("Chromatic aberration", "Filmic components not hooked, see the log.");
+            else {
+                volatile int *chromatic = rs_chromatic_mode();
+                int mode = *chromatic;
+                if (choice_row("Chromatic aberration", "The colour fringing at the edges of the image. Load a map after the first boot. Untested on console.",
+                               mode, k_pp, 3))
+                    *chromatic = mode;
+            }
         }
         end_card();
         // The fog part of ReSkate's atmosphere menu: its fog and fog_distance controls, and the fog colour.
@@ -1542,6 +1555,19 @@ static void draw_map_page(void) {
             {"Cloud opacity", "Opacity of both cloud layers.", "##cloud-opacity", offsetof(RsAtmosphereSettings, cloud_opacity)},
             {"Wind strength", "Wind strength (trees, flags, particles).", "##wind-strength", offsetof(RsAtmosphereSettings, wind_strength)},
             {"Wind turbulence", "Wind turbulence multiplier.", "##wind-turbulence", offsetof(RsAtmosphereSettings, wind_turbulence)},
+            {"Sun scale", "Scale of the sun's light.", "##sun-scale", offsetof(RsAtmosphereSettings, sun_scale)},
+            {"Cloud altitude", "Height of both cloud layers.", "##cloud-altitude", offsetof(RsAtmosphereSettings, cloud_altitude)},
+            {"Cloud thickness", "Thickness of both cloud layers.", "##cloud-thickness", offsetof(RsAtmosphereSettings, cloud_thickness)},
+            {"Cloud tiling", "Texture tiling of both cloud layers.", "##cloud-tile", offsetof(RsAtmosphereSettings, cloud_tile)},
+            {"Cloud sun light", "Sunlight on both cloud layers.", "##cloud-light", offsetof(RsAtmosphereSettings, cloud_light)},
+            {"Cloud ambient light", "Ambient light on both cloud layers.", "##cloud-ambient", offsetof(RsAtmosphereSettings, cloud_ambient)},
+            {"Wind variation", "Wind variation multiplier.", "##wind-variation", offsetof(RsAtmosphereSettings, wind_variation)},
+            {"Wind variation rate", "How fast the wind varies.", "##wind-variation-rate", offsetof(RsAtmosphereSettings, wind_variation_rate)},
+            {"Wind micro variation", "Small, quick wind variations.", "##wind-micro", offsetof(RsAtmosphereSettings, wind_micro_variation)},
+            {"Wind oscillation amplitude", "Amplitude of the wind oscillation.", "##wind-osc-amplitude", offsetof(RsAtmosphereSettings, wind_oscillation_amplitude)},
+            {"Wind oscillation frequency", "Frequency of the wind oscillation.", "##wind-osc-frequency", offsetof(RsAtmosphereSettings, wind_oscillation_frequency)},
+            {"Wind turbulence scale", "Size of the wind turbulence.", "##wind-turb-scale", offsetof(RsAtmosphereSettings, wind_turbulence_scale)},
+            {"Wind direction variation", "How much the wind direction wanders.", "##wind-dir-variation", offsetof(RsAtmosphereSettings, wind_dir_variation)},
         };
         bool atm_changed = false;
         for (const auto &r : k_atm_rows) {
@@ -1550,8 +1576,11 @@ static void draw_map_page(void) {
             slider_float(r.id, v, 0.0f, 5.0f, "x%.2f", 0.05);
             atm_changed |= *v != 1.0f;
         }
+        field("Wind direction", "Wind direction in degrees, 0 to 360. -1 is the level's own.");
+        slider_float("##wind-direction", &atm->wind_direction, -1.0f, 360.0f, "%.0f deg", 1.0);
+        atm_changed |= atm->wind_direction >= 0.0f;
         if (primary_button("RESTORE DEFAULTS##atmosphere", atm_changed, "Sky and wind back to the level's own values."))
-            *atm = RsAtmosphereSettings{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+            *atm = RsAtmosphereSettings RS_ATMOSPHERE_DEFAULTS;
         char atm_line[128];
         if (!cfg_enabled("atmosphere"))
             snprintf(atm_line, sizeof(atm_line), "off (atmosphere=0)");
