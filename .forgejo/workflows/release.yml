@@ -101,7 +101,7 @@ jobs:
           BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.' "$VERSION")"
           BODY="$BODY"$'\n\n'"$(cat changelog.md)" # apart: $(...) drops the trailing newlines
           ID="$(api -X POST \
-            -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":true}' \
+            -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":false}' \
               "$GITHUB_REF_NAME" "$VERSION" "$(json_str <<<"$BODY")")" \
             "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
           upload "$ID" build/1.29/orbiskate.prx orbiskate.prx
@@ -112,7 +112,7 @@ jobs:
           if [ -z "$CH" ]; then
             CH_BODY="Moving release: its updates.txt names the newest OrbiSkate build, replaced at every release. The plugin reads it at start (src/features/update/update.c). The tag is not a source state."
             CH="$(api -X POST \
-              -d "$(printf '{"tag_name":"update","name":"OrbiSkate update channel","body":%s,"prerelease":true}' "$(json_str <<<"$CH_BODY")")" \
+              -d "$(printf '{"tag_name":"update","name":"OrbiSkate update channel","body":%s,"prerelease":false}' "$(json_str <<<"$CH_BODY")")" \
               "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
             echo "created the update channel release"
           fi

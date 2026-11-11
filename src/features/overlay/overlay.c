@@ -1739,6 +1739,7 @@ static void *overlay_thread(void *arg) {
     if (rc2 != 0)
         return NULL;
     uint32_t flips = 0, shown = 0, tries = 0, gpu_tries = 0;
+    int dumped = 0;
     uint64_t total_us = 0, worst_us = 0; // time spent in draw_ui per flip (closed menu: ~0)
     uint64_t rate_t0 = sceKernelGetProcessTime();
     uint32_t rate_flips = 0;
@@ -1785,6 +1786,24 @@ static void *overlay_thread(void *arg) {
                     g_detected = 0; // that guess is only validated on a base PS4: let the picture choose (the 4K layout is solved, pixel_offset)
                 rs_log("OrbiSkate: overlay: first layout %s gpu %d (neo mode %d), %ux%u pitch %u", g_layout.valid ? "set" : "FAILED", neo,
                        sceKernelIsNeoMode(), g_attr.width, g_attr.height, g_attr.pixelPitch);
+            } else if (!dumped && flips >= 300 && overlay_menu_open() && g_world_ready && cfg_enabled("display_dump")) {
+                // Raw display dump, once per boot, at the first menu opening in a scene with detail (a loading screen would be useless), whatever the
+                // resolution: for working a display layout out offline (the PS4 Pro 4K one was solved this way, 2026-10-27). One file per size.
+                dumped = 1;
+                char path[96];
+                snprintf(path, sizeof(path), "/data/OrbiSkate/display_dump_%ux%u.raw", g_attr.width, g_attr.height);
+                int32_t fd = sceKernelOpen(path, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+                size_t total = (size_t)g_attr.pixelPitch * g_attr.height * 4, done = 0;
+                while (fd >= 0 && done < total) {
+                    int64_t w = sceKernelWrite(fd, g_buffers[cur] + done, total - done > (1u << 20) ? (1u << 20) : total - done);
+                    if (w <= 0)
+                        break;
+                    done += (size_t)w;
+                }
+                if (fd >= 0)
+                    sceKernelClose(fd);
+                rs_log("OrbiSkate: overlay: raw display dump %zu of %zu bytes to %s (fd %d), %ux%u pitch %u format 0x%x tmode %d neo %d", done, total, path, fd,
+                       g_attr.width, g_attr.height, g_attr.pixelPitch, (unsigned)g_attr.format, (int)g_attr.tmode, (int)sceKernelIsNeoMode());
             } else if (!g_detected && g_attr.tmode != 1 && flips >= 120 && flips % 60 == 0 && tries < 120) { // check it once the picture has detail
                 tries++;
                 g_detected = detect_tiling(g_buffers[cur]);
