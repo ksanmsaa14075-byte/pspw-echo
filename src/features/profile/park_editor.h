@@ -5,7 +5,8 @@
 
 // BUILD > PARK EDITOR (park_editor=1): ReSkate's Extension/Objects/ParkEditor, first stage. Edits the saved objects of the
 // current map from the controller: select, move, rotate, snap, duplicate at the skater, delete, undo. Each edit is a server
-// delete then a server create of the object (placements_edit), not ReSkate's native move. Offline only.
+// delete then a server create of the object (placements_edit), not ReSkate's native move. Offline only. Sets can be named and kept
+// as files (/data/OrbiSkate/object_sets/<name>.set); AT VIEW picks by the camera centre ray (notes/re/objects_park_editor.md).
 
 enum {
     PARK_EDIT_SELECT,    // id
@@ -17,9 +18,15 @@ enum {
     PARK_EDIT_DUPLICATE, // a copy of the selected object at the skater's feet
     PARK_EDIT_DELETE,
     PARK_EDIT_UNDO,
-    PARK_EDIT_SET_SAVE,  // a: radius (m) around the selected object; saved in memory, relative to it
-    PARK_EDIT_SET_PLACE, // the saved set, its anchor at the skater's feet, one object per tick
+    PARK_EDIT_SET_SAVE,  // a: radius (m) around the selected object, relative to it; named (park_editor_request_set) = also a file
+    PARK_EDIT_SET_PLACE, // the set in memory, its anchor at the skater's feet, one object per tick
+    PARK_EDIT_SET_LOAD,  // name: the file /data/OrbiSkate/object_sets/<name>.set becomes the set in memory
+    PARK_EDIT_SET_DELETE, // name: remove that file
+    PARK_EDIT_PICK,      // the object whose origin is nearest the view's centre ray (the origin is not the whole object)
 };
+
+#define PARK_EDITOR_SETS 32
+#define PARK_EDITOR_SET_NAME 48
 
 #define PARK_EDITOR_ROWS 48
 typedef struct {
@@ -30,6 +37,9 @@ typedef struct {
 } ParkEditorRow;
 typedef struct {
     int available, busy, undo_count, set_count;
+    int set_names;                              // files in the sets folder
+    char sets[PARK_EDITOR_SETS][PARK_EDITOR_SET_NAME];
+    char set_name[PARK_EDITOR_SET_NAME];        // the set in memory came from / was saved as this file ("" = unsaved)
     int count, total; // rows shown (nearest first), objects on the map
     char map[16], status[128];
     uint64_t selected;
@@ -40,4 +50,6 @@ typedef struct {
 // Any thread (menu). The client tick refreshes the view while the page keeps asking for it.
 void park_editor_view(ParkEditorView *out);
 void park_editor_request(int op, uint64_t id, float a, float b, float c);
-void park_editor_tick(void); // client tick
+// A set operation with a name (1-47 letters, digits, space, '_' or '-'); the name is checked by the tick.
+void park_editor_request_set(int op, const char *name, float a);
+void park_editor_tick(uint64_t client); // client tick

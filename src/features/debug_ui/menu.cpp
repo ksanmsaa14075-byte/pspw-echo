@@ -735,7 +735,8 @@ static void draw_home_page(void) {
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
                  IME_FOR_CONSOLE, IME_FOR_ITEMS,
                  IME_FOR_RIP, // IME_FOR_RIP + i: s_rip_edit[i]
-                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH };
+                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH, IME_FOR_SET_NAME };
+static float s_set_radius;                  // BUILD > PARK EDITOR: the radius SAVE SET asked with, kept while the keyboard is up
 static char s_challenge_search[65], s_mission_search[65]; // PROGRESS search fields (system keyboard)
 static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
 static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
@@ -806,6 +807,8 @@ static bool keyboard_running(void) {
             snprintf(s_challenge_search, sizeof(s_challenge_search), "%s", text);
         else if (s_ime_for == IME_FOR_MISSION_SEARCH)
             snprintf(s_mission_search, sizeof(s_mission_search), "%s", text);
+        else if (s_ime_for == IME_FOR_SET_NAME && text[0])
+            park_editor_request_set(PARK_EDIT_SET_SAVE, text, s_set_radius);
     }
     wipe(text, sizeof(text));
     s_ime_for = IME_FOR_NONE;
@@ -1600,6 +1603,8 @@ static void draw_park_editor(void) {
     static ParkEditorView view;
     static float s_step = 0.5f, s_angle = 15.0f;
     char buf[160];
+    static int s_delete_armed;
+    keyboard_running(); // a typed set name goes to park_editor_request_set
     begin_card("PARK EDITOR", "Untested on console");
     cfg_toggle("Park editor", "Move, turn, copy and delete the objects you placed (park_editor). Offline only.", "park_editor");
     if (!cfg_enabled("park_editor") || !cfg_enabled("local_placements")) {
@@ -1628,14 +1633,18 @@ static void draw_park_editor(void) {
         info_row("Last", view.status);
     const bool on = view.selected != 0 && !view.busy;
     {
-        const RowButton b[3] = {{"< PREVIOUS", view.total > 0, false, "Select the next object closer to your skater."},
+        const RowButton b[4] = {{"< PREVIOUS", view.total > 0, false, "Select the next object closer to your skater."},
                                 {"NEAREST", view.total > 0, false, "Select the object nearest your skater."},
-                                {"NEXT >", view.total > 0, false, "Select the next object farther from your skater."}};
-        const int hit = button_row("pe-select", b, 3);
+                                {"NEXT >", view.total > 0, false, "Select the next object farther from your skater."},
+                                {"AT VIEW", view.total > 0, false,
+                                 "Select the object whose origin is under the centre of the camera (move the camera with the Freecam, then open the menu)."}};
+        const int hit = button_row("pe-select", b, 4);
         if (hit == 0 || hit == 2)
             park_editor_request(PARK_EDIT_CYCLE, 0, hit ? 1.0f : -1.0f, 0, 0);
         if (hit == 1)
             park_editor_request(PARK_EDIT_NEAREST, 0, 0, 0, 0);
+        if (hit == 3)
+            park_editor_request(PARK_EDIT_PICK, 0, 0, 0, 0);
     }
     field("Step", "How far one move goes, and the snap grid.");
     slider_float("##pe-step", &s_step, 0.05f, 5.0f, "%.2f m", 0.05);
@@ -1680,15 +1689,44 @@ static void draw_park_editor(void) {
     {
         char label[48];
         snprintf(label, sizeof(label), "PLACE SET (%d)", view.set_count);
-        const RowButton b[2] = {{"SAVE SET", on, false, "Save the selected object and the ones within the step distance as a set."},
-                                {label, view.set_count > 0 && !view.busy, false, "Place the saved set where your skater stands."}};
-        const int hit = button_row("pe-set", b, 2);
-        if (hit == 0)
-            park_editor_request(PARK_EDIT_SET_SAVE, 0, s_step * 4.0f, 0, 0);
+        const RowButton b[3] = {{"SAVE SET", on, false, "Save the selected object and the ones within four steps as a named set (a file in /data/OrbiSkate/object_sets)."},
+                                {"KEEP IN MEMORY", on, false, "The same, without a name or a file: lost at restart."},
+                                {label, view.set_count > 0 && !view.busy, false, "Place the set in memory where your skater stands."}};
+        const int hit = button_row("pe-set", b, 3);
+        if (hit == 0) {
+            s_set_radius = s_step * 4.0f;
+            open_keyboard(IME_FOR_SET_NAME, "Set name", view.set_name, PARK_EDITOR_SET_NAME - 1);
+        }
         if (hit == 1)
+            park_editor_request(PARK_EDIT_SET_SAVE, 0, s_step * 4.0f, 0, 0);
+        if (hit == 2)
             park_editor_request(PARK_EDIT_SET_PLACE, 0, 0, 0, 0);
     }
     note("Each edit removes the object and places it again: it can take a moment to show.");
+    end_card();
+    begin_card("SAVED SETS", "/data/OrbiSkate/object_sets");
+    if (!view.set_names)
+        note("No saved set yet: select an object and press SAVE SET.");
+    for (int i = 0; i < view.set_names; i++) {
+        char id[64];
+        snprintf(id, sizeof(id), "pe-set-%s", view.sets[i]);
+        const bool loaded = !strcmp(view.sets[i], view.set_name);
+        if (list_row(id, view.sets[i], loaded ? "in memory" : "", loaded, !view.busy)) {
+            park_editor_request_set(PARK_EDIT_SET_LOAD, view.sets[i], 0);
+            s_delete_armed = 0;
+        }
+    }
+    if (view.set_name[0]) {
+        const RowButton b[1] = {{s_delete_armed ? "DELETE: PRESS AGAIN" : "DELETE SET", true, false,
+                                 "Delete the file of the set in memory (it stays in memory)."}};
+        if (button_row("pe-set-delete", b, 1) == 0) {
+            if (s_delete_armed)
+                park_editor_request_set(PARK_EDIT_SET_DELETE, view.set_name, 0);
+            s_delete_armed = !s_delete_armed;
+        }
+    } else
+        s_delete_armed = 0;
+    note("Pick a set to load it, then PLACE SET puts it where your skater stands, on any map.");
     end_card();
     begin_card("OBJECTS", "nearest first");
     if (!view.count)
