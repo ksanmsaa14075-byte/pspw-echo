@@ -71,6 +71,17 @@ static void call_player_service(int32_t handle) {
     rs_log("OrbiSkate: music service: calling sceMusicPlayerServiceInitialize()");
     int32_t rc = ((int32_t (*)(void))init)();
     rs_log("OrbiSkate: music service: Initialize -> 0x%x", (unsigned)rc);
+    // Initialize's 0x812f0003 = the one-time client creation (fcb30) returned non-zero; it keeps that return value at obj+4, obj at
+    // module_base+0x30138 (module base = Initialize export - 0x490). Read-only, bytes of Initialize checked first.
+    {
+        const uint8_t *ip = (const uint8_t *)init;
+        if (ip[0] == 0x55 && ip[1] == 0x48 && ip[2] == 0x89 && ip[3] == 0xe5 && ip[4] == 0x41 && ip[5] == 0x57) {
+            void *obj = *(void *volatile *)((uintptr_t)init - 0x490 + 0x30138);
+            rs_log("OrbiSkate: music service: client object %p, create rc 0x%x", obj, obj ? (unsigned)*(volatile int32_t *)((uintptr_t)obj + 4) : 0u);
+        } else {
+            rs_log("OrbiSkate: music service: Initialize prologue differs, client object not read");
+        }
+    }
     static uint8_t buf[4096];
     memset(buf, 0, sizeof(buf));
     rs_log("OrbiSkate: music service: calling GetCurrentPlayStatus(buf)");
