@@ -45,3 +45,23 @@ needs the user's permission, it is outside the repo) or the PS4 game's data (not
 `{name, offset, kind}` table into `src/build/ps4-1.29/`. Until then the menu row stays NOT YET.
 The data-defined classes of `trainer_classes.inc` (names, defaults, class offsets) are found by a memory scan on PC: not
 ported (a background scan of the game's writable memory, nothing to verify without the console).
+
+## 2026-11-11: how ReSkate gets the names, and the routes left (trainer audit; IDA was not reachable this session)
+**ReSkate's route (read in `Extension/Skater/physics_tuning_model.cpp`, `Engine/Resource/ebx_document.cpp`).** Offline, at startup, from the
+installed PC game's `Data/`: bundle `win32/levels/game/bam_levelroot/bam_levelroot`, EBX `Gameplay/SkatePhysicsTuning`
+(`SkatePhysicsTuningAsset`). The EBX file's RFL2 reflection chunk carries a `hash -> string` name table, and `walk()` pairs each
+field's `dataOffset` (an offset in the in-memory asset) with its name. The names live only in the data file; the running
+game (PC and PS4) has the 32-bit hashes at most. `Extension/Trainer/Test/tuning_dump.cpp` prints exactly the table we need
+(`name <tab> offset <tab> kind <tab> default`).
+Neither `trainer_skate3.inc` nor `trainer_presets.cpp` has an offset: they are keyed by name (`physicsmode.jumpmaxheight`).
+
+**Routes for the console, none usable today:**
+1. *Generate `{name, offset, kind, default}` on the PC from the PC game's `Data/`* with ReSkate's own `read_game_tuning` (the Engine
+   code behind `pc/modmerge` builds on Linux). Needs your OK to read the game's `Data/` outside the repo (CLAUDE.md rule), then a
+   `src/build/ps4-1.29/tuning_table.h`. The PC offsets are only `probable` for the console (34 of 49 accessor offsets matched
+   above, PC is 0.32.2 and the console 1.29): the plugin must compare a few defaults of the table against the live asset
+   (`rs_physics_tuning_asset`) before enabling a dial, and refuse the whole table on a mismatch.
+2. *Read the console's own EBX at run time* (TOC + CAS + Oodle + RFL2 parser inside the plugin): heavy, nothing verifiable here.
+3. *Match runtime TypeInfo field hashes* (the asset's `+8` type info): needs IDA to read the console's FieldInfo layout and to prove the
+   hash function against one known field. Not done (earlier hash searches only tried 5381 xor/add and FNV on whole names).
+Until route 1 is chosen, SANDBOX > TUNE > "Presets and dials" stays NOT YET.
