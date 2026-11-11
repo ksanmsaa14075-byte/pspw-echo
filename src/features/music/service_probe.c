@@ -36,6 +36,29 @@ static void try_symbols(int32_t handle, const char *label) {
     }
 }
 
+// Writes each readable segment of the module to /data/OrbiSkate/modules/<name>.seg<i> (read-only on the game's memory), so the exports'
+// signatures can be worked out offline in IDA. The files are the system's own code: they stay on the console and out of git.
+static void dump_segments(const OrbisKernelModuleInfo *info) {
+    sceKernelMkdir("/data/OrbiSkate/modules", 0777);
+    for (uint32_t i = 0; i < info->segmentCount && i < 4; i++) {
+        const OrbisKernelModuleSegmentInfo *sg = &info->segmentInfo[i];
+        char path[320];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/modules/%s.seg%u", info->name, (unsigned)i);
+        int32_t fd = sceKernelOpen(path, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+        size_t done = 0;
+        while (fd >= 0 && done < sg->size) {
+            int64_t w = sceKernelWrite(fd, (const uint8_t *)sg->address + done, sg->size - done > 65536u ? 65536u : sg->size - done);
+            if (w <= 0)
+                break;
+            done += (size_t)w;
+        }
+        if (fd >= 0)
+            sceKernelClose(fd);
+        rs_log("OrbiSkate: music service: dump %s base %p size 0x%x prot %d: %zu bytes (fd %d)", path, sg->address, (unsigned)sg->size,
+               (int)sg->prot, done, fd);
+    }
+}
+
 static void *probe_thread(void *arg) {
     (void)arg;
     // Only MUSIC_PLAYER_SERVICE (0xDD): it loads fine and pulls in libSceMusicCoreServerClientJsEx. CUSTOM_MUSIC_CORE (0xE6) must NOT
@@ -57,6 +80,7 @@ static void *probe_thread(void *arg) {
             continue;
         rs_log("OrbiSkate: music service: module '%s' handle %d", info.name, h);
         try_symbols(h, info.name);
+        dump_segments(&info);
     }
     rs_log("OrbiSkate: music service: %d modules found by handle", loaded);
     rs_log("OrbiSkate: music service: probe done");
