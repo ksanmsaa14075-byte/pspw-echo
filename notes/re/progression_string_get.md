@@ -83,3 +83,8 @@ Fix instead, in `rs_model_write`, which is already hooked (`notes/re/skater_scor
 `const char *`, as `challenges.c` publishes. When the name member (`0x0002`) carries an `ID_TRICK_` key that misses in
 `rs_string_get(hash, &db, 0)`, the value published becomes the key without the repeated side (if the table has it), else its key
 words. Each key is worked out once (a table of 64 entries) and keeps its pointer for the whole run.
+
+### Console test of 2026-11-12 (build 7025f41): validé console
+
+Lu dans le log: `trick names: 'ID_TRICK_BSBONELESSBACKGRAB' not in the string table, published as 'ID_TRICK_BONELESSBACKGRAB'`.
+The user saw "BS Fastplant" in the game's ticker: the key without the repeated side exists in the table.
