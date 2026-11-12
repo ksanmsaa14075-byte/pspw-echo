@@ -521,24 +521,9 @@ static int publish(set_transform_fn set_transform, const float *head, const floa
     return 1;
 }
 
-// Off the board the game writes no camera height, so the R3 cycle (native_settings.c) never runs: R3 alone then toggles first person
-// itself, otherwise first person kept from the board could never be left on foot.
-static void foot_toggle(void) {
-    static uint32_t last;
-    uint32_t now = overlay_pad_raw();
-    int press = (now & 0x6) == 0x4 && !(last & 0x4); // R3 without L3 (L3+R3 is the menu combo)
-    last = now;
-    if (press && cfg_enabled("first_person_cycle") && cfg_enabled("first_person") && !overlay_menu_open() && !g_set.board_only &&
-        g_world_ready && rs_first_person_on_foot()) {
-        g_on = !g_on;
-        rs_log("OrbiSkate: [+%lu ms] first person: R3 on foot, %s", elapsed_ms(), g_on ? "on" : "off");
-    }
-}
-
 void rs_first_person_tick(uint64_t client) {
     if (!g_loaded)
         load_saved();
-    foot_toggle();
     int want = g_on && g_world_ready && cfg_enabled("first_person") && !(g_set.board_only && rs_first_person_on_foot());
     if (!want && !g_active)
         return;

@@ -130,7 +130,10 @@ static int first_person_cycle(int game_high, uint8_t *out_high) {
     if (rs_first_person()) {
         rs_first_person_set(0);
         *out_high = 1;
-    } else if (game_high && cfg_enabled("first_person") && !rs_first_person_on_foot() && !rs_freecam_active()) {
+    } else if (game_high && cfg_enabled("first_person") && !rs_freecam_active() &&
+               !(rs_first_person_on_foot() && rs_first_person_settings()->board_only)) {
+        // Off the board, R3 re-enters first person only when "Third person on foot" (board_only) is off; the single
+        // native cycle path handles R3 on and off the board (ReSkate first_person_cycle.h has no on-foot handler).
         rs_first_person_set(1);
         *out_high = 0;
     } else {
