@@ -266,7 +266,7 @@ void text(Font &f, int x, int y, const std::string &str, Color fg, Color, int ma
 }
 
 // ---- PlayStation button glyphs ----
-// Authentic DualShock colours; the symbol is white on a coloured disc. The d-pad is monochrome.
+// Same look as the in-game imgui menu glyph(): dark disc, thin pastel stroke symbol. The d-pad is two light chevrons.
 static inline float seg_dist(float px, float py, float ax, float ay, float bx, float by) {
     float vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
     float t = (vx * vx + vy * vy) > 0 ? (wx * vx + wy * vy) / (vx * vx + vy * vy) : 0;
@@ -274,67 +274,54 @@ static inline float seg_dist(float px, float py, float ax, float ay, float bx, f
     float dx = px - (ax + t * vx), dy = py - (ay + t * vy);
     return sqrtf(dx * dx + dy * dy);
 }
-// Rounded-rect signed distance (<=0 inside), centre (cx,cy), half extents (hx,hy), corner radius rr.
-static inline float rrect_dist(float px, float py, float cx, float cy, float hx, float hy, float rr) {
-    float qx = fabsf(px - cx) - (hx - rr), qy = fabsf(py - cy) - (hy - rr);
-    float ox = std::max(qx, 0.0f), oy = std::max(qy, 0.0f);
-    return sqrtf(ox * ox + oy * oy) + std::min(std::max(qx, qy), 0.0f) - rr;
-}
 
 static Image make_button(int n, int kind) {
     Image im;
     im.w = im.h = n;
     im.rgba.assign((size_t)n * n * 4, 0);
     const float c = n * 0.5f;
-    const Color white = {236, 239, 244};
-    Color disc{};
+    const Color disc = {32, 32, 34};
+    Color sym = {200, 204, 212}; // d-pad chevrons
     switch (kind) {
-    case BTN_CROSS: disc = {46, 101, 214}; break;    // blue
-    case BTN_CIRCLE: disc = {214, 64, 64}; break;    // red
-    case BTN_TRIANGLE: disc = {52, 178, 150}; break; // teal / mint green
-    case BTN_SQUARE: disc = {214, 96, 170}; break;   // pink
+    case BTN_CROSS: sym = {159, 185, 255}; break;
+    case BTN_CIRCLE: sym = {255, 154, 168}; break;
+    case BTN_SQUARE: sym = {240, 166, 224}; break;
+    case BTN_TRIANGLE: sym = {127, 224, 200}; break;
     default: break;
     }
-    const bool dpad = kind == BTN_DPAD_V || kind == BTN_DPAD_H;
-    const Color dim = {112, 118, 130};
-    const float r = n * 0.45f, hw = n * 0.055f, ir = n * 0.24f; // disc radius, stroke half-width, symbol reach
+    const float r = n * 0.5f, hw = n * 0.045f, ir = n * 0.24f; // disc radius, stroke half-width, symbol reach (menu: size*.24, px(2))
     for (int y = 0; y < n; y++)
         for (int x = 0; x < n; x++) {
             float px = x + 0.5f, py = y + 0.5f;
-            float alpha, symA = 0; // 0..1
-            Color base;
-            if (dpad) {
-                float covV = std::max(0.0f, std::min(1.0f, 0.5f - rrect_dist(px, py, c, c, n * 0.17f, n * 0.46f, n * 0.07f)));
-                float covH = std::max(0.0f, std::min(1.0f, 0.5f - rrect_dist(px, py, c, c, n * 0.46f, n * 0.17f, n * 0.07f)));
-                alpha = std::max(covV, covH);
-                float active = kind == BTN_DPAD_V ? covV : covH; // lit axis is white, the other stays grey
-                base = {(uint8_t)(dim.r + (white.r - dim.r) * active), (uint8_t)(dim.g + (white.g - dim.g) * active),
-                        (uint8_t)(dim.b + (white.b - dim.b) * active)};
-            } else {
-                float d = sqrtf((px - c) * (px - c) + (py - c) * (py - c));
-                alpha = std::max(0.0f, std::min(1.0f, r - d + 0.5f));
-                float sd = 1e9f;
-                if (kind == BTN_CROSS) {
-                    sd = std::min(seg_dist(px, py, c - ir, c - ir, c + ir, c + ir), seg_dist(px, py, c - ir, c + ir, c + ir, c - ir));
-                } else if (kind == BTN_CIRCLE) {
-                    sd = fabsf(d - ir);
-                } else if (kind == BTN_SQUARE) {
-                    float s = ir * 0.9f;
-                    sd = std::min(std::min(seg_dist(px, py, c - s, c - s, c + s, c - s), seg_dist(px, py, c + s, c - s, c + s, c + s)),
-                                  std::min(seg_dist(px, py, c + s, c + s, c - s, c + s), seg_dist(px, py, c - s, c + s, c - s, c - s)));
-                } else if (kind == BTN_TRIANGLE) {
-                    float ax = c, ay = c - ir, bx = c - ir * 0.9f, by = c + ir * 0.6f, dx2 = c + ir * 0.9f, dy2 = c + ir * 0.6f;
-                    sd = std::min(std::min(seg_dist(px, py, ax, ay, bx, by), seg_dist(px, py, bx, by, dx2, dy2)), seg_dist(px, py, dx2, dy2, ax, ay));
-                }
-                symA = std::max(0.0f, std::min(1.0f, hw - sd + 0.5f)) * alpha;
-                base = disc;
-            }
+            float d = sqrtf((px - c) * (px - c) + (py - c) * (py - c));
+            float alpha = std::max(0.0f, std::min(1.0f, r - d + 0.5f));
             if (alpha <= 0)
                 continue;
+            float sd = 1e9f;
+            if (kind == BTN_CROSS) {
+                sd = std::min(seg_dist(px, py, c - ir, c - ir, c + ir, c + ir), seg_dist(px, py, c - ir, c + ir, c + ir, c - ir));
+            } else if (kind == BTN_CIRCLE) {
+                sd = fabsf(d - ir);
+            } else if (kind == BTN_SQUARE) {
+                sd = std::min(std::min(seg_dist(px, py, c - ir, c - ir, c + ir, c - ir), seg_dist(px, py, c + ir, c - ir, c + ir, c + ir)),
+                              std::min(seg_dist(px, py, c + ir, c + ir, c - ir, c + ir), seg_dist(px, py, c - ir, c + ir, c - ir, c - ir)));
+            } else if (kind == BTN_TRIANGLE) {
+                float ax = c, ay = c - ir * 1.1f, bx = c - ir * 1.1f, by = c + ir * 0.8f, dx2 = c + ir * 1.1f, dy2 = c + ir * 0.8f;
+                sd = std::min(std::min(seg_dist(px, py, ax, ay, bx, by), seg_dist(px, py, bx, by, dx2, dy2)), seg_dist(px, py, dx2, dy2, ax, ay));
+            } else if (kind == BTN_DPAD_V || kind == BTN_DPAD_H) {
+                // two chevrons pointing away from the centre: up/down or left/right
+                float u = ir * 0.55f, t = ir * 1.05f, b = ir * 0.45f; // half width, tip distance, base distance
+                float qx = px - c, qy = py - c;
+                if (kind == BTN_DPAD_H)
+                    std::swap(qx, qy);
+                float s = qy < 0 ? -1.0f : 1.0f;
+                sd = std::min(seg_dist(qx, qy, -u, s * b, 0, s * t), seg_dist(qx, qy, 0, s * t, u, s * b));
+            }
+            float symA = std::max(0.0f, std::min(1.0f, hw - sd + 0.5f));
             uint8_t *o = &im.rgba[((size_t)y * n + x) * 4];
-            o[0] = (uint8_t)(base.r + (white.r - base.r) * symA);
-            o[1] = (uint8_t)(base.g + (white.g - base.g) * symA);
-            o[2] = (uint8_t)(base.b + (white.b - base.b) * symA);
+            o[0] = (uint8_t)(disc.r + (sym.r - disc.r) * symA);
+            o[1] = (uint8_t)(disc.g + (sym.g - disc.g) * symA);
+            o[2] = (uint8_t)(disc.b + (sym.b - disc.b) * symA);
             o[3] = (uint8_t)(alpha * 255.0f);
         }
     return im;
