@@ -752,10 +752,12 @@ static void draw_hud(uint8_t *buf) {
     if (!buf || !sh || overlay_menu_open() || rs_hub_pause_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
         return;
     tag_tiles();
-    const int margin = (int)g_attr.width / 48, line = sheet_px(sh->row_h);
+    // Two lines lower than the margin: the scan-out reaches the top row before this write (2026-11-12, SPEED in row 0 still
+    // flickered, AIR and HEIGHT below it did not).
+    const int margin = (int)g_attr.width / 48, line = sheet_px(sh->row_h), top = margin + 2 * line;
     for (int s = 0; s < RS_HUD_ROWS; s++)
         if (sh->width[s] > 0)
-            write_sheet(buf, sh->px + (size_t)s * sh->row_h * RS_UI_W, RS_UI_W, margin, margin + s * line, sh->width[s], sh->row_h);
+            write_sheet(buf, sh->px + (size_t)s * sh->row_h * RS_UI_W, RS_UI_W, margin, top + s * line, sh->width[s], sh->row_h);
 }
 
 // ---- pause-menu pages (features/profile/hub.c), drawn with the menu closed ----
