@@ -7,6 +7,7 @@
 
 #include "core/common.h"
 #include "features/skater/score_hud.h"
+#include <ctype.h>
 #include <math.h>
 
 static volatile int g_feed_on;
