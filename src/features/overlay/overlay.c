@@ -809,8 +809,13 @@ static volatile int g_scene_state; // 0: wanted, 1: read, -1: not available (the
 // 1: hub.c gave our pages the game's own translucent backdrop (a Background_Widget, as ReSkate): the overlay draws only the content.
 static volatile int g_native_backdrop;
 void overlay_page_native_backdrop(int on) { g_native_backdrop = on; }
-static volatile int g_page_focus_known; // hub.c reads the page's focus: a menu over it sets the slot to -1, no button guess
+static volatile int g_page_focus_known; // hub.c reads the page's focus
 void overlay_page_focus_known(int on) { g_page_focus_known = on; }
+// hub.c: a menu covers the page (its focus is -1). Kept apart from the slot: the focus drops to -1 for ~70 ms when the Start popup
+// opens Experimental or Skatepedia, then reads >= 0 again under them; as a slot of -1 it reset the button tracking below and the
+// page came back over those screens, with the controller (0.1.8 report, PS4 Pro).
+static volatile int g_page_covered;
+void overlay_page_covered(int on) { g_page_covered = on; }
 
 const uint32_t *overlay_page_scene(void) { return g_scene_state == 1 ? g_scene : NULL; }
 // The overlay's own backdrop: 1080p and 720p displays. ponytail: on the PS4 Pro's 4K one it would be ~21 MB written a flip, never measured;
@@ -875,7 +880,8 @@ void overlay_page_set(int slot) {
 
 // 1 while the Multiplayer page is up: it takes the controller (pad.c hides the D-pad, face buttons, triggers and sticks from the game).
 int overlay_page_captures(void) {
-    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && g_page_dismissed < 0 && sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US;
+    return (g_page_slot == 0 || g_page_slot == 1) && !g_page_side && !g_page_covered && g_page_dismissed < 0 &&
+           sceKernelGetProcessTime() - g_page_at < RS_PAGE_GRACE_US;
 }
 
 // Scaled display: tile t of the page (t = tile row * g_page_cols + column) from the converted sheet `px`, its pixels where the
@@ -979,12 +985,12 @@ static void page_ui(void) {
         g_page_side++;
     else if (g_page_side && (press & 0x2000u))
         g_page_side--;
-    if (g_page_side)
+    if (g_page_side || g_page_covered)
         slot = -1;
     if (slot < 0) {
         __atomic_store_n(&g_page_front, (page_sheet *)NULL, __ATOMIC_RELEASE);
         g_page_wanted = 0, g_scene_state = 0;
-        if (!g_page_side)
+        if (!g_page_side && !g_page_covered)
             shown_slot = -2;
         return;
     }

@@ -1186,9 +1186,9 @@ static void watch_tabs(Value core) {
             s_covered = covered;
             rs_log("OrbiSkate: [+%lu ms] pause tabs: page %s", elapsed_ms(), covered ? "covered by another menu" : "has the focus again");
         }
-        if (covered)
-            slot = -1;
-    }
+        overlay_page_covered(covered);
+    } else
+        overlay_page_covered(0);
     overlay_page_set(slot);
 }
 
@@ -1327,6 +1327,7 @@ void update_hub_page(void) {
     for_roots(MENU_CORE, watch_tabs);
     if (!g_pause_core_seen && g_last_slot >= 0) { // the pause menu is gone: so is our page
         overlay_page_set(-1);
+        overlay_page_covered(0);
         g_last_slot = -1;
     }
 }
