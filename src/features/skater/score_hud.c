@@ -398,95 +398,98 @@ static void tap(uint64_t handle, uint64_t type, const void *value) {
     push_note(kind, text);
 }
 
+// ---- Trick ticker names (the UI write of a trick name) ----
+
+// The game publishes some trick names as string keys missing from its string table ("ID_TRICK_BSBOOST", "ID_TRICK_BSBONELESS
+// BACKGRAB"); its UI localises them later and shows the raw key: "BS ID TRICK BSBOOST" in the game's ticker (user report 0.1.8).
+// The four key resolvers of the localisation vtable are not on that path (console test 2026-11-12, no call on a miss). So the name
+// is replaced at the write: the key without the repeated side when the table has it ("ID_TRICK_BOOST"), else its key words
+// ("Boost"). Each key is worked out once and kept: the CString published points at that entry for the rest of the run.
+typedef const char *(*string_get_fn)(uint32_t hash, int32_t *database, uint8_t fallback);
+typedef struct {
+    char key[48], out[48];
+    const char *ptr; // the CString value: points at out, or NULL when the key needs nothing
+} name_fix;
+#define NAME_FIXES 64 // ponytail: fixed table, names past the 64th are left alone
+static name_fix g_fixes[NAME_FIXES];
+static int g_fix_count, g_names_on;
+static volatile int g_fix_lock;
+
+static int in_table(string_get_fn get, const char *key) {
+    uint32_t h = 0xffffffffu;
+    for (const char *c = key; *c; c++)
+        h = h * 33 + (uint8_t)*c;
+    int32_t database;
+    return get(h, &database, 0) != NULL;
+}
+
+// Game's UI write: the value to publish instead of `value`, or NULL to keep it.
+static const void *fix_trick_name(const void *value) {
+    static string_get_fn get;
+    static int state; // 0 unchecked, 1 ready, -1 refused
+    char key[48];
+    if (state < 0 || !readable((uintptr_t)value, 8, NULL, NULL))
+        return NULL;
+    feed_text(*(const volatile uint64_t *)value, key, sizeof(key));
+    if (!strstr(key, "ID_TRICK_"))
+        return NULL;
+    while (__sync_lock_test_and_set(&g_fix_lock, 1))
+        ;
+    const name_fix *f = NULL;
+    for (int i = 0; i < g_fix_count && !f; i++)
+        if (strcmp(g_fixes[i].key, key) == 0)
+            f = &g_fixes[i];
+    if (!f && g_fix_count < NAME_FIXES) {
+        if (!state)
+            state = (get = (string_get_fn)checked_function("string_get")) ? 1 : -1;
+        name_fix *n = &g_fixes[g_fix_count];
+        if (get && !in_table(get, key)) {
+            const char *k = strstr(key, "ID_TRICK_"), *r = k + 9;
+            char side[8] = "", alt[64];
+            size_t sl = (size_t)(k - key);
+            if (sl && sl < sizeof(side) && key[sl - 1] == '_')
+                memcpy(side, key, sl - 1), side[sl - 1] = 0;
+            const char *strip = side[0] ? side : starts(r, "BS") ? "BS" : starts(r, "FS") ? "FS" : "";
+            if (strip[0] && starts(r, strip) && r[strlen(strip)])
+                r += strlen(strip);
+            snprintf(alt, sizeof(alt), "ID_TRICK_%s", r);
+            if (!in_table(get, alt))
+                pretty_key(alt); // "ID_TRICK_BOOST" reads "Boost"
+            snprintf(n->out, sizeof(n->out), "%s", alt);
+            n->ptr = n->out;
+        }
+        if (get) {
+            snprintf(n->key, sizeof(n->key), "%s", key);
+            f = n;
+            g_fix_count++;
+            if (n->ptr)
+                rs_log("OrbiSkate: [+%lu ms] trick names: '%s' not in the string table, published as '%s'", elapsed_ms(), key,
+                       n->out);
+        }
+    }
+    __sync_lock_release(&g_fix_lock);
+    return f && f->ptr ? (const void *)&f->ptr : NULL;
+}
+
 static uint64_t model_write_hook(uint64_t mgr, uint64_t handle, uint64_t type, const void *value, uint64_t flag) {
     if (g_feed_on && handle && value)
         tap(handle, type, value);
+#if defined(ADDR_STRING_TYPE)
+    const void *fixed;
+    if (g_names_on && value && (handle & 0xffff) == M_NAME && type == g_base + ADDR_STRING_TYPE &&
+        (fixed = fix_trick_name(value)))
+        value = fixed;
+#endif
     return ((model_write_fn)g_write_detour.StubPtr)(mgr, handle, type, value, flag);
 }
 
-
-// ---- Trick ticker names (game thread: the game's own HUD resolving its labels) ----
-
-// The game's localized key resolvers (one vtable, notes/re/progression_string_get.md) copy the raw key and return false when the
-// key is missing from the string table, so the game's ticker shows "BS ID_TRICK_BSBOOST" (user report 0.1.8). On that miss
-// only, an ID_TRICK_ key is retried without the repeated side ("ID_TRICK_BOOST"), else replaced by its key words ("Boost").
-typedef _Bool (*resolve_key_fn)(uint64_t obj, const char *key, char *buf, uint32_t cap);
-typedef _Bool (*resolve_fmt_fn)(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6);
-static Detour g_resolve_detour, g_fmt_detour, g_fmt_n_detour, g_args_detour;
-static volatile int g_resolve_hooked, g_fmt_hooked, g_fmt_n_hooked, g_args_hooked;
-
-static _Bool fix_missing_key(uint64_t obj, const char *key, char *buf, uint32_t cap, const char *via) {
-    static volatile int said_other;
-    const char *k;
-    if (!key || !buf || cap < 16 || strlen(key) >= 64 || !(k = strstr(key, "ID_TRICK_"))) {
-        if (key && __sync_add_and_fetch(&said_other, 1) <= 20) // which resolver the ticker uses: diagnostic, capped
-            rs_log("OrbiSkate: [+%lu ms] trick names: %s miss '%.63s'", elapsed_ms(), via, key);
-        return 0;
-    }
-    char side[8] = "", alt[80], text[64];
-    size_t sl = (size_t)(k - key);
-    if (sl && sl < sizeof(side) && key[sl - 1] == '_')
-        memcpy(side, key, sl - 1), side[sl - 1] = 0;
-    const char *r = k + 9, *strip = side[0] ? side : starts(r, "BS") ? "BS" : starts(r, "FS") ? "FS" : "";
-    if (strip[0] && starts(r, strip) && r[strlen(strip)])
-        r += strlen(strip);
-    snprintf(alt, sizeof(alt), "ID_TRICK_%s", r);
-    int how = g_resolve_hooked && strcmp(alt, key) != 0 &&
-              ((resolve_key_fn)g_resolve_detour.StubPtr)(obj, alt, text, sizeof(text));
-    if (!how) { // "ID_TRICK_BONELESSBACKGRAB" reads "Bonelessbackgrab"
-        pretty_key(alt);
-        snprintf(text, sizeof(text), "%s", alt);
-    }
-    snprintf(buf, cap, "%s%s%s", side, side[0] ? " " : "", text);
-    static volatile int said;
-    if (__sync_add_and_fetch(&said, 1) <= 30)
-        rs_log("OrbiSkate: [+%lu ms] trick names: %s '%s' missing, now '%s' (%s)", elapsed_ms(), via, key, buf,
-               how ? "string table, side stripped" : "key words");
-    return 1;
-}
-
-// +0x00 (obj, key, buf, cap)
-static _Bool resolve_key_hook(uint64_t obj, const char *key, char *buf, uint32_t cap) {
-    _Bool ok = ((resolve_key_fn)g_resolve_detour.StubPtr)(obj, key, buf, cap);
-    return ok || fix_missing_key(obj, key, buf, cap, "key");
-}
-// +0x38 (obj, buf[1024], key, args)
-static _Bool resolve_fmt_hook(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
-    _Bool ok = ((resolve_fmt_fn)g_fmt_detour.StubPtr)(obj, buf, a3, a4, a5, a6);
-    return ok || fix_missing_key(obj, (const char *)a3, buf, 1024, "format");
-}
-// +0x48 (obj, buf, cap, key, args)
-static _Bool resolve_fmt_n_hook(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
-    _Bool ok = ((resolve_fmt_fn)g_fmt_n_detour.StubPtr)(obj, buf, a3, a4, a5, a6);
-    return ok || fix_missing_key(obj, (const char *)a4, buf, (uint32_t)a3, "format_n");
-}
-// +0x58 (obj, buf, cap, key, args)
-static _Bool resolve_args_hook(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
-    _Bool ok = ((resolve_fmt_fn)g_args_detour.StubPtr)(obj, buf, a3, a4, a5, a6);
-    return ok || fix_missing_key(obj, (const char *)a4, buf, (uint32_t)a3, "args");
-}
-
 void hook_trick_feed(void) {
+    g_names_on = cfg_enabled("trick_names");
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x68  (17 bytes, no RIP use)
     static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
                                           0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68};
     install_logging_hook("trick_feed_hooks", "model_write", &g_write_detour, (void *)model_write_hook, displaced,
                          sizeof(displaced), &g_write_hooked);
-    // Resolvers: push rbp; mov rbp,rsp; push r15..r12; push rbx, then sub rsp,0x18 (17 bytes) / sub rsp,0xb8 (20) / push rax (14).
-    // No RIP use in those bytes; the stack guard load follows.
-    static const uint8_t pro[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                    0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
-    static const uint8_t pro_b8[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
-                                       0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00};
-    install_logging_hook("trick_names", "resolve_localized_key", &g_resolve_detour, (void *)resolve_key_hook, pro, 17,
-                         &g_resolve_hooked);
-    install_logging_hook("trick_names", "resolve_key_format", &g_fmt_detour, (void *)resolve_fmt_hook, pro_b8, 20,
-                         &g_fmt_hooked);
-    install_logging_hook("trick_names", "resolve_key_format_n", &g_fmt_n_detour, (void *)resolve_fmt_n_hook, pro_b8, 20,
-                         &g_fmt_n_hooked);
-    static const uint8_t pro_rax[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
-    install_logging_hook("trick_names", "resolve_key_args", &g_args_detour, (void *)resolve_args_hook, pro_rax, 14,
-                         &g_args_hooked);
 }
 
 int rs_trick_feed_hooked(void) { return g_write_hooked; }

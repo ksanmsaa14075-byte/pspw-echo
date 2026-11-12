@@ -72,3 +72,14 @@ Its neighbours that take a key and copy it raw on a miss (IDA 1.29, decompiled):
 Each has a unique 32-byte pattern in CODE (bytes in `addr.h`). The bytes after the displaced ones are `mov r12, cs:__stack_chk_guard`
 (RIP-relative, not moved) or, in `resolve_key_args`, `mov byte [rsi],0`.
 All four share `fix_missing_key`. Any other missed key is logged (20 lines at most) to show which resolver the ticker uses.
+
+### Console test of 2026-11-12 (build b9a75a2): no resolver on the ticker's path, hooks removed
+
+Lu dans le log: all four resolvers hooked (bytes OK, displaced 17/20/20/14), and no `trick names:` miss line at all, not even
+for keys other than tricks. The user still saw "BS ID TRICK BSBOOST".
+Deduced: the UI localises the model's strings by another path. The four resolver hooks and their sites are removed from
+`addr.h`; this sheet keeps their addresses.
+Fix instead, in `rs_model_write`, which is already hooked (`notes/re/skater_score_hud.md`): a CString value is a pointer to a
+`const char *`, as `challenges.c` publishes. When the name member (`0x0002`) carries an `ID_TRICK_` key that misses in
+`rs_string_get(hash, &db, 0)`, the value published becomes the key without the repeated side (if the table has it), else its key
+words. Each key is worked out once (a table of 64 entries) and keeps its pointer for the whole run.
