@@ -122,6 +122,10 @@ secret `ORBISKATE_TOKEN` (PAT `write:repository`) : c'est lui qui met un vrai no
 Actions signe `Ghost`), et sans lui le run s'arrête avant de rien créer. Le plugin lit son `updates.txt` à chaque démarrage, télécharge le `.prx` qu'il nomme, le vérifie et
 l'installe aussitôt (`src/features/update/`, staging dans `/data/OrbiSkate/update/`) : le démarrage suivant du jeu lance la
 nouvelle version. La version se change uniquement dans `src/core/version.h` ; hors tag, aucune release n'est créée.
+À chaque release, le launcher homebrew suit la même version que le plugin : `RS_VERSION` est la source unique.
+`Launcher/src/config.h` fait `#define LAUNCHER_VERSION RS_VERSION` (version affichée dans l'UI) et `Launcher/Makefile`
+dérive `VERSION` de `src/core/version.h` (param.sfo / gp4 du pkg). Ne jamais figer un numéro de version en dur dans le
+launcher : bumper `src/core/version.h` suffit à aligner plugin, UI du launcher et pkg.
 Rien n'est installé sur ma machine : ne pas proposer d'installation système.
 
 Dépendances épinglées (installées dans `tools/`, ignoré par git, par `scripts/ci/setup-toolchain.sh`) :
