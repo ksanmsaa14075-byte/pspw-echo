@@ -106,7 +106,9 @@ static const ImU32 muted = grey_text;
 static const ImU32 warning = IM_COL32(255, 177, 11, 255);
 static const char *const k_not_yet = "NOT YET";
 // ReSkate skate_menu_world.cpp time_of_day_page, in rs_time_of_day order.
-static const char *const k_times[8] = {"Default", "Morning", "Noon", "Afternoon", "Evening", "Night", "Weather day", "Weather night"};
+// Slots 6 and 7 load the bundles TOD_6_WeatherDay / TOD_7_WeatherNight, whose content is the other way round in the game: named by
+// what they show (user report, Discord 2026-11-12).
+static const char *const k_times[8] = {"Default", "Morning", "Noon", "Afternoon", "Evening", "Night", "Weather night", "Weather day"};
 
 static int s_want_close;
 static int s_page;

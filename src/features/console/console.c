@@ -322,13 +322,13 @@ static void cmd_perf(int argc, char **argv) {
 }
 
 static void cmd_tod(int argc, char **argv) {
-    static const char *const k_names[] = {"default", "morning", "noon", "afternoon", "evening", "night", "weatherday", "weathernight"};
+    static const char *const k_names[] = {"default", "morning", "noon", "afternoon", "evening", "night", "weathernight", "weatherday"}; // 6/7: bundles named the other way round (menu.cpp k_times)
     if (argc > 1) {
         int i = 0;
         while (i < 8 && strcasecmp(argv[1], k_names[i]))
             i++;
         if (i == 8 || !rs_time_of_day_available()) {
-            out("error: %s", i == 8 ? "tod: default morning noon afternoon evening night weatherday weathernight" : "Time of day is not available (level not ready).");
+            out("error: %s", i == 8 ? "tod: default morning noon afternoon evening night weathernight weatherday" : "Time of day is not available (level not ready).");
             return;
         }
         rs_time_of_day_set(i);
@@ -416,7 +416,7 @@ static const Command k_commands[] = {
     {"challenges", "[id filter]", "Local challenge catalog and progress", cmd_challenges},
     {"session", "", "Online state and the current session", cmd_session},
     {"perf", "", "Frame rate, render scale and simulation clock", cmd_perf},
-    {"tod", "[name]", "Time of day: default, morning, noon, afternoon, evening, night, weatherday, weathernight", cmd_tod},
+    {"tod", "[name]", "Time of day: default, morning, noon, afternoon, evening, night, weathernight, weatherday", cmd_tod},
     {"uiscale", "[100|125|150]", "Nametag and chat text size in percent", cmd_uiscale},
     {"freecamfov", "[40-120|0]", "Freecam field of view in degrees; 0 is the game's own", cmd_freecamfov},
     {"set", "<key> [0|1]", "Read or change an OrbiSkate switch (saved to menu.ini)", cmd_set},
