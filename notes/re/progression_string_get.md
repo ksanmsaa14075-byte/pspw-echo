@@ -40,3 +40,18 @@ Callers: 21 (UI text wrappers `0x5ee7ea0`, `0x5ee7f40`, the format code `0x6812b
 hashes each catalog `title_key` / `description_key` and copies `rs_string_get(hash, &db, 0)` into a plugin buffer; the
 PROGRESS > CHALLENGES card reads the copies. `fallback` is 0 so a missing key gives NULL (the card then shows the id).
 Retries each maintenance tick until at least one key resolves (the database may load after the catalog).
+
+## Hook of `rs_resolve_localized_key` (2026-11-12, trick ticker names)
+
+- Site `resolve_localized_key`: IDA 0x5eea780, offset `0x5aea780`. 32 bytes (unique in the binary):
+  `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec 18 48 8b 05 98 b2 35 06 41 89 cc 48 89 d3 49 89`.
+- Prologue: `push rbp; mov rbp,rsp; push r15..r12; push rbx; sub rsp,18h` (17 bytes, no RIP use). At +0x11 comes
+  `mov rax, cs:__stack_chk_guard` (RIP-relative), so the detour displaces only those 17 bytes.
+- PC twin: `addr::trick_rewrite::resolve_localized_key` `0x2e1ac10`. ReSkate's `trick_rewrite.cpp` documents that the trick
+  ticker's labels come through it.
+- On a missing key, the function copies the raw key and returns false. User report 0.1.8: the game's ticker shows
+  "BS ID_TRICK_BSBONELESSBACKGRAB" for a BS fastplant.
+- Plugin (`src/features/skater/score_hud.c`, cfg `trick_names`): the hook runs on the game's calling thread and calls the original
+  first. Only on a miss of an `ID_TRICK_` key, it retries the key without the repeated side (`ID_TRICK_BONELESSBACKGRAB`). If that
+  also misses, it writes the key words ("Bonelessbackgrab"). It returns true and logs the first 30 cases.
+- Confidence: probable. Waiting for the console test.

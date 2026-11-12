@@ -24,8 +24,9 @@ static struct {
     // Update of the plugin itself (features/update/): the check and the download run on their own thread. auto_update=0
     // only announces a new build (toast + menu); a downloaded one is installed at the next start either way.
     {"update_check", 1}, {"auto_update", 1},
-    // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch.
-    {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0},
+    // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch; trick_names fills the
+    // game's own trick ticker labels the string table lacks (resolve_localized_key hook).
+    {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0}, {"trick_names", 1},
     // Revert Boost (SKATER > CHEATS): speed on an auto revert / board bend landing, in the noclip physics hooks. Off by default.
     {"revert_boost", 0},
     // First person camera: no hook or patch of its own, nothing happens until the SKATER > FIRST PERSON toggle (off each boot)

@@ -404,12 +404,54 @@ static uint64_t model_write_hook(uint64_t mgr, uint64_t handle, uint64_t type, c
     return ((model_write_fn)g_write_detour.StubPtr)(mgr, handle, type, value, flag);
 }
 
+
+// ---- Trick ticker names (game thread: the game's own HUD resolving its labels) ----
+
+// bool resolve(obj, key, buf, cap) (notes/re/progression_string_get.md): on a key missing from the string table it copies the raw
+// key and returns false, so the game's ticker shows "BS ID_TRICK_BSBONELESSBACKGRAB" (user report 0.1.8). On that miss only, try
+// the key without the repeated side ("ID_TRICK_BONELESSBACKGRAB"), else write the pretty_key text.
+typedef _Bool (*resolve_key_fn)(uint64_t obj, const char *key, char *buf, uint32_t cap);
+static Detour g_resolve_detour;
+static volatile int g_resolve_hooked;
+
+static _Bool resolve_key_hook(uint64_t obj, const char *key, char *buf, uint32_t cap) {
+    resolve_key_fn orig = (resolve_key_fn)g_resolve_detour.StubPtr;
+    _Bool ok = orig(obj, key, buf, cap);
+    const char *k;
+    if (ok || !key || !buf || cap < 16 || strlen(key) >= 64 || !(k = strstr(key, "ID_TRICK_")))
+        return ok;
+    char side[8] = "", alt[80], text[64];
+    size_t sl = (size_t)(k - key);
+    if (sl && sl < sizeof(side) && key[sl - 1] == '_')
+        memcpy(side, key, sl - 1), side[sl - 1] = 0;
+    const char *r = k + 9, *strip = side[0] ? side : starts(r, "BS") ? "BS" : starts(r, "FS") ? "FS" : "";
+    if (strip[0] && starts(r, strip) && r[strlen(strip)])
+        r += strlen(strip);
+    snprintf(alt, sizeof(alt), "ID_TRICK_%s", r);
+    int how = strcmp(alt, key) != 0 && orig(obj, alt, text, sizeof(text));
+    if (!how) { // "ID_TRICK_BONELESSBACKGRAB" reads "Bonelessbackgrab"
+        pretty_key(alt);
+        snprintf(text, sizeof(text), "%s", alt);
+    }
+    snprintf(buf, cap, "%s%s%s", side, side[0] ? " " : "", text);
+    static volatile int said;
+    if (__sync_add_and_fetch(&said, 1) <= 30)
+        rs_log("OrbiSkate: [+%lu ms] trick names: '%s' missing, now '%s' (%s)", elapsed_ms(), key, buf,
+               how ? "string table, side stripped" : "key words");
+    return 1;
+}
+
 void hook_trick_feed(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x68  (17 bytes, no RIP use)
     static const uint8_t displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
                                           0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68};
     install_logging_hook("trick_feed_hooks", "model_write", &g_write_detour, (void *)model_write_hook, displaced,
                          sizeof(displaced), &g_write_hooked);
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x18  (17 bytes; +0x11 is RIP-relative)
+    static const uint8_t resolve_displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                                  0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
+    install_logging_hook("trick_names", "resolve_localized_key", &g_resolve_detour, (void *)resolve_key_hook,
+                         resolve_displaced, sizeof(resolve_displaced), &g_resolve_hooked);
 }
 
 int rs_trick_feed_hooked(void) { return g_write_hooked; }
