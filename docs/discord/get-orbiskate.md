@@ -15,11 +15,11 @@ OrbiSkate is a **GoldHEN plugin (`.prx`)** that ports [ReSkate](https://github.c
 
 - A PS4 jailbroken with **GoldHEN** (developed on firmware 11.50).
 - **skate. `CUSA37423`** (US) on **game update 1.29** — the only stable, well-supported version. **1.30** is broken, **1.25** is no longer developed.
-  - **Download update 1.29 (PKG):** <https://files.lbxmb.fr/public/api/resources/download?hash=cgMdEQ6gYrbmtOO5GDrusQ>
+  - The launcher installs it for you. Manual download (PKG): <https://files.lbxmb.fr/public/api/resources/download?hash=cgMdEQ6gYrbmtOO5GDrusQ>
 - About **3.5 MB** of space for the plugin.
 - The console **disconnected from PSN** — the plugin never contacts EA or PSN servers.
 
-**Plugin download →** <https://git.lbxmb.fr/interverti/orbiskate/releases>
+**Launcher and plugin download →** <https://git.lbxmb.fr/interverti/orbiskate/releases>
 That is the **only official download**. Don't trust re-uploads or links sent to you in DMs.
 
 The three parts follow below: **Install**, **In game**, **Updates**, **Contributing**.
@@ -28,34 +28,33 @@ The three parts follow below: **Install**, **In game**, **Updates**, **Contribut
 
 ## Install
 
-The `.prx` is tiny; the whole job is getting it into `/data/GoldHEN/plugins/` and declaring it. Pick the path that suits you.
+Before anything: in GoldHEN **Plugin Settings**, enable **Enable Plugins Loader** and **Enable Game Patch Plugin**. If you can't enable **Enable Game Patch Plugin**, download <https://lbxmb.fr/ressources/goldhen-gamepatch-prx> and upload it to `/data/GoldHEN/plugins/`.
 
-### Method 1 — FTP from a PC *(recommended)*
+### Main method — the OrbiSkate Launcher *(recommended)*
+
+1. Download `orbiskate-launcher.pkg` from the Releases page.
+2. Install it with GoldHEN's **Package Installer** (from a USB stick, or put it in `/data/pkg/` over FTP).
+3. Open **OrbiSkate Launcher** from the home screen.
+4. No game yet? **INSTALL GAME** downloads and installs skate. 1.29 (~15 GB).
+5. **PLAY**: the launcher installs the plugin, declares it in `plugins.ini`, and starts the game.
+
+A notification at boot names the loaded build. The **UPDATE** tile fetches the newest plugin.
+
+### Manual method — FTP
 
 1. Download `orbiskate.prx` from the Releases page.
-2. Load **GoldHEN** on the console: its FTP server listens on port `2121`.
-3. In FileZilla or WinSCP: host = your PS4's IP, port `2121`, user and password empty, connect.
-4. Upload `orbiskate.prx` into `/data/GoldHEN/plugins/`.
-5. Append this to `/data/GoldHEN/plugins.ini` — **add it at the end, overwrite nothing**, create the file if it is missing:
+2. Load GoldHEN; connect FileZilla, WinSCP or a phone FTP app: host = your PS4's IP, port `2121`, anonymous.
+3. Upload `orbiskate.prx` into `/data/GoldHEN/plugins/`.
+4. Append this to `/data/GoldHEN/plugins.ini`, **at the end, overwrite nothing** (create it if missing):
 
 ```ini
 [CUSA37423]
 /data/GoldHEN/plugins/orbiskate.prx
 ```
 
-6. Start the game. A notification at boot names the loaded build.
-
 Your PS4's IP: Settings > Network > View Connection Status.
 
-### Method 2 — FTP from your phone
-
-No PC needed: in any FTP client (Material Files, Solid Explorer, an iOS FTP client…) add a server — host = your PS4's IP, port `2121`, anonymous, plain FTP — upload the `.prx` into `/data/GoldHEN/plugins/`, then edit `plugins.ini` with the app's text editor. Phone and console must be on the same Wi-Fi network.
-
-### Method 3 — USB stick + a file manager
-
-Put `orbiskate.prx` at the root of a FAT32/exFAT stick, plug it into the PS4, copy it from `/mnt/usb0` into `/data/GoldHEN/plugins/` with a homebrew file manager (Lapy's PS4 Xplorer, Itemzflow…), then edit `plugins.ini` from the same app. No network needed.
-
-**Whatever the method:** the plugin checks the game's bytes before every patch, so a wrong game update turns that feature off instead of crashing. And no config file is needed — every feature has a built-in default.
+**Whatever the method:** the plugin checks the game's bytes before every patch, so a wrong game update turns that feature off instead of crashing. No config file is needed.
 
 ---
 
@@ -70,6 +69,8 @@ Put `orbiskate.prx` at the root of a FAT32/exFAT stick, plug it into the PS4, co
 ## Updates
 
 At every start of the game, then every six hours, the plugin reads the `updates.txt` of the [update channel release](https://git.lbxmb.fr/interverti/orbiskate/releases/tag/update): if a newer build exists for your game update, it downloads it from that version's own release, verifies the **SHA-256** and installs it right away — **the next start of the game runs the new build**. The previous build is kept as `/data/GoldHEN/plugins/orbiskate.prx.bak`: if a new one does not boot, copy it back over `orbiskate.prx` with FTP. Updates only apply to a plugin installed as `/data/GoldHEN/plugins/orbiskate.prx`.
+
+The launcher does not update itself: when a newer one is announced, its home screen says so. Install the new `orbiskate-launcher.pkg` from the Releases page over the old one.
 
 **60 fps:** they come from an optimized `initfs_Gen4b` made by Pooka, not from the plugin — install it with GoldHEN's **AFR** plugin (folder `/data/GoldHEN/AFR/CUSA37423`, at the path the game loads that file from). With it, opening the replay editor **crashes the game**, so don't.
 
