@@ -1559,6 +1559,43 @@ static uint32_t build_dcb(uint32_t *d, uint64_t dst, uint64_t src) {
     return n;
 }
 
+// gpu_submit_probe: the submit hooked, nothing injected. The PM4 type 3 opcodes of a command buffer, in order, with its draws and
+// dispatches counted: tells whether the game's last command buffer (the one holding the flip) still draws into the display buffer.
+static void pm4_walk(const char *label, const uint32_t *d, uint32_t bytes) {
+    char ops[512];
+    size_t o = 0;
+    uint32_t n = bytes / 4, i = 0, pkts = 0, draws = 0, dispatches = 0;
+    ops[0] = 0;
+    if (!readable((uintptr_t)d, bytes ? bytes : 4, NULL, NULL)) {
+        rs_log("OrbiSkate: overlay gpu probe: %s %p (%u bytes) not readable", label, (const void *)d, bytes);
+        return;
+    }
+    while (i < n) {
+        uint32_t h = d[i], type = h >> 30;
+        if (type == 2) { // filler
+            i++;
+            continue;
+        }
+        if (type != 3) {
+            snprintf(ops + o, sizeof(ops) - o, " ?%08x@%u", h, i);
+            break;
+        }
+        uint32_t op = (h >> 8) & 0xff, cnt = ((h >> 16) & 0x3fff) + 1;
+        pkts++;
+        if (op == 0x27 || op == 0x2d || op == 0x2e || op == 0x38 || op == 0x35) // DRAW_INDEX_2, DRAW_INDEX_AUTO, _IMMD, DRAW_INDEX_INDIRECT_MULTI, DRAW_INDEX_OFFSET_2
+            draws++;
+        if (op == 0x15 || op == 0x16) // DISPATCH_DIRECT, DISPATCH_INDIRECT
+            dispatches++;
+        if (o < sizeof(ops) - 8)
+            o += (size_t)snprintf(ops + o, sizeof(ops) - o, " %02x", op);
+        i += 1 + cnt;
+    }
+    rs_log("OrbiSkate: overlay gpu probe: %s %p %u bytes, %u packets, %u draws, %u dispatches:%s", label, (const void *)d, bytes, pkts, draws,
+           dispatches, ops);
+}
+
+static int g_gpu_probe; // gpu_submit_probe: hooked for the log only
+
 #define RS_GPU_MAX_DCBS 16
 static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[], uint32_t *dcb_sz, void *const ccb[], uint32_t *ccb_sz, uint32_t vo,
                            uint32_t buf, uint32_t mode, int64_t arg) {
@@ -1566,6 +1603,18 @@ static int32_t submit_hook(uint32_t workload, uint32_t count, void *const dcb[],
     uint32_t sizes[RS_GPU_MAX_DCBS + 1], csizes[RS_GPU_MAX_DCBS + 1];
     int set = g_live_set;
     g_submits++;
+    if (g_gpu_probe && dcb && dcb_sz && (g_submits <= 3 || g_submits % 1800 == 0)) {
+        rs_log("OrbiSkate: overlay gpu probe: submit #%u workload %u, %u command buffers, ccb %s, video out %u, buffer %u, flip mode %u",
+               g_submits, workload, count, ccb ? "yes" : "none", vo, buf, mode);
+        for (uint32_t i = 0; i < count && i < RS_GPU_MAX_DCBS; i++) {
+            char label[24];
+            snprintf(label, sizeof(label), "dcb %u/%u", i, count);
+            if (i + 2 >= count) // the last two in full (opcodes); the others by size
+                pm4_walk(label, (const uint32_t *)dcb[i], dcb_sz[i]);
+            else
+                rs_log("OrbiSkate: overlay gpu probe: %s %p %u bytes", label, dcb[i], dcb_sz[i]);
+        }
+    }
     if (set >= 0 && dcb && dcb_sz && count >= 1 && count < RS_GPU_MAX_DCBS && buf < (uint32_t)g_buffer_count && g_buffers[buf] && g_run_n &&
         g_order_gen == g_layout_gen) {
         uint32_t *d = g_dcbs[g_dcb_next++ % RS_GPU_DCBS];
@@ -1657,6 +1706,7 @@ static void *find_gnm_symbol(const char *symbol) {
 static int g_gpu_mem_ok;
 
 static void gpu_init(void) {
+    g_gpu_probe = !cfg_enabled("gpu_overlay") && cfg_enabled("gpu_submit_probe");
     if (!cfg_enabled("gpu_overlay")) {
         rs_log("OrbiSkate: overlay gpu: disabled (gpu_overlay=0), CPU path");
         return;
@@ -1680,7 +1730,7 @@ static void gpu_hook(void) {
     dump_bytes("gnm submit (trampoline)", (uintptr_t)stub, g_submit_detour.StubSize);
     rs_log("OrbiSkate: overlay gpu: submit hooked at %p (hook %p, stub %p, displaced %zu bytes)", fn, (void *)submit_hook, stub,
            g_submit_detour.StubSize - 14);
-    g_gpu_active = 1;
+    g_gpu_active = !g_gpu_probe; // probe: the CPU path keeps drawing
 }
 
 // On a flip event (overlay thread): keep the staging set of the panel up to date. The hook does the drawing.
@@ -1767,7 +1817,7 @@ static void *overlay_thread(void *arg) {
             g_flip_gap_ms = (float)flip_gap_us / 1000.0f;
             rate_t0 = now, rate_flips = flips, flip_gap_us = 0;
         }
-        if (g_gpu_mem_ok && !g_gpu_active && flips % 120 == 1 && gpu_tries < 5) {
+        if ((g_gpu_mem_ok || g_gpu_probe) && !g_gpu_active && !g_submit_detour.StubSize && flips % 120 == 1 && gpu_tries < 5) {
             gpu_tries++;
             gpu_hook();
         }
