@@ -247,6 +247,37 @@ enum {
 
 static int starts(const char *s, const char *p) { return strncmp(s, p, strlen(p)) == 0; }
 
+// Some names arrive as the game's string keys, localised later by its own HUD ("BS_ID_TRICK_BSBONELESS..." for a BS fastplant, user
+// report 0.1.8): "<side>_ID_TRICK_<side><NAME>" becomes "<side> Name", "ID_TRICK_BS" becomes "BS". Other text is left alone.
+// ponytail: key words, not the game's localised name (BSBONELESS reads "Boneless", the HUD says Fastplant); the string table lookup
+// is not located on PS4.
+static void pretty_key(char *t) {
+    char *k = strstr(t, "ID_TRICK_"), out[48], side[8] = "";
+    size_t n = 0, sl = k ? (size_t)(k - t) : 0;
+    if (!k)
+        return;
+    if (sl && sl < sizeof(side) && t[sl - 1] == '_')
+        memcpy(side, t, sl - 1), side[sl - 1] = 0;
+    const char *r = k + 9;
+    if (side[0] && starts(r, side))
+        r += strlen(side);
+    if (side[0])
+        n = (size_t)snprintf(out, sizeof(out), "%s", side);
+    while (*r) { // words split on '_': two letters or fewer stay upper case (BS, FS), longer ones get a capital
+        size_t w = strcspn(r, "_");
+        if (w && n + w + 2 < sizeof(out)) {
+            if (n)
+                out[n++] = ' ';
+            for (size_t i = 0; i < w; i++)
+                out[n++] = i && w > 2 ? (char)tolower((unsigned char)r[i]) : r[i];
+        }
+        r += w + (r[w] == '_');
+    }
+    out[n] = 0;
+    if (n)
+        strcpy(t, out);
+}
+
 // Readable text at `p`: ASCII, or UTF-16 with every other byte zero; empty when not.
 static void feed_text(uint64_t p, char *out, size_t n) {
     void *end = NULL;
@@ -361,6 +392,8 @@ static void tap(uint64_t handle, uint64_t type, const void *value) {
         kind = 'm';
         break;
     }
+    if (kind == 'n' || kind == 's')
+        pretty_key(text);
     push_note(kind, text);
 }
 
