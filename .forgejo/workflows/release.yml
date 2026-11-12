@@ -33,7 +33,7 @@ jobs:
         run: |
           SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO="sudo"
           $SUDO apt-get update
-          $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates python3
+          $SUDO apt-get install -y --no-install-recommends clang-18 lld-18 curl git ca-certificates python3 unzip dpkg libssl3
           clang-18 --version
           ld.lld-18 --version
 
@@ -69,6 +69,13 @@ jobs:
       - name: Build
         run: make CC=clang-18 LD_LLD=ld.lld-18 GAME_VER=1.29
 
+      # The launcher follows RS_VERSION (Launcher/Makefile), so its pkg ships with the same release.
+      - name: Build the launcher
+        run: |
+          bash Launcher/scripts/fetch-deps.sh
+          make -C Launcher CC=clang-18 LD_LLD=ld.lld-18
+          cp Launcher/build/IV0000-ORBI00001_00-ORBISKATELAUNCH0.pkg orbiskate-launcher.pkg
+
       # The manifest names the asset of this version's own release, not the channel: what a console downloads is then frozen
       # at this version, even if the channel moves to a newer one while it is downloading.
       - name: Write the update manifest
@@ -81,6 +88,9 @@ jobs:
           PREVIOUS="$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null || git rev-list --max-parents=0 HEAD)"
           NOTES="$(git log --no-merges -n 40 --pretty='- %s' "$PREVIOUS"..HEAD)"
           bash scripts/release/manifest.sh "$VERSION" 1.29 build/1.29/orbiskate.prx "$URL" "$NOTES" > updates.txt
+          # Read by the launcher (Launcher/src/news.cpp): it shows a notice when its own version differs.
+          printf 'launcher_version=%s\nlauncher_pkg=%s\n' "$VERSION" \
+            "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/orbiskate-launcher.pkg" >> updates.txt
           cat updates.txt
           # The release's changelog: every commit since the previous version (the manifest keeps the 40 newest).
           { printf '## Changes since %s\n\n' "$PREVIOUS"; git log --no-merges --pretty='- %s (%h)' "$PREVIOUS"..HEAD; } > changelog.md
@@ -98,7 +108,7 @@ jobs:
             curl -fsS -H "Authorization: token ${TOKEN}" -F "attachment=@$2" "$API/releases/$1/assets?name=$3" >/dev/null
             echo "uploaded $3 to release $1"
           }
-          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.' "$VERSION")"
+          BODY="$(printf 'OrbiSkate %s for skate. 1.29 (PS4, GoldHEN).\n\nThis is the plugin build. A console updates itself from the update channel release (tag `update`): at start it reads that release updates.txt, downloads the .prx it names here, checks its SHA-256 and runs it from the next start of the game.\n\nInstall: copy orbiskate.prx to /data/GoldHEN/plugins/ and declare it under [CUSA37423] in plugins.ini. The previous build is kept as orbiskate.prx.bak by the update.\n\nLauncher: orbiskate-launcher.pkg is the homebrew launcher of this version; install it from the GoldHEN Package Installer.' "$VERSION")"
           BODY="$BODY"$'\n\n'"$(cat changelog.md)" # apart: $(...) drops the trailing newlines
           ID="$(api -X POST \
             -d "$(printf '{"tag_name":"%s","name":"OrbiSkate %s","body":%s,"prerelease":false}' \
@@ -106,6 +116,7 @@ jobs:
             "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
           upload "$ID" build/1.29/orbiskate.prx orbiskate.prx
           upload "$ID" updates.txt updates.txt
+          upload "$ID" orbiskate-launcher.pkg orbiskate-launcher.pkg
 
           # The channel: same tag and URLs every time, its assets replaced. A console only ever sees the newest manifest.
           CH="$(api "$API/releases/tags/update" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null || true)"
