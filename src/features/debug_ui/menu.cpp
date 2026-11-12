@@ -41,6 +41,7 @@ extern "C" {
 #include "features/world/time_of_day.h"
 #include "features/world/fog.h"
 #include "features/world/post_process.h"
+#include "features/render/stretch.h"
 #include "features/world/park_rotation.h"
 float overlay_flip_rate(void); // features/overlay/overlay.c
 #include <stddef.h>
@@ -1507,6 +1508,17 @@ static void draw_map_page(void) {
                                mode, k_pp, 3))
                     *chromatic = mode;
             }
+        }
+        end_card();
+        begin_card("STRETCHED RESOLUTION", "Untested on console");
+        {
+            static const char *const k_ratio[RS_STRETCH_MODES] = {"OFF (16:9)", "4:3", "5:4", "16:10"};
+            int mode = rs_stretch_mode();
+            if (!rs_stretch_hooked())
+                not_yet("Aspect ratio", cfg_enabled("stretch_hooks") ? "Not hooked, see the log." : "Off (stretch_hooks=0).");
+            else if (choice_row("Aspect ratio", "The 3D picture is drawn for this ratio and stretched to fill the screen."
+                                " Applies at the next map load.", mode, k_ratio, RS_STRETCH_MODES))
+                rs_stretch_set(mode);
         }
         end_card();
         // The fog part of ReSkate's atmosphere menu: its fog and fog_distance controls, and the fog colour.

@@ -59,6 +59,9 @@ static struct {
     // Replay keyframe smoothing (features/replay/key_smooth.c): the session rebuild hook and two component slot swaps, at boot.
     // Untested on console. Smoothness kept as the menu value key_smooth_amount.
     {"key_smooth", 1},
+    // Stretched resolution (features/render/stretch.c): the two view aspect writes go through a stub, at boot. The ratio is the
+    // menu value stretch_aspect (0 the game's own). Untested on console.
+    {"stretch_hooks", 1},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
