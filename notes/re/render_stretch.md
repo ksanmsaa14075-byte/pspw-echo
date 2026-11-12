@@ -36,7 +36,7 @@ There is no ReSkate equivalent: the PC project has no stretched-resolution optio
 
 ## Open points
 
-- Whether UI or 2D views also read `view+0x158` (if they do, the UI would be stretched too): to check on console.
+- The UI is not stretched (user, console test 2026-11-12): only the 3D views read `view+0x158`. Kept as is, on purpose.
 - Validated on console by the user on 2026-11-12.
 
 ## Console test of 2026-11-12 (build aab7e14): no change after a map change
