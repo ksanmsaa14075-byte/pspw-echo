@@ -2663,7 +2663,7 @@ static void draw_settings_page(void) {
                        rs_skater_hud_ready() != 0, "WAITING"))
             rs_skater_set_hud_hidden(hud_hidden ? 1 : 0);
         end_card();
-        begin_card("STRETCHED RESOLUTION", "Untested on console");
+        begin_card("STRETCHED RESOLUTION", "");
         {
             static const char *const k_ratio[RS_STRETCH_MODES] = {"OFF (16:9)", "4:3", "5:4", "16:10"};
             int mode = rs_stretch_mode();

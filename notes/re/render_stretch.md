@@ -1,6 +1,6 @@
 # render_stretch — view aspect writes (stretched resolution)
 
-Game version 1.29. Module offset = IDA − 0x400000. Confidence: **probable** (static reading only, not tested on console).
+Game version 1.29. Module offset = IDA − 0x400000. Confidence: **validé console** (2026-11-12, build after aab7e14: applies at once from SETTINGS > SCREEN).
 There is no ReSkate equivalent: the PC project has no stretched-resolution option. This is an OrbiSkate addition.
 
 ## The field
@@ -37,7 +37,7 @@ There is no ReSkate equivalent: the PC project has no stretched-resolution optio
 ## Open points
 
 - Whether UI or 2D views also read `view+0x158` (if they do, the UI would be stretched too): to check on console.
-- The status `validé console` waits for the user's test.
+- Validated on console by the user on 2026-11-12.
 
 ## Console test of 2026-11-12 (build aab7e14): no change after a map change
 
