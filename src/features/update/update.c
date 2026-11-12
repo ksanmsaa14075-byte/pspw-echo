@@ -61,7 +61,7 @@ static int copy_file(const char *from, const char *to) {
     const int32_t in = sceKernelOpen(from, 0, 0);
     if (in < 0)
         return 0;
-    const int32_t out = sceKernelOpen(to, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    const int32_t out = sceKernelOpen(to, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0777);
     if (out < 0) {
         sceKernelClose(in);
         return 0;
@@ -188,6 +188,8 @@ static int install_staged(void) {
         rs_log("OrbiSkate: update: cannot write %s, install of %s postponed", RS_PLUGIN_PATH, version);
         return 0;
     }
+    // The staged file was created 0666; GoldHEN's loader needs the exec bit (klog: VOP_ACCESS() error, 0x8002000d).
+    sceKernelChmod(RS_PLUGIN_PATH, 0777);
     sceKernelUnlink(RS_UPDATE_RECORD);
     snprintf(s_installed, sizeof(s_installed), "%s", version);
     s_state = UPDATE_STAGED; // installed on disk, this session still runs the previous build

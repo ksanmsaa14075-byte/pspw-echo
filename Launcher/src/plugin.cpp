@@ -9,6 +9,7 @@ extern "C" {
 }
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -91,6 +92,8 @@ bool update(const Progress &prog, const Cancel &cancel, std::string &err, std::s
         err = "Cannot install the plugin.";
         return false;
     }
+    // GoldHEN's loader needs the exec bit: a 0666 prx fails with VOP_ACCESS() error, 0x8002000d (klog).
+    chmod(PLUGIN_PATH, 0777);
     return ensure_declared(err);
 }
 
