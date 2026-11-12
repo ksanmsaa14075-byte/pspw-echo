@@ -2670,7 +2670,7 @@ static void draw_settings_page(void) {
             if (!rs_stretch_hooked())
                 not_yet("Aspect ratio", cfg_enabled("stretch_hooks") ? "Not hooked, see the log." : "Off (stretch_hooks=0).");
             else if (choice_row("Aspect ratio", "The 3D picture is drawn for this ratio and stretched to fill the screen."
-                                " Applies at the next map load.", mode, k_ratio, RS_STRETCH_MODES))
+                                " Applies at once (refresh forced), else at the next map load.", mode, k_ratio, RS_STRETCH_MODES))
                 rs_stretch_set(mode);
         }
         end_card();

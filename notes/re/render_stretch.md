@@ -38,3 +38,19 @@ There is no ReSkate equivalent: the PC project has no stretched-resolution optio
 
 - Whether UI or 2D views also read `view+0x158` (if they do, the UI would be stretched too): to check on console.
 - The status `validé console` waits for the user's test.
+
+## Console test of 2026-11-12 (build aab7e14): no change after a map change
+
+Lu dans le log: `stretch: 2 of 2 aspect sites hooked, aspect 0.000`, then a travel Root → MPR; the user saw no stretch.
+Deduced: the travel keeps `DingoLevel_Root` loaded, so the views are not rebuilt and the ctor site does not run again.
+
+Fix (static reading, IDA 1.29):
+- `rs_view_aspect_refresh` keeps its argument (the views' owner) in `rbx` (`0x5f622d8 mov rbx, rdi`); the loop end
+  `0x5f625cd cmp r12, [rbx+10h]` is the owner's view list end (decompiled `a1+16`).
+- At its top, `0x5f622e2 cmp byte [rdi+60h], 0` / `mov byte [rdi+60h], 0`: a force byte. When set, the function loops over
+  every view and rewrites `view+0x158` (our site).
+- `rs_view_ctor` stores its owner argument at `view+0x488` (`0x5f6a828 mov [rbx+488h], r14`), before the ctor site.
+- The stubs now record the owner (rbx in refresh, `[rbx+0x488]` in the ctor) and count their runs; `rs_stretch_set` sets
+  owner+0x60 = 1 and logs `stretch: mode … owner … refresh forced, stub runs: refresh N ctor M`.
+- Not known: how often the game calls `rs_view_aspect_refresh` (virtual, no direct caller). If `refresh` stays at 0 runs, it is
+  not called per frame.

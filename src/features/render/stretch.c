@@ -11,9 +11,14 @@
 
 __attribute__((visibility("hidden"))) volatile float rs_stretch_aspect; // 0: the game's own
 __attribute__((visibility("hidden"))) uint64_t rs_stretch_resume_refresh, rs_stretch_resume_ctor;
+// The views' owner (rbx in rs_view_aspect_refresh, view+0x488 in the ctor) and how often each stub ran.
+__attribute__((visibility("hidden"))) volatile uint64_t rs_stretch_manager;
+__attribute__((visibility("hidden"))) volatile uint32_t rs_stretch_hits_refresh, rs_stretch_hits_ctor;
 
 __attribute__((naked)) static void refresh_stub(void) {
-    __asm__ volatile(".byte 0xc5,0xfb,0x10,0x45,0xbc\n"      // vmovsd xmm0, [rbp-0x44]
+    __asm__ volatile("movq %rbx, rs_stretch_manager(%rip)\n" // rbx = the owner (a1) for the whole function
+                     "incl rs_stretch_hits_refresh(%rip)\n"
+                     ".byte 0xc5,0xfb,0x10,0x45,0xbc\n"      // vmovsd xmm0, [rbp-0x44]
                      ".byte 0xc5,0xf8,0xc6,0xc0,0xe1\n"      // vshufps xmm0, xmm0, xmm0, 0xe1
                      "cmpl $0, rs_stretch_aspect(%rip)\n"
                      "je 1f\n"
@@ -23,7 +28,12 @@ __attribute__((naked)) static void refresh_stub(void) {
 }
 
 __attribute__((naked)) static void ctor_stub(void) {
-    __asm__ volatile(".byte 0xc5,0xfb,0x10,0x85,0x54,0xff,0xff,0xff\n" // vmovsd xmm0, [rbp-0xac]
+    __asm__ volatile("pushq %rax\n" // the ctor calls functions: no red zone under rsp
+                     "movq 0x488(%rbx), %rax\n" // view->owner, stored at IDA 0x5f6a828 before this site
+                     "movq %rax, rs_stretch_manager(%rip)\n"
+                     "popq %rax\n"
+                     "incl rs_stretch_hits_ctor(%rip)\n"
+                     ".byte 0xc5,0xfb,0x10,0x85,0x54,0xff,0xff,0xff\n" // vmovsd xmm0, [rbp-0xac]
                      ".byte 0xc5,0xf8,0xc6,0xc0,0xe1\n"                // vshufps xmm0, xmm0, xmm0, 0xe1
                      "cmpl $0, rs_stretch_aspect(%rip)\n"
                      "je 1f\n"
@@ -41,6 +51,14 @@ void rs_stretch_set(int mode) {
         mode = 0;
     rs_stretch_aspect = k_aspects[mode];
     cfg_value_set("stretch_aspect", (float)mode);
+    // A map change keeps the views (console test of 2026-11-12: no change): set the owner's force byte (+0x60, read and
+    // cleared at the top of rs_view_aspect_refresh), so its next call rewrites every view's aspect.
+    uintptr_t m = (uintptr_t)rs_stretch_manager;
+    int forced = m && readable(m + 0x60, 1, NULL, NULL);
+    if (forced)
+        *(volatile uint8_t *)(m + 0x60) = 1;
+    rs_log("OrbiSkate: stretch: mode %d (aspect %.3f), owner %p %s, stub runs: refresh %u ctor %u", mode, (double)rs_stretch_aspect, (void *)m,
+           forced ? "refresh forced" : "not known", rs_stretch_hits_refresh, rs_stretch_hits_ctor);
 }
 
 int rs_stretch_mode(void) {
