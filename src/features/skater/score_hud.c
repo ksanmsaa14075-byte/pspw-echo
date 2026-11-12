@@ -407,19 +407,22 @@ static uint64_t model_write_hook(uint64_t mgr, uint64_t handle, uint64_t type, c
 
 // ---- Trick ticker names (game thread: the game's own HUD resolving its labels) ----
 
-// bool resolve(obj, key, buf, cap) (notes/re/progression_string_get.md): on a key missing from the string table it copies the raw
-// key and returns false, so the game's ticker shows "BS ID_TRICK_BSBONELESSBACKGRAB" (user report 0.1.8). On that miss only, try
-// the key without the repeated side ("ID_TRICK_BONELESSBACKGRAB"), else write the pretty_key text.
+// The game's localized key resolvers (one vtable, notes/re/progression_string_get.md) copy the raw key and return false when the
+// key is missing from the string table, so the game's ticker shows "BS ID_TRICK_BSBOOST" (user report 0.1.8). On that miss
+// only, an ID_TRICK_ key is retried without the repeated side ("ID_TRICK_BOOST"), else replaced by its key words ("Boost").
 typedef _Bool (*resolve_key_fn)(uint64_t obj, const char *key, char *buf, uint32_t cap);
-static Detour g_resolve_detour;
-static volatile int g_resolve_hooked;
+typedef _Bool (*resolve_fmt_fn)(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6);
+static Detour g_resolve_detour, g_fmt_detour, g_fmt_n_detour, g_args_detour;
+static volatile int g_resolve_hooked, g_fmt_hooked, g_fmt_n_hooked, g_args_hooked;
 
-static _Bool resolve_key_hook(uint64_t obj, const char *key, char *buf, uint32_t cap) {
-    resolve_key_fn orig = (resolve_key_fn)g_resolve_detour.StubPtr;
-    _Bool ok = orig(obj, key, buf, cap);
+static _Bool fix_missing_key(uint64_t obj, const char *key, char *buf, uint32_t cap, const char *via) {
+    static volatile int said_other;
     const char *k;
-    if (ok || !key || !buf || cap < 16 || strlen(key) >= 64 || !(k = strstr(key, "ID_TRICK_")))
-        return ok;
+    if (!key || !buf || cap < 16 || strlen(key) >= 64 || !(k = strstr(key, "ID_TRICK_"))) {
+        if (key && __sync_add_and_fetch(&said_other, 1) <= 20) // which resolver the ticker uses: diagnostic, capped
+            rs_log("OrbiSkate: [+%lu ms] trick names: %s miss '%.63s'", elapsed_ms(), via, key);
+        return 0;
+    }
     char side[8] = "", alt[80], text[64];
     size_t sl = (size_t)(k - key);
     if (sl && sl < sizeof(side) && key[sl - 1] == '_')
@@ -428,7 +431,8 @@ static _Bool resolve_key_hook(uint64_t obj, const char *key, char *buf, uint32_t
     if (strip[0] && starts(r, strip) && r[strlen(strip)])
         r += strlen(strip);
     snprintf(alt, sizeof(alt), "ID_TRICK_%s", r);
-    int how = strcmp(alt, key) != 0 && orig(obj, alt, text, sizeof(text));
+    int how = g_resolve_hooked && strcmp(alt, key) != 0 &&
+              ((resolve_key_fn)g_resolve_detour.StubPtr)(obj, alt, text, sizeof(text));
     if (!how) { // "ID_TRICK_BONELESSBACKGRAB" reads "Bonelessbackgrab"
         pretty_key(alt);
         snprintf(text, sizeof(text), "%s", alt);
@@ -436,9 +440,30 @@ static _Bool resolve_key_hook(uint64_t obj, const char *key, char *buf, uint32_t
     snprintf(buf, cap, "%s%s%s", side, side[0] ? " " : "", text);
     static volatile int said;
     if (__sync_add_and_fetch(&said, 1) <= 30)
-        rs_log("OrbiSkate: [+%lu ms] trick names: '%s' missing, now '%s' (%s)", elapsed_ms(), key, buf,
+        rs_log("OrbiSkate: [+%lu ms] trick names: %s '%s' missing, now '%s' (%s)", elapsed_ms(), via, key, buf,
                how ? "string table, side stripped" : "key words");
     return 1;
+}
+
+// +0x00 (obj, key, buf, cap)
+static _Bool resolve_key_hook(uint64_t obj, const char *key, char *buf, uint32_t cap) {
+    _Bool ok = ((resolve_key_fn)g_resolve_detour.StubPtr)(obj, key, buf, cap);
+    return ok || fix_missing_key(obj, key, buf, cap, "key");
+}
+// +0x38 (obj, buf[1024], key, args)
+static _Bool resolve_fmt_hook(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
+    _Bool ok = ((resolve_fmt_fn)g_fmt_detour.StubPtr)(obj, buf, a3, a4, a5, a6);
+    return ok || fix_missing_key(obj, (const char *)a3, buf, 1024, "format");
+}
+// +0x48 (obj, buf, cap, key, args)
+static _Bool resolve_fmt_n_hook(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
+    _Bool ok = ((resolve_fmt_fn)g_fmt_n_detour.StubPtr)(obj, buf, a3, a4, a5, a6);
+    return ok || fix_missing_key(obj, (const char *)a4, buf, (uint32_t)a3, "format_n");
+}
+// +0x58 (obj, buf, cap, key, args)
+static _Bool resolve_args_hook(uint64_t obj, char *buf, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6) {
+    _Bool ok = ((resolve_fmt_fn)g_args_detour.StubPtr)(obj, buf, a3, a4, a5, a6);
+    return ok || fix_missing_key(obj, (const char *)a4, buf, (uint32_t)a3, "args");
 }
 
 void hook_trick_feed(void) {
@@ -447,11 +472,21 @@ void hook_trick_feed(void) {
                                           0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68};
     install_logging_hook("trick_feed_hooks", "model_write", &g_write_detour, (void *)model_write_hook, displaced,
                          sizeof(displaced), &g_write_hooked);
-    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x18  (17 bytes; +0x11 is RIP-relative)
-    static const uint8_t resolve_displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
-                                                  0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
-    install_logging_hook("trick_names", "resolve_localized_key", &g_resolve_detour, (void *)resolve_key_hook,
-                         resolve_displaced, sizeof(resolve_displaced), &g_resolve_hooked);
+    // Resolvers: push rbp; mov rbp,rsp; push r15..r12; push rbx, then sub rsp,0x18 (17 bytes) / sub rsp,0xb8 (20) / push rax (14).
+    // No RIP use in those bytes; the stack guard load follows.
+    static const uint8_t pro[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                    0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18};
+    static const uint8_t pro_b8[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                       0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xb8, 0x00, 0x00, 0x00};
+    install_logging_hook("trick_names", "resolve_localized_key", &g_resolve_detour, (void *)resolve_key_hook, pro, 17,
+                         &g_resolve_hooked);
+    install_logging_hook("trick_names", "resolve_key_format", &g_fmt_detour, (void *)resolve_fmt_hook, pro_b8, 20,
+                         &g_fmt_hooked);
+    install_logging_hook("trick_names", "resolve_key_format_n", &g_fmt_n_detour, (void *)resolve_fmt_n_hook, pro_b8, 20,
+                         &g_fmt_n_hooked);
+    static const uint8_t pro_rax[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
+    install_logging_hook("trick_names", "resolve_key_args", &g_args_detour, (void *)resolve_args_hook, pro_rax, 14,
+                         &g_args_hooked);
 }
 
 int rs_trick_feed_hooked(void) { return g_write_hooked; }

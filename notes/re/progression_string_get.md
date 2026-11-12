@@ -55,3 +55,20 @@ Retries each maintenance tick until at least one key resolves (the database may 
   first. Only on a miss of an `ID_TRICK_` key, it retries the key without the repeated side (`ID_TRICK_BONELESSBACKGRAB`). If that
   also misses, it writes the key words ("Bonelessbackgrab"). It returns true and logs the first 30 cases.
 - Confidence: probable. Waiting for the console test.
+
+### Console test of 2026-11-12 (build 8acd335): no hit, the three sibling resolvers
+
+Lu dans le log: `trick_names installed at 0x5eea780 ... displaced 17 bytes`, but no `trick names:` line. The user still saw
+"BS ID TRICK BSBOOST".
+Deduced: the ticker resolves through another method of the same vtable. The slot of 0x5eea780 is `SCE_RELRO 0xbfcb398`.
+Its neighbours that take a key and copy it raw on a miss (IDA 1.29, decompiled):
+
+| site | IDA | slot | signature | displaced |
+|---|---|---|---|---|
+| `resolve_key_format` | 0x5eeac60 | +0x38 | `(obj, buf[1024], key, args)`: hash, vtable+0x188, `sub_68122D0` + `sub_6814710` | 20 (`sub rsp,0B8h`) |
+| `resolve_key_format_n` | 0x5eeae50 | +0x48 | `(obj, buf, cap, key, args)`: same | 20 |
+| `resolve_key_args` | 0x5eeafc0 | +0x58 | `(obj, buf, cap, key, args)`: vtable+0x180 (has by key), `sub_68149D0` | 14 (`push rax`) |
+
+Each has a unique 32-byte pattern in CODE (bytes in `addr.h`). The bytes after the displaced ones are `mov r12, cs:__stack_chk_guard`
+(RIP-relative, not moved) or, in `resolve_key_args`, `mov byte [rsi],0`.
+All four share `fix_missing_key`. Any other missed key is logged (20 lines at most) to show which resolver the ticker uses.
