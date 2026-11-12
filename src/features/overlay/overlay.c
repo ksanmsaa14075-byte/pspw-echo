@@ -12,6 +12,7 @@
 
 #include "features/multiplayer/nametags.h"
 #include "features/online/chat.h"
+#include "features/profile/hub.h" // rs_hub_pause_menu_open: hide the HUD/nametags/chat over the game's pause menu
 #include "features/overlay/overlay.h"
 #include "features/overlay/ui.h"
 #include "features/replay/video_export.h"
@@ -534,7 +535,8 @@ static void write_sheet(uint8_t *buf, const uint32_t *src, int stride, int x0, i
 static void draw_tags(uint8_t *buf) {
     const tag_sheet *sh = __atomic_load_n(&g_tag_front, __ATOMIC_ACQUIRE);
     NametagFrame f;
-    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled() || !nametags_frame(&f))
+    if (!buf || !sh || overlay_menu_open() || rs_hub_pause_menu_open() || !g_world_ready || !g_layout.valid || !format_handled() ||
+        !nametags_frame(&f))
         return;
     tag_tiles();
     int W = (int)g_attr.width, H = (int)g_attr.height;
@@ -662,7 +664,7 @@ static void chat_ui(void) {
 // Overlay thread, after a flip: the lines right-aligned, the newest at the bottom, `margin` from the edges.
 static void draw_chat(uint8_t *buf) {
     const chat_sheet *sh = __atomic_load_n(&g_chat_front, __ATOMIC_ACQUIRE);
-    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+    if (!buf || !sh || overlay_menu_open() || rs_hub_pause_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
         return;
     int rows = 0;
     for (int i = 0; i < RS_CHAT_ROWS; i++)
@@ -747,7 +749,7 @@ static void hud_ui(void) {
 // Overlay thread, after a flip: the rows stacked down from the top left, `margin` from the edges.
 static void draw_hud(uint8_t *buf) {
     const hud_sheet *sh = __atomic_load_n(&g_hud_front, __ATOMIC_ACQUIRE);
-    if (!buf || !sh || overlay_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+    if (!buf || !sh || overlay_menu_open() || rs_hub_pause_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
         return;
     tag_tiles();
     const int margin = (int)g_attr.width / 48, line = sheet_px(sh->row_h);

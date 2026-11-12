@@ -1133,7 +1133,7 @@ static void hide_top_bar_currency(Value core) {
 }
 
 static int g_last_slot = -1; // our tab last shown by the pause menu (watch_tabs), -1: none
-static int g_pause_core_seen;
+static volatile int g_pause_core_seen; // read by the overlay thread to gate the HUD/nametags/chat over the pause menu
 // Every menu core of the registry comes here, and other menus share the schema: the replay editor's lost its Keyframe and
 // Effects settings while its field 0x75320e5f was cleared (console 2026-10-31). Only the pause menu, the one holding our tabs,
 // is touched.
@@ -1331,6 +1331,11 @@ void update_hub_page(void) {
     }
 }
 
+// The game's pause menu is up this tick (the MENU_CORE root holding our tabs is present). The overlay thread gates the HUD,
+// nametags and chat on it so they do not draw over the pause menu (ReSkate native_menu.cpp native_pause_menu_open).
+// ponytail: reuses hub's per-tick scan, so it only tracks while local_hub && hub_pages && hide_shop_tab (all default ON).
+int rs_hub_pause_menu_open(void) { return g_pause_core_seen; }
+
 // Client tick (maintenance). ponytail: no model write lock (ReSkate holds it), as neighborhoods.c; a full registry scan
 // each time, about every 0.5 s: a hub rebuilt by the game shows its tiles until the next scan.
 void update_hub(void) {
@@ -1375,4 +1380,5 @@ void update_hub(void) {
 void hook_hub(void) { rs_log("OrbiSkate: local_hub: no address for this game version"); }
 void update_hub(void) {}
 void update_hub_page(void) {}
+int rs_hub_pause_menu_open(void) { return 0; }
 #endif
