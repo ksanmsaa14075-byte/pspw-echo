@@ -977,7 +977,9 @@ static void page_ui(void) {
     // Upgrade: the menu's own model, as watch_tabs reads the tabs.
     // The focus read (hub.c) hides the page under the side menu and the profile, but it stayed >= 0 under the Start popup (Experimental menu,
     // Skatepedia: 0.1.7 report), so the buttons are always followed too; either one hides the page.
-    if (slot < 0 || slot != shown_slot)
+    // Reset only when the pause menu is gone (hub.c sets -1) or another tab shows: a client tick slower than the grace (189 ms in the
+    // log of 2026-11-12, opening Experimental) also makes `slot` -1 for a moment, and resetting then put the page over the popup.
+    if (g_page_slot < 0 || (slot >= 0 && shown_slot >= 0 && slot != shown_slot))
         g_page_side = 0;
     if (slot >= 0 && (press & 0x8u))
         g_page_side = !g_page_side;
@@ -985,6 +987,11 @@ static void page_ui(void) {
         g_page_side++;
     else if (g_page_side && (press & 0x2000u))
         g_page_side--;
+    static int said_side;
+    if (g_page_side != said_side) {
+        said_side = g_page_side;
+        rs_log("OrbiSkate: [+%lu ms] pause tabs: Options menu depth %d (buttons)", elapsed_ms(), said_side);
+    }
     if (g_page_side || g_page_covered)
         slot = -1;
     if (slot < 0) {
