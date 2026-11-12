@@ -1830,6 +1830,9 @@ static void *overlay_thread(void *arg) {
         int cur = st.currentBuffer;
         if (cur >= 0 && cur < g_buffer_count && g_buffers[cur]) {
             g_shown_buf = g_buffers[cur];
+            // Speed and air HUD first: it sits in the top rows, which the scan-out reaches ~1 ms after the flip. Drawn after the
+            // tags, chat and video export it missed that scan on some frames (flicker, user test of 2026-11-12).
+            draw_hud(g_buffers[cur]);
             if (!g_layout.valid) { // first guess, validated on the console of 2026-10-21: display 2D thin, GPU base (a linear attribute: linear)
                 // a PS4 Pro (and a PS5) running the game in Neo mode tiles its display buffers the Neo way: read as base, the panel is scrambled
                 const int neo = sceKernelIsNeoMode() == 1;
@@ -1877,7 +1880,6 @@ static void *overlay_thread(void *arg) {
                 draw_ui(g_buffers[cur]);
             draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
             draw_chat(g_buffers[cur]); // the same, at the bottom right
-            draw_hud(g_buffers[cur]);  // speed and air HUD, top left
             draw_page(g_buffers[cur]); // the pause menu's Multiplayer / Mod Options / Mod Manager page, when one is selected
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)
