@@ -230,6 +230,7 @@ static struct {
     uint32_t index, in, with;
 } s_others[GHOST_MAX];
 static int s_others_n;
+static uint64_t s_others_world; // the indices above belong to this world only
 
 static int shape_allocated(uint64_t st, uint32_t i) {
     uint64_t bits = rd64(st + ADDR_PHYS_SHAPE_ALLOCATED);
@@ -243,7 +244,7 @@ static void ghost_others(const handle *capsule, int on) {
         return;
     if (on) {
         uint32_t first = rd32(st + ADDR_PHYS_FILTER_FIRST), end = rd32(st + ADDR_PHYS_FILTER_END), hist_in[12] = {0}, hist_n[12] = {0}, kinds = 0;
-        s_others_n = 0;
+        s_others_n = 0, s_others_world = capsule->world;
         for (uint32_t i = first; i < end && i < 100000; i++) {
             if (!shape_allocated(st, i))
                 continue;
@@ -273,13 +274,20 @@ static void ghost_others(const handle *capsule, int on) {
         for (uint32_t k = 0; k < kinds; k++)
             rs_log("OrbiSkate: noclip:   shapes with categories 0x%x: %u", hist_in[k], hist_n[k]);
     } else {
-        for (int k = 0; k < s_others_n; k++) {
+        // The game rewrites some categories while riding (the board's shapes): matching on `in` left those shapes colliding with
+        // nothing after the flight, and the skater bailed on the board until a caveman or a map reload (user reports, 0.1.8).
+        // A shape whose collides-with mask is still the 0 written above is ours to put back, whatever its categories now.
+        int restored = 0, skipped = 0;
+        for (int k = 0; k < s_others_n && s_others_world == capsule->world; k++) {
             uint32_t i = s_others[k].index;
-            if (shape_allocated(st, i) && rd32(ins + 4ull * i) == s_others[k].in) {
+            if (shape_allocated(st, i) && rd32(withs + 4ull * i) == 0) {
                 handle h = {capsule->world, i, 0};
                 set_mask(&h, ADDR_PHYS_SHAPE_WITH, s_others[k].with);
-            }
+                restored++;
+            } else
+                skipped++;
         }
+        rs_log("OrbiSkate: noclip: %d other shapes restored, %d left (freed or rewritten by the game)", restored, skipped);
         s_others_n = 0;
     }
 }
@@ -291,6 +299,8 @@ void rs_core_ghost(uint64_t core, int on) {
     static uint32_t s_in, s_with;
     if (!on && s_core != core)
         return;
+    if (on && s_core && s_core != core) // the flight moved to another core (a level load, a respawn): the old world is gone
+        s_core = 0, s_others_n = 0;
     handle h = {rd64(core + ADDR_CORE_BODY + 0x10), rd32(core + ADDR_CORE_BODY + 0x18), rd32(core + ADDR_CORE_BODY + 0x1c)};
     if (!h.world || !shape_valid(&h)) {
         if (!on)
