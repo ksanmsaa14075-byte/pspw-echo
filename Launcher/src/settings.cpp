@@ -36,8 +36,8 @@ const Sw kSw[] = {
     {"perf_hud", "Performance HUD", false},
 };
 constexpr int NSW = sizeof kSw / sizeof kSw[0];
-// Row layout: 0 TLS, 1 start map, 2..2+NSW-1 switches, then Changelog, Legal, Account, Refresh news, About.
-constexpr int R_TLS = 0, R_MAP = 1, R_SW = 2, R_CHANGELOG = R_SW + NSW, R_LEGAL = R_CHANGELOG + 1,
+// Row layout: 0 TLS, 1..NSW switches, then Changelog, Legal, Account, Refresh news, About.
+constexpr int R_TLS = 0, R_SW = 1, R_CHANGELOG = R_SW + NSW, R_LEGAL = R_CHANGELOG + 1,
               R_ACCOUNT = R_LEGAL + 1, R_NEWS = R_ACCOUNT + 1, R_ABOUT = R_NEWS + 1, R_COUNT = R_ABOUT + 1;
 
 std::string g_cfg, g_menu; // file contents, "" when absent
@@ -83,14 +83,6 @@ void write_plugin_files(const char *key, const char *cfg_value) {
     }
 }
 
-std::string map_value() {
-    std::string v = ini_get(g_cfg, "lm_level");
-    return v.empty() ? "bam" : v;
-}
-std::string map_label() {
-    std::string v = map_value();
-    return v == "bam" ? "San Vansterdam (default)" : v == "none" ? "Root only (empty level)" : v;
-}
 } // namespace
 
 void load() {
@@ -98,6 +90,12 @@ void load() {
     g_menu.clear();
     util::read_file(PLUGIN_CONFIG, g_cfg);
     util::read_file(PLUGIN_MENU, g_menu);
+    // lm_level is a plugin debug key (none = DingoLevel_Root alone, stuck on the loading screen). Older launchers
+    // exposed it as "Start map": drop it so the plugin falls back to its built-in bam.
+    if (!ini_get(g_cfg, "lm_level").empty()) {
+        write_plugin_files("lm_level", nullptr);
+        applog::line("lm_level removed from " PLUGIN_CONFIG);
+    }
 }
 
 int count() { return R_COUNT; }
@@ -112,7 +110,7 @@ bool is_toggle(int row) { return row == R_TLS || (row >= R_SW && row < R_SW + NS
 const char *section_before(int row) {
     switch (row) {
     case R_TLS: return "LAUNCHER";
-    case R_MAP: return "PLUGIN";
+    case R_SW: return "PLUGIN";
     case R_SW + 3: return "ONLINE & SOCIAL"; // discord
     case R_SW + 7: return "IN-GAME";         // music
     case R_SW + 10: return "HUD";            // speed_hud
@@ -133,7 +131,6 @@ void draw(int &sel, int x, int y, int w, bool verify_tls) {
     struct Row { std::string l, r; Color c; };
     std::vector<Row> rows(R_COUNT);
     rows[R_TLS] = {"Verify TLS certificates", verify_tls ? "ON" : "OFF", verify_tls ? OK : WARN};
-    rows[R_MAP] = {"Start map", map_label(), ACCENT};
     for (int i = 0; i < NSW; i++)
         rows[R_SW + i] = {kSw[i].label, sw_on(kSw[i]) ? "ON" : "OFF", sw_on(kSw[i]) ? OK : DIM};
     rows[R_CHANGELOG] = {"Changelog", "plugin release notes", DIM};
@@ -210,12 +207,6 @@ void draw(int &sel, int x, int y, int w, bool verify_tls) {
 void activate(int sel, bool &verify_tls) {
     if (sel == R_TLS) {
         verify_tls = !verify_tls; // main.cpp persists it through its own save_settings()
-    } else if (sel == R_MAP) {
-        // Cycle bam <-> none. Free asset paths need the on-screen keyboard.
-        // TODO(ime): when ime::prompt exists, let the user type a level asset path here.
-        std::string v = map_value() == "bam" ? "none" : "bam";
-        write_plugin_files("lm_level", v == "bam" ? nullptr : v.c_str());
-        applog::line("lm_level=%s", v.c_str());
     } else if (sel >= R_SW && sel < R_SW + NSW) {
         const Sw &s = kSw[sel - R_SW];
         write_plugin_files(s.key, sw_on(s) ? "0" : "1");

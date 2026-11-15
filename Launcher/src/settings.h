@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SETTINGS tab: launcher options (launcher.cfg) and the plugin switches the launcher may set. The plugin reads
-// /data/OrbiSkate/config.ini (RS_CONFIG_FILE: `key=0|1`, plus `lm_level=`) then menu.ini (switches changed in its in-game
+// /data/OrbiSkate/config.ini (RS_CONFIG_FILE: `key=0|1`) then menu.ini (switches changed in its in-game
 // menu, read last). The launcher writes config.ini and drops the key from menu.ini so its choice wins at next boot.
 #pragma once
 #include <string>
