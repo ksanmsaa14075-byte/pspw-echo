@@ -52,5 +52,16 @@ Nothing here is in `src/build/` yet.
   - is a pack accepted offline, or only when the server lists it (FrostbiteContentPack)?
   - what does `__DingoContentPackHasher` check (integrity against a server manifest?)
   - are TOC envelopes signature-checked on PS4 (PC: `native_patch_support::verifier`)?
+- Two separate systems (2026-11-19):
+  - **Frostbite content packs** `/content_packs/` (download0). The manager has a primary vtable at
+    0xc0910b0 whose `0xc0910e8` neighbour `sub_75EDEF0` names `"ContentBackend"` and
+    `"/fs/chunkmanifest"`: it is the install-chunk backend. Secondary vtable (offset-to-top −0x10) at
+    0xc091118: `refresh` +0x10, `sub_75F5C00` +0x38 (thunk to `rs_content_packs_scan_layouts`).
+    `sub_7C81C20` parses the layout install manifest (`installBundle`, `persistentIndex`,
+    `alwaysInstalled`, `mandatoryDLC`, `optionalDLC`, `contentPack`, ...).
+  - **Dingo content packs** `/contentpacks`: `sub_1F22450` mounts a `"Redirect"` file system
+    (vtable 0xc185fc0) at `/contentpacks` that points to `"/persistent/contentpacks/"`. Fed by the
+    online service (`FrostbiteContentPack`, `ContentPackDownloadEvent`), hashed by
+    `__DingoContentPackHasher`. Server-driven: not a candidate for offline mods.
 - Confidence: `à vérifier`. Next step: probe on console (does `/download0/content_packs/` exist,
   what's in it), then trace the listeners of `refresh`.
