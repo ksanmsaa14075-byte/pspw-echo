@@ -154,3 +154,8 @@ unlink, `bootMonitor.dat` written then re-read, then the game opens `/LCU/initfs
 and reads `/LCU/layout.toc` again. The file was still there at +30 s (14665 bytes). The boot completes.
 So the base/head rule holds: the LCU layer is kept and taken into the layout. Confidence: `validé console`
 for "the LCU layer is kept"; whether its superbundles override Data is not tested yet.
+
+Console run of 4162515 (2026-11-19), read in the log: with an unmodified `Gen4b/ui.toc` staged in the LCU layer,
+the game opens `/download0/LCU/Gen4b/ui.toc` at boot (right after `/app0/Data/chunkmanifest`) and runs on.
+Superbundle TOCs are looked up in the LCU layer. Next test: LCU `Gen4b/globals.toc` with the chunk-table
+indices of the Grom and San Vanzelo load screens swapped (chunks f8d8be7f… and b3393d75…, archive 49).
