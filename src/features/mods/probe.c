@@ -7,6 +7,7 @@
 
 #define PROBE_DIR "/data/OrbiSkate/probe"
 #define PROBE_MAX_LINES 600
+#define PROBE_MAX_READS 64 // getdents calls per directory: a PFS directory that never ends cannot hold the thread
 
 static int g_lines;
 
@@ -40,9 +41,11 @@ static void list(const char *dir, int depth, int copy_tocs) {
         rs_log("OrbiSkate: mods probe: %s: open 0x%08x", dir, fd);
         return;
     }
+    rs_log("OrbiSkate: mods probe: reading %s", dir); // the last one logged is where a hang is
     char buf[4096];
-    int got, cas = 0;
-    while ((got = sceKernelGetdents(fd, buf, sizeof(buf))) > 0)
+    int got, cas = 0, reads = 0;
+    // Run 1 (44a6755): the boot froze inside Data/Gen4b/configurations. Each read sleeps so this thread never starves the game.
+    while (reads++ < PROBE_MAX_READS && (got = sceKernelGetdents(fd, buf, sizeof(buf))) > 0 && !sceKernelUsleep(2000))
         for (int off = 0; off + 8 <= got;) {
             uint16_t reclen = *(uint16_t *)(void *)(buf + off + 4);
             uint8_t type = (uint8_t)buf[off + 6], namlen = (uint8_t)buf[off + 7];
@@ -61,7 +64,7 @@ static void list(const char *dir, int depth, int copy_tocs) {
             }
             if (g_lines++ < PROBE_MAX_LINES) {
                 OrbisKernelStat st;
-                long size = sceKernelStat(path, &st) == 0 ? (long)st.st_size : -1;
+                long size = type == 8 && sceKernelStat(path, &st) == 0 ? (long)st.st_size : -1;
                 rs_log("OrbiSkate: mods probe: %s %s %ld", type == 4 ? "d" : "f", path, size);
             }
             if (type == 4 /* DT_DIR */ && depth > 0)
@@ -70,12 +73,15 @@ static void list(const char *dir, int depth, int copy_tocs) {
                 copy_file(path, name);
         }
     sceKernelClose(fd);
+    if (reads > PROBE_MAX_READS || got < 0)
+        rs_log("OrbiSkate: mods probe: %s: stopped (reads %d, getdents 0x%08x)", dir, reads, got);
     if (cas)
         rs_log("OrbiSkate: mods probe: %s: %d cas archives", dir, cas);
 }
 
 static void *worker(void *arg) {
     (void)arg;
+    sceKernelUsleep(30 * 1000000); // after the boot: nothing here may slow it down
     sceKernelMkdir(PROBE_DIR, 0777);
     list("/app0/Data", 4, 1);     // top-level TOCs (depth >= 3: Data/ and Data/<platform>/) are copied for the PC
     list("/download0", 3, 0);     // the game's own LCU/ and content_packs/ (rs_vfs_mount_download0_dir)
