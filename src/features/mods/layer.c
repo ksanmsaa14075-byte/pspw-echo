@@ -52,6 +52,13 @@ static void *worker(void *arg) {
                 continue;
             snprintf(from, sizeof(from), LAYER_SRC "/%s", name);
             snprintf(to, sizeof(to), LAYER_DST "/%s", name);
+            FILE *prev = fopen(to, "rb"); // left by the previous boot? (does the image keep it)
+            long kept = -1;
+            if (prev) {
+                fseek(prev, 0, SEEK_END), kept = ftell(prev);
+                fclose(prev);
+            }
+            rs_log("OrbiSkate: mods layer: %s before copy: %ld bytes%s", to, kept, kept < 0 ? " (absent)" : "");
             int size = copy_file(from, to);
             rs_log("OrbiSkate: mods layer: %s -> %s: %d bytes%s", from, to, size, size < 0 ? " FAILED" : "");
             files++;
