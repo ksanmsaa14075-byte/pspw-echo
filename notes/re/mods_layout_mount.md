@@ -148,3 +148,9 @@ IDA (LCU service state machine `sub_75F62F0`, case 2):
 - So an LCU layer must carry `base` = game head and `head` > game head. The test copy had no `base`.
 - `sub_75F9AE0` (boot monitor) also wipes after repeated failed boots (counters in `bootMonitor.dat`).
 - Confidence: `probable`.
+
+Console run with `head: 599082`, `base: 599081` (2026-11-19), read in the log: `/LCU/layout.toc` opened, no
+unlink, `bootMonitor.dat` written then re-read, then the game opens `/LCU/initfs_Gen4b` (ENOENT, falls back)
+and reads `/LCU/layout.toc` again. The file was still there at +30 s (14665 bytes). The boot completes.
+So the base/head rule holds: the LCU layer is kept and taken into the layout. Confidence: `validé console`
+for "the LCU layer is kept"; whether its superbundles override Data is not tested yet.
