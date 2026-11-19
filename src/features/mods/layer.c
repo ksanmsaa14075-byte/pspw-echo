@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods phase 0 (notes/re/mods_layout_mount.md): the game stacks /download0/LCU/layout.toc over Data natively, but
-// /download0 is the title's download0.dat image, only reachable from inside the game process. This copies the files
-// of /data/OrbiSkate/mods/lcu/ (subfolders included) into /download0/LCU/. The image persists: the next boot reads them.
+// /download0 is the title's download0.dat image, only reachable from inside the game process. This mirrors
+// /data/OrbiSkate/mods/lcu/ (subfolders included) into /download0/LCU/ (emptied first; no
+// folder = empty layer). The image persists: the next boot reads them.
 // File I/O only, own thread, after the boot.
 
 #include "core/common.h"
@@ -26,6 +27,35 @@ static int copy_file(const char *from, const char *to) {
     }
     fclose(in);
     return total < 0 ? -1 : (int)total;
+}
+
+// Empties dir (absolute, under LAYER_DST), subfolders included. Unlink, not truncate: the game may still hold the old files.
+static int wipe(const char *dir, int depth) {
+    char buf[4096];
+    int fd = sceKernelOpen(dir, 0x20000 /* O_DIRECTORY */, 0), got, removed = 0;
+    if (fd < 0)
+        return 0;
+    while ((got = sceKernelGetdents(fd, buf, sizeof(buf))) > 0)
+        for (int off = 0; off + 8 <= got;) {
+            uint16_t reclen = *(uint16_t *)(void *)(buf + off + 4);
+            uint8_t type = (uint8_t)buf[off + 6], namlen = (uint8_t)buf[off + 7];
+            if (!reclen)
+                break;
+            char name[256], path[512];
+            memcpy(name, buf + off + 8, namlen), name[namlen] = 0;
+            off += reclen;
+            if (!strcmp(name, ".") || !strcmp(name, ".."))
+                continue;
+            snprintf(path, sizeof(path), "%s/%s", dir, name);
+            if (type == 4 /* DT_DIR */ && depth > 0) {
+                removed += wipe(path, depth - 1);
+                sceKernelRmdir(path);
+            } else if (type == 8 /* DT_REG */ && sceKernelUnlink(path) == 0) {
+                removed++;
+            }
+        }
+    sceKernelClose(fd);
+    return removed;
 }
 
 // Copies dir (relative to LAYER_SRC, "" = top) into LAYER_DST, subfolders included (the layer mirrors Data: Gen4b/...).
@@ -60,13 +90,6 @@ static int stage(const char *rel, int depth) {
             }
             if (type != 8 /* DT_REG */)
                 continue;
-            FILE *prev = fopen(to, "rb"); // left by the previous boot? (does the game keep it)
-            long kept = -1;
-            if (prev) {
-                fseek(prev, 0, SEEK_END), kept = ftell(prev);
-                fclose(prev);
-            }
-            rs_log("OrbiSkate: mods layer: %s before copy: %ld bytes%s", to, kept, kept < 0 ? " (absent)" : "");
             int size = copy_file(from, to);
             rs_log("OrbiSkate: mods layer: %s -> %s: %d bytes%s", from, to, size, size < 0 ? " FAILED" : "");
             files++;
@@ -78,6 +101,8 @@ static int stage(const char *rel, int depth) {
 static void *worker(void *arg) {
     (void)arg;
     sceKernelUsleep(30 * 1000000); // /download0 is mounted by then, and the boot is done
+    // /download0/LCU mirrors the staging folder: removing a file there (or the whole folder) removes it from the layer.
+    rs_log("OrbiSkate: mods layer: %d file(s) of the previous layer removed", wipe(LAYER_DST, 4));
     rs_log("OrbiSkate: mods layer: %d file(s) staged, the next boot reads them", stage("", 4));
     return NULL;
 }
