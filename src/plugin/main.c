@@ -18,6 +18,7 @@
 
 #include "features/assets/game_textures.h"
 #include "features/mods/probe.h"
+#include "features/mods/layer.h"
 #include "core/common.h"
 #include "core/version.h"
 #include "features/coop/net_probe.h"
@@ -95,6 +96,7 @@ static int32_t do_plugin_init(void) {
     if (!music_service_probe_start())
         rs_log("OrbiSkate: music service probe: scePthreadCreate failed");
     mods_probe_start(); // file I/O only, own thread
+    mods_layer_start(); // file I/O only, own thread
     // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
     verify_sites();
     patch_ea_block(); // before any DirtySock name lookup
