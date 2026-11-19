@@ -145,7 +145,8 @@ static int tr_has(const char *s, const char *needle) { // ASCII case-insensitive
 static int tr_interesting(const char *path) {
     static const char *keys[] = {"video", "movie", "captur", "export", "catalog", "manifest",
                                  "replay", "temp_saved", ".mp4", ".webm", ".avi", ".mkv", ".m4v",
-                                 ".jpg", ".png", ".webp", ".bmp", "thumbnail"};
+                                 ".jpg", ".png", ".webp", ".bmp", "thumbnail",
+                                 "/LCU/"}; // mods phase 0: does the game read /download0/LCU/layout.toc, or wipe it
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (tr_has(path, keys[i]))
             return 1;
