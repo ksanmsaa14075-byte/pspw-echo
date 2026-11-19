@@ -65,3 +65,46 @@ Nothing here is in `src/build/` yet.
     `__DingoContentPackHasher`. Server-driven: not a candidate for offline mods.
 - Confidence: `à vérifier`. Next step: probe on console (does `/download0/content_packs/` exist,
   what's in it), then trace the listeners of `refresh`.
+
+## Console probe (run of 9752859, 2026-11-19)
+
+Read in the log (`mods_probe`):
+- `/app0/Data/`: `layout.toc`, `chunkmanifest`, `initfs_Gen4b`, `Gen4b/` (no `Patch/` folder in `/app0`: the
+  1.29 update is merged into the app image).
+- `Gen4b/`: superbundle TOCs `buildkititems`, `customization`, `dingotiermanager`, `globals`, `items`, `ui`;
+  `levels/game/<level>/<level>.toc`; `loc/<lang>.toc`; CAS archives only under
+  `configurations/layout/{initial,default}installpackage[_<lang>]/` (48 + 25 + 1 per language).
+- `/download0/`: `LCU/` and `content_packs/` exist and are empty; also `temp/`, `persistent/`, `Electronic Arts/`.
+- `st_size` from `sceKernelStat` on `/app0` is wrong (eboot.bin shows 435200): do not trust it on PFS.
+- The first version (44a6755) froze the boot inside `Gen4b/configurations`; the thread now waits 30 s and
+  sleeps between reads.
+
+Files pulled from `/data/OrbiSkate/probe/` (not committed, game data): `layout.toc` is a DbObject after the
+0x22c envelope `00 d1 ce 01` + 0x100-byte signature: `superBundles[{name}]`, `fs: ['initfs_Gen4b']`,
+`head`, `layeredInstallChunkFiles`, `unlayeredInstallChunkFiles`, `installManifest{platform: 'Gen4b', ...}`.
+
+## No TOC signature check on PS4
+
+PC ReSkate hooks `native_patch_support::verifier` (BCryptVerifySignature on the envelope). In eboot 1.29 the
+only code comparing against the envelope magic (`cmp reg, 0CED100h` after `and 0xFEFFFFFF`) is:
+`0x7c8a500`, `0x7c8a740`, `0x7cec9b0`, `0x7cf68e0`. All four just skip 0x22c bytes (`v10[139]`, i.e.
++556) when the magic matches and keep the whole buffer otherwise. No hash or signature call around them.
+So an edited or unsigned TOC (envelope or not) should load with no bypass. Confidence: `probable`
+(search by immediate only; to confirm on console with an edited TOC).
+
+## Layout manager — vtable 0xc0cb1f8
+
+- Built in `rs_layout_bootstrap` (lea at 0x7cf0d4d). Slots called there: +0x20 `sub_7CB70A0`,
+  +0x30 `sub_7CC7630`, +0x68 `sub_7CC79F0`, +0x78 `sub_7CC7C80`, +0x110 `sub_7CC8D80`,
+  +0x148 `sub_7CCA1C0`, +0x158 `sub_7CBDEF0`. A second copy of the table sits 0x9b8 further (0xc0cbbb0).
+- `sub_7CC7C80` (+0x78): takes a path (`a3`), looks it up on the fs at `this[40]`, walks the layers of
+  `a2` (+104..+112, kind byte at layer+112, looks for kind 3), reads the file through the envelope reader
+  `0x7c8a500` (strings `base`, `head`). Candidate for PC `load_layer` (vtable slot 0x60 there).
+  Decompile truncated (marked noreturn).
+- `sub_7CC8D80` (+0x110): parses a layout: `head`, `installManifest`, `base`, `superBundles`/`name`,
+  mounts a `Redirect` to `/native_data/Data/`, special-cases `globals`.
+- initfs loader `sub_7CEC9B0` (callers `sub_84E9140`, `sub_84EB2F0`): tries `/LCU/<x>_<y>`, then
+  `/native_data/Patch/<x>_<y>`, then `/fs/<x>_<y>`; handles `$file`, `payload`, `inheritContent`,
+  `deletedContent`, `encrypted`. So `/LCU` (= `/download0/LCU`, writable over FTP) has priority over Patch
+  for initfs. Whether layout.toc and superbundles also look in `/LCU` is not known yet.
+- Confidence: `à vérifier`.

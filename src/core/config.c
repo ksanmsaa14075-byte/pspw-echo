@@ -25,8 +25,8 @@ static struct {
     // only announces a new build (toast + menu); a downloaded one is installed at the next start either way.
     {"update_check", 1}, {"auto_update", 1},
     // Mods phase 0 (features/mods/probe.c): lists /app0/Data and /download0 in the log, copies the top-level TOCs to
-    // /data/OrbiSkate/probe/. File I/O only, own thread.
-    {"mods_probe", 1},
+    // /data/OrbiSkate/probe/. File I/O only, own thread, 30 s after boot. Done once (run of 9752859): off.
+    {"mods_probe", 0},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch; trick_names replaces
     // the trick names the string table lacks in the game's own ticker (at the model write).
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0}, {"trick_names", 1},
