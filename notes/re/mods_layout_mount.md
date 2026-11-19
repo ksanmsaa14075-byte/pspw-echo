@@ -130,3 +130,21 @@ So an edited or unsigned TOC (envelope or not) should load with no bypass. Confi
   `/LCU/bootMonitor.dat`), `sub_75F8BF0`, `sub_75F8E70`, `sub_75F9340`, `sub_75F9AE0`. Unknown whether
   the LCU service runs offline: to see on console.
 - Confidence: `à vérifier`.
+
+## LCU service keeps or wipes /LCU (console run of 7bb4773, 2026-11-19)
+
+Read in the log (`trace_export` with `/LCU/`): with an unchanged copy of Data `layout.toc` staged in
+`/download0/LCU/`, the game opens it 5 times at +6.58 s, writes `/LCU/bootMonitor.dat` (24 bytes), then
+unlinks `/LCU/layout.toc` and `/LCU/bootMonitor.dat`, and re-opens `/LCU/layout.toc` (ENOENT). The boot then
+goes on with Data only.
+
+IDA (LCU service state machine `sub_75F62F0`, case 2):
+- `sub_75FA030(kind, out, want_head)` reads the layout of layer `kind` (path from `sub_7D09180`, envelope
+  reader `0x7c8a740`) and stores `head` (want_head=1) or `base` (0) big-endian in `out`.
+- +0xE0 = Patch head, else Data head (game head; Data `layout.toc` head = 599081, no `base`);
+  +0xE4 = LCU head (`sub_75F78B0`); +0xE8 = LCU base (`sub_75F7A20`); +0xEC from `/LCU/lcumanifest.dat`.
+- `this+83 = boot_monitor_ok && game_head == lcu_base && lcu_head > game_head`;
+  `if (lcu_head != 0 && game_head != lcu_base) sub_75F8AB0(this)` = recursive delete of `/LCU`.
+- So an LCU layer must carry `base` = game head and `head` > game head. The test copy had no `base`.
+- `sub_75F9AE0` (boot monitor) also wipes after repeated failed boots (counters in `bootMonitor.dat`).
+- Confidence: `probable`.
