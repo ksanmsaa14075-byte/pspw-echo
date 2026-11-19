@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods phase 0 (notes/re/mods_layout_mount.md): the game stacks /download0/LCU/layout.toc over Data natively, but
 // /download0 is the title's download0.dat image, only reachable from inside the game process. This copies the files
-// of /data/OrbiSkate/mods/lcu/ (top level) into /download0/LCU/. The image persists: the next boot reads them.
+// of /data/OrbiSkate/mods/lcu/ (subfolders included) into /download0/LCU/. The image persists: the next boot reads them.
 // File I/O only, own thread, after the boot.
 
 #include "core/common.h"
@@ -28,15 +28,15 @@ static int copy_file(const char *from, const char *to) {
     return total < 0 ? -1 : (int)total;
 }
 
-static void *worker(void *arg) {
-    (void)arg;
-    sceKernelUsleep(30 * 1000000); // /download0 is mounted by then, and the boot is done
-    int fd = sceKernelOpen(LAYER_SRC, 0x20000 /* O_DIRECTORY */, 0);
+// Copies dir (relative to LAYER_SRC, "" = top) into LAYER_DST, subfolders included (the layer mirrors Data: Gen4b/...).
+static int stage(const char *rel, int depth) {
+    char src[512], buf[4096];
+    snprintf(src, sizeof(src), LAYER_SRC "%s", rel);
+    int fd = sceKernelOpen(src, 0x20000 /* O_DIRECTORY */, 0);
     if (fd < 0) {
-        rs_log("OrbiSkate: mods layer: no %s (0x%08x), nothing to stage", LAYER_SRC, fd);
-        return NULL;
+        rs_log("OrbiSkate: mods layer: no %s (0x%08x), nothing to stage", src, fd);
+        return 0;
     }
-    char buf[4096];
     int got, files = 0;
     // FreeBSD dirent: u32 fileno, u16 reclen, u8 type, u8 namlen, name.
     while ((got = sceKernelGetdents(fd, buf, sizeof(buf))) > 0)
@@ -45,14 +45,22 @@ static void *worker(void *arg) {
             uint8_t type = (uint8_t)buf[off + 6], namlen = (uint8_t)buf[off + 7];
             if (!reclen)
                 break;
-            char name[256], from[512], to[512];
+            char name[256], sub[512], from[512], to[512];
             memcpy(name, buf + off + 8, namlen), name[namlen] = 0;
             off += reclen;
+            if (!strcmp(name, ".") || !strcmp(name, ".."))
+                continue;
+            snprintf(sub, sizeof(sub), "%s/%s", rel, name);
+            snprintf(from, sizeof(from), LAYER_SRC "%s", sub);
+            snprintf(to, sizeof(to), LAYER_DST "%s", sub);
+            if (type == 4 /* DT_DIR */ && depth > 0) {
+                sceKernelMkdir(to, 0777);
+                files += stage(sub, depth - 1);
+                continue;
+            }
             if (type != 8 /* DT_REG */)
                 continue;
-            snprintf(from, sizeof(from), LAYER_SRC "/%s", name);
-            snprintf(to, sizeof(to), LAYER_DST "/%s", name);
-            FILE *prev = fopen(to, "rb"); // left by the previous boot? (does the image keep it)
+            FILE *prev = fopen(to, "rb"); // left by the previous boot? (does the game keep it)
             long kept = -1;
             if (prev) {
                 fseek(prev, 0, SEEK_END), kept = ftell(prev);
@@ -64,7 +72,13 @@ static void *worker(void *arg) {
             files++;
         }
     sceKernelClose(fd);
-    rs_log("OrbiSkate: mods layer: %d file(s) staged, the next boot reads them", files);
+    return files;
+}
+
+static void *worker(void *arg) {
+    (void)arg;
+    sceKernelUsleep(30 * 1000000); // /download0 is mounted by then, and the boot is done
+    rs_log("OrbiSkate: mods layer: %d file(s) staged, the next boot reads them", stage("", 4));
     return NULL;
 }
 
