@@ -106,5 +106,27 @@ So an edited or unsigned TOC (envelope or not) should load with no bypass. Confi
 - initfs loader `sub_7CEC9B0` (callers `sub_84E9140`, `sub_84EB2F0`): tries `/LCU/<x>_<y>`, then
   `/native_data/Patch/<x>_<y>`, then `/fs/<x>_<y>`; handles `$file`, `payload`, `inheritContent`,
   `deletedContent`, `encrypted`. So `/LCU` (= `/download0/LCU`, writable over FTP) has priority over Patch
-  for initfs. Whether layout.toc and superbundles also look in `/LCU` is not known yet.
+  for initfs.
+- Confidence: `à vérifier`.
+
+## Layout layers: /LCU > Patch > Data (2026-11-19)
+
+- `sub_7CB70A0` (slot +0x20) builds the layer path set: +16 `"/native_data/Data/"` (kind 0),
+  +40 `"/native_data/Patch/"` (kind 2), +64 `"/LCU/"` (kind 3). Strings are stack-built from
+  `xmmword_A77C5E6` / `xmmword_A77C5F9`; `"/LCU/"` is a literal.
+- `sub_7D09180(mgr, set, kind, out)` = prefix of `kind` + file name.
+- `rs_layout_bootstrap`, after +0x158: for `"layout.toc"`
+  1. kind 3: if `/LCU/layout.toc` exists (`sub_8DC4E30`), call +0x78 `sub_7CC7C80` (0x7cf1016);
+  2. kind 2: if `/native_data/Patch/layout.toc` exists, call +0x68 `sub_7CC79F0` (0x7cf10e4);
+  3. kind 0: always +0x68 on `/native_data/Data/layout.toc` (0x7cf114b);
+  then +0x30, +0x110 (parse), `sub_7CF0060`, +0x148.
+- `sub_7CC79F0` and `sub_7CC7C80` both create a layer through `sub_7C89790(mgr, name, path, kind)`
+  (kind in ecx: 3 for LCU, from `sub_7C89550` for the other one).
+- So the game natively stacks a layout from `/LCU/` (= `/download0/LCU`, FTP
+  `/user/download/CUSA37423/LCU/`) on top of Data: the slot ReSkate fills with its `.reskate` patch layer on
+  PC (via `classify`/`load_layer` hooks). If it works, no hook is needed to mount a mod layer.
+- Risk: the LCU service may wipe the folder. `sub_75F8AB0` calls `sub_8DC5F80(vfs, "/LCU", 1, 0)`
+  (recursive delete, probable); callers `sub_75F62F0`, `sub_75F8870` (boot monitor,
+  `/LCU/bootMonitor.dat`), `sub_75F8BF0`, `sub_75F8E70`, `sub_75F9340`, `sub_75F9AE0`. Unknown whether
+  the LCU service runs offline: to see on console.
 - Confidence: `à vérifier`.
