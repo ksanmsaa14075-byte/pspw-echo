@@ -113,3 +113,28 @@ void mods_layer_start(void) {
     if (!rs_thread_start(worker, NULL, 64 * 1024, "mods_layer"))
         rs_log("OrbiSkate: mods layer: scePthreadCreate failed");
 }
+
+// Observe-only (notes/re/mods_vfs_exists.md): the game's VFS file-exists test, which the layer code runs on every
+// layer's files (sub_7C8A8D0) without opening them, so the open trace never sees what it looks for. Logs the first
+// calls (to learn the path form) and every path under an LCU folder, with the answer.
+static Detour g_exists_detour;
+static volatile int g_exists_installed, g_exists_calls, g_exists_lines;
+static uint64_t vfs_exists_logged(uint64_t vfs, const char *path) {
+    uint64_t (*original)(uint64_t, const char *) = (uint64_t (*)(uint64_t, const char *))g_exists_detour.StubPtr;
+    uint64_t found = original(vfs, path);
+    int call = g_exists_calls++;
+    if (path && g_exists_lines < 400 && (call < 20 || strstr(path, "LCU") || strstr(path, "lcu"))) {
+        g_exists_lines++;
+        rs_log("OrbiSkate: mods layer: exists '%.200s' -> %u from 0x%lx", path, (unsigned)(found & 0xff),
+               (unsigned long)((uintptr_t)__builtin_return_address(0) - g_base + 0x400000));
+    }
+    return found;
+}
+
+void hook_mods_layer_trace(void) {
+    // push rbp / mov rbp,rsp / push r15..r12 / push rbx / sub rsp,0x548: 20 bytes, the next one is RIP-relative.
+    static const uint8_t displaced[20] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55,
+                                          0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x48, 0x05, 0x00, 0x00};
+    install_logging_hook("mods_layer", "vfs_file_exists", &g_exists_detour, (void *)vfs_exists_logged, displaced,
+                         sizeof(displaced), &g_exists_installed);
+}
