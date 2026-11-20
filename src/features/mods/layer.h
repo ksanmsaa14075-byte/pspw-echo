@@ -6,3 +6,5 @@ void mods_layer_start(void);
 
 // Observe-only: logs the game's VFS file-exists tests under /LCU (mods_layer); install time.
 void hook_mods_layer_trace(void);
+// Moves the Patch layer prefix to /LCU/Patch/ (mods_layer); install time, before the layout bootstrap.
+void hook_mods_layer_prefix(void);

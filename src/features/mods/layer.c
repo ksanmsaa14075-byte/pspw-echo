@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Mods phase 0 (notes/re/mods_layout_mount.md): the game stacks /download0/LCU/layout.toc over Data natively, but
-// /download0 is the title's download0.dat image, only reachable from inside the game process. This mirrors
-// /data/OrbiSkate/mods/lcu/ (subfolders included) into /download0/LCU/ (emptied first; no
-// folder = empty layer). The image persists: the next boot reads them.
-// File I/O only, own thread, after the boot.
+// Mods phase 0 (notes/re/mods_layout_mount.md, notes/re/mods_layer_prefix.md): the game stacks a Patch layer
+// (kind 2, as ReSkate does on PC) over Data when its layout.toc exists. The Patch prefix is moved from the read-only
+// /native_data/Patch/ to /LCU/Patch/ (= /download0/LCU/Patch, the title's download0.dat image, only reachable from
+// inside the game process). An LCU layer (kind 3, /LCU/layout.toc) is never used: it hides the local skater.
+// This mirrors /data/OrbiSkate/mods/patch/ (subfolders included) into /download0/LCU/Patch/ (all of /download0/LCU
+// emptied first; no folder = no layer). The image persists: the next boot reads them.
+// File I/O on its own thread after the boot, plus the prefix hook (game thread, data only).
 
 #include "core/common.h"
 #include "features/mods/layer.h"
 
-#define LAYER_SRC "/data/OrbiSkate/mods/lcu"
-#define LAYER_DST "/download0/LCU"
+#define LAYER_SRC "/data/OrbiSkate/mods/patch"
+#define LCU_ROOT "/download0/LCU"
+#define LAYER_DST LCU_ROOT "/Patch"
 
 static int copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
@@ -29,7 +32,7 @@ static int copy_file(const char *from, const char *to) {
     return total < 0 ? -1 : (int)total;
 }
 
-// Empties dir (absolute, under LAYER_DST), subfolders included. Unlink, not truncate: the game may still hold the old files.
+// Empties dir (absolute, under LCU_ROOT), subfolders included. Unlink, not truncate: the game may still hold the old files.
 static int wipe(const char *dir, int depth) {
     char buf[4096];
     int fd = sceKernelOpen(dir, 0x20000 /* O_DIRECTORY */, 0), got, removed = 0;
@@ -101,8 +104,10 @@ static int stage(const char *rel, int depth) {
 static void *worker(void *arg) {
     (void)arg;
     sceKernelUsleep(30 * 1000000); // /download0 is mounted by then, and the boot is done
-    // /download0/LCU mirrors the staging folder: removing a file there (or the whole folder) removes it from the layer.
-    rs_log("OrbiSkate: mods layer: %d file(s) of the previous layer removed", wipe(LAYER_DST, 4));
+    // /download0/LCU/Patch mirrors the staging folder: removing a file there (or the whole folder) removes it from the
+    // layer. The whole of /download0/LCU goes, so no LCU layer (/LCU/layout.toc) from an older build survives.
+    rs_log("OrbiSkate: mods layer: %d file(s) of the previous layer removed", wipe(LCU_ROOT, 5));
+    sceKernelMkdir(LAYER_DST, 0777);
     rs_log("OrbiSkate: mods layer: %d file(s) staged, the next boot reads them", stage("", 4));
     return NULL;
 }
@@ -137,4 +142,45 @@ void hook_mods_layer_trace(void) {
                                           0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x48, 0x05, 0x00, 0x00};
     install_logging_hook("mods_layer", "vfs_file_exists", &g_exists_detour, (void *)vfs_exists_logged, displaced,
                          sizeof(displaced), &g_exists_installed);
+}
+
+// Layer prefix by kind (notes/re/mods_layer_prefix.md): sub_7D09180(manager, set, kind, out) appends the prefix of
+// `kind` from the path set (Data +16, Patch +40, LCU +64; engine strings: inline when bit 7 of byte 15 is clear, length
+// 15 - byte 15, else a heap pointer) and the file name to `out`. Every Patch path (layout_bootstrap's
+// Patch/layout.toc test and load, the LCU service's head read) goes through it, so moving the Patch prefix once in
+// the set here puts the Patch layer in /LCU/Patch/. classify (sub_7C89550) still gives it kind 2: the second path
+// element is "Patch". Only replaces the exact stock string; the old heap buffer is leaked (a few bytes, once per set).
+#define PATCH_STOCK "/native_data/Patch/"
+#define PATCH_MOVED "/LCU/Patch/"
+static Detour g_prefix_detour;
+static volatile int g_prefix_installed, g_prefix_lines;
+static uint64_t layer_prefix_moved(uint64_t manager, uint8_t *set, int kind, uint64_t out) {
+    uint64_t (*original)(uint64_t, uint8_t *, int, uint64_t) =
+        (uint64_t (*)(uint64_t, uint8_t *, int, uint64_t))g_prefix_detour.StubPtr;
+    uint8_t *text = set + 40;
+    if (kind == 2 && set && readable((uintptr_t)text, 16, NULL, NULL)) {
+        const char *now = (text[15] & 0x80) ? *(const char **)(void *)text : (const char *)text;
+        char seen[64] = "";
+        if (now && readable((uintptr_t)now, 1, NULL, NULL))
+            read_cstr((uintptr_t)now, seen, sizeof(seen));
+        if (!strcmp(seen, PATCH_STOCK)) {
+            memset(text, 0, 16);
+            memcpy(text, PATCH_MOVED, sizeof(PATCH_MOVED) - 1);
+            text[15] = (uint8_t)(15 - (sizeof(PATCH_MOVED) - 1));
+        }
+        if (g_prefix_lines < 8) {
+            g_prefix_lines++;
+            rs_log("OrbiSkate: mods layer: Patch prefix '%s' -> '%s' (set %p, from 0x%lx)", seen, (const char *)text,
+                   (void *)set, (unsigned long)((uintptr_t)__builtin_return_address(0) - g_base + 0x400000));
+        }
+    }
+    return original(manager, set, kind, out);
+}
+
+void hook_mods_layer_prefix(void) {
+    // push rbp / mov rbp,rsp / push r15..r12 / push rbx / push rax: 14 bytes, no RIP-relative operand.
+    static const uint8_t displaced[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
+                                          0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
+    install_logging_hook("mods_layer", "layout_layer_prefix", &g_prefix_detour, (void *)layer_prefix_moved, displaced,
+                         sizeof(displaced), &g_prefix_installed);
 }

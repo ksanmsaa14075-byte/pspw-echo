@@ -174,3 +174,17 @@ Console runs of 4162515/d02c37c (2026-11-19/20), reported by the user:
   `/data/SharedTypeDescriptors_LCU.ebx`.
 - In the trace the layer is mounted and its TOCs opened before the LCU service checks head/base. Next test:
   head = base = game head (no wipe, `this+83` stays 0) with the swapped `globals.toc`.
+
+## Chunk tables and the move to a Patch layer (2026-11-20)
+
+Console runs of b51f8f4, read in the log (`vfs_file_exists` trace, notes/re/mods_vfs_exists.md):
+- LCU layout with empty `layeredInstallChunkFiles`/`unlayeredInstallChunkFiles`: the game tests only `cas.cat` of each
+  install package in `/LCU/` (no `cas_XX.cas`), finds `/LCU/Gen4b/globals.toc`, then freezes on the splash (~5 s, no
+  file open traced). So a layer needs the chunk tables (ReSkate keeps Data's full tables in its patch too).
+- Full tables (head = base = game head): per package the game tests `/LCU/.../cas.cat` and `cas_01.cas` (both absent)
+  then falls through to Data (`sub_7CB81A0`: first layer holding the install chunk). Superbundles absent from LCU
+  (`ui`, `items`, `customization`, `buildkititems`, levels, `loc/*`) are tested and fall through too. The swapped
+  `globals.toc` is used (San Vanzelo text with the Grom picture). Skater still invisible.
+- ReSkate never uses the LCU slot: it mounts its merged patch as kind 2 (Patch). The PS4 Patch prefix is moved to
+  `/LCU/Patch/` (notes/re/mods_layer_prefix.md); the staging goes to `/download0/LCU/Patch/`, `/download0/LCU`
+  holds nothing else. To test: skater visible with a Patch layer.
