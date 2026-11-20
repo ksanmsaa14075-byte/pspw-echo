@@ -1,6 +1,6 @@
 # mods — layer prefix by kind (`layout_layer_prefix`) and Patch classify
 
-- IDA `0x7D09180` (`sub_7D09180`), offset `0x7909180`. Confidence: **probable**.
+- IDA `0x7D09180` (`sub_7D09180`), offset `0x7909180`. Confidence: **validé console** (2a22d30, 2026-11-20: Patch layer read from `/LCU/Patch/`).
 - First 32 bytes: `554889e5 41574156 41554154 53504889 cb4989fe 83fa030f 845e0100 0083fa02`.
 - `u64 sub_7D09180(manager, set, int kind, out_string)`: appends the prefix of `kind` from the path set
   (`kind 0` = set+16 `/native_data/Data/`, `2` = set+40 `/native_data/Patch/`, `3` = set+64 `/LCU/`; any other kind adds

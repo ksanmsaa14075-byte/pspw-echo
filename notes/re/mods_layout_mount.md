@@ -188,3 +188,10 @@ Console runs of b51f8f4, read in the log (`vfs_file_exists` trace, notes/re/mods
 - ReSkate never uses the LCU slot: it mounts its merged patch as kind 2 (Patch). The PS4 Patch prefix is moved to
   `/LCU/Patch/` (notes/re/mods_layer_prefix.md); the staging goes to `/download0/LCU/Patch/`, `/download0/LCU`
   holds nothing else. To test: skater visible with a Patch layer.
+
+Console run of 2a22d30 (2026-11-20). Read in the log: `Patch prefix '/native_data/Patch/' -> '/LCU/Patch/'`, then
+`exists '/LCU/Patch/layout.toc' -> 1`, with no LCU layer (`/LCU/layout.toc` is absent). The install-package archives
+are tested in `/LCU/Patch/` and fall through to Data. Reported by the user: loading San Vanzelo shows the Grom
+picture (the swapped `globals.toc` of the Patch layer is used), and **the skater is visible**. So a Patch layer
+(kind 2) overrides Data without the LCU side effect (`validé console`). Limit: the staging copy runs at +30 s, so
+a change is only read on the next boot.
