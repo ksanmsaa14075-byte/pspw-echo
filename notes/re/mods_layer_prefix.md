@@ -30,3 +30,6 @@
 - The same hook syncs `/data/OrbiSkate/mods/patch/` into `/download0/LCU/Patch/` on its first kind-2 call (game thread,
   `rs_layout_bootstrap` at `0x7cf10b4`, right before the `Patch/layout.toc` test): copies only missing, resized or
   newer files, removes what the source lost, and empties the rest of `/download0/LCU`. A change is read on that boot.
+- Since then the hook first tries to mount `/data/OrbiSkate/mods` as the VFS root `/mods`
+  (`notes/re/mods_vfs_mounts.md`) and moves the prefix to `/mods/patch/`: no copy. The `/LCU/Patch/` copy is the
+  fallback when the mount fails (log `mods layer: VFS /mods -> …`). Not tested on console yet.

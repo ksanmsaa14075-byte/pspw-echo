@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods phase 0 (notes/re/mods_layout_mount.md, notes/re/mods_layer_prefix.md): the game stacks a Patch layer
 // (kind 2, as ReSkate does on PC) over Data when its layout.toc exists. The Patch prefix is moved from the read-only
-// /native_data/Patch/ to /LCU/Patch/ (= /download0/LCU/Patch, the title's download0.dat image, only reachable from
-// inside the game process). An LCU layer (kind 3, /LCU/layout.toc) is never used: it hides the local skater.
+// /native_data/Patch/ to /mods/patch/, a VFS mount of /data/OrbiSkate/mods made by the plugin (no copy). If that
+// mount fails, it goes to /LCU/Patch/ (= /download0/LCU/Patch, the title's download0.dat image) and sync_layer copies
+// the layer there. An LCU layer (kind 3, /LCU/layout.toc) is never used: it hides the local skater.
 // sync_layer mirrors /data/OrbiSkate/mods/patch/ (subfolders included) into /download0/LCU/Patch/: only files that are
 // missing, of another size or older than their source are copied, what the source lost is removed, and nothing else
 // stays in /download0/LCU (no folder = no layer). It runs from the prefix hook, on the game thread, right before the
@@ -212,27 +213,78 @@ void hook_mods_layer_trace(void) {
 // `kind` from the path set (Data +16, Patch +40, LCU +64; engine strings: inline when bit 7 of byte 15 is clear, length
 // 15 - byte 15, else a heap pointer) and the file name to `out`. Every Patch path (layout_bootstrap's
 // Patch/layout.toc test and load, the LCU service's head read) goes through it, so moving the Patch prefix once in
-// the set here puts the Patch layer in /LCU/Patch/. classify (sub_7C89550) still gives it kind 2: the second path
-// element is "Patch". Only replaces the exact stock string; the old heap buffer is leaked (a few bytes, once per set).
+// the set here puts the Patch layer in /mods/patch/ (or the /LCU/Patch/ copy if the mount fails). classify
+// (sub_7C89550) still gives it kind 2: the second path element is "patch" (case-insensitive). Only replaces the exact
+// stock string; the old heap buffer is leaked (a few bytes, once per set).
 #define PATCH_STOCK "/native_data/Patch/"
-#define PATCH_MOVED "/LCU/Patch/"
+#define MODS_ROOT "/data/OrbiSkate/mods"
+#define PATCH_MOUNTED "/mods/patch/" // VFS /mods = MODS_ROOT: classify sees "patch" as the 2nd element, kind 2
+#define PATCH_COPIED "/LCU/Patch/"   // fallback: the copy made by sync_layer
+
+// Mounts MODS_ROOT as the VFS root /mods (notes/re/mods_vfs_mounts.md), as rs_vfs_mount_download0_dir does for
+// /LCU: a 120-byte native backend over the real folder, mounted under the fs mutex. Nothing holds that mutex at the
+// layout bootstrap; a trylock keeps a wrong guess from hanging the boot. Returns 1 when /mods is mounted.
+static int mount_mods(void) {
+    typedef uint64_t (*alloc_fn)(uint64_t, uint64_t, uint64_t, uint32_t);
+    typedef void (*ctor_fn)(uint64_t, const char *);
+    typedef uint8_t (*mount_fn)(uint64_t, uint64_t, const char *);
+    alloc_fn alloc = (alloc_fn)checked_function("ui_alloc");
+    ctor_fn ctor = (ctor_fn)checked_function("native_fs_ctor");
+    mount_fn mount = (mount_fn)checked_function("vfs_mount");
+    uint64_t vfs = alloc && ctor && mount ? stall_u64(g_base + ADDR_MEDIA_CATALOG_VFS) : 0;
+    uint64_t fs = vfs && readable(vfs + 0x10, 8, NULL, NULL) ? *(uint64_t *)(vfs + 0x10) : 0;
+    OrbisKernelStat st;
+    if (!fs || sceKernelStat(MODS_ROOT "/patch/layout.toc", &st) != 0) {
+        rs_log("OrbiSkate: mods layer: /mods not mounted (functions %d, fs %p, %s/patch/layout.toc %s)",
+               alloc && ctor && mount, (void *)fs, MODS_ROOT, fs ? "missing" : "not checked");
+        return 0;
+    }
+    if (scePthreadMutexTrylock((OrbisPthreadMutex *)fs) != 0) {
+        rs_log("OrbiSkate: mods layer: VFS mutex busy, /mods not mounted");
+        return 0;
+    }
+    ++*(int *)(fs + 8);
+    uint64_t backend = alloc(*(uint64_t *)(g_base + ADDR_VFS_FS_ALLOCATOR), 120, 16,
+                             *(uint32_t *)(g_base + ADDR_UI_ALLOC_FLAGS));
+    uint8_t ok = 0;
+    if (backend) {
+        ctor(backend, MODS_ROOT);
+        ok = mount(fs, backend, "/mods");
+    }
+    --*(int *)(fs + 8);
+    scePthreadMutexUnlock((OrbisPthreadMutex *)fs);
+    rs_log("OrbiSkate: mods layer: VFS /mods -> %s: %s", MODS_ROOT, ok ? "mounted" : "FAILED");
+    return ok;
+}
+
 static Detour g_prefix_detour;
-static volatile int g_prefix_installed, g_prefix_lines;
+static volatile int g_prefix_installed, g_prefix_lines, g_prefix_mode; // mode: 0 unset, 1 mounted, 2 copied
 static uint64_t layer_prefix_moved(uint64_t manager, uint8_t *set, int kind, uint64_t out) {
     uint64_t (*original)(uint64_t, uint8_t *, int, uint64_t) =
         (uint64_t (*)(uint64_t, uint8_t *, int, uint64_t))g_prefix_detour.StubPtr;
     uint8_t *text = set + 40;
-    if (kind == 2)
-        sync_layer("layout bootstrap");
+    if (kind == 2 && !g_prefix_mode) {
+        if (mount_mods()) {
+            g_prefix_mode = 1;
+            g_sync = 1; // no copy: the +30 s fallback stands down
+            SyncCount n = {0};
+            each_entry(LCU_ROOT, remove_tree, &n); // the old copy, and never an LCU layer
+        } else {
+            g_prefix_mode = 2;
+            sync_layer("layout bootstrap");
+        }
+    }
+    const char *moved = g_prefix_mode == 1 ? PATCH_MOUNTED : PATCH_COPIED;
     if (kind == 2 && set && readable((uintptr_t)text, 16, NULL, NULL)) {
         const char *now = (text[15] & 0x80) ? *(const char **)(void *)text : (const char *)text;
         char seen[64] = "";
         if (now && readable((uintptr_t)now, 1, NULL, NULL))
             read_cstr((uintptr_t)now, seen, sizeof(seen));
         if (!strcmp(seen, PATCH_STOCK)) {
+            size_t len = strlen(moved); // <= 15: stays inline
             memset(text, 0, 16);
-            memcpy(text, PATCH_MOVED, sizeof(PATCH_MOVED) - 1);
-            text[15] = (uint8_t)(15 - (sizeof(PATCH_MOVED) - 1));
+            memcpy(text, moved, len);
+            text[15] = (uint8_t)(15 - len);
         }
         if (g_prefix_lines < 8) {
             g_prefix_lines++;
