@@ -159,3 +159,11 @@ Console run of 4162515 (2026-11-19), read in the log: with an unmodified `Gen4b/
 the game opens `/download0/LCU/Gen4b/ui.toc` at boot (right after `/app0/Data/chunkmanifest`) and runs on.
 Superbundle TOCs are looked up in the LCU layer. Next test: LCU `Gen4b/globals.toc` with the chunk-table
 indices of the Grom and San Vanzelo load screens swapped (chunks f8d8be7f… and b3393d75…, archive 49).
+
+Console runs of 4162515/d02c37c (2026-11-19/20), reported by the user:
+- LCU = layout + `Gen4b/ui.toc` + `Gen4b/globals.toc` (Grom/San Vanzelo load-screen chunks swapped): loading San
+  Vanzelo shows the Grom picture. **A TOC in the LCU layer overrides Data in game** (`validé console`).
+- Same run, in the world: the local skater is invisible.
+- LCU = layout + `ui.toc` only: still invisible. LCU empty (staging folder removed): visible.
+- So an active LCU layer (copy of Data layout with base/head set) hides the skater; not the swapped chunks.
+  Cause unknown; next split: layout only.
