@@ -167,3 +167,10 @@ Console runs of 4162515/d02c37c (2026-11-19/20), reported by the user:
 - LCU = layout + `ui.toc` only: still invisible. LCU empty (staging folder removed): visible.
 - So an active LCU layer (copy of Data layout with base/head set) hides the skater; not the swapped chunks.
   Cause unknown; next split: layout only.
+- LCU = layout only (head 599082, base 599081): still invisible, and no other `/LCU/` open in the trace. So the
+  "active" state itself hides the skater.
+- `this+83` is read by the getter `0x75F80A0` (vtable `0xC091910` slot 11, `+0x58`; callers not found yet).
+  `sub_84EB2F0` reacts to the LCU layer mount (layer kind 3): it reads `initfs` from the layer and loads
+  `/data/SharedTypeDescriptors_LCU.ebx`.
+- In the trace the layer is mounted and its TOCs opened before the LCU service checks head/base. Next test:
+  head = base = game head (no wipe, `this+83` stays 0) with the swapped `globals.toc`.
