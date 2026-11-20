@@ -32,4 +32,4 @@
   newer files, removes what the source lost, and empties the rest of `/download0/LCU`. A change is read on that boot.
 - Since then the hook first tries to mount `/data/OrbiSkate/mods` as the VFS root `/mods`
   (`notes/re/mods_vfs_mounts.md`) and moves the prefix to `/mods/patch/`: no copy. The `/LCU/Patch/` copy is the
-  fallback when the mount fails (log `mods layer: VFS /mods -> …`). Not tested on console yet.
+  fallback when the mount fails (log `mods layer: VFS /mods -> …`). Mount `validé console` (commit `4738c50`).

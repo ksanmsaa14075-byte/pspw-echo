@@ -145,4 +145,4 @@ The open trace that showed `/download0/LCU/Gen4b/ui.toc` confirms opens reach li
    with a rebuilt string. Seven hot hooks for every file of the game: not worth it.
 3. Keep the copy: works (`validé console`, 2a22d30) but costs the full copy and only applies on the next boot.
 
-Confidence: `probable` (static only; the mount call from the plugin is untested on console).
+Confidence: `validé console` for the `/mods` mount (commit `4738c50`, 2026-11-20): log `VFS /mods -> /data/OrbiSkate/mods: mounted`, `exists '/mods/patch/layout.toc' -> 1`, the swapped load screen from `/data/OrbiSkate/mods/patch/Gen4b/globals.toc` shows in game, skater visible.
