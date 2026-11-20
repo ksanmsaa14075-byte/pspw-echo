@@ -3,9 +3,11 @@
 // (kind 2, as ReSkate does on PC) over Data when its layout.toc exists. The Patch prefix is moved from the read-only
 // /native_data/Patch/ to /LCU/Patch/ (= /download0/LCU/Patch, the title's download0.dat image, only reachable from
 // inside the game process). An LCU layer (kind 3, /LCU/layout.toc) is never used: it hides the local skater.
-// This mirrors /data/OrbiSkate/mods/patch/ (subfolders included) into /download0/LCU/Patch/ (all of /download0/LCU
-// emptied first; no folder = no layer). The image persists: the next boot reads them.
-// File I/O on its own thread after the boot, plus the prefix hook (game thread, data only).
+// sync_layer mirrors /data/OrbiSkate/mods/patch/ (subfolders included) into /download0/LCU/Patch/: only files that are
+// missing, of another size or older than their source are copied, what the source lost is removed, and nothing else
+// stays in /download0/LCU (no folder = no layer). It runs from the prefix hook, on the game thread, right before the
+// game tests /LCU/Patch/layout.toc (the game waits for it: CLAUDE.md exception), so a change is read on this boot. If
+// /download0 cannot be reached then, a thread retries at +30 s and the next boot reads the layer.
 
 #include "core/common.h"
 #include "features/mods/layer.h"
@@ -14,108 +16,170 @@
 #define LCU_ROOT "/download0/LCU"
 #define LAYER_DST LCU_ROOT "/Patch"
 
-static int copy_file(const char *from, const char *to) {
+// Copies through a 1 MiB buffer; a failed copy leaves no file behind, so the next sync copies it again.
+static long copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
     if (!in)
         return -1;
     FILE *out = fopen(to, "wb");
-    long total = -1;
-    if (out) {
-        char buf[16384];
-        size_t got;
-        total = 0;
-        while ((got = fread(buf, 1, sizeof(buf), in)) > 0)
-            total = fwrite(buf, 1, got, out) == got && total >= 0 ? total + (long)got : -1;
+    char *buf = malloc(1 << 20);
+    long total = out && buf ? 0 : -1;
+    size_t got;
+    while (total >= 0 && (got = fread(buf, 1, 1 << 20, in)) > 0)
+        total = fwrite(buf, 1, got, out) == got ? total + (long)got : -1;
+    if (total >= 0 && ferror(in))
+        total = -1;
+    free(buf);
+    if (out)
         fclose(out);
-    }
     fclose(in);
-    return total < 0 ? -1 : (int)total;
+    if (total < 0)
+        sceKernelUnlink(to);
+    return total;
 }
 
-// Empties dir (absolute, under LCU_ROOT), subfolders included. Unlink, not truncate: the game may still hold the old files.
-static int wipe(const char *dir, int depth) {
-    char buf[4096];
-    int fd = sceKernelOpen(dir, 0x20000 /* O_DIRECTORY */, 0), got, removed = 0;
-    if (fd < 0)
-        return 0;
-    while ((got = sceKernelGetdents(fd, buf, sizeof(buf))) > 0)
-        for (int off = 0; off + 8 <= got;) {
-            uint16_t reclen = *(uint16_t *)(void *)(buf + off + 4);
-            uint8_t type = (uint8_t)buf[off + 6], namlen = (uint8_t)buf[off + 7];
-            if (!reclen)
-                break;
-            char name[256], path[512];
-            memcpy(name, buf + off + 8, namlen), name[namlen] = 0;
-            off += reclen;
-            if (!strcmp(name, ".") || !strcmp(name, ".."))
-                continue;
-            snprintf(path, sizeof(path), "%s/%s", dir, name);
-            if (type == 4 /* DT_DIR */ && depth > 0) {
-                removed += wipe(path, depth - 1);
-                sceKernelRmdir(path);
-            } else if (type == 8 /* DT_REG */ && sceKernelUnlink(path) == 0) {
-                removed++;
-            }
-        }
-    sceKernelClose(fd);
-    return removed;
-}
+typedef struct {
+    int copied, kept, removed, failed;
+    long bytes;
+} SyncCount;
 
-// Copies dir (relative to LAYER_SRC, "" = top) into LAYER_DST, subfolders included (the layer mirrors Data: Gen4b/...).
-static int stage(const char *rel, int depth) {
-    char src[512], buf[4096];
-    snprintf(src, sizeof(src), LAYER_SRC "%s", rel);
-    int fd = sceKernelOpen(src, 0x20000 /* O_DIRECTORY */, 0);
+// Lists dir; calls fn(dir, name, is_dir, arg) for each entry but "." and "..". Returns 0 if dir cannot be opened.
+// FreeBSD dirent: u32 fileno, u16 reclen, u8 type, u8 namlen, name. The buffer is on the heap: the walk recurses on
+// the game thread.
+static int each_entry(const char *dir, void (*fn)(const char *, const char *, int, void *), void *arg) {
+    char *buf = malloc(4096);
+    int fd = buf ? sceKernelOpen(dir, 0x20000 /* O_DIRECTORY */, 0) : -1, got;
     if (fd < 0) {
-        rs_log("OrbiSkate: mods layer: no %s (0x%08x), nothing to stage", src, fd);
+        free(buf);
         return 0;
     }
-    int got, files = 0;
-    // FreeBSD dirent: u32 fileno, u16 reclen, u8 type, u8 namlen, name.
-    while ((got = sceKernelGetdents(fd, buf, sizeof(buf))) > 0)
+    while ((got = sceKernelGetdents(fd, buf, 4096)) > 0)
         for (int off = 0; off + 8 <= got;) {
             uint16_t reclen = *(uint16_t *)(void *)(buf + off + 4);
             uint8_t type = (uint8_t)buf[off + 6], namlen = (uint8_t)buf[off + 7];
             if (!reclen)
                 break;
-            char name[256], sub[512], from[512], to[512];
+            char name[256];
             memcpy(name, buf + off + 8, namlen), name[namlen] = 0;
             off += reclen;
-            if (!strcmp(name, ".") || !strcmp(name, ".."))
-                continue;
-            snprintf(sub, sizeof(sub), "%s/%s", rel, name);
-            snprintf(from, sizeof(from), LAYER_SRC "%s", sub);
-            snprintf(to, sizeof(to), LAYER_DST "%s", sub);
-            if (type == 4 /* DT_DIR */ && depth > 0) {
-                sceKernelMkdir(to, 0777);
-                files += stage(sub, depth - 1);
-                continue;
-            }
-            if (type != 8 /* DT_REG */)
-                continue;
-            int size = copy_file(from, to);
-            rs_log("OrbiSkate: mods layer: %s -> %s: %d bytes%s", from, to, size, size < 0 ? " FAILED" : "");
-            files++;
+            if (strcmp(name, ".") && strcmp(name, ".."))
+                fn(dir, name, type == 4 /* DT_DIR */, arg);
         }
     sceKernelClose(fd);
-    return files;
+    free(buf);
+    return 1;
+}
+
+// Removes dir/name, a folder with all it holds.
+static void remove_tree(const char *dir, const char *name, int is_dir, void *arg) {
+    SyncCount *n = arg;
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (is_dir) {
+        each_entry(path, remove_tree, n);
+        sceKernelRmdir(path);
+    } else if (sceKernelUnlink(path) == 0) {
+        n->removed++;
+    }
+}
+
+// Paths below are relative to LAYER_SRC and LAYER_DST alike.
+static void copy_newer(const char *dir, const char *name, int is_dir, void *arg);
+static void sync_tree(const char *rel, SyncCount *n) {
+    char src[512], dst[512];
+    snprintf(src, sizeof(src), LAYER_SRC "%s", rel);
+    snprintf(dst, sizeof(dst), LAYER_DST "%s", rel);
+    sceKernelMkdir(dst, 0777);
+    each_entry(src, copy_newer, n);
+}
+
+// Source side: copies name unless the destination has the same size and is not older.
+// ponytail: size + mtime only; a same-size file replaced by an older copy is missed (hash it if that happens).
+static void copy_newer(const char *dir, const char *name, int is_dir, void *arg) {
+    SyncCount *n = arg;
+    char rel[512], from[512], to[512];
+    snprintf(rel, sizeof(rel), "%s/%s", dir + strlen(LAYER_SRC), name);
+    snprintf(from, sizeof(from), LAYER_SRC "%s", rel);
+    snprintf(to, sizeof(to), LAYER_DST "%s", rel);
+    if (is_dir) {
+        sync_tree(rel, n);
+        return;
+    }
+    OrbisKernelStat a, b;
+    if (sceKernelStat(from, &a) != 0)
+        return;
+    if (sceKernelStat(to, &b) == 0 && b.st_size == a.st_size && b.st_mtim.tv_sec >= a.st_mtim.tv_sec) {
+        n->kept++;
+        return;
+    }
+    long size = copy_file(from, to);
+    rs_log("OrbiSkate: mods layer: %s -> %s: %ld bytes%s", from, to, size, size < 0 ? " FAILED" : "");
+    if (size < 0)
+        n->failed++;
+    else
+        n->copied++, n->bytes += size;
+}
+
+// Destination side: removes what the source no longer has.
+static void prune_gone(const char *dir, const char *name, int is_dir, void *arg) {
+    char rel[512], from[512];
+    snprintf(rel, sizeof(rel), "%s/%s", dir + strlen(LAYER_DST), name);
+    snprintf(from, sizeof(from), LAYER_SRC "%s", rel);
+    OrbisKernelStat st;
+    if (sceKernelStat(from, &st) != 0) {
+        remove_tree(dir, name, is_dir, arg);
+    } else if (is_dir) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        each_entry(path, prune_gone, arg);
+    }
+}
+
+// /download0/LCU holds the Patch layer only: an LCU layer (/LCU/layout.toc) hides the local skater.
+static void keep_patch_only(const char *dir, const char *name, int is_dir, void *arg) {
+    if (strcmp(name, "Patch"))
+        remove_tree(dir, name, is_dir, arg);
+}
+
+static volatile int g_sync; // 0 = not done, 1 = running or done
+
+static void sync_layer(const char *when) {
+    if (!__sync_bool_compare_and_swap(&g_sync, 0, 1))
+        return;
+    OrbisKernelStat root;
+    sceKernelMkdir(LCU_ROOT, 0777);
+    if (sceKernelStat(LCU_ROOT, &root) != 0) {
+        rs_log("OrbiSkate: mods layer: %s: %s unreachable, retried later", when, LCU_ROOT);
+        g_sync = 0;
+        return;
+    }
+    uint64_t start = sceKernelGetProcessTime();
+    SyncCount n = {0};
+    each_entry(LCU_ROOT, keep_patch_only, &n);
+    OrbisKernelStat st;
+    if (sceKernelStat(LAYER_SRC, &st) != 0) {
+        each_entry(LCU_ROOT, remove_tree, &n);
+        rs_log("OrbiSkate: mods layer: %s: no %s, no layer (%d file(s) removed)", when, LAYER_SRC, n.removed);
+        return;
+    }
+    sync_tree("", &n);
+    each_entry(LAYER_DST, prune_gone, &n);
+    rs_log("OrbiSkate: mods layer: %s: %d copied (%ld bytes), %d unchanged, %d removed, %d FAILED, %lu ms", when,
+           n.copied, n.bytes, n.kept, n.removed, n.failed,
+           (unsigned long)((sceKernelGetProcessTime() - start) / 1000));
 }
 
 static void *worker(void *arg) {
     (void)arg;
-    sceKernelUsleep(30 * 1000000); // /download0 is mounted by then, and the boot is done
-    // /download0/LCU/Patch mirrors the staging folder: removing a file there (or the whole folder) removes it from the
-    // layer. The whole of /download0/LCU goes, so no LCU layer (/LCU/layout.toc) from an older build survives.
-    rs_log("OrbiSkate: mods layer: %d file(s) of the previous layer removed", wipe(LCU_ROOT, 5));
-    sceKernelMkdir(LAYER_DST, 0777);
-    rs_log("OrbiSkate: mods layer: %d file(s) staged, the next boot reads them", stage("", 4));
+    sceKernelUsleep(30 * 1000000); // fallback only: the prefix hook syncs at the layout bootstrap
+    sync_layer("+30 s, read next boot");
     return NULL;
 }
 
 void mods_layer_start(void) {
     if (!cfg_enabled("mods_layer"))
         return;
-    if (!rs_thread_start(worker, NULL, 64 * 1024, "mods_layer"))
+    if (!rs_thread_start(worker, NULL, 256 * 1024, "mods_layer"))
         rs_log("OrbiSkate: mods layer: scePthreadCreate failed");
 }
 
@@ -158,6 +222,8 @@ static uint64_t layer_prefix_moved(uint64_t manager, uint8_t *set, int kind, uin
     uint64_t (*original)(uint64_t, uint8_t *, int, uint64_t) =
         (uint64_t (*)(uint64_t, uint8_t *, int, uint64_t))g_prefix_detour.StubPtr;
     uint8_t *text = set + 40;
+    if (kind == 2)
+        sync_layer("layout bootstrap");
     if (kind == 2 && set && readable((uintptr_t)text, 16, NULL, NULL)) {
         const char *now = (text[15] & 0x80) ? *(const char **)(void *)text : (const char *)text;
         char seen[64] = "";

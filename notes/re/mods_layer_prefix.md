@@ -27,3 +27,6 @@
 - Why: an LCU layer (kind 3) hides the local skater even with an unchanged copy of the Data layout
   (notes/re/mods_layout_mount.md); the engine treats kind 3 apart (`sub_84EB2F0`: initfs and
   `SharedTypeDescriptors_LCU.ebx`; `sub_7CB81A0` skips kind 2/3 layers on its flag; boot monitor, `lcumanifest.dat`).
+- The same hook syncs `/data/OrbiSkate/mods/patch/` into `/download0/LCU/Patch/` on its first kind-2 call (game thread,
+  `rs_layout_bootstrap` at `0x7cf10b4`, right before the `Patch/layout.toc` test): copies only missing, resized or
+  newer files, removes what the source lost, and empties the rest of `/download0/LCU`. A change is read on that boot.
