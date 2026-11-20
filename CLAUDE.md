@@ -27,7 +27,7 @@ Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas su
 
 1. **Hors ligne** : le jeu démarre et se joue sans les serveurs EA ; profil, skater et progression sauvegardés en local (`/data/OrbiSkate/`).
 2. **Serveur custom** : connexion à ReSkateServer (réimplémentation de la couche réseau client de ReSkate, sockets classiques au lieu de Steam).
-3. **Mods** : chargement de fichiers modifiés par redirection de fichiers. La fusion des mods se fait sur PC (`pc/modmerge/`), la console ne charge que le résultat.
+3. **Mods** : chargement de fichiers modifiés par redirection de fichiers. La fusion des mods se fait dans le plugin (`src/modmerge/`, port du merge ReSkate), qui décode les données du jeu avec l'Oodle de l'eboot et écrit des blocs CAS non compressés ; le launcher ne fait que télécharger et ranger les mods.
 4. **Maps custom.**
 
 ## Git
@@ -55,7 +55,7 @@ src/runtime/           # client_tick, requêtes de niveau, menu (session join), 
 src/features/          # une zone par dossier : boot/, profile/ (dont save_db*.c, une table par fichier), progression/
 src/build/ps4-<ver>/   # TOUTES les adresses, signatures et patchs liés à un eboot
 backend/               # serveur en ligne (Go) : comptes, sessions, relais UDP ; egg Pterodactyl/Calagopus ; voir backend/README.md
-pc/modmerge/           # outil PC (Linux) de fusion de mods, basé sur Engine/Vfs et Engine/Resource
+src/modmerge/          # fusion de mods dans le plugin (port de Engine/Vfs et Engine/Resource), compilée en C++20 avec exceptions
 notes/re/              # notes de reverse : une fiche par fonction identifiée
 docs/readme/fr/        # README en français (le README.md racine est en anglais)
 
