@@ -2,6 +2,7 @@
 // OrbiSkate Launcher: PS4 homebrew front-end for skate. (CUSA37423) with the OrbiSkate plugin and Thunderstore mods.
 // Modelled on the ReSkate PC launcher (Launcher/ of the ReSkate project); launch and install follow Itemzflow.
 #include "config.h"
+#include "downloads.h"
 #include "gfx.h"
 #include "home.h"
 #include "mod_manager.h"
@@ -59,6 +60,10 @@ void toast(const std::string &s) {
 template <class F> void start_job(const char *title, F fn) {
     if (job.running)
         return;
+    if (downloads::busy()) { // the queue's thread writes the mods folder and mods.json
+        toast("Wait for the mod downloads to finish (L3 shows them).");
+        return;
+    }
     job.running = true;
     job.cancel = false;
     {
@@ -243,14 +248,17 @@ void draw_frame() {
         case T_MODS:
         case T_BROWSE: {
             ui::Page p = ui::page("MOD MANAGER", ui::S(262));
+            p.foot_y -= downloads::bar_height();
             mods_panel::tiles(p, S.tab == T_BROWSE ? 1 : mods_panel::page());
             if (S.tab == T_MODS) mods_panel::draw(p);
             else browse::draw(p);
+            downloads::draw(p);
             break;
         }
         case T_SETTINGS: settings::draw(S.verify_tls, S.plugin_ok); break;
         }
         ui::hint_bar(S.tab == T_HOME     ? (job.running ? "CIRCLE  Cancel" : "D-PAD  Move      CROSS  Select      TRIANGLE  Refresh")
+                     : downloads::open() && (S.tab == T_MODS || S.tab == T_BROWSE) ? downloads::hint()
                      : S.tab == T_MODS   ? mods_panel::hint()
                      : S.tab == T_BROWSE ? browse::hint()
                                          : settings::hint());
@@ -312,6 +320,10 @@ void on_button(unsigned b) {
     switch (S.tab) {
     case T_MODS:   // MY MODS and PROFILES: src/mods_panel.cpp
     case T_BROWSE: { // GET MODS: src/browse.cpp (its CIRCLE first clears a search, then leaves)
+        if (downloads::open() || (b & ORBIS_PAD_BUTTON_L3)) {
+            downloads::on_button(b);
+            return;
+        }
         const bool mods = S.tab == T_MODS;
         const int shown = mods ? mods_panel::page() : 1;
         if ((mods ? mods_panel::at_root() : browse::can_leave()) && (b & ORBIS_PAD_BUTTON_CIRCLE)) go(T_HOME);
@@ -383,6 +395,11 @@ int main() {
         if (was_running && !job.running) // a job may have installed the game, the plugin or mods: rescan
             refresh();
         was_running = job.running;
+        if (downloads::collect()) { // mods arrived: MY MODS and GET MODS have them while the rest come in
+            S.installed = mods::installed();
+            mods_panel::rescan_later();
+            browse::installed_changed();
+        }
         unsigned pressed = ui::poll_pad(pad); // D-pad + left stick, with repeat
         if (pressed)
             on_button(pressed);

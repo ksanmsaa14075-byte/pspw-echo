@@ -203,6 +203,7 @@ const Tok kToks[] = {
     {"SQUARE", gfx::BTN_SQUARE},     {"CIRCLE", gfx::BTN_CIRCLE},  {"CROSS", gfx::BTN_CROSS},
     {"L1", -1},                      {"L2", -1},                   {"R1", -1},                    {"R2", -1},
     {"R3", -1},
+    {"L3", -1},
 };
 inline char up(char c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 inline bool alnum(char c) { return (c >= '0' && c <= '9') || (up(c) >= 'A' && up(c) <= 'Z'); }

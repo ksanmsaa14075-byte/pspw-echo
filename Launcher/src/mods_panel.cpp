@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mods_panel.h"
+#include "downloads.h"
 #include "ui.h"
 #include "config.h"
 #include "gfx.h"
@@ -161,6 +162,16 @@ void open_modal(const std::string &title, std::vector<std::string> lines, const 
 
 // ---- mod actions ----
 void do_update(std::vector<std::string> folders) {
+    if (E.listing_loaded && *E.listing_loaded) { // the downloads queue, as GET MODS does (start_store_install)
+        std::vector<mods::Package> pk;
+        for (auto &f : folders)
+            if (const mods::Package *p = mod_manager::find_package(f, *E.listing))
+                pk.push_back(*p);
+        std::string err = downloads::add(pk, *E.listing);
+        if (!err.empty() && E.toast)
+            E.toast(err);
+        return;
+    }
     if (!E.start_job)
         return;
     E.start_job("Updating mods", [folders](const Progress &p, const Cancel &c) -> std::string {
@@ -993,6 +1004,8 @@ void init(const Env &env) {
     E = env;
     g_store = profiles::load();
 }
+
+void rescan_later() { g_dirty = true; }
 
 void refresh() {
     g_view = V_LIST;

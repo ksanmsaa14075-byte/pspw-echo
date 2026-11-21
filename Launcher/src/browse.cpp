@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browse.h"
 #include "config.h"
+#include "downloads.h"
 #include "gfx.h"
 #include "ime.h"
 #include "json.h"
@@ -642,12 +643,9 @@ void install_open() {
         return; // a PC tool (is_tool)
     mods::Package pkg = to_pkg(*e, e->versions[g_ver]);
     g_mode = M_LIST;
-    g_host.start_job("Installing mod", [pkg](const Progress &p, const Cancel &c) -> std::string {
-        std::string err;
-        if (!net::init(err) || !mod_manager::install(pkg, g_pkgs, p, c, err))
-            return err;
-        return pkg.full_name + " v" + pkg.version + " installed.";
-    });
+    std::string err = downloads::add({to_pkg(*e, e->versions[g_ver])}, g_pkgs);
+    if (!err.empty())
+        g_host.toast(err);
 }
 
 void start_fetch() {
@@ -699,19 +697,9 @@ void install_picked() {
     if (list.empty())
         return;
     g_picked.clear();
-    g_host.start_job(list.size() == 1 ? "Installing mod" : "Installing mods", [list](const Progress &p, const Cancel &c) -> std::string {
-        std::string err;
-        if (!net::init(err))
-            return err;
-        const std::string of = "/" + std::to_string(list.size()) + ") ";
-        for (size_t i = 0; i < list.size(); i++) {
-            Progress sub = [&](const std::string &m, float f) { p(list.size() == 1 ? m : "(" + std::to_string(i + 1) + of + m, f); };
-            if (!mod_manager::install(list[i], g_pkgs, sub, c, err))
-                return list[i].full_name + ": " + err;
-        }
-        return list.size() == 1 ? list[0].full_name + " v" + list[0].version + " installed."
-                                : std::to_string(list.size()) + " mods installed.";
-    });
+    std::string err = downloads::add(list, g_pkgs);
+    if (!err.empty())
+        g_host.toast(err);
 }
 
 // ---------------------------------------------------------------- drawing
@@ -756,8 +744,11 @@ void draw_row(const Entry &e, int x, int y, int w, bool chosen) {
     auto centred = [&](const char *label, Color fill) {
         ui::badge(bx + (bw - ui::badge_width(label)) / 2, y + (h - ui::badge_height()) / 2, label, fill, INK);
     };
+    const std::string queued = tool ? "" : downloads::label(e.full_name);
     if (tool)
         centred("PC TOOL", CARD_GREY);
+    else if (!queued.empty())
+        centred(queued.c_str(), CARD_GREY);
     else if (it == g_have.end())
         ui::button(bx, by, bw, bh, "INSTALL", ui::PRIMARY);
     else if (it->second.empty() || compare_versions(v.number, it->second) > 0)
@@ -889,9 +880,10 @@ void draw_overview() {
         gfx::text_top(sf, cx, y + (bh - sf.size) / 2, "A tool, not a game mod: it is for the PC, from its Thunderstore page.", MUTED, cw);
     } else {
         Color ac;
-        std::string label = "CROSS  " + action_label(*e, v, ac);
+        const std::string queued = downloads::label(e->full_name);
+        std::string label = queued.empty() ? "CROSS  " + action_label(*e, v, ac) : queued;
         int w1 = ui::hint_width(sf, label) + S(32);
-        ui::button(cx, y, w1, bh, label, ui::PRIMARY);
+        ui::button(cx, y, w1, bh, label, queued.empty() ? ui::PRIMARY : ui::PLAIN);
         if (e->versions.size() > 1) {
             std::string vl = "LEFT/RIGHT  v" + v.number + (g_ver == 0 ? "  (latest)" : "  (" + date10(v.date) + ")");
             ui::button(cx + w1 + S(10), y, ui::hint_width(sf, vl) + S(32), bh, vl, ui::PLAIN);
@@ -1031,6 +1023,8 @@ const char *hint() {
                    : "CROSS  Tick      TRIANGLE  Install ticked      OPTIONS  Details      SQUARE  Search      CIRCLE  Clear";
     }
 }
+
+void installed_changed() { g_have_valid = false; }
 
 void draw(const ui::Page &p) {
     bool busy = g_host.busy && g_host.busy();

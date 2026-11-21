@@ -23,6 +23,7 @@ struct Env {
 
 void init(const Env &env);
 void refresh(); // rescan the Mods folder; also closes sub-views (call on tab switch)
+void rescan_later(); // mods arrived (downloads.cpp): rescan on the next frame, the view stays
 // The MOD MANAGER pages: 0 MY MODS, 1 GET MODS (browse.cpp), 2 PROFILES. page() is the one this panel shows.
 int page();
 void show(int page);

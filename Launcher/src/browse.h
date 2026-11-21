@@ -20,6 +20,7 @@ void enter();                    // the tab was opened: loads the listing once
 void draw(const ui::Page &p);    // the page's content, under the MOD MANAGER tiles
 void on_button(unsigned buttons); // pressed buttons (ORBIS_PAD_BUTTON_*)
 bool can_leave();                // list view with no search active: CIRCLE leaves the page
+void installed_changed();        // mods arrived (downloads.cpp): re-read what is installed
 bool modal();                    // details / README / category screen open: L1/R1 must not switch tabs
 const char *hint();              // footer line
 } // namespace browse
