@@ -96,7 +96,6 @@ static int32_t do_plugin_init(void) {
     if (!music_service_probe_start())
         rs_log("OrbiSkate: music service probe: scePthreadCreate failed");
     mods_probe_start(); // file I/O only, own thread
-    mods_layer_start(); // file I/O only, own thread
     // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
     verify_sites();
     patch_ea_block(); // before any DirtySock name lookup
@@ -142,7 +141,7 @@ static int32_t do_plugin_init(void) {
     hook_music_ui();            // music_ui
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
-    hook_mods_layer_prefix();   // Patch layer in /LCU/Patch/ (mods_layer)
+    hook_mods_layer_prefix();   // Patch layer in /mods/patch/ (mods_layer)
     hook_mods_layer_trace();    // observe-only: the game's file-exists tests under /LCU (mods_layer)
     hook_export_trace();        // observe-only: the files a replay export opens, writes, unlinks (trace_export)
     hook_key_smooth();          // key_smooth: free camera replay keys smoothed at their rebuild

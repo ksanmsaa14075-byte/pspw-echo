@@ -27,9 +27,10 @@
 - Why: an LCU layer (kind 3) hides the local skater even with an unchanged copy of the Data layout
   (notes/re/mods_layout_mount.md); the engine treats kind 3 apart (`sub_84EB2F0`: initfs and
   `SharedTypeDescriptors_LCU.ebx`; `sub_7CB81A0` skips kind 2/3 layers on its flag; boot monitor, `lcumanifest.dat`).
-- The same hook syncs `/data/OrbiSkate/mods/patch/` into `/download0/LCU/Patch/` on its first kind-2 call (game thread,
-  `rs_layout_bootstrap` at `0x7cf10b4`, right before the `Patch/layout.toc` test): copies only missing, resized or
-  newer files, removes what the source lost, and empties the rest of `/download0/LCU`. A change is read on that boot.
-- Since then the hook first tries to mount `/data/OrbiSkate/mods` as the VFS root `/mods`
-  (`notes/re/mods_vfs_mounts.md`) and moves the prefix to `/mods/patch/`: no copy. The `/LCU/Patch/` copy is the
-  fallback when the mount fails (log `mods layer: VFS /mods -> …`). Mount `validé console` (commit `4738c50`).
+- First version (`2a22d30`): the prefix went to `/LCU/Patch/` and the hook copied `/data/OrbiSkate/mods/patch/` into
+  `/download0/LCU/Patch/` on its first kind-2 call (game thread, `rs_layout_bootstrap` at `0x7cf10b4`, right before
+  the `Patch/layout.toc` test).
+- Since `4738c50` the hook mounts `/data/OrbiSkate/mods` as the VFS root `/mods` (`notes/re/mods_vfs_mounts.md`) and
+  moves the prefix to `/mods/patch/`: no copy. Mount `validé console` (commit `4738c50`). The `/LCU/Patch/` copy was
+  removed afterwards: when the mount fails (log `mods layer: VFS /mods -> …` or `/mods not mounted`), the prefix stays
+  stock and the game runs without mods.
