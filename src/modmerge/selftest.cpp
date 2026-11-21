@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <stdexcept>
 #include <string>
 
@@ -18,6 +19,8 @@ extern "C" int sceKernelOpen(const char *path, int flags, int mode);
 extern "C" long sceKernelLseek(int fd, long offset, int whence);
 extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
 extern "C" int sceKernelClose(int fd);
+extern "C" long sceKernelWrite(int fd, const void *buf, unsigned long size);
+extern "C" int sceKernelMkdir(const char *path, int mode);
 extern "C" int malloc_stats_fast(void *stats);
 extern "C" int sceKernelAvailableFlexibleMemorySize(unsigned long *size);
 extern "C" bool mm_heap_init(void);
@@ -121,6 +124,15 @@ std::vector<std::byte> read_cas(const fb::BundleFileInfo &f) {
     return read_file(path, f.offset, f.size);
 }
 
+void write_file(const char *path, const std::vector<std::byte> &data) {
+    const int fd = sceKernelOpen(path, 0x1 | 0x200 | 0x400 /* O_WRONLY | O_CREAT | O_TRUNC */, 0777);
+    if (fd < 0) return;
+    sceKernelWrite(fd, data.data(), data.size());
+    sceKernelClose(fd);
+}
+
+constexpr const char *kDumpDir = "/data/OrbiSkate/probe/ebx";
+
 // The game's own EBX through the ported reader and writer (PS4 1.29 data, PC 0.32.2 code): every bundle of
 // globals.toc, its manifest read from cas, its EBX decoded, read as a document and written back. A writer that
 // reproduces the bytes the game shipped reads the PS4 layout as the PC one.
@@ -130,6 +142,9 @@ void *cas_selftest(void *) {
         const auto toc = fb::read_toc(read_file(std::string(kData) + "globals.toc"));
         fb::verify_toc(toc);
         std::size_t bundles = 0, ebx = 0, read = 0, same = 0, failed = 0;
+        std::map<std::string, std::size_t> by_type; // rewrites that differ, per root type
+        sceKernelMkdir("/data/OrbiSkate/probe", 0777);
+        sceKernelMkdir(kDumpDir, 0777);
         for (const auto &b : toc.bundles) {
             try {
                 const auto region = fb::read_bundle_region(b.region);
@@ -155,10 +170,19 @@ void *cas_selftest(void *) {
                         const auto doc = fb::ebx::read_document(bytes);
                         ++read;
                         const auto written = fb::ebx::write_document(doc);
-                        if (written == bytes) ++same;
-                        else if (failed++ < 4)
-                            rs_log("OrbiSkate: modmerge: ebx %s (%s): rewrite %zu bytes, shipped %zu",
-                                   manifest.ebx[k].name.c_str(), doc.rootType.c_str(), written.size(), bytes.size());
+                        if (written == bytes) {
+                            ++same;
+                        } else if (++failed, by_type[doc.rootType]++ == 0 && by_type.size() <= 12) {
+                            // First file of each of the first 12 types: shipped and rewritten bytes, for a host diff.
+                            rs_log("OrbiSkate: modmerge: ebx %s (%s): rewrite %zu bytes, shipped %zu, dumped as %zu",
+                                   manifest.ebx[k].name.c_str(), doc.rootType.c_str(), written.size(), bytes.size(),
+                                   by_type.size());
+                            char dump[96];
+                            std::snprintf(dump, sizeof dump, "%s/%02zu_shipped.ebx", kDumpDir, by_type.size());
+                            write_file(dump, bytes);
+                            std::snprintf(dump, sizeof dump, "%s/%02zu_rewritten.ebx", kDumpDir, by_type.size());
+                            write_file(dump, written);
+                        }
                     } catch (const std::exception &e) {
                         if (failed++ < 4)
                             rs_log("OrbiSkate: modmerge: ebx %s: %.120s", manifest.ebx[k].name.c_str(), e.what());
@@ -168,6 +192,8 @@ void *cas_selftest(void *) {
                 rs_log("OrbiSkate: modmerge: bundle %s: %.120s", b.name.c_str(), e.what());
             }
         }
+        for (const auto &[type, n] : by_type)
+            rs_log("OrbiSkate: modmerge: ebx type %s: %zu rewrites differ", type.c_str(), n);
         rs_log("OrbiSkate: modmerge: globals.toc %zu bundles, %zu ebx: %zu read, %zu rewritten identical, %zu failed",
                bundles, ebx, read, same, failed);
     } catch (const std::exception &e) {
