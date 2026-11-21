@@ -30,14 +30,14 @@ OrbiSkate est un plugin GoldHEN (`.prx`) qui porte les fonctionnalités de
 
 ## Feuille de route
 
-Une phase ne commence que lorsque la précédente fonctionne sur console.
+La phase 1 fonctionne sur console ; les phases 2 à 4 avancent maintenant en parallèle.
 
 | Phase | Objectif | État |
 |---|---|---|
 | 1. Hors ligne | Le jeu démarre et se joue sans les serveurs d'EA. Profil, skater et progression sont sauvegardés en local dans `/data/OrbiSkate/`. | ✅ Terminé |
 | 2. En ligne | Notre propre backend ([`backend/`](../../../backend/README.md)) remplace ReSkateServer et Steam : comptes, liaison des consoles, sessions de jeu et relais UDP qui transporte les skaters des joueurs. | 🚧 En cours |
-| 3. Mods | Chargement de fichiers modifiés par redirection de fichiers. Les mods sont fusionnés sur PC, la console ne charge que le résultat. | Prévu |
-| 4. Maps custom | Charger et partager des maps absentes du jeu. | Prévu |
+| 3. Mods | Chargement de fichiers modifiés par redirection de fichiers. Le launcher télécharge les mods, le plugin les fusionne sur la console. | 🚧 En cours |
+| 4. Maps custom | Charger et partager des maps absentes du jeu. | 🚧 En cours |
 
 ### La phase 2 en détail
 
