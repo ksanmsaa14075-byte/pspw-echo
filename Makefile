@@ -36,6 +36,11 @@ OBJS     += $(OBJDIR)/features/overlay/ui.o $(OBJDIR)/features/debug_ui/menu.o $
 # SQLite, built from the ReSkate submodule. The OS layer (VFS) is in src/features/profile/save_db.c.
 SQLITE   := reference/ReSkate/External/sqlite
 OBJS     += $(OBJDIR)/sqlite3.o
+# Mod merge (src/modmerge/, port of ReSkate's merge): C++20 with exceptions and RTTI, std::filesystem. Static libc++
+# (the system runtime is Sony's, not libc++) and OpenOrbis musl libc.a last, for the few symbols Sony's libc lacks
+# (notes/re/mods_toolchain_cpp.md). The system libraries come first, so malloc, stat, readdir... stay Sony's.
+MM_SRC   := $(wildcard src/modmerge/*.cpp)
+OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
             -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
@@ -45,7 +50,8 @@ CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra
             -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc -I$(SQLITE) -Ireference/ReSkate/External/bcdec \
             -DPS4_VERSION_$(subst .,,$(GAME_VER))
 LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
-            -L$(OO_PS4_TOOLCHAIN)/lib -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
+            -L$(OO_PS4_TOOLCHAIN)/lib -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut \
+            $(OO_PS4_TOOLCHAIN)/lib/libc++.a $(OO_PS4_TOOLCHAIN)/lib/libc.a
 
 .PHONY: all clean deploy
 all: $(BUILD)/$(NAME).prx
@@ -77,6 +83,14 @@ $(OBJDIR)/features/overlay/ui.o: src/features/overlay/ui.cpp
 $(OBJDIR)/features/debug_ui/%.o: src/features/debug_ui/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+MMFLAGS  := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wno-unused-parameter -O2 -std=c++20 -fexceptions \
+            -frtti -D_GNU_SOURCE -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include/c++/v1 \
+            -isystem $(OO_PS4_TOOLCHAIN)/include -Isrc
+
+$(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h)
+	@mkdir -p $(dir $@)
+	$(CXX) $(MMFLAGS) -c $< -o $@
 
 $(OBJDIR)/imgui/%.o: $(IMGUI)/%.cpp
 	@mkdir -p $(dir $@)

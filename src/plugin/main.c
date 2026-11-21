@@ -19,6 +19,7 @@
 #include "features/assets/game_textures.h"
 #include "features/mods/probe.h"
 #include "features/mods/layer.h"
+#include "modmerge/modmerge.h"
 #include "core/common.h"
 #include "core/version.h"
 #include "features/coop/net_probe.h"
@@ -82,6 +83,8 @@ static int32_t do_plugin_init(void) {
 #else
     rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
 #endif
+    modmerge_init(); // C++ global constructors of the merge code, before anything uses it
+    modmerge_selftest();
     load_config();
     // File I/O only, on its own thread: never touches the game.
     if (cfg_enabled("save_db") && !save_db_start((cfg_enabled("local_challenges") ? SAVE_DB_LOAD_CHALLENGES : 0) |
