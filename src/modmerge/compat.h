@@ -56,7 +56,9 @@ template <class R, class T, class U> void replace(R &&r, const T &from, const U 
     std::replace(std::begin(r), std::end(r), from, to);
 }
 template <class R, class O, class F> auto transform(R &&r, O out, F f) { return std::transform(std::begin(r), std::end(r), out, f); }
-template <class A, class B> bool equal(A &&a, B &&b) { return std::equal(std::begin(a), std::end(a), std::begin(b), std::end(b)); }
+template <class A, class B, class C = std::equal_to<>> bool equal(A &&a, B &&b, C c = {}) {
+    return std::equal(std::begin(a), std::end(a), std::begin(b), std::end(b), c);
+}
 template <class R> void reverse(R &&r) { std::reverse(std::begin(r), std::end(r)); }
 template <class R, class O> auto reverse_copy(R &&r, O out) { return std::reverse_copy(std::begin(r), std::end(r), out); }
 template <class R, class O> auto copy(R &&r, O out) { return std::copy(std::begin(r), std::end(r), out); }

@@ -2,7 +2,10 @@
 // Toolchain check for the mod merge (notes/re/mods_toolchain_cpp.md): the ported ReSkate merge code needs C++
 // exceptions, std::filesystem and global constructors inside the plugin. Runs once from plugin_load, file I/O only.
 #include "modmerge/modmerge.h"
+#include "modmerge/resource/binary_bundle.h"
 #include "modmerge/resource/cas_codec.h"
+#include "modmerge/resource/ebx_document.h"
+#include "modmerge/resource/ebx_writer.h"
 #include "modmerge/resource/toc.h"
 #include <cstdio>
 #include <fstream>
@@ -78,39 +81,62 @@ std::vector<std::byte> read_file(const std::string &path, std::uint64_t offset =
     return data;
 }
 
-// The ported TOC reader and CAS decoder on the game's own data: globals.toc must read and resolve, and its first
-// chunks must decode (most are Oodle). A decoded chunk written as raw blocks must decode back to the same bytes.
+std::vector<std::byte> read_cas(const fb::BundleFileInfo &f) {
+    char path[160];
+    std::snprintf(path, sizeof path, "%sconfigurations/layout/initialinstallpackage/cas_%02u.cas", kData,
+                  static_cast<unsigned>(f.location.archive));
+    return read_file(path, f.offset, f.size);
+}
+
+// The game's own EBX through the ported reader and writer (PS4 1.29 data, PC 0.32.2 code): every bundle of
+// globals.toc, its manifest read from cas, its EBX decoded, read as a document and written back. A writer that
+// reproduces the bytes the game shipped reads the PS4 layout as the PC one.
 void *cas_selftest(void *) {
     try {
         const auto toc = fb::read_toc(read_file(std::string(kData) + "globals.toc"));
         fb::verify_toc(toc);
-        rs_log("OrbiSkate: modmerge: globals.toc read, %zu bundles, %zu chunks, hashes resolve", toc.bundles.size(),
-               toc.chunks.size());
-        std::size_t tried = 0, decoded = 0, bytes = 0;
-        for (const auto &c : toc.chunks) {
-            if (c.removed || c.location.patch) continue;
-            if (++tried > 32) break;
-            char path[160];
-            std::snprintf(path, sizeof path, "%sconfigurations/layout/initialinstallpackage/cas_%02u.cas", kData,
-                          static_cast<unsigned>(c.location.archive));
+        std::size_t bundles = 0, ebx = 0, read = 0, same = 0, failed = 0;
+        for (const auto &b : toc.bundles) {
             try {
-                const auto data = fb::decode_cas(read_file(path, c.offset, c.size));
-                if (decoded++ == 0) {
-                    const auto again = fb::decode_cas(fb::encode_cas(data));
-                    rs_log("OrbiSkate: modmerge: chunk %s: %u encoded -> %zu bytes, raw re-encode %s",
-                           c.guid.string().c_str(), c.size, data.size(), again == data ? "decodes the same" : "DIFFERS");
+                const auto region = fb::read_bundle_region(b.region);
+                if (!region.inlineManifest.empty() || region.files.empty() || region.files[0].location.patch)
+                    continue;
+                const auto raw = read_cas(region.files[0]);
+                fb::BinaryBundle manifest;
+                try {
+                    manifest = fb::read_binary_bundle(raw);
+                } catch (const std::exception &) {
+                    manifest = fb::read_binary_bundle(fb::decode_cas(raw));
                 }
-                bytes += data.size();
+                ++bundles;
+                for (std::size_t k = 0; k < manifest.ebx.size() && k + 1 < region.files.size(); ++k) {
+                    const auto &file = region.files[k + 1];
+                    if (file.location.patch) continue;
+                    ++ebx;
+                    try {
+                        const auto bytes = fb::decode_cas(read_cas(file));
+                        const auto doc = fb::ebx::read_document(bytes);
+                        ++read;
+                        const auto written = fb::ebx::write_document(doc);
+                        if (written == bytes) ++same;
+                        else if (failed++ < 4)
+                            rs_log("OrbiSkate: modmerge: ebx %s (%s): rewrite %zu bytes, shipped %zu",
+                                   manifest.ebx[k].name.c_str(), doc.rootType.c_str(), written.size(), bytes.size());
+                    } catch (const std::exception &e) {
+                        if (failed++ < 4)
+                            rs_log("OrbiSkate: modmerge: ebx %s: %.120s", manifest.ebx[k].name.c_str(), e.what());
+                    }
+                }
             } catch (const std::exception &e) {
-                rs_log("OrbiSkate: modmerge: chunk %s (cas_%02u at %u, %u bytes): %.120s", c.guid.string().c_str(),
-                       static_cast<unsigned>(c.location.archive), c.offset, c.size, e.what());
+                rs_log("OrbiSkate: modmerge: bundle %s: %.120s", b.name.c_str(), e.what());
             }
         }
-        rs_log("OrbiSkate: modmerge: CAS decode %zu of %zu chunks, %zu bytes", decoded, tried > 32 ? 32 : tried, bytes);
+        rs_log("OrbiSkate: modmerge: globals.toc %zu bundles, %zu ebx: %zu read, %zu rewritten identical, %zu failed",
+               bundles, ebx, read, same, failed);
     } catch (const std::exception &e) {
-        rs_log("OrbiSkate: modmerge: CAS selftest failed: %.160s", e.what());
+        rs_log("OrbiSkate: modmerge: EBX selftest failed: %.160s", e.what());
     } catch (...) {
-        rs_log("OrbiSkate: modmerge: CAS selftest: unknown exception");
+        rs_log("OrbiSkate: modmerge: EBX selftest: unknown exception");
     }
     return nullptr;
 }
