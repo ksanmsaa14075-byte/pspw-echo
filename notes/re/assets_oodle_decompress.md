@@ -44,3 +44,10 @@ rule "game functions only from client_tick": to be agreed before it is done.
 1. Find where the pixels are (chunk guid in the texture header, `globals.toc` chunk table or the bundle) and the texture format.
 2. PS4 textures are tiled: `opengnm` (already in the plugin) undoes it.
 3. Port the reader to the plugin (own thread), then BC decode, atlas, as ReSkate `menu_map_pictures.cpp`.
+
+## Mod merge (src/modmerge/resource/cas_codec.cpp, commit 56533a3)
+
+- Console 2026-11-21 (build 19:51:24 UTC), lu dans le log: thread `modmerge_cas`, `globals.toc read, 14 bundles, 795
+  chunks, hashes resolve`; `chunk ec6d9f08-3ef2-f4c4-35dd-39b5bd39753f: 1544 encoded -> 4096 bytes, raw re-encode
+  decodes the same`; `CAS decode 32 of 32 chunks, 1430528 bytes`. Same call shape as game_textures.c, size + 0x40000
+  padding, the plugin's own thread and buffers.
