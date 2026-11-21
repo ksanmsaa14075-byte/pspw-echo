@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <orbis/Pad.h>
 #include <stdio.h>
@@ -541,142 +542,449 @@ void profiles_activate() {
     }
 }
 
-// ---- drawing ----
-struct Seg {
-    std::string text;
-    Color color;
-};
+// ---- MY MODS: what it shows (reference gui_mods.cpp installed_page) ----
+using ui::S;
 
-void draw_row(int ry, int x, int w, bool is_sel, const std::string &left, Color left_color, const std::vector<Seg> &right) {
-    const int rh = 62;
-    Color bg = is_sel ? SEL : PANEL;
-    ui::tile(x, ry, w, rh, bg);
-    if (is_sel)
-        gfx::rect(x, ry, 6, rh, ACCENT);
-    int rx = x + w - 24, total = 0;
-    for (auto it = right.rbegin(); it != right.rend(); ++it) {
-        if (it->text.empty())
-            continue;
-        int tw = gfx::text_width(gfx::body_font(), it->text);
-        rx -= tw;
-        gfx::text(gfx::body_font(), rx, ry + 41, it->text, it->color, bg);
-        rx -= 28;
-        total += tw + 28;
+// The kinds, one shown at a time (filter_all / filter_data / filter_maps / filter_plugins).
+enum Kind { K_ALL, K_DATA, K_MAPS, K_PLUGINS, K_COUNT };
+const char *const kKindNames[K_COUNT] = {"All", "Game data", "Maps", "Plugins"};
+int g_kind = K_ALL;
+
+bool shows(const Mod &m, int kind) {
+    switch (kind) {
+    case K_DATA: return !m.levels && m.layout;
+    case K_MAPS: return m.levels;
+    case K_PLUGINS: return m.plugin;
+    default: return true;
     }
-    gfx::text(gfx::body_font(), x + 24, ry + 41, left, left_color, bg, w - total - 80);
 }
 
-template <class F> void draw_window(int n, int &sel, F row) {
-    const int rh = 62, visible = 11;
-    if (n == 0)
+int kind_count(int kind) {
+    int n = 0;
+    for (auto &m : g_mods)
+        n += shows(m, kind);
+    return n;
+}
+
+// A kind no mod is of is not offered, unless it is the one showing.
+std::vector<int> kinds_offered() {
+    std::vector<int> v;
+    for (int k = 0; k < K_COUNT; k++)
+        if (k == K_ALL || k == g_kind || kind_count(k))
+            v.push_back(k);
+    return v;
+}
+
+// Places in g_mods the list shows; g_sel stays a place in g_mods.
+std::vector<int> shown() {
+    std::vector<int> v;
+    for (int i = 0; i < (int)g_mods.size(); i++)
+        if (shows(g_mods[i], g_kind))
+            v.push_back(i);
+    return v;
+}
+
+// kind_of(): what says most about it, "+" when it brings more.
+std::string kind_label(const Mod &m) {
+    if (m.contents.empty())
+        return "Nothing";
+    return m.contents.size() == 1 ? m.contents[0] : m.contents[0] + " +";
+}
+
+bool missing_dep(const Mod &m) {
+    for (auto &d : m.deps)
+        if (index_of(d) < 0)
+            return true;
+    return false;
+}
+
+int update_count() {
+    int n = 0;
+    for (auto &u : g_upd)
+        n += !u.empty();
+    return n;
+}
+
+// ponytail: one icon decode and one folder walk per frame on the UI thread, so a long list fills in over a few
+// frames; move them to a worker if a big Mods folder makes the list stutter.
+std::map<std::string, gfx::Image> g_icons;          // folder -> its icon.png (empty = none)
+std::map<std::string, unsigned long long> g_sizes; // folder -> bytes on disk
+
+void clear_caches() {
+    g_icons.clear();
+    g_sizes.clear();
+}
+
+void fill_caches(const std::vector<int> &visible) {
+    for (int i : visible) {
+        const std::string &f = g_mods[i].folder;
+        if (g_icons.count(f))
+            continue;
+        std::string data;
+        gfx::Image img;
+        if (!util::read_file(std::string(MODS_DIR) + "/" + f + "/icon.png", data) || data.size() > (4u << 20) ||
+            !gfx::decode_image(data.data(), data.size(), S(52), img))
+            img = gfx::Image();
+        g_icons[f] = std::move(img);
+        break;
+    }
+    for (auto &m : g_mods)
+        if (!g_sizes.count(m.folder)) {
+            bool capped = false;
+            g_sizes[m.folder] = mod_manager::folder_size(m.folder, &capped);
+            break;
+        }
+}
+
+std::string size_of(const std::string &folder) {
+    auto it = g_sizes.find(folder);
+    return it == g_sizes.end() ? "" : util::human_size(it->second);
+}
+
+void mod_icon(const Mod &m, int x, int y, int size) {
+    auto it = g_icons.find(m.folder);
+    if (it != g_icons.end() && it->second.w) {
+        gfx::draw_image(it->second, x, y, size, size, ui::CARD);
         return;
-    sel = std::max(0, std::min(sel, n - 1));
-    int first = std::max(0, std::min(sel - visible / 2, n - visible));
-    for (int i = 0; i < visible && first + i < n; i++)
-        row(first + i, 215 + i * (rh + 6), first + i == sel);
+    }
+    gfx::round_rect(x, y, size, size, S(4), ui::CARD_GREY);
+    gfx::Font &f = size > S(40) ? gfx::big_font() : gfx::bold_font();
+    std::string letter = m.title.empty() ? "?" : m.title.substr(0, 1);
+    gfx::text_top(f, x + (size - gfx::text_width(f, letter)) / 2, y + (size - f.size) / 2 - 2, letter, ui::MUTED);
+}
+
+// ---- MY MODS: drawing ----
+const Color kChosen = {28, 38, 52}, kSide = {31, 31, 34}, kBody = {196, 201, 210};
+
+// installed_row(): switch, icon, name over "author  /  kind", pills, size on disk, the row's menu.
+void mod_row(int i, int x, int y, int w, bool chosen) {
+    const Mod &m = g_mods[i];
+    const int h = S(56);
+    if (chosen) {
+        gfx::rect(x, y, w, h, kChosen);
+        gfx::rect(x, y, S(3), h, ui::BLUE);
+        for (int r = 0; r < 3; r++) // the grip: L2/R2 move it
+            for (int c = 0; c < 2; c++)
+                gfx::circle(x + S(10) + c * S(5), y + h / 2 + (r - 1) * S(5), 1.6f, ui::MUTED);
+    }
+    gfx::fill(x, y + h - 1, w, 1, ui::LINE, ui::LINE_A);
+    ui::draw_switch(x + S(26), y + (h - ui::SWITCH_H) / 2, m.enabled, false);
+    mod_icon(m, x + S(80), y + (h - S(30)) / 2, S(30));
+
+    int r = x + w - S(10);
+    ui::more_dots(r - S(28), y + (h - S(28)) / 2, S(28), false);
+    r -= S(28) + S(10);
+    gfx::Font &sf = gfx::small_font(), &bf = gfx::bold_font(), &cf = gfx::caption_font();
+    std::string size = size_of(m.folder);
+    gfx::text_top(sf, r - gfx::text_width(sf, size), y + (h - sf.size) / 2 - 2, size, ui::MUTED);
+    r -= S(112);
+    const std::string &upd = g_upd[i];
+    if (!upd.empty()) {
+        r -= S(84);
+        ui::button(r, y + (h - S(26)) / 2, S(84), S(26), "UPDATE", ui::PRIMARY);
+        r -= S(10);
+    }
+    auto pill = [&](const char *label, Color fill) {
+        const int bw = ui::badge_width(label);
+        r -= bw;
+        ui::badge(r, y + (h - ui::badge_height()) / 2, label, fill, ui::INK);
+        r -= S(6);
+    };
+    if (g_conf.loses_to.count(m.folder))
+        pill("CONFLICT", ui::WARN);
+    if (missing_dep(m))
+        pill("MISSING DEP", ui::DANGER);
+
+    const int nx = x + S(126), top = y + (h - (bf.size + S(3) + cf.size)) / 2 - 1;
+    const int room = r - S(10) - nx;
+    const int tail = upd.empty() ? 0 : S(32) + gfx::text_width(sf, "v" + upd);
+    const int nw = std::min(gfx::text_width(bf, m.title), room - tail);
+    gfx::text_top(bf, nx, top, m.title, m.enabled ? ui::TEXT : ui::MUTED, nw);
+    if (!upd.empty()) { // "-> vX" after the name
+        ui::arrow(nx + nw + S(22), top + bf.size / 2 + 1, ui::BLUE);
+        gfx::text_top(sf, nx + nw + S(30), top + 1, "v" + upd, ui::BLUE);
+    }
+    std::string owner = mod_manager::owner_of(m.folder);
+    gfx::text_top(cf, nx, top + bf.size + S(3), (owner.empty() ? "" : owner + "  /  ") + kind_label(m), ui::MUTED, room);
+}
+
+// updates_bar(): how many mods Thunderstore has newer, and UPDATE ALL. Returns the height it took.
+int updates_bar(int x, int y, int w) {
+    const int n = update_count(), h = S(42);
+    if (!n && g_seen_loaded)
+        return 0;
+    gfx::Font &bf = gfx::bold_font(), &sf = gfx::small_font();
+    gfx::fill(x, y, w, h, ui::BLUE, n ? 20 : 8);
+    gfx::rect(x, y, S(3), h, n ? ui::BLUE : ui::MUTED);
+    const std::string label = n ? "TOUCHPAD  UPDATE ALL (" + std::to_string(n) + ")" : "TOUCHPAD  CHECK FOR UPDATES";
+    const int bw = ui::hint_width(sf, label) + S(32), ty = y + (h - bf.size) / 2 - 2;
+    ui::button(x + w - S(8) - bw, y + S(7), bw, h - S(14), label, n ? ui::PRIMARY : ui::PLAIN);
+    if (!n) {
+        gfx::text_top(sf, x + S(16), ty + 1, "Updates not checked: the Thunderstore list is not loaded yet.", ui::MUTED, w - bw - S(40));
+        return h + S(10);
+    }
+    std::string head = std::to_string(n) + (n == 1 ? " UPDATE" : " UPDATES");
+    gfx::text_top(bf, x + S(16), ty, head, ui::BLUE);
+    std::string names;
+    for (size_t i = 0; i < g_mods.size(); i++)
+        if (!g_upd[i].empty())
+            names += (names.empty() ? "" : ", ") + g_mods[i].title;
+    const int nx = x + S(16) + gfx::text_width(bf, head) + S(14);
+    gfx::text_top(sf, nx, ty + 1, names, ui::MUTED, x + w - bw - S(24) - nx);
+    return h + S(10);
+}
+
+int divider(int x, int y, int w) {
+    gfx::fill(x, y + S(10), w, 1, ui::LINE, ui::LINE_A);
+    return y + S(21);
+}
+
+// mod_side_panel(): the picked mod, its facts and what can be done with it.
+void side_panel(int x, int y, int w, int h, bool picked) {
+    gfx::round_rect(x, y + 1, w - 1, h - 2, S(6), kSide, 255, 2);
+    gfx::fill(x, y, 1, h, ui::LINE, ui::LINE_A);
+    const int pad = S(16), cx = x + pad, cw = w - pad * 2;
+    gfx::Font &bf = gfx::bold_font(), &sf = gfx::small_font(), &cf = gfx::caption_font();
+    int cy = y + pad;
+    if (!picked) {
+        gfx::text_top(bf, cx, cy, "NO MOD PICKED", ui::MUTED);
+        ui::wrapped_text(sf, cx, cy + bf.size + S(10) + gfx::ascent(sf), cw, "Pick a mod in the list to see it here.", ui::MUTED,
+                         kSide, sf.size + 6);
+        return;
+    }
+    const Mod &m = g_mods[g_sel];
+    const std::string &upd = g_upd[g_sel];
+    mod_icon(m, cx, cy, S(52));
+    const int tx = cx + S(52) + S(12), tw = cx + cw - tx;
+    gfx::text_top(bf, tx, cy + S(6), m.title, ui::TEXT, tw);
+    std::string owner = mod_manager::owner_of(m.folder);
+    gfx::text_top(cf, tx, cy + S(6) + bf.size + S(4), (owner.empty() ? "" : "by " + owner + "  /  ") + kind_label(m), ui::MUTED, tw);
+    cy += S(52) + S(14);
+    if (!m.description.empty())
+        cy += ui::wrapped_text(sf, cx, cy + gfx::ascent(sf), cw, m.description, kBody, kSide, sf.size + 6, 5) + S(4);
+
+    auto warn = [&](const std::string &s, Color c) {
+        cy += ui::wrapped_text(sf, cx, cy + gfx::ascent(sf), cw, s, c, kSide, sf.size + 6, 2) + S(2);
+    };
+    if (!m.enabled)
+        warn("Turned off: the game leaves it out.", ui::MUTED);
+    auto lt = g_conf.loses_to.find(m.folder);
+    if (lt != g_conf.loses_to.end() && !lt->second.empty())
+        warn("Loses " + std::to_string(lt->second.begin()->second) + " file(s) to " + lt->second.begin()->first + ", higher in the list.",
+             ui::WARN);
+    for (auto &d : m.deps)
+        if (index_of(d) < 0) {
+            warn("Needs " + d + ", not installed. TRIANGLE installs it again with what it needs.", ui::DANGER);
+            break;
+        }
+    cy = divider(cx, cy, cw);
+
+    // facts: name, value, note
+    auto fact = [&](const char *name, const std::string &value, const std::string &note, Color note_c) {
+        gfx::text_top(cf, cx, cy + 3, name, ui::MUTED);
+        gfx::text_top(sf, cx + S(118), cy, value, ui::TEXT, cw - S(118));
+        if (!note.empty())
+            gfx::text_top(cf, cx + cw - gfx::text_width(cf, note), cy + 3, note, note_c);
+        cy += sf.size + S(10);
+    };
+    std::string size = size_of(m.folder);
+    fact("ON DISK", size.empty() ? "counting..." : size, "", ui::MUTED);
+    std::string note = !g_seen_loaded                              ? "Not checked"
+                       : !upd.empty()                              ? "v" + upd + " is out"
+                       : mod_manager::find_package(m.folder, *E.listing) ? "Up to date"
+                                                                    : "Not listed";
+    fact("VERSION", m.version.empty() ? "-" : "v" + m.version, note, upd.empty() ? ui::MUTED : ui::BLUE);
+    fact("LOAD ORDER", std::to_string(g_sel + 1) + " of " + std::to_string(g_mods.size()), "", ui::MUTED);
+    if (!m.deps.empty())
+        fact("NEEDS", std::to_string(m.deps.size()) + (m.deps.size() == 1 ? " mod" : " mods"), "", ui::MUTED);
+    cy = divider(cx, cy - S(6), cw);
+
+    const int bh = S(34);
+    if (!upd.empty()) {
+        ui::button(cx, cy, cw, bh, "TRIANGLE  UPDATE TO v" + upd, ui::PRIMARY);
+        cy += bh + S(8);
+    }
+    ui::button(cx, cy, cw, bh, "OPTIONS  README AND DETAILS", ui::PLAIN);
+    ui::button(cx, y + h - pad - bh, cw, bh, "SQUARE  UNINSTALL", ui::DANGER_OUTLINE);
+}
+
+void draw_list(const ui::Page &p) {
+    const int x = p.edge, w = p.right - p.edge;
+    int y = p.content_top;
+    std::vector<int> view = shown();
+
+    const int tall = S(30);
+    auto kinds = kinds_offered();
+    int sx = x;
+    for (size_t k = 0; k < kinds.size(); k++)
+        sx += ui::segment(sx, y, tall, kKindNames[kinds[k]], std::to_string(kind_count(kinds[k])), kinds[k] == g_kind, false,
+                          kinds.size() == 1 ? 0 : k == 0 ? 1 : k + 1 == kinds.size() ? 3 : 2);
+    if (kinds.size() > 1)
+        ui::hint_text(gfx::caption_font(), sx + S(12), y + tall / 2 + 6, "LEFT/RIGHT", ui::MUTED, ui::PAGE);
+    y += tall + S(10);
+    y += updates_bar(x, y, w);
+
+    const int box_h = p.foot_y - S(8) - y, side = std::clamp((int)(w * 0.32f), S(300), S(390)), lw = w - side;
+    gfx::round_rect(x, y, w, box_h, S(6), ui::CARD, ui::CARD_A);
+    int pos = -1;
+    for (size_t k = 0; k < view.size(); k++)
+        if (view[k] == g_sel)
+            pos = (int)k;
+    gfx::Font &sf = gfx::small_font();
+    if (view.empty()) {
+        ui::hint_text(sf, x + S(20), y + S(30) + gfx::ascent(sf),
+                      g_mods.empty() ? "No mod installed yet. R1 opens GET MODS, the Thunderstore list." : "No mod of this kind.",
+                      ui::MUTED, ui::CARD, lw - S(40));
+    } else {
+        const int rh = S(56), visible = std::max(1, box_h / rh), n = (int)view.size();
+        const int first = std::max(0, std::min(pos - visible / 2, n - visible));
+        std::vector<int> on_screen;
+        for (int k = first; k < std::min(n, first + visible); k++) {
+            mod_row(view[k], x + 1, y + (k - first) * rh, lw - 1, k == pos);
+            on_screen.push_back(view[k]);
+        }
+        ui::scrollbar(x + lw - S(8), y + S(4), box_h - S(8), first, visible, n);
+        fill_caches(on_screen);
+    }
+    side_panel(x + lw, y, side, box_h, pos >= 0);
+    gfx::round_outline(x, y, w, box_h, S(6), ui::LINE, ui::LINE_A);
+
+    if (!g_mods.empty()) { // mods_totals()
+        int on = 0;
+        unsigned long long disk = 0;
+        bool all = true;
+        for (auto &m : g_mods) {
+            on += m.enabled;
+            auto it = g_sizes.find(m.folder);
+            if (it == g_sizes.end())
+                all = false;
+            else
+                disk += it->second;
+        }
+        ui::page_foot(p, std::to_string(on) + " of " + std::to_string(g_mods.size()) + " on" +
+                             (all ? "        " + util::human_size(disk) + " on disk" : ""));
+    }
+}
+
+void draw_details(const ui::Page &p) {
+    const int x = p.edge, w = p.right - p.edge, y0 = p.content_top, h = p.foot_y - S(8) - y0;
+    gfx::round_rect(x, y0, w, h, S(6), ui::CARD, ui::CARD_A);
+    gfx::round_outline(x, y0, w, h, S(6), ui::LINE, ui::LINE_A);
+    int y = y0 + S(14), i = g_det_scroll, n = (int)g_det.size();
+    for (; i < n; i++) {
+        const Line &l = g_det[i];
+        gfx::Font &f = l.big ? gfx::big_font() : gfx::small_font();
+        const int step = l.big ? f.size + S(10) : f.size + 8;
+        if (y + step > y0 + h - S(10))
+            break;
+        gfx::text_top(f, x + S(20), y, l.text, l.color, w - S(40));
+        y += step;
+    }
+    if (i < n || g_det_scroll > 0)
+        ui::page_foot(p, std::to_string(g_det_scroll + 1) + " / " + std::to_string(n));
+}
+
+// ---- PROFILES (reference gui_mods_profiles.cpp profiles_page) ----
+void profile_row(int k, int x, int y, int w, bool chosen) {
+    const auto &pr = g_store.list[k];
+    const int h = S(64);
+    if (chosen) {
+        gfx::rect(x, y, w, h, kChosen);
+        gfx::rect(x, y, S(3), h, ui::BLUE);
+    }
+    gfx::fill(x, y + h - 1, w, 1, ui::LINE, ui::LINE_A);
+    // profile_picture(): its first letter in a disc
+    const int d = S(40), px = x + S(18), py = y + (h - d) / 2;
+    gfx::circle(px + d / 2.0f, py + d / 2.0f, d / 2.0f, ui::CARD_GREY);
+    gfx::Font &tf = gfx::tile_font(), &bf = gfx::bold_font(), &cf = gfx::caption_font();
+    std::string letter = pr.name.empty() ? "?" : pr.name.substr(0, 1);
+    gfx::text_top(tf, px + (d - gfx::text_width(tf, letter)) / 2, py + (d - tf.size) / 2 - 3, letter, ui::TEXT);
+
+    int r = x + w - S(16);
+    auto pill = [&](const std::string &label, Color fill) {
+        const int bw = ui::badge_width(label);
+        r -= bw;
+        ui::badge(r, y + (h - ui::badge_height()) / 2, label, fill, ui::INK);
+        r -= S(8);
+    };
+    size_t missing = profiles::apply(pr, as_profile_mods(), g_store.keep_others).missing.size();
+    if (k < (int)g_in_use.size() && g_in_use[k])
+        pill("IN USE", ui::GOOD);
+    if (missing)
+        pill(std::to_string(missing) + " TO DOWNLOAD", ui::WARN);
+    if (pr.name == g_store.active && !(k < (int)g_in_use.size() && g_in_use[k]))
+        pill("LAST LOADED", ui::CARD_GREY);
+
+    const int tx = px + d + S(14), top = y + (h - (bf.size + S(4) + cf.size)) / 2 - 1;
+    gfx::text_top(bf, tx, top, pr.name, ui::TEXT, r - S(10) - tx);
+    std::string list;
+    int on = 0;
+    for (auto &m : pr.mods)
+        if (m.enabled) {
+            on++;
+            list += (list.empty() ? "" : ", ") + m.name;
+        }
+    gfx::text_top(cf, tx, top + bf.size + S(4),
+                  std::to_string(pr.mods.size()) + (pr.mods.size() == 1 ? " mod" : " mods") + ", " + std::to_string(on) + " on" +
+                      (list.empty() ? "" : ":  " + list),
+                  ui::MUTED, r - S(10) - tx);
+}
+
+void draw_profiles(const ui::Page &p) {
+    const int x = p.edge, w = p.right - p.edge, bh = S(34);
+    int y = p.content_top;
+    ui::button(x, y, S(200), bh, "+  NEW PROFILE", ui::PRIMARY, g_psel == 0);
+    ui::button(x + S(210), y, S(180), bh, "IMPORT CODE", ui::PLAIN, g_psel == 1);
+    gfx::Font &sf = gfx::small_font();
+    const std::string keep = "Loading a profile keeps my other mods";
+    const int swx = x + w - ui::SWITCH_W - S(4);
+    gfx::text_top(sf, swx - S(14) - gfx::text_width(sf, keep), y + (bh - sf.size) / 2 - 2, keep, ui::TEXT);
+    ui::draw_switch(swx, y + (bh - ui::SWITCH_H) / 2, g_store.keep_others, g_psel == 2);
+    y += bh + S(12);
+    gfx::text_top(gfx::caption_font(), x, y, "Saved sets of mods: on or off, order and version. Their codes work in r2modman and ReSkate.",
+                  ui::MUTED);
+    y += gfx::caption_font().size + S(8);
+
+    const int box_h = p.foot_y - S(8) - y, rh = S(64), n = (int)g_store.list.size();
+    gfx::round_rect(x, y, w, box_h, S(6), ui::CARD, ui::CARD_A);
+    if (!n) {
+        ui::wrapped_text(sf, x + S(20), y + S(30) + gfx::ascent(sf), w - S(40),
+                         "No profile yet. Set up MY MODS the way you like, then NEW PROFILE saves it under a name.", ui::MUTED,
+                         ui::CARD, sf.size + 6);
+    } else {
+        const int visible = std::max(1, box_h / rh), pos = g_psel - kProfileActions;
+        const int first = std::max(0, std::min(pos - visible / 2, n - visible));
+        for (int k = first; k < std::min(n, first + visible); k++)
+            profile_row(k, x + 1, y + (k - first) * rh, w - 2, k == pos);
+        ui::scrollbar(x + w - S(8), y + S(4), box_h - S(8), first, visible, n);
+    }
+    gfx::round_outline(x, y, w, box_h, S(6), ui::LINE, ui::LINE_A);
+    ui::page_foot(p, std::to_string(n) + (n == 1 ? " profile" : " profiles") +
+                         (g_store.active.empty() ? "" : "        last loaded: " + g_store.active));
 }
 
 void draw_modal() {
     ui::scrim(190);
-    gfx::fill(300, 280, 1320, 420, PANEL, 245);
-    gfx::text(gfx::title_font(), 340, 350, g_modal.title, TEXT, PANEL, 1240);
-    int y = 410;
+    const int w = 1100, h = 420, x = (gfx::W - w) / 2, y = (gfx::H - h) / 2, pad = 40;
+    gfx::round_rect(x, y, w, h, S(8), ui::CARD);
+    gfx::round_outline(x, y, w, h, S(8), ui::LINE, ui::LINE_A);
+    gfx::Font &tf = gfx::big_font(), &sf = gfx::small_font();
+    gfx::text_top(tf, x + pad, y + pad, g_modal.title, ui::TEXT, w - pad * 2);
+    int ty = y + pad + tf.size + 24;
     for (auto &l : g_modal.lines)
-        for (auto &w : wrap(l, 1240)) {
-            gfx::text(gfx::small_font(), 340, y, w, DIM, PANEL, 1240);
-            y += 30;
-        }
-    std::string btn;
+        ty += ui::wrapped_text(sf, x + pad, ty + gfx::ascent(sf), w - pad * 2, l, kBody, ui::CARD, sf.size + 8, 3) + 6;
+    const int bh = S(36), by = y + h - pad - bh;
+    int bx = x + pad;
+    auto btn = [&](const std::string &label, ui::ButtonStyle s) {
+        const int bw = ui::hint_width(sf, label) + S(40);
+        ui::button(bx, by, bw, bh, label, s);
+        bx += bw + S(12);
+    };
     if (!g_modal.cross.empty())
-        btn += "CROSS: " + g_modal.cross + "   ";
+        btn("CROSS  " + g_modal.cross, ui::PRIMARY);
     if (!g_modal.square.empty())
-        btn += "SQUARE: " + g_modal.square + "   ";
-    btn += "CIRCLE: " + std::string(g_modal.on_cross ? "cancel" : "close");
-    ui::hint_text(gfx::small_font(), 340, 670, btn, ACCENT, PANEL, 1240);
-}
-
-void draw_list() {
-    int upd = 0, conf = 0;
-    for (size_t i = 0; i < g_mods.size(); i++) {
-        upd += !g_upd[i].empty();
-        conf += g_conf.loses_to.count(g_mods[i].folder) != 0;
-    }
-    std::string head = std::to_string(g_mods.size()) + " mod(s), load order top = highest priority";
-    if (upd)
-        head += "   |   " + std::to_string(upd) + " update(s): TOUCHPAD updates all";
-    else if (!g_seen_loaded)
-        head += "   |   TOUCHPAD: check for updates";
-    if (conf)
-        head += "   |   " + std::to_string(conf) + " mod(s) overridden by a conflict";
-    gfx::text(gfx::small_font(), 80, 190, head, DIM, BG, 1760);
-    if (g_mods.empty()) {
-        gfx::text(gfx::body_font(), 80, 260, "No mod installed. Open GET MODS to browse Thunderstore.", DIM, BG);
-        return;
-    }
-    draw_window((int)g_mods.size(), g_sel, [&](int i, int ry, bool s) {
-        const Mod &m = g_mods[i];
-        std::vector<Seg> right;
-        right.push_back({g_upd[i].empty() ? "" : "UPDATE v" + g_upd[i], WARN});
-        right.push_back({g_conf.loses_to.count(m.folder) ? "CONFLICT" : "", WARN});
-        right.push_back({m.version.empty() ? "" : "v" + m.version, DIM});
-        right.push_back({m.enabled ? "ENABLED" : "DISABLED", m.enabled ? OK : DIM});
-        draw_row(ry, 80, 1760, s, std::to_string(i + 1) + ".  " + m.title + (m.title == m.folder ? "" : "  (" + m.folder + ")"), TEXT, right);
-    });
-    if (g_sel < (int)g_mods.size()) {
-        const Mod &m = g_mods[g_sel];
-        std::string info = m.description;
-        Color c = DIM;
-        auto lt = g_conf.loses_to.find(m.folder);
-        if (lt != g_conf.loses_to.end() && !lt->second.empty()) {
-            info = "Overridden by " + lt->second.begin()->first + " on " + std::to_string(lt->second.begin()->second) + " file(s)";
-            c = WARN;
-        }
-        gfx::text(gfx::small_font(), 80, 1010, info, c, BG, 1760);
-    }
-}
-
-void draw_details() {
-    int y = 215, i = g_det_scroll, n = (int)g_det.size();
-    for (; i < n; i++) {
-        const Line &l = g_det[i];
-        int step = l.big ? 46 : 30;
-        if (y + step > 1000)
-            break;
-        gfx::text(l.big ? gfx::body_font() : gfx::small_font(), 80, y + (l.big ? 30 : 20), l.text, l.color, BG, 1760);
-        y += step;
-    }
-    if (i < n || g_det_scroll > 0)
-        gfx::text(gfx::small_font(), 1700, 190, std::to_string(g_det_scroll + 1) + "/" + std::to_string(n), DIM, BG);
-}
-
-void draw_profiles() {
-    gfx::text(gfx::small_font(), 80, 190, "Profiles: saved sets of mods (on/off, order, version). Codes work with r2modman.", DIM, BG, 1760);
-    int n = kProfileActions + (int)g_store.list.size();
-    draw_window(n, g_psel, [&](int i, int ry, bool s) {
-        if (i == 0)
-            draw_row(ry, 80, 1760, s, "SAVE CURRENT MODS AS A NEW PROFILE", ACCENT, {{"", DIM}});
-        else if (i == 1)
-            draw_row(ry, 80, 1760, s, "IMPORT A PROFILE FROM A CODE", ACCENT, {{"Thunderstore profile service", DIM}});
-        else if (i == 2)
-            draw_row(ry, 80, 1760, s, "Loading a profile keeps my other mods as they are", TEXT,
-                     {{g_store.keep_others ? "ON" : "OFF", g_store.keep_others ? OK : DIM}});
-        else {
-            int k = i - kProfileActions;
-            auto &p = g_store.list[k];
-            auto cur = as_profile_mods();
-            size_t missing = profiles::apply(p, cur, g_store.keep_others).missing.size();
-            bool use = k < (int)g_in_use.size() && g_in_use[k];
-            draw_row(ry, 80, 1760, s, p.name, TEXT,
-                     {{missing ? std::to_string(missing) + " to download" : "", WARN}, {std::to_string(p.mods.size()) + " mod(s)", DIM}, {use ? "IN USE" : "", OK}});
-        }
-    });
-    if (g_psel >= kProfileActions && g_psel - kProfileActions < (int)g_store.list.size()) {
-        std::string names;
-        for (auto &m : g_store.list[g_psel - kProfileActions].mods)
-            if (m.enabled)
-                names += (names.empty() ? "" : ", ") + m.name;
-        gfx::text(gfx::small_font(), 80, 1010, "On: " + (names.empty() ? std::string("(none)") : names), DIM, BG, 1760);
-    }
+        btn("SQUARE  " + g_modal.square, ui::PLAIN);
+    btn(g_modal.on_cross ? "CIRCLE  Cancel" : "CIRCLE  Close", ui::PLAIN);
 }
 
 } // namespace
@@ -690,10 +998,23 @@ void refresh() {
     g_view = V_LIST;
     g_modal.open = false;
     g_store = profiles::load();
+    clear_caches();
     rescan();
 }
 
-void draw() {
+int page() { return g_view == V_PROFILES ? 2 : 0; }
+void show(int p) { g_view = p == 2 ? V_PROFILES : V_LIST; }
+
+void tiles(const ui::Page &p, int shown_page) {
+    const int w = S(196), gap = S(8), upd = update_count();
+    ui::nav_tile(p.rail_x, p.top, w, "MY MODS", shown_page == 0, false, std::to_string(upd ? upd : (int)g_mods.size()), upd > 0);
+    ui::nav_tile(p.rail_x + w + gap, p.top, w, "GET MODS", shown_page == 1, false,
+                 E.listing_loaded && *E.listing_loaded ? std::to_string(E.listing->size()) : "");
+    ui::nav_tile(p.rail_x + (w + gap) * 2, p.top, w, "PROFILES", shown_page == 2, false, std::to_string(g_store.list.size()));
+    ui::hint_text(gfx::caption_font(), p.rail_x + (w + gap) * 3 + S(4), p.top + ui::NAV_H / 2 + 6, "L1/R1", ui::MUTED, ui::PAGE);
+}
+
+void draw(const ui::Page &p) {
     std::vector<std::function<void()>> todo;
     {
         std::lock_guard<std::mutex> l(g_pm);
@@ -702,6 +1023,7 @@ void draw() {
     for (auto &f : todo)
         f();
     if (g_dirty.exchange(false)) {
+        clear_caches();
         rescan();
         if (g_view == V_DETAILS)
             open_details(g_det_folder);
@@ -717,9 +1039,9 @@ void draw() {
         }
     }
     switch (g_view) {
-    case V_LIST: draw_list(); break;
-    case V_DETAILS: draw_details(); break;
-    case V_PROFILES: draw_profiles(); break;
+    case V_LIST: draw_list(p); break;
+    case V_DETAILS: draw_details(p); break;
+    case V_PROFILES: draw_profiles(p); break;
     }
     if (g_modal.open)
         draw_modal();
@@ -727,16 +1049,20 @@ void draw() {
 
 const char *hint() {
     if (g_modal.open)
-        return g_modal.on_cross ? "CROSS/SQUARE: confirm   CIRCLE: cancel" : "CROSS/CIRCLE: close";
+        return g_modal.on_cross ? "CROSS  Confirm      CIRCLE  Cancel" : "CROSS  Close";
     switch (g_view) {
-    case V_DETAILS: return "UP/DOWN: scroll   CROSS: enable/disable   TRIANGLE: update   SQUARE: remove   CIRCLE: back";
-    case V_PROFILES: return "CROSS: load/select   TRIANGLE: get code   SQUARE: delete   L2: replace   R2: rename   CIRCLE: back";
+    case V_DETAILS: return "UP/DOWN  Scroll      CROSS  On/off      TRIANGLE  Update      SQUARE  Uninstall      CIRCLE  Back";
+    case V_PROFILES:
+        return g_psel < kProfileActions
+                   ? "D-PAD  Move      CROSS  Select      L1/R1  Pages      CIRCLE  Back"
+                   : "CROSS  Load      TRIANGLE  Get code      SQUARE  Delete      L2  Replace      R2  Rename      L1/R1  Pages      CIRCLE  Back";
     default:
-        return "CROSS: on/off  TRIANGLE: details  SQUARE: remove  L1: update  R1: get mods  L2/R2: move  TOUCHPAD: update all  OPTIONS: profiles  CIRCLE: back";
+        return "CROSS  On/off      TRIANGLE  Update      SQUARE  Uninstall      OPTIONS  Details      LEFT/RIGHT  Kind      L2/R2  Move      "
+               "L1/R1  Pages      CIRCLE  Back";
     }
 }
 
-bool at_root() { return g_view == V_LIST && !g_modal.open; }
+bool at_root() { return g_view != V_DETAILS && !g_modal.open; }
 
 bool on_button(unsigned b) {
     if (g_modal.open) {
@@ -754,6 +1080,7 @@ bool on_button(unsigned b) {
         return true;
     }
     int dy = ((b & ORBIS_PAD_BUTTON_DOWN) ? 1 : 0) - ((b & ORBIS_PAD_BUTTON_UP) ? 1 : 0);
+    int dx = ((b & ORBIS_PAD_BUTTON_RIGHT) ? 1 : 0) - ((b & ORBIS_PAD_BUTTON_LEFT) ? 1 : 0);
     if (g_view == V_DETAILS) {
         g_det_scroll = std::max(0, std::min(g_det_scroll + dy * 3, (int)g_det.size() - 1));
         int i = index_of(g_det_folder);
@@ -770,11 +1097,13 @@ bool on_button(unsigned b) {
         return true;
     }
     if (g_view == V_PROFILES) {
-        int n = kProfileActions + (int)g_store.list.size(), k = g_psel - kProfileActions;
-        g_psel = std::max(0, std::min(g_psel + dy, n - 1));
-        if (b & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_OPTIONS))
-            g_view = V_LIST;
-        else if (b & ORBIS_PAD_BUTTON_CROSS)
+        int n = kProfileActions + (int)g_store.list.size();
+        if (g_psel < kProfileActions) // the buttons and the switch sit in a row above the list
+            g_psel = dy > 0 ? (n > kProfileActions ? kProfileActions : g_psel) : std::max(0, std::min(g_psel + dx, kProfileActions - 1));
+        else
+            g_psel = std::max(dy < 0 && g_psel == kProfileActions ? 0 : kProfileActions, std::min(g_psel + dy, n - 1));
+        int k = g_psel - kProfileActions;
+        if (b & ORBIS_PAD_BUTTON_CROSS)
             profiles_activate();
         else if (k >= 0 && (b & ORBIS_PAD_BUTTON_TRIANGLE))
             export_code(k);
@@ -786,29 +1115,43 @@ bool on_button(unsigned b) {
             rename_profile(k);
         return true;
     }
-    int n = (int)g_mods.size();
-    g_sel = std::max(0, std::min(g_sel + dy, n - 1));
-    if (b & ORBIS_PAD_BUTTON_OPTIONS)
-        g_view = V_PROFILES;
-    else if (b & ORBIS_PAD_BUTTON_TOUCH_PAD)
+    if (dx) {
+        auto kinds = kinds_offered();
+        int at = 0;
+        for (size_t k = 0; k < kinds.size(); k++)
+            if (kinds[k] == g_kind)
+                at = (int)k;
+        g_kind = kinds[std::max(0, std::min(at + dx, (int)kinds.size() - 1))];
+    }
+    std::vector<int> view = shown();
+    if (b & ORBIS_PAD_BUTTON_TOUCH_PAD) {
         update_all();
-    else if (n == 0)
         return true;
-    else if (b & ORBIS_PAD_BUTTON_CROSS)
+    }
+    if (view.empty())
+        return true;
+    int pos = 0;
+    for (size_t k = 0; k < view.size(); k++)
+        if (view[k] == g_sel)
+            pos = (int)k;
+    g_sel = view[std::max(0, std::min(pos + dy, (int)view.size() - 1))];
+    if (b & ORBIS_PAD_BUTTON_CROSS)
         toggle(g_sel);
-    else if (b & ORBIS_PAD_BUTTON_TRIANGLE)
+    else if (b & ORBIS_PAD_BUTTON_OPTIONS)
         open_details(g_mods[g_sel].folder);
     else if (b & ORBIS_PAD_BUTTON_SQUARE)
         ask_remove(g_mods[g_sel].folder);
-    else if (b & ORBIS_PAD_BUTTON_L1) { // CIRCLE leaves the page (main.cpp), so the per-mod update moved here
-        if (!g_upd[g_sel].empty())
+    else if (b & ORBIS_PAD_BUTTON_TRIANGLE) {
+        if (!g_upd[g_sel].empty() || missing_dep(g_mods[g_sel]))
             do_update({g_mods[g_sel].folder});
         else
             toast(g_seen_loaded ? "No update for this mod." : "Press TOUCHPAD to check Thunderstore for updates.");
-    } else if (b & ORBIS_PAD_BUTTON_L2)
-        move_mod(-1);
-    else if (b & ORBIS_PAD_BUTTON_R2)
-        move_mod(1);
+    } else if (b & (ORBIS_PAD_BUTTON_L2 | ORBIS_PAD_BUTTON_R2)) {
+        if (g_kind != K_ALL)
+            toast("Show All to change the load order.");
+        else
+            move_mod((b & ORBIS_PAD_BUTTON_L2) ? -1 : 1);
+    }
     return true;
 }
 

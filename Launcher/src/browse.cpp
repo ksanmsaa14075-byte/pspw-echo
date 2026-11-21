@@ -889,7 +889,7 @@ const char *hint() {
     case M_README: return "UP/DOWN: scroll   L2/R2: page   CIRCLE: back";
     case M_CATS: return "CROSS: cycle   TRIANGLE: reset all   CIRCLE: back";
     default:
-        return "CROSS: details   SQUARE: search   L1/R1: sort   OPTIONS: categories   TRIANGLE: reload   L2/R2: page   CIRCLE: back";
+        return "CROSS: details   SQUARE: search   TOUCHPAD: sort   OPTIONS: categories   TRIANGLE: reload   L2/R2: page   L1/R1: pages   CIRCLE: back";
     }
 }
 
@@ -933,8 +933,7 @@ void on_button(unsigned b) {
         if (b & ORBIS_PAD_BUTTON_L2) g_sel -= kCols * kRowsShown;
         if (b & ORBIS_PAD_BUTTON_R2) g_sel += kCols * kRowsShown;
         g_sel = std::max(0, std::min(g_sel, n - 1));
-        if (b & ORBIS_PAD_BUTTON_L1) { g_sort = (g_sort + 4) % 5; g_dirty = true; g_sel = 0; }
-        if (b & ORBIS_PAD_BUTTON_R1) { g_sort = (g_sort + 1) % 5; g_dirty = true; g_sel = 0; }
+        if (b & ORBIS_PAD_BUTTON_TOUCH_PAD) { g_sort = (g_sort + 1) % 5; g_dirty = true; g_sel = 0; }
         if (b & ORBIS_PAD_BUTTON_CROSS) open_detail();
         if (b & ORBIS_PAD_BUTTON_SQUARE) {
             std::string out;

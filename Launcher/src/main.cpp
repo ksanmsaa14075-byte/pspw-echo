@@ -240,8 +240,14 @@ void draw_frame() {
     } else {
         switch (S.tab) {
         case T_HOME: home::draw(S.sel[T_HOME], home_info()); break;
-        case T_MODS: ui::page_header("MOD MANAGER"); mods_panel::draw(); break;
-        case T_BROWSE: ui::page_header("GET MODS"); browse::draw(); break;
+        case T_MODS:
+        case T_BROWSE: {
+            ui::Page p = ui::page("MOD MANAGER", ui::S(262));
+            mods_panel::tiles(p, S.tab == T_BROWSE ? 1 : mods_panel::page());
+            if (S.tab == T_MODS) mods_panel::draw(p);
+            else browse::draw();
+            break;
+        }
         case T_SETTINGS: settings::draw(S.verify_tls, S.plugin_ok); break;
         }
         ui::hint_bar(S.tab == T_HOME     ? (job.running ? "CIRCLE  Cancel" : "D-PAD  Move      CROSS  Select      TRIANGLE  Refresh")
@@ -272,6 +278,16 @@ void go(int tab) {
         browse::enter();
 }
 
+// The MOD MANAGER's page tiles: 0 MY MODS, 1 GET MODS, 2 PROFILES.
+void go_page(int page) {
+    if (page == 1) {
+        go(T_BROWSE);
+        return;
+    }
+    go(T_MODS);
+    mods_panel::show(page);
+}
+
 void activate_home() {
     switch (S.sel[T_HOME]) {
     case home::SETTINGS: go(T_SETTINGS); break;
@@ -294,15 +310,17 @@ void on_button(unsigned b) {
         return;
     }
     switch (S.tab) {
-    case T_MODS: // MOD MANAGER and profiles: src/mods_panel.cpp. CIRCLE backs out of the list, R1 opens GET MODS.
-        if (mods_panel::at_root() && (b & ORBIS_PAD_BUTTON_CIRCLE)) go(T_HOME);
-        else if (mods_panel::at_root() && (b & ORBIS_PAD_BUTTON_R1)) go(T_BROWSE);
-        else mods_panel::on_button(b);
-        return;
-    case T_BROWSE: // GET MODS: src/browse.cpp (its CIRCLE first clears a search, then leaves)
-        if (browse::can_leave() && (b & ORBIS_PAD_BUTTON_CIRCLE)) go(T_MODS);
+    case T_MODS:   // MY MODS and PROFILES: src/mods_panel.cpp
+    case T_BROWSE: { // GET MODS: src/browse.cpp (its CIRCLE first clears a search, then leaves)
+        const bool mods = S.tab == T_MODS;
+        const int shown = mods ? mods_panel::page() : 1;
+        if ((mods ? mods_panel::at_root() : browse::can_leave()) && (b & ORBIS_PAD_BUTTON_CIRCLE)) go(T_HOME);
+        else if ((mods ? mods_panel::at_root() : !browse::modal()) && (b & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)))
+            go_page((shown + ((b & ORBIS_PAD_BUTTON_R1) ? 1 : 2)) % 3);
+        else if (mods) mods_panel::on_button(b);
         else browse::on_button(b);
         return;
+    }
     case T_SETTINGS: {
         if (b & ORBIS_PAD_BUTTON_CIRCLE) { go(T_HOME); return; }
         bool before = S.verify_tls;

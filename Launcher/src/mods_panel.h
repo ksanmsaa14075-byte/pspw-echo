@@ -5,6 +5,7 @@
 #pragma once
 #include "mods.h"
 #include "progress.h"
+#include "ui.h"
 #include <functional>
 #include <string>
 #include <vector>
@@ -21,9 +22,14 @@ struct Env {
 };
 
 void init(const Env &env);
-void refresh();             // rescan the Mods folder; also closes sub-views (call on tab switch)
-void draw();                // everything under the tab bar
-bool at_root();             // list view, no dialog: CIRCLE leaves the page, R1 opens GET MODS
+void refresh(); // rescan the Mods folder; also closes sub-views (call on tab switch)
+// The MOD MANAGER pages: 0 MY MODS, 1 GET MODS (browse.cpp), 2 PROFILES. page() is the one this panel shows.
+int page();
+void show(int page);
+// The page tiles along the top of `p`, `shown_page` lit (main.cpp draws them over GET MODS too).
+void tiles(const ui::Page &p, int shown_page);
+void draw(const ui::Page &p); // the page's content
+bool at_root();               // MY MODS or PROFILES with no dialog: CIRCLE leaves, L1/R1 change page
 bool on_button(unsigned b); // pressed buttons while the MODS tab is shown; true = consumed
 const char *hint();
 

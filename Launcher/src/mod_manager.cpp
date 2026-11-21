@@ -39,6 +39,16 @@ static Mod read_mod(const std::string &folder, bool enabled) {
     m.folder = folder;
     m.enabled = enabled;
     m.title = folder;
+    struct stat st;
+    auto has = [&](const char *f) { return stat(path(folder, f).c_str(), &st) == 0 && S_ISREG(st.st_mode); };
+    m.levels = has("reskate-levels.json");
+    m.layout = has("layout.toc");
+    m.plugin = has("reskate-plugin.json");
+    if (m.levels) m.contents.push_back("Map");
+    if (m.plugin) m.contents.push_back("Plugin");
+    if (m.layout && !m.levels) m.contents.push_back("Game data");
+    if (has("reskate-objects.json")) m.contents.push_back("Objects");
+    if (has("reskate-music.json")) m.contents.push_back("Music");
     std::string text;
     Json j;
     bool have = util::read_file(path(folder, "manifest.json"), text) && JsonParser::parse(text, j);

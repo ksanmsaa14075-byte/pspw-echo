@@ -16,6 +16,10 @@ struct Mod {
     std::string folder, version, title, description;
     std::vector<std::string> deps; // dependency folders (Namespace-Name), from manifest.json
     bool enabled = true;
+    // What it brings, from the files ReSkate reads (Engine/Vfs/mod_list.cpp describe_mod): a map is
+    // reskate-levels.json, game data layout.toc (a map's own is part of the map), a plugin reskate-plugin.json.
+    bool levels = false, layout = false, plugin = false;
+    std::vector<std::string> contents; // mod_contents(): "Map", "Plugin", "Game data", "Objects", "Music"; empty = nothing
 };
 
 // Every mod folder, in load order (highest priority first). Mods missing from mods.json go last.

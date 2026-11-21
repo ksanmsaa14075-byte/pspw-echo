@@ -199,6 +199,7 @@ namespace {
 struct Tok { const char *name; int kind; }; // kind >= 0: a gfx::Btn glyph; kind < 0: a labelled key-cap chip
 const Tok kToks[] = {
     {"LEFT/RIGHT", gfx::BTN_DPAD_H}, {"UP/DOWN", gfx::BTN_DPAD_V}, {"TRIANGLE", gfx::BTN_TRIANGLE}, {"OPTIONS", -1},
+    {"TOUCHPAD", -1},
     {"SQUARE", gfx::BTN_SQUARE},     {"CIRCLE", gfx::BTN_CIRCLE},  {"CROSS", gfx::BTN_CROSS},
     {"L1", -1},                      {"L2", -1},                   {"R1", -1},                    {"R2", -1},
 };
@@ -231,6 +232,8 @@ void chip(int x, int top, int s, const std::string &label) {
     gfx::fill(x, top, chip_width(label), 2, {94, 100, 110}, 200);
     gfx::text(gfx::small_font(), x + 10, top + (s + 15) / 2 + 2, label, TEXT, {58, 62, 70});
 }
+} // namespace
+
 // Drawn width of a hint string (same layout as hint_text, nothing drawn): for sizing a button behind a label.
 int hint_width(gfx::Font &f, const std::string &s) {
     int size = std::max(14, (int)(f.size * 0.9f)), gap = std::max(3, size / 6), w = 0;
@@ -245,7 +248,6 @@ int hint_width(gfx::Font &f, const std::string &s) {
     }
     return w + gfx::text_width(f, run);
 }
-} // namespace
 
 void page_header(const std::string &title) {
     gfx::fill(0, 0, gfx::W, 130, {6, 8, 12}, 150);
@@ -377,6 +379,21 @@ int hint_text(gfx::Font &f, int x, int y, const std::string &s, Color fg, Color 
     }
     flush();
     return pen - x;
+}
+
+void button(int x, int y, int w, int h, const std::string &label, ButtonStyle style, bool focused) {
+    if (style == PRIMARY) {
+        gfx::round_rect(x, y, w, h, S(4), BLUE);
+    } else {
+        gfx::round_rect(x, y, w, h, S(4), CARD_GREY, 90);
+        gfx::round_outline(x, y, w, h, S(4), style == DANGER_OUTLINE ? DANGER : LINE, style == DANGER_OUTLINE ? 200 : 62);
+    }
+    gfx::Font &f = gfx::small_font();
+    const int tw = std::min(hint_width(f, label), w - S(12));
+    hint_text(f, x + (w - tw) / 2, y + h / 2 + (int)(f.size * 0.36f), label,
+              style == PRIMARY ? INK : style == DANGER_OUTLINE ? DANGER : TEXT, INK, w - S(12));
+    if (focused)
+        focus_ring(x, y, w, h);
 }
 
 void hint_bar(const std::string &hint) {

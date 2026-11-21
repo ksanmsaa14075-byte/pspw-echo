@@ -87,7 +87,11 @@ int tab_pill(int x, int y, int h, const std::string &label, bool selected);
 void hint_bar(const std::string &hint);
 
 // Draws `s` at baseline y, substituting drawn PlayStation button glyphs for the words CROSS / CIRCLE / TRIANGLE /
-// SQUARE / OPTIONS / L1 / L2 / R1 / R2 / UP/DOWN / LEFT/RIGHT (case-insensitive), the rest as text. Returns the width.
+// SQUARE / OPTIONS / TOUCHPAD / L1 / L2 / R1 / R2 / UP/DOWN / LEFT/RIGHT (case-insensitive), the rest as text. Returns the width.
 // Use it for any hint or inline "CROSS: ..." label; gfx::text() cannot render these (the font is ASCII-only).
 int hint_text(gfx::Font &f, int x, int y, const std::string &s, Color fg, Color bg, int max_w = 0);
+int hint_width(gfx::Font &f, const std::string &s);
+// A button with its pad glyph in the label ("TRIANGLE  UPDATE"): PRIMARY blue, PLAIN outlined, DANGER outlined red.
+enum ButtonStyle { PRIMARY, PLAIN, DANGER_OUTLINE };
+void button(int x, int y, int w, int h, const std::string &label, ButtonStyle style, bool focused = false);
 } // namespace ui
