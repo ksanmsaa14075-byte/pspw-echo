@@ -3,6 +3,7 @@
 // plain listing as fallback), icons, categories, sort, search, version choice, README viewer, details panel.
 #pragma once
 #include "progress.h"
+#include "ui.h"
 #include <functional>
 #include <string>
 
@@ -16,7 +17,7 @@ struct Host {
 };
 void init(const Host &host);
 void enter();                    // the tab was opened: loads the listing once
-void draw();                     // whole page below the tab bar
+void draw(const ui::Page &p);    // the page's content, under the MOD MANAGER tiles
 void on_button(unsigned buttons); // pressed buttons (ORBIS_PAD_BUTTON_*)
 bool can_leave();                // list view with no search active: CIRCLE leaves the page
 bool modal();                    // details / README / category screen open: L1/R1 must not switch tabs

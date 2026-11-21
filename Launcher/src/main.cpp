@@ -245,7 +245,7 @@ void draw_frame() {
             ui::Page p = ui::page("MOD MANAGER", ui::S(262));
             mods_panel::tiles(p, S.tab == T_BROWSE ? 1 : mods_panel::page());
             if (S.tab == T_MODS) mods_panel::draw(p);
-            else browse::draw();
+            else browse::draw(p);
             break;
         }
         case T_SETTINGS: settings::draw(S.verify_tls, S.plugin_ok); break;

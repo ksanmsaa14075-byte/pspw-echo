@@ -389,7 +389,7 @@ void draw_icon(const std::string &url, int x, int y, int size, Color bg) {
 }
 
 // ---------------------------------------------------------------- view state
-enum Mode { M_LIST, M_DETAIL, M_README, M_CATS };
+enum Mode { M_LIST, M_DETAIL, M_CATS };
 Mode g_mode = M_LIST;
 std::string g_search;
 int g_sort = 1; // 0 updated, 1 downloads, 2 newest, 3 rating, 4 name
@@ -402,20 +402,21 @@ std::map<std::string, std::string> g_have; // installed folder -> version
 bool g_was_busy = false;
 bool g_have_valid = false;
 
-int g_ver = 0;                   // chosen version of the open package (0 = latest)
-std::vector<std::string> g_desc; // wrapped description of the open package
-// README
+int g_ver = 0; // chosen version of the open package (0 = latest)
+// README of the open package (reference readme_worker): fetched on a thread of its own, wrapped on the UI thread.
 std::mutex g_md_m;
-std::string g_md;
+std::string g_md, g_md_key; // guarded by g_md_m: the answer and which package it is for
 bool g_md_ok = false, g_md_want = false;
-std::string g_md_title;
+std::string g_rd_key;       // the package the overview wants ("" none)
+bool g_rd_loading = false, g_rd_failed = false;
+int g_readme_w = 800;       // README column width, set by draw_overview
 struct DLine {
     std::string t;
     int kind; // 0 text, 1 heading, 2 code, 3 rule, 4 gap
 };
 std::vector<DLine> g_rl;
 bool g_rl_cut = false;
-int g_scroll = 0;
+int g_scroll = 0, g_rl_visible = 10;
 // categories screen
 std::vector<std::pair<std::string, int>> g_catlist;
 int g_catsel = 0;
@@ -544,52 +545,60 @@ std::string action_label(const Entry &e, const Version &v, Color &col) {
     return compare_versions(v.number, it->second) == 0 ? "REINSTALL v" + v.number : "DOWNGRADE to v" + v.number;
 }
 
+void request_readme(const Entry &e) {
+    const std::string key = e.full_name + "-" + e.versions[0].number;
+    if (key == g_rd_key && !g_rd_failed)
+        return;
+    g_rd_key = key;
+    g_rl.clear();
+    g_rl_cut = false;
+    g_scroll = 0;
+    g_rd_loading = true;
+    g_rd_failed = false;
+    std::string err;
+    if (!net::init(err)) {
+        g_rd_loading = false;
+        g_rd_failed = true;
+        return;
+    }
+    // ponytail: one thread per README opened, not cancelled; a worker queue if people flick through many.
+    std::thread([url = readme::url(e.owner, e.name, e.versions[0].number), key] {
+        static Cancel never{false};
+        std::string err, body, md;
+        bool ok = net::get(url, &body, "", never, nullptr, err) && readme::parse_answer(body, md);
+        std::lock_guard<std::mutex> l(g_md_m);
+        g_md_key = key;
+        g_md = md;
+        g_md_ok = ok;
+        g_md_want = true;
+    }).detach();
+}
+
 void open_detail() {
     const Entry *e = open_entry();
     if (!e)
         return;
     g_ver = 0;
-    g_desc = wrap(gfx::small_font(), e->description.empty() ? "No description." : e->description, 960);
+    request_readme(*e);
     g_mode = M_DETAIL;
 }
 
-void request_readme() {
-    const Entry *e = open_entry();
-    if (!e || g_host.busy())
-        return;
-    std::string url = readme::url(e->owner, e->name, e->versions[g_ver].number);
-    g_md_title = e->title + " v" + e->versions[g_ver].number;
-    g_host.start_job("README", [url](const Progress &p, const Cancel &c) -> std::string {
-        std::string err, body, md;
-        p("Fetching the README", -1.0f);
-        if (!net::init(err) || !net::get(url, &body, "", c, nullptr, err))
-            return "README: " + err;
-        if (!readme::parse_answer(body, md))
-            return "README: unreadable answer.";
-        std::lock_guard<std::mutex> l(g_md_m);
-        g_md = md;
-        g_md_ok = !md.empty();
-        g_md_want = true;
-        return md.empty() ? "This mod has no README." : "";
-    });
-}
-
-// UI thread, after the README job: wrap the lines (FreeType is not shared with the job thread).
+// UI thread, once the README thread answered: wrap the lines (FreeType is not shared with other threads).
 void build_readme() {
     std::string md;
     {
         std::lock_guard<std::mutex> l(g_md_m);
-        if (!g_md_want)
+        if (!g_md_want || g_md_key != g_rd_key)
             return;
         g_md_want = false;
-        if (!g_md_ok)
-            return;
+        g_rd_loading = false;
+        g_rd_failed = !g_md_ok;
         md.swap(g_md);
     }
     readme::Doc d = readme::lines(md);
     g_rl.clear();
     g_rl_cut = d.cut;
-    const int W = 1690;
+    gfx::Font &sf = gfx::small_font();
     for (auto &l : d.lines) {
         switch (l.kind) {
         case readme::Line::Heading: g_rl.push_back({l.text, 1}); break;
@@ -598,19 +607,18 @@ void build_readme() {
         case readme::Line::Gap: g_rl.push_back({"", 4}); break;
         case readme::Line::Bullet: {
             bool first = true;
-            for (auto &w : wrap(gfx::small_font(), l.text, W - 30)) {
+            for (auto &w : wrap(sf, l.text, g_readme_w - 30)) {
                 g_rl.push_back({(first ? "-  " : "   ") + w, 0});
                 first = false;
             }
             break;
         }
         default:
-            for (auto &w : wrap(gfx::small_font(), l.text, W))
+            for (auto &w : wrap(sf, l.text, g_readme_w))
                 g_rl.push_back({w, 0});
         }
     }
     g_scroll = 0;
-    g_mode = M_README;
 }
 
 void open_cats() {
@@ -630,7 +638,10 @@ void install_open() {
     const Entry *e = open_entry();
     if (!e || g_host.busy())
         return;
+    if (in(e->cats, "Tools") && !in(e->cats, "Mods"))
+        return; // a PC tool (is_tool)
     mods::Package pkg = to_pkg(*e, e->versions[g_ver]);
+    g_mode = M_LIST;
     g_host.start_job("Installing mod", [pkg](const Progress &p, const Cancel &c) -> std::string {
         std::string err;
         if (!net::init(err) || !mod_manager::install(pkg, g_pkgs, p, c, err))
@@ -650,20 +661,68 @@ void start_fetch() {
     });
 }
 
-// ---------------------------------------------------------------- drawing
-void draw_header(const std::string &extra) {
-    std::string cats = g_only.empty() && g_hidden.empty()
-                           ? "all"
-                           : std::to_string(g_only.size()) + " shown only, " + std::to_string(g_hidden.size()) + " hidden";
-    std::string s = "Search: " + (g_search.empty() ? std::string("-") : "\"" + g_search + "\"") + "   Sort: " + kSortNames[g_sort] +
-                    "   Categories: " + cats + "   " + std::to_string(g_view.size()) + " mods" + extra;
-    gfx::text(gfx::small_font(), 80, 190, s, DIM, BG, 1760);
+// ---------------------------------------------------------------- ticked mods (reference browse_page picked/pick)
+std::vector<std::string> g_picked; // full names, in the order ticked
+int g_visible = 5;                 // rows the list shows, for L2/R2
+
+// Tools (Blender add-ons, utilities) are not game mods: no tick box, nothing to install on a PS4.
+bool is_tool(const Entry &e) { return in(e.cats, "Tools") && !in(e.cats, "Mods"); }
+
+void pick(const std::string &name) {
+    auto it = std::find(g_picked.begin(), g_picked.end(), name);
+    if (it == g_picked.end())
+        g_picked.push_back(name);
+    else
+        g_picked.erase(it);
 }
+
+const Entry *entry_named(const std::string &name) {
+    for (auto &e : g_entries)
+        if (e.full_name == name)
+            return &e;
+    return nullptr;
+}
+
+// TRIANGLE: the ticked mods (newest version of each), or the chosen one when none is ticked; one job installs them in turn.
+void install_picked() {
+    if (g_host.busy())
+        return;
+    std::vector<mods::Package> list;
+    if (g_picked.empty()) {
+        const Entry *e = open_entry();
+        if (e && !is_tool(*e))
+            list.push_back(to_pkg(*e, e->versions[0]));
+    }
+    for (auto &n : g_picked)
+        if (const Entry *e = entry_named(n))
+            list.push_back(to_pkg(*e, e->versions[0]));
+    if (list.empty())
+        return;
+    g_picked.clear();
+    g_host.start_job(list.size() == 1 ? "Installing mod" : "Installing mods", [list](const Progress &p, const Cancel &c) -> std::string {
+        std::string err;
+        if (!net::init(err))
+            return err;
+        const std::string of = "/" + std::to_string(list.size()) + ") ";
+        for (size_t i = 0; i < list.size(); i++) {
+            Progress sub = [&](const std::string &m, float f) { p(list.size() == 1 ? m : "(" + std::to_string(i + 1) + of + m, f); };
+            if (!mod_manager::install(list[i], g_pkgs, sub, c, err))
+                return list[i].full_name + ": " + err;
+        }
+        return list.size() == 1 ? list[0].full_name + " v" + list[0].version + " installed."
+                                : std::to_string(list.size()) + " mods installed.";
+    });
+}
+
+// ---------------------------------------------------------------- drawing
+using ui::BLUE; using ui::CARD; using ui::CARD_A; using ui::CARD_GREY; using ui::DANGER; using ui::GOOD; using ui::INK;
+using ui::LINE; using ui::LINE_A; using ui::MUTED; using ui::S;
+const Color kChosen = {28, 38, 52}, kBody = {196, 201, 210};
 
 // Default PS4 status of a package from its Thunderstore categories (notes/re/mods_pc_ps4_compat.md). Every
 // package is built for the PC's Win32 data: nothing in it loads on PS4 before the plugin's merge converts it.
 const char *compat(const Entry &e, Color &c) {
-    c = BAD;
+    c = DANGER;
     for (auto &k : e.cats)
         if (k == "Plugins" || k == "Tools" || k == "Camera Mods")
             return "PC ONLY";
@@ -671,82 +730,134 @@ const char *compat(const Entry &e, Color &c) {
     for (auto &k : e.cats)
         if (k == "Maps")
             return "NOT ON PS4 YET";
-    c = DIM;
+    c = MUTED;
     return "NEEDS PS4 CONVERSION";
 }
 
-// 3 x 3 cards; the selection moves by card, the view by row.
-constexpr int kCols = 3, kRowsShown = 3, kCardW = 573, kCardH = 220, kGap = 20;
+// browse_page() row: tick box and icon at the left, name and "by owner" over two lines of description and a caption,
+// one column at the right for what is done to it.
+void draw_row(const Entry &e, int x, int y, int w, bool chosen) {
+    const int h = S(98);
+    const Color bg = chosen ? kChosen : CARD;
+    if (chosen) {
+        gfx::rect(x, y, w, h, kChosen);
+        gfx::rect(x, y, S(3), h, BLUE);
+    }
+    gfx::fill(x, y + h - 1, w, 1, LINE, LINE_A);
+    const bool tool = is_tool(e);
+    if (!tool)
+        ui::tick_box(x + S(14), y + (h - ui::TICK) / 2, in(g_picked, e.full_name), false);
+    const int icon = S(64), ix = x + S(46), tx = ix + icon + S(16);
+    draw_icon(e.icon, ix, y + (h - icon) / 2, icon, bg);
 
-void draw_card(const Entry &e, int x, int y, bool sel) {
-    gfx::Font &sm = gfx::small_font();
     const Version &v = e.versions[0];
-    Color bg = sel ? SEL : PANEL;
-    ui::tile(x, y, kCardW, kCardH, bg);
-    if (sel)
-        gfx::rect(x, y, 6, kCardH, ACCENT);
-    draw_icon(e.icon, x + 16, y + 16, 96, bg);
-    int tx = x + 128, tw = kCardW - 144;
-    std::string title = e.title + (e.pinned ? "  [PINNED]" : "") + (e.deprecated ? "  [DEPRECATED]" : "");
-    gfx::text(gfx::body_font(), tx, y + 46, title, e.deprecated ? WARN : TEXT, bg, tw);
-    gfx::text(sm, tx, y + 76, "by " + e.owner, DIM, bg, tw);
-
+    const int bw = S(132), bh = S(32), bx = x + w - S(16) - bw, by = y + (h - bh) / 2;
     auto it = g_have.find(e.full_name);
-    std::string status;
-    Color sc = OK;
-    if (it != g_have.end() && !it->second.empty() && compare_versions(v.number, it->second) <= 0) {
-        status = "INSTALLED";
-    } else if (it != g_have.end()) {
-        status = "UPDATE";
-        sc = WARN;
-    }
-    int sw = status.empty() ? 0 : gfx::text_width(sm, status) + 16;
-    gfx::text(sm, tx, y + 104, "v" + v.number + "  -  " + util::human_size(v.size) + "  -  " + count_text(e.downloads) + " downloads",
-              DIM, bg, tw - sw);
-    if (sw)
-        gfx::text(sm, x + kCardW - sw, y + 104, status, sc, bg);
-    ui::wrapped_text(sm, x + 16, y + 142, kCardW - 32, e.description, TEXT, bg, 26, 2);
+    auto centred = [&](const char *label, Color fill) {
+        ui::badge(bx + (bw - ui::badge_width(label)) / 2, y + (h - ui::badge_height()) / 2, label, fill, INK);
+    };
+    if (tool)
+        centred("PC TOOL", CARD_GREY);
+    else if (it == g_have.end())
+        ui::button(bx, by, bw, bh, "INSTALL", ui::PRIMARY);
+    else if (it->second.empty() || compare_versions(v.number, it->second) > 0)
+        ui::button(bx, by, bw, bh, "UPDATE", ui::PRIMARY);
+    else
+        centred("INSTALLED", GOOD);
 
-    Color bc;
-    std::string badge = compat(e, bc);
-    int bw = gfx::text_width(sm, badge), cx = x + 16, right = x + kCardW - 32 - bw;
-    gfx::text(sm, x + kCardW - 16 - bw, y + 204, badge, bc, bg);
-    for (auto &c : e.cats) { // category chips, as many as fit before the badge
-        int w = gfx::text_width(sm, c) + 16;
-        if (cx + w > right)
-            break;
-        gfx::rect(cx, y + 182, w, 30, BG);
-        gfx::text(sm, cx + 8, y + 204, c, DIM, BG);
-        cx += w + 8;
-    }
+    gfx::Font &bf = gfx::bold_font(), &sf = gfx::small_font(), &cf = gfx::caption_font();
+    const int limit = bx - S(18);
+    std::string title = e.title + (e.deprecated ? "  (deprecated)" : "");
+    const int tw = std::min(gfx::text_width(bf, title), limit - tx);
+    gfx::text_top(bf, tx, y + S(8), title, e.deprecated ? WARN : TEXT, tw);
+    gfx::text_top(sf, tx + tw + S(8), y + S(8) + 3, "by " + e.owner, MUTED, limit - tx - tw - S(8));
+    ui::wrapped_text(sf, tx, y + S(31) + gfx::ascent(sf), limit - tx, e.description, kBody, bg, sf.size + 2, 2);
+
+    Color cc;
+    const char *ps4 = compat(e, cc);
+    std::string cap = "v" + v.number + (v.size ? "  /  " + util::human_size(v.size) : "") + "  /  " + count_text(e.downloads) +
+                      " downloads  /  " + date10(e.date_updated);
+    const int cy = y + h - cf.size - S(10), cw = gfx::text_width(cf, cap);
+    gfx::text_top(cf, tx, cy, cap, MUTED, limit - tx);
+    if (tx + cw + S(20) + gfx::text_width(cf, ps4) < limit)
+        gfx::text_top(cf, tx + cw + S(20), cy, ps4, cc);
 }
 
-void draw_list() {
-    draw_header("");
-    const int x = 80, y = 215;
-    int n = (int)g_view.size();
+// A box with the pad button that changes it: search, categories, sort.
+int tool_box(int x, int y, int w, int h, const std::string &label, bool lit) {
+    gfx::round_rect(x, y, w, h, S(4), CARD, CARD_A);
+    gfx::round_outline(x, y, w, h, S(4), lit ? BLUE : LINE, lit ? 255 : 62);
+    ui::hint_text(gfx::small_font(), x + S(12), y + (h + gfx::ascent(gfx::small_font())) / 2 - 2, label, lit ? TEXT : MUTED, CARD,
+                  w - S(24));
+    return x + w + S(10);
+}
+
+int ticked_bar(int x, int y, int w) {
+    if (g_picked.empty())
+        return y;
+    const int h = S(52);
+    gfx::round_rect(x, y, w, h, S(6), BLUE, 20);
+    gfx::round_outline(x, y, w, h, S(6), BLUE, 160);
+    uint64_t bytes = 0;
+    for (auto &n : g_picked)
+        if (const Entry *e = entry_named(n))
+            bytes += e->versions[0].size;
+    std::string t = g_picked.size() == 1 ? "1 mod selected" : std::to_string(g_picked.size()) + " mods selected";
+    if (bytes)
+        t += "  /  " + util::human_size(bytes) + " to download";
+    gfx::Font &bf = gfx::bold_font(), &sf = gfx::small_font();
+    gfx::text_top(bf, x + S(20), y + (h - bf.size) / 2 - 2, t, TEXT);
+    const std::string go = "TRIANGLE  INSTALL " + std::to_string(g_picked.size()) + (g_picked.size() == 1 ? " MOD" : " MODS");
+    const int gw = ui::hint_width(sf, go) + S(32), cw = ui::hint_width(sf, "CIRCLE  CLEAR") + S(32), bh = S(32);
+    ui::button(x + w - S(10) - gw, y + (h - bh) / 2, gw, bh, go, ui::PRIMARY);
+    ui::button(x + w - S(18) - gw - cw, y + (h - bh) / 2, cw, bh, "CIRCLE  CLEAR", ui::PLAIN);
+    return y + h + S(10);
+}
+
+void draw_list(const ui::Page &p) {
+    const int x = p.edge, w = p.right - p.edge, tall = S(32);
+    int y = p.content_top;
+    std::string cats = g_only.empty() && g_hidden.empty() ? "All" : "";
+    if (!g_only.empty())
+        cats += std::to_string(g_only.size()) + " only";
+    if (!g_hidden.empty())
+        cats += (cats.empty() ? "" : ", ") + std::to_string(g_hidden.size()) + " hidden";
+    const int cw = S(330), sw = S(240);
+    int bx = tool_box(x, y, w - cw - sw - S(20), tall, g_search.empty() ? "SQUARE  Search mods" : "SQUARE  " + g_search, !g_search.empty());
+    bx = tool_box(bx, y, cw, tall, "TOUCHPAD  Categories: " + cats, !g_only.empty() || !g_hidden.empty());
+    tool_box(bx, y, sw, tall, std::string("LEFT/RIGHT  ") + kSortNames[g_sort], false);
+    y = ticked_bar(x, y + tall + S(10), w);
+
+    const int box_h = p.foot_y - S(8) - y, rh = S(98), n = (int)g_view.size();
+    gfx::round_rect(x, y, w, box_h, S(6), CARD, CARD_A);
+    gfx::Font &sf = gfx::small_font();
     if (n == 0) {
-        gfx::text(gfx::body_font(), 80, 290, g_entries.empty() ? "Nothing on Thunderstore for ReSkate yet." : "No mod matches.",
-                  DIM, BG);
-        return;
+        gfx::text_top(sf, x + S(20), y + S(20), g_entries.empty() ? "No mods on Thunderstore yet." : "No mods match your search.", MUTED);
+    } else {
+        g_visible = std::max(1, box_h / rh);
+        g_sel = std::max(0, std::min(g_sel, n - 1));
+        const int first = std::max(0, std::min(g_sel - g_visible / 2, n - g_visible));
+        std::vector<std::string> urls;
+        for (int i = first; i < std::min(n, first + g_visible); i++)
+            urls.push_back(g_entries[g_view[i]].icon);
+        want_icons(urls);
+        for (int i = first; i < std::min(n, first + g_visible); i++)
+            draw_row(g_entries[g_view[i]], x + 1, y + (i - first) * rh, w - S(14), i == g_sel);
+        ui::scrollbar(x + w - S(8), y + S(4), box_h - S(8), first, g_visible, n);
     }
-    g_sel = std::max(0, std::min(g_sel, n - 1));
-    int rows = (n + kCols - 1) / kCols;
-    int first = std::max(0, std::min(g_sel / kCols - 1, rows - kRowsShown)); // first row shown
-    std::vector<std::string> urls;
-    for (int i = first * kCols; i < std::min(n, (first + kRowsShown) * kCols); i++)
-        urls.push_back(g_entries[g_view[i]].icon);
-    want_icons(urls);
-    for (int i = first * kCols; i < std::min(n, (first + kRowsShown) * kCols); i++) {
-        int r = i / kCols - first, c = i % kCols;
-        draw_card(g_entries[g_view[i]], x + c * (kCardW + kGap), y + r * (kCardH + kGap), i == g_sel);
-    }
-    ui::scrollbar(x + 1760 + 4, y, kRowsShown * (kCardH + kGap) - kGap, first, kRowsShown, rows);
+    gfx::round_outline(x, y, w, box_h, S(6), LINE, LINE_A);
+    ui::page_foot(p, n == (int)g_entries.size() ? std::to_string(n) + " mods"
+                                                 : std::to_string(n) + " of " + std::to_string(g_entries.size()) + " mods");
 }
 
-void panel() { ui::tile(80, 150, 1760, 840, PANEL); }
+void panel() {
+    gfx::round_rect(80, 150, 1760, 815, S(8), ui::PAGE);
+    gfx::round_outline(80, 150, 1760, 815, S(8), LINE, LINE_A);
+}
 
-void draw_detail() {
+// package_overview(): a box over the list. Icon, name, who made it and the description; what can be done; the README at
+// the left and the facts at the right; the tick at the bottom.
+void draw_overview() {
     const Entry *e = open_entry();
     if (!e) {
         g_mode = M_LIST;
@@ -754,95 +865,120 @@ void draw_detail() {
     }
     g_ver = std::max(0, std::min(g_ver, (int)e->versions.size() - 1));
     const Version &v = e->versions[g_ver];
-    panel();
+    ui::scrim();
+    const int W = std::min(S(1080), 1920 - S(80)), H = std::min(S(740), 1080 - 2 * S(60));
+    const int x0 = (1920 - W) / 2, y0 = (1080 - H) / 2, pad = S(24), cx = x0 + pad, cw = W - 2 * pad;
+    gfx::round_rect(x0, y0, W, H, S(8), ui::PAGE);
+    gfx::round_outline(x0, y0, W, H, S(8), LINE, LINE_A);
+    gfx::Font &big = gfx::big_font(), &bf = gfx::bold_font(), &sf = gfx::small_font(), &cf = gfx::caption_font();
+
+    const int icon = S(104), tx = cx + icon + S(20), tw = cx + cw - tx;
     want_icons({e->icon});
-    draw_icon(e->icon, 110, 180, 160, PANEL);
-    gfx::text(gfx::title_font(), 300, 232, e->title, TEXT, PANEL, 1480);
-    gfx::text(gfx::body_font(), 300, 278, "by " + e->owner + "   -   " + e->full_name, DIM, PANEL, 1480);
-    std::string badges;
-    if (e->deprecated) badges += "DEPRECATED: its author no longer supports it.   ";
-    if (e->pinned) badges += "PINNED";
-    gfx::text(gfx::small_font(), 300, 316, badges, WARN, PANEL, 1480);
+    draw_icon(e->icon, cx, y0 + pad, icon, ui::PAGE);
+    int y = y0 + pad;
+    gfx::text_top(big, tx, y, e->title, TEXT, tw);
+    y += big.size + S(4);
+    gfx::text_top(sf, tx, y, "by " + e->owner, MUTED, tw);
+    y += sf.size + S(8);
+    if (!e->description.empty())
+        y += ui::wrapped_text(sf, tx, y + gfx::ascent(sf), tw, e->description, TEXT, ui::PAGE, sf.size + 4, 2);
+    y = std::max(y, y0 + pad + icon) + S(14);
 
-    // version selector
-    std::string sel = "Version   < v" + v.number + " >   (" + std::to_string(g_ver + 1) + " of " +
-                      std::to_string(e->versions.size()) + (g_ver == 0 ? ", latest" : "") + ")   " + date10(v.date) + "   " +
-                      util::human_size(v.size);
-    gfx::text(gfx::body_font(), 110, 395, sel, TEXT, PANEL, 1000);
-    Color ac;
-    std::string label = action_label(*e, v, ac);
-    gfx::rect(110, 420, 560, 50, SEL); // opaque: sits on the panel
-    gfx::rect(110, 420, 6, 50, ac);
-    ui::hint_text(gfx::body_font(), 136, 455, "CROSS:  " + label, ac, SEL, 520);
-
-    int y = 520;
-    for (size_t i = 0; i < g_desc.size() && i < 7; i++, y += 28)
-        gfx::text(gfx::small_font(), 110, y, g_desc[i], TEXT, PANEL, 980);
-
-    // dependencies
-    y = std::max(y + 20, 740);
-    gfx::text(gfx::body_font(), 110, y, "Dependencies (" + std::to_string(v.deps.size()) + ")", ACCENT, PANEL);
-    y += 32;
-    if (v.deps.empty())
-        gfx::text(gfx::small_font(), 110, y, "None.", DIM, PANEL);
-    for (size_t i = 0; i < v.deps.size() && i < 6; i++, y += 28) {
-        std::string f = mods::dep_folder(v.deps[i]);
-        bool known = false;
-        for (auto &p : g_pkgs)
-            if (p.full_name == f) { known = true; break; }
-        bool have = g_have.count(f) > 0;
-        gfx::text(gfx::small_font(), 110, y, v.deps[i], TEXT, PANEL, 700);
-        gfx::text(gfx::small_font(), 840, y, have ? "installed" : known ? "will be installed" : "not on Thunderstore (skipped)",
-                  have ? OK : known ? DIM : WARN, PANEL);
-    }
-    if (v.deps.size() > 6)
-        gfx::text(gfx::small_font(), 110, y, "... and " + std::to_string(v.deps.size() - 6) + " more", DIM, PANEL);
-
-    // facts
-    int fx = 1180, fy = 395;
-    auto fact = [&](const char *k, const std::string &val) {
-        gfx::text(gfx::small_font(), fx, fy, k, DIM, PANEL);
-        gfx::text(gfx::body_font(), fx, fy + 30, val, TEXT, PANEL, 620);
-        fy += 66;
-    };
-    auto hv = g_have.find(e->full_name);
-    fact("INSTALLED", hv == g_have.end() ? "no" : hv->second.empty() ? "yes" : "v" + hv->second);
-    fact("DOWNLOADS", count_text(e->downloads) + "  (this version " + count_text(v.downloads) + ")");
-    fact("LIKES", std::to_string(e->rating));
-    fact("UPDATED", date10(e->date_updated) + "   created " + date10(e->date_created));
-    std::string cats;
-    for (auto &c : e->cats) cats += (cats.empty() ? "" : ", ") + c;
-    fact("CATEGORIES", cats.empty() ? "-" : cats);
-    fact("FOLDER", std::string("mods/") + e->full_name);
-    if (!e->website.empty())
-        fact("WEBSITE", e->website);
-}
-
-void draw_readme() {
-    panel();
-    gfx::text(gfx::body_font(), 110, 195, "README   " + g_md_title, ACCENT, PANEL, 1650);
-    const int step = 32, visible = 23, x = 110, y0 = 240;
-    int n = (int)g_rl.size();
-    g_scroll = std::max(0, std::min(g_scroll, std::max(0, n - visible)));
-    for (int i = 0; i < visible && g_scroll + i < n; i++) {
-        const DLine &l = g_rl[g_scroll + i];
-        int y = y0 + i * step;
-        switch (l.kind) {
-        case 1: gfx::text(gfx::body_font(), x, y, l.t, ACCENT, PANEL, 1690); break;
-        case 2: gfx::text(gfx::small_font(), x + 20, y, l.t, OK, PANEL, 1650); break;
-        case 3: gfx::rect(x, y - 10, 1690, 2, DIM); break;
-        case 4: break;
-        default: gfx::text(gfx::small_font(), x, y, l.t, TEXT, PANEL, 1690);
+    const int bh = S(34);
+    if (is_tool(*e)) {
+        gfx::text_top(sf, cx, y + (bh - sf.size) / 2, "A tool, not a game mod: it is for the PC, from its Thunderstore page.", MUTED, cw);
+    } else {
+        Color ac;
+        std::string label = "CROSS  " + action_label(*e, v, ac);
+        int w1 = ui::hint_width(sf, label) + S(32);
+        ui::button(cx, y, w1, bh, label, ui::PRIMARY);
+        if (e->versions.size() > 1) {
+            std::string vl = "LEFT/RIGHT  v" + v.number + (g_ver == 0 ? "  (latest)" : "  (" + date10(v.date) + ")");
+            ui::button(cx + w1 + S(10), y, ui::hint_width(sf, vl) + S(32), bh, vl, ui::PLAIN);
         }
     }
-    if (n > visible) {
-        int track = visible * step, th = std::max(30, track * visible / n),
-            ty = y0 - 24 + (track - th) * g_scroll / std::max(1, n - visible);
-        gfx::rect(1818, y0 - 24, 6, track, Color{45, 45, 47});
-        gfx::rect(1818, ty, 6, th, ACCENT);
+    y += bh + S(18);
+
+    // the two columns (overview_columns)
+    const int gap = S(18), bottom = y0 + H - pad - S(30) - S(12), ch = bottom - y;
+    const int dw = std::clamp((int)(cw * 0.32f), S(220), S(320)), rw = cw - dw - gap;
+    g_readme_w = rw - S(20);
+    int ry = y;
+    auto note = [&](const std::string &s, Color c) {
+        ry += ui::wrapped_text(sf, cx, ry + gfx::ascent(sf), rw - S(20), s, c, ui::PAGE, sf.size + 4) + S(6);
+    };
+    if (e->deprecated)
+        note("Deprecated: its author no longer supports it.", WARN);
+    if (g_rd_loading)
+        note("Loading the README...", MUTED);
+    else if (g_rd_failed)
+        note("Could not load the README. It is on the mod's Thunderstore page.", MUTED);
+    else if (g_rl.empty())
+        note("This mod has no README.", MUTED);
+    const int step = sf.size + 8, n = (int)g_rl.size();
+    g_rl_visible = std::max(1, (bottom - ry - (g_rl_cut ? step : 0)) / step);
+    g_scroll = std::max(0, std::min(g_scroll, std::max(0, n - g_rl_visible)));
+    for (int i = 0; i < g_rl_visible && g_scroll + i < n; i++) {
+        const DLine &l = g_rl[g_scroll + i];
+        const int ly = ry + i * step;
+        switch (l.kind) {
+        case 1: gfx::text_top(bf, cx, ly, l.t, TEXT, rw - S(20)); break;
+        case 2: gfx::text_top(sf, cx + S(12), ly, l.t, MUTED, rw - S(32)); break;
+        case 3: gfx::fill(cx, ly + step / 2, rw - S(20), 1, LINE, LINE_A); break;
+        case 4: break;
+        default: gfx::text_top(sf, cx, ly, l.t, kBody, rw - S(20));
+        }
     }
-    if (g_rl_cut)
-        gfx::text(gfx::small_font(), x, 975, "(README shortened)", DIM, PANEL);
+    if (g_rl_cut && g_scroll + g_rl_visible >= n && n)
+        gfx::text_top(sf, cx, ry + std::min(n, g_rl_visible) * step, "The rest is on the mod's Thunderstore page.", MUTED, rw - S(20));
+    ui::scrollbar(cx + rw - S(8), y, ch, g_scroll, g_rl_visible, n);
+
+    // facts (begin_overview_details)
+    const Color kFacts = {31, 31, 34};
+    const int dx = cx + rw + gap;
+    gfx::round_rect(dx, y, dw, ch, S(6), kFacts);
+    const int fx = dx + S(16), fw = dw - S(32);
+    int fy = y + S(14);
+    auto fact = [&](const char *name, const std::string &val, Color c = TEXT) {
+        if (val.empty() || fy > y + ch - S(40))
+            return;
+        gfx::text_top(cf, fx, fy, name, MUTED);
+        fy += cf.size + S(2);
+        fy += ui::wrapped_text(sf, fx, fy + gfx::ascent(sf), fw, val, c, kFacts, sf.size + 4, 3) + S(10);
+    };
+    fact("VERSION", "v" + v.number);
+    auto hv = g_have.find(e->full_name);
+    if (hv != g_have.end())
+        fact("INSTALLED", hv->second.empty() ? "yes" : "v" + hv->second);
+    fact("DOWNLOADS", count_text(e->downloads));
+    fact("UPDATED", date10(e->date_updated));
+    if (v.size)
+        fact("SIZE", util::human_size(v.size));
+    std::string cats;
+    for (auto &k : e->cats)
+        cats += (cats.empty() ? "" : ", ") + k;
+    fact("CATEGORIES", cats);
+    Color cc;
+    const char *ps4 = compat(*e, cc);
+    fact("ON PS4", ps4, cc);
+    std::string needs;
+    for (auto &d : v.deps) {
+        std::string f = mods::dep_folder(d);
+        needs += (needs.empty() ? "" : ", ") + f + (g_have.count(f) ? " (installed)" : entry_named(f) ? "" : " (not on Thunderstore)");
+    }
+    fact("NEEDS", needs);
+    fact("FOLDER", "mods/" + e->full_name);
+
+    // last row: the tick, CLOSE
+    const int by = y0 + H - pad - S(30);
+    if (!is_tool(*e)) {
+        ui::tick_box(cx, by + (S(30) - ui::TICK) / 2, in(g_picked, e->full_name), false);
+        ui::hint_text(sf, cx + ui::TICK + S(12), by + (S(30) + gfx::ascent(sf)) / 2 - 2, "TRIANGLE  Install with the others I tick", TEXT,
+                      ui::PAGE);
+    }
+    const std::string close = "CIRCLE  CLOSE";
+    const int clw = ui::hint_width(sf, close) + S(32);
+    ui::button(cx + cw - clw, by, clw, S(30), close, ui::PLAIN);
 }
 
 void draw_cats() {
@@ -881,19 +1017,22 @@ void enter() {
 }
 
 bool modal() { return g_mode != M_LIST; }
-bool can_leave() { return g_mode == M_LIST && g_search.empty(); }
+bool can_leave() { return g_mode == M_LIST && g_search.empty() && g_picked.empty(); }
 
 const char *hint() {
     switch (g_mode) {
-    case M_DETAIL: return "CROSS: install   LEFT/RIGHT: version   SQUARE: README   CIRCLE: back";
-    case M_README: return "UP/DOWN: scroll   L2/R2: page   CIRCLE: back";
-    case M_CATS: return "CROSS: cycle   TRIANGLE: reset all   CIRCLE: back";
+    case M_DETAIL: return "CROSS  Install      TRIANGLE  Tick      LEFT/RIGHT  Version      UP/DOWN  README      CIRCLE  Close";
+    case M_CATS: return "CROSS  Cycle      TRIANGLE  Reset all      CIRCLE  Back";
     default:
-        return "CROSS: details   SQUARE: search   TOUCHPAD: sort   OPTIONS: categories   TRIANGLE: reload   L2/R2: page   L1/R1: pages   CIRCLE: back";
+        if (!g_loaded)
+            return "TRIANGLE  Load the list      L1/R1  Pages      CIRCLE  Back";
+        return g_picked.empty()
+                   ? "CROSS  Tick      TRIANGLE  Install      OPTIONS  Details      SQUARE  Search      R3  Refresh      CIRCLE  Back"
+                   : "CROSS  Tick      TRIANGLE  Install ticked      OPTIONS  Details      SQUARE  Search      CIRCLE  Clear";
     }
 }
 
-void draw() {
+void draw(const ui::Page &p) {
     bool busy = g_host.busy && g_host.busy();
     if (g_was_busy && !busy)
         reload_installed(); // an install may just have finished
@@ -903,38 +1042,42 @@ void draw() {
     if (!g_have_valid)
         reload_installed();
     if (!g_loaded) {
-        ui::hint_text(gfx::body_font(), 80, 260, "Press TRIANGLE to load the Thunderstore mod list.", DIM, BG);
+        ui::hint_text(gfx::small_font(), p.edge, p.content_top + S(20), "Loading mods from Thunderstore failed or has not run: TRIANGLE loads it.",
+                      MUTED, ui::PAGE);
         return;
     }
     build_readme();
     if (g_dirty)
         rebuild_view();
     switch (g_mode) {
-    case M_DETAIL: draw_detail(); break;
-    case M_README: draw_readme(); break;
+    case M_DETAIL: draw_list(p); draw_overview(); break;
     case M_CATS: draw_cats(); break;
-    default: draw_list();
+    default: draw_list(p);
     }
 }
 
 void on_button(unsigned b) {
     if (!g_loaded) {
-        if (b & ORBIS_PAD_BUTTON_TRIANGLE)
+        if (b & (ORBIS_PAD_BUTTON_TRIANGLE | ORBIS_PAD_BUTTON_R3))
             start_fetch();
         return;
     }
     int n = (int)g_view.size();
     switch (g_mode) {
     case M_LIST:
-        if (b & ORBIS_PAD_BUTTON_UP && g_sel >= kCols) g_sel -= kCols;
-        if (b & ORBIS_PAD_BUTTON_DOWN && g_sel / kCols < (n - 1) / kCols) g_sel = std::min(n - 1, g_sel + kCols);
-        if (b & ORBIS_PAD_BUTTON_LEFT) g_sel--;
-        if (b & ORBIS_PAD_BUTTON_RIGHT) g_sel++;
-        if (b & ORBIS_PAD_BUTTON_L2) g_sel -= kCols * kRowsShown;
-        if (b & ORBIS_PAD_BUTTON_R2) g_sel += kCols * kRowsShown;
+        if (b & ORBIS_PAD_BUTTON_UP) g_sel--;
+        if (b & ORBIS_PAD_BUTTON_DOWN) g_sel++;
+        if (b & ORBIS_PAD_BUTTON_L2) g_sel -= g_visible;
+        if (b & ORBIS_PAD_BUTTON_R2) g_sel += g_visible;
         g_sel = std::max(0, std::min(g_sel, n - 1));
-        if (b & ORBIS_PAD_BUTTON_TOUCH_PAD) { g_sort = (g_sort + 1) % 5; g_dirty = true; g_sel = 0; }
-        if (b & ORBIS_PAD_BUTTON_CROSS) open_detail();
+        if (b & (ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT)) {
+            g_sort = (g_sort + (b & ORBIS_PAD_BUTTON_RIGHT ? 1 : 4)) % 5;
+            g_dirty = true;
+            g_sel = 0;
+        }
+        if ((b & ORBIS_PAD_BUTTON_CROSS) && open_entry() && !is_tool(*open_entry())) pick(open_entry()->full_name);
+        if (b & ORBIS_PAD_BUTTON_TRIANGLE) install_picked();
+        if (b & ORBIS_PAD_BUTTON_OPTIONS) open_detail();
         if (b & ORBIS_PAD_BUTTON_SQUARE) {
             std::string out;
             // Blocks this (UI) thread while the system keyboard is open; main.cpp keeps flipping through ime::set_idle.
@@ -944,9 +1087,12 @@ void on_button(unsigned b) {
                 g_sel = 0;
             }
         }
-        if (b & ORBIS_PAD_BUTTON_CIRCLE && !g_search.empty()) { g_search.clear(); g_dirty = true; g_sel = 0; }
-        if (b & ORBIS_PAD_BUTTON_OPTIONS) open_cats();
-        if (b & ORBIS_PAD_BUTTON_TRIANGLE) start_fetch();
+        if (b & ORBIS_PAD_BUTTON_CIRCLE) {
+            if (!g_search.empty()) { g_search.clear(); g_dirty = true; g_sel = 0; }
+            else g_picked.clear();
+        }
+        if (b & ORBIS_PAD_BUTTON_TOUCH_PAD) open_cats();
+        if (b & ORBIS_PAD_BUTTON_R3) start_fetch();
         break;
     case M_DETAIL: {
         const Entry *e = open_entry();
@@ -954,17 +1100,14 @@ void on_button(unsigned b) {
         if (b & ORBIS_PAD_BUTTON_LEFT) g_ver = std::max(0, g_ver - 1);
         if (b & ORBIS_PAD_BUTTON_RIGHT) g_ver = std::min((int)e->versions.size() - 1, g_ver + 1);
         if (b & ORBIS_PAD_BUTTON_CROSS) install_open();
-        if (b & ORBIS_PAD_BUTTON_SQUARE) request_readme();
+        if ((b & ORBIS_PAD_BUTTON_TRIANGLE) && !is_tool(*e)) pick(e->full_name);
+        if (b & ORBIS_PAD_BUTTON_UP) g_scroll--;
+        if (b & ORBIS_PAD_BUTTON_DOWN) g_scroll++;
+        if (b & ORBIS_PAD_BUTTON_L2) g_scroll -= g_rl_visible;
+        if (b & ORBIS_PAD_BUTTON_R2) g_scroll += g_rl_visible;
         if (b & ORBIS_PAD_BUTTON_CIRCLE) g_mode = M_LIST;
         break;
     }
-    case M_README:
-        if (b & ORBIS_PAD_BUTTON_UP) g_scroll--;
-        if (b & ORBIS_PAD_BUTTON_DOWN) g_scroll++;
-        if (b & ORBIS_PAD_BUTTON_L2) g_scroll -= 22;
-        if (b & ORBIS_PAD_BUTTON_R2) g_scroll += 22;
-        if (b & ORBIS_PAD_BUTTON_CIRCLE) g_mode = M_DETAIL;
-        break;
     case M_CATS: {
         int m = (int)g_catlist.size();
         if (b & ORBIS_PAD_BUTTON_UP) g_catsel--;
