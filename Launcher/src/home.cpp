@@ -8,13 +8,14 @@
 #include "ui.h"
 #include "util.h"
 #include <algorithm>
+#include <cstdio>
 #include <map>
 #include <orbis/Pad.h>
 
 namespace home {
 namespace {
 using ui::S;
-gfx::Image g_icon, g_settings, g_mods;
+gfx::Image g_icon, g_avatar, g_settings, g_mods;
 
 bool load_png(const char *path, int max_side, gfx::Image &out) {
     std::string d;
@@ -86,8 +87,8 @@ void account_plate(const Layout &l, const Info &in, bool cog_focused) {
         ui::focus_ring(cog_x, y, h, h);
     // avatar with the online dot
     const int a = h - 2 * S(8), ax = x + S(8), ay = y + S(8);
-    if (g_icon.w)
-        gfx::draw_image(g_icon, ax, ay, a, a, ui::CARD);
+    if (const gfx::Image &pic = g_avatar.w ? g_avatar : g_icon; pic.w)
+        gfx::draw_image(pic, ax, ay, a, a, ui::CARD);
     gfx::circle(ax + a - 2, ay + a - 2, S(6.5f), ui::CARD);
     gfx::circle(ax + a - 2, ay + a - 2, S(4.5f), ui::GOOD);
     // name and version, centred as a block
@@ -207,6 +208,12 @@ void init() {
     load_png("/app0/assets/images/orbiskate_icon.png", 128, g_icon);
     load_png("/app0/assets/images/icon_settings.png", 128, g_settings);
     load_png("/app0/assets/images/icon_mods.png", 128, g_mods);
+}
+
+void load_avatar(int32_t user_id) {
+    char path[96];
+    snprintf(path, sizeof path, "/system_data/priv/cache/profile/0x%08X/avatar.png", (unsigned)user_id);
+    load_png(path, 128, g_avatar);
 }
 
 void page_title(const std::string &text, int x, int y, gfx::Font &f) {

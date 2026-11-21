@@ -1019,12 +1019,22 @@ int page() { return g_view == V_PROFILES ? 2 : 0; }
 void show(int p) { g_view = p == 2 ? V_PROFILES : V_LIST; }
 
 void tiles(const ui::Page &p, int shown_page) {
-    const int w = S(196), gap = S(8), upd = update_count();
-    ui::nav_tile(p.rail_x, p.top, w, "MY MODS", shown_page == 0, false, std::to_string(upd ? upd : (int)g_mods.size()), upd > 0);
-    ui::nav_tile(p.rail_x + w + gap, p.top, w, "GET MODS", shown_page == 1, false,
-                 E.listing_loaded && *E.listing_loaded ? std::to_string(E.listing->size()) : "");
-    ui::nav_tile(p.rail_x + (w + gap) * 2, p.top, w, "PROFILES", shown_page == 2, false, std::to_string(g_store.list.size()));
-    ui::hint_text(gfx::caption_font(), p.rail_x + (w + gap) * 3 + S(4), p.top + ui::NAV_H / 2 + 6, "L1/R1", ui::MUTED, ui::PAGE);
+    const int gap = S(8), upd = update_count();
+    // Each tile fits its label and count (a 4-digit GET MODS count overran a fixed width).
+    auto width = [](const char *label, const std::string &count) {
+        return std::max(S(196), gfx::text_width(gfx::tile_font(), label) + S(16) + S(14) +
+                                    (count.empty() ? 0 : S(14) + ui::badge_width(count)));
+    };
+    const std::string c0 = std::to_string(upd ? upd : (int)g_mods.size()),
+                      c1 = E.listing_loaded && *E.listing_loaded ? std::to_string(E.listing->size()) : "",
+                      c2 = std::to_string(g_store.list.size());
+    const int w0 = width("MY MODS", c0), w1 = width("GET MODS", c1), w2 = width("PROFILES", c2);
+    const int x1 = p.rail_x + w0 + gap, x2 = x1 + w1 + gap;
+    ui::nav_tile(p.rail_x, p.top, w0, "MY MODS", shown_page == 0, false, c0, upd > 0);
+    ui::nav_tile(x1, p.top, w1, "GET MODS", shown_page == 1, false, c1);
+    ui::nav_tile(x2, p.top, w2, "PROFILES", shown_page == 2, false, c2);
+    gfx::Font &sf = gfx::body_font();
+    ui::hint_text(sf, x2 + w2 + S(14), p.top + ui::NAV_H / 2 + (int)(sf.size * 0.36f), "L1  R1", ui::MUTED, ui::PAGE);
 }
 
 void draw(const ui::Page &p) {

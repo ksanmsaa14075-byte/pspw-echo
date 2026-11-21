@@ -198,7 +198,7 @@ void scrim(int alpha) { gfx::fill(0, 0, gfx::W, gfx::H, {4, 6, 9}, alpha); }
 namespace {
 struct Tok { const char *name; int kind; }; // kind >= 0: a gfx::Btn glyph; kind < 0: a labelled key-cap chip
 const Tok kToks[] = {
-    {"LEFT/RIGHT", gfx::BTN_DPAD_H}, {"UP/DOWN", gfx::BTN_DPAD_V}, {"TRIANGLE", gfx::BTN_TRIANGLE}, {"OPTIONS", -1},
+    {"D-PAD", gfx::BTN_DPAD},        {"LEFT/RIGHT", gfx::BTN_DPAD_H}, {"UP/DOWN", gfx::BTN_DPAD_V}, {"TRIANGLE", gfx::BTN_TRIANGLE}, {"OPTIONS", -1},
     {"TOUCHPAD", -1},
     {"SQUARE", gfx::BTN_SQUARE},     {"CIRCLE", gfx::BTN_CIRCLE},  {"CROSS", gfx::BTN_CROSS},
     {"L1", -1},                      {"L2", -1},                   {"R1", -1},                    {"R2", -1},
@@ -227,12 +227,25 @@ const Tok *match(const std::string &s, size_t i) {
     }
     return nullptr;
 }
-int chip_width(const std::string &label) { return gfx::text_width(gfx::small_font(), label) + 20; }
-// A grey key-cap chip (L2, R1, OPTIONS...) with its label, in the icon band [top, top+s).
+// Key caps for the buttons without a symbol, in the face glyphs' colours (dark cap, light label) and sized to their
+// band: L1/R1 rounded bumpers, L2/R2 pill triggers, L3/R3 pills ringed like a stick, OPTIONS / TOUCHPAD flat keys.
+gfx::Font &chip_font(int s) { return gfx::key_font(std::max(11, (int)(s * 0.68f))); }
+int chip_width(const std::string &label, int s) {
+    return std::max(s, gfx::text_width(chip_font(s), label) + (int)(s * (label.size() <= 2 ? 0.6f : 0.8f)));
+}
 void chip(int x, int top, int s, const std::string &label) {
-    gfx::fill(x, top, chip_width(label), s, {58, 62, 70}, 245);
-    gfx::fill(x, top, chip_width(label), 2, {94, 100, 110}, 200);
-    gfx::text(gfx::small_font(), x + 10, top + (s + 15) / 2 + 2, label, TEXT, {58, 62, 70});
+    const Color cap = {32, 32, 34}, ink = {200, 204, 212};
+    const int w = chip_width(label, s);
+    const bool trigger = label == "L2" || label == "R2", stick = label == "L3" || label == "R3";
+    const int r = trigger || stick ? s / 2 : label.size() <= 2 ? s / 4 : s / 5;
+    gfx::round_rect(x, top, w, s, r, cap);
+    if (stick)
+        gfx::round_outline(x + 2, top + 2, w - 4, s - 4, r - 2, ink, 150);
+    else if (label.size() <= 2) // bumpers and triggers: the lit top edge of a shoulder button
+        gfx::round_outline(x, top, w, s, r, {90, 94, 102}, 255);
+    gfx::Font &f = chip_font(s);
+    const int tw = gfx::text_width(f, label);
+    gfx::text(f, x + (w - tw) / 2, top + (s + (int)(f.size * 0.72f)) / 2, label, ink, cap);
 }
 } // namespace
 
@@ -245,7 +258,7 @@ int hint_width(gfx::Font &f, const std::string &s) {
         if (!t) { run += s[i++]; continue; }
         w += gfx::text_width(f, run);
         run.clear();
-        w += (t->kind >= 0 ? size : chip_width(t->name)) + gap;
+        w += (t->kind >= 0 ? size : chip_width(t->name, size)) + gap;
         i += strlen(t->name);
     }
     return w + gfx::text_width(f, run);
@@ -375,7 +388,7 @@ int hint_text(gfx::Font &f, int x, int y, const std::string &s, Color fg, Color 
         } else {
             std::string label(t->name);
             chip(pen, top, size, label);
-            pen += chip_width(label) + gap;
+            pen += chip_width(label, size) + gap;
         }
         i += strlen(t->name);
     }

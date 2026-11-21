@@ -18,6 +18,9 @@ struct Info {
     float job_frac = -1;
 };
 void init(); // after gfx::init: loads the background photo and icons from /app0/assets
+// After sys::init (the jailbreak opens /system_data): the console user's profile picture for the account plate. Without
+// one the plate keeps the OrbiSkate icon.
+void load_avatar(int32_t user_id);
 void draw(int sel, const Info &i);
 // The target a D-pad press leads to from `sel` (ORBIS_PAD_BUTTON_* mask); targets not shown are skipped.
 int move(int sel, unsigned pad, const Info &i);

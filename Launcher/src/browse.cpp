@@ -724,8 +724,7 @@ const char *compat(const Entry &e, Color &c) {
 
 // browse_page() row: tick box and icon at the left, name and "by owner" over two lines of description and a caption,
 // one column at the right for what is done to it.
-void draw_row(const Entry &e, int x, int y, int w, bool chosen) {
-    const int h = S(98);
+void draw_row(const Entry &e, int x, int y, int w, int h, bool chosen) {
     const Color bg = chosen ? kChosen : CARD;
     if (chosen) {
         gfx::rect(x, y, w, h, kChosen);
@@ -832,8 +831,10 @@ void draw_list(const ui::Page &p) {
         for (int i = first; i < std::min(n, first + g_visible); i++)
             urls.push_back(g_entries[g_view[i]].icon);
         want_icons(urls);
+        // A full list shares the box out between its rows, so no part-row gap is left at the bottom.
+        const int dh = n > g_visible ? box_h / g_visible : rh;
         for (int i = first; i < std::min(n, first + g_visible); i++)
-            draw_row(g_entries[g_view[i]], x + 1, y + (i - first) * rh, w - S(14), i == g_sel);
+            draw_row(g_entries[g_view[i]], x + 1, y + (i - first) * dh, w - S(14), dh, i == g_sel);
         ui::scrollbar(x + w - S(8), y + S(4), box_h - S(8), first, g_visible, n);
     }
     gfx::round_outline(x, y, w, box_h, S(6), LINE, LINE_A);

@@ -28,6 +28,8 @@ Font &caption_font(); // 18 px, SemiBold
 Font &bold_font();    // 24 px, ExtraBold
 Font &big_font();     // 40 px, ExtraBold
 Font &marker_font();  // 44 px, Permanent Marker: a page's title (S(34))
+// ExtraBold at `px` (made on first use, kept): key-cap labels sized to the glyph they sit in.
+Font &key_font(int px);
 // Baseline offset from the top of a line (ImGui places text by its top; text() by its baseline).
 int ascent(Font &f);
 
@@ -64,7 +66,7 @@ void present();
 
 // PlayStation button glyphs, drawn procedurally (text() cannot: the font is ASCII-only). Face buttons are a coloured
 // disc with a white symbol (authentic X/O/triangle/square); the d-pad is a grey plus with the active axis lit white.
-enum Btn { BTN_CROSS, BTN_CIRCLE, BTN_TRIANGLE, BTN_SQUARE, BTN_DPAD_V, BTN_DPAD_H };
+enum Btn { BTN_CROSS, BTN_CIRCLE, BTN_TRIANGLE, BTN_SQUARE, BTN_DPAD_V, BTN_DPAD_H, BTN_DPAD };
 // Draws a `size` x `size` button glyph at (x, y). Images are built once per (kind, size) and cached.
 void button_icon(int x, int y, int size, int kind);
 

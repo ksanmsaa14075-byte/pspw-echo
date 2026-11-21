@@ -34,6 +34,7 @@ namespace gfx {
 
 static Scene2D *g_scene;
 static int g_frame;
+static std::string g_font_dir;
 static Font g_small, g_body, g_title, g_tile, g_action, g_brand, g_caption, g_bold, g_big, g_marker;
 
 static inline uint32_t *raw_fb() { return (uint32_t *)g_scene->frameBuffers[g_scene->activeFrameBufferIdx]; }
@@ -60,6 +61,7 @@ bool init(const char *font_dir) {
         return false;
     g_back.assign((size_t)W * H, 0x80000000u);
     std::string d = font_dir;
+    g_font_dir = d;
     std::string semi = d + "/Montserrat-SemiBold.ttf", bold = d + "/Montserrat-ExtraBold.ttf", marker = d + "/PermanentMarker-Regular.ttf";
     g_small.size = 22;
     g_body.size = 30;
@@ -98,6 +100,18 @@ Font &caption_font() { return g_caption; }
 Font &bold_font() { return g_bold; }
 Font &big_font() { return g_big; }
 Font &marker_font() { return g_marker; }
+Font &key_font(int px) {
+    static std::vector<Font *> made;
+    for (Font *f : made)
+        if (f->size == px)
+            return *f;
+    Font *f = new Font{nullptr, px};
+    std::string bold = g_font_dir + "/Montserrat-ExtraBold.ttf";
+    if (!g_bold.face || !g_scene->InitFont(&f->face, bold.c_str(), px))
+        f->face = nullptr;
+    made.push_back(f);
+    return *f;
+}
 int ascent(Font &f) { return f.face ? (int)(f.face->size->metrics.ascender >> 6) : f.size; }
 
 // ---- background ----
@@ -494,6 +508,11 @@ static Image make_button(int n, int kind) {
                     std::swap(qx, qy);
                 float s = qy < 0 ? -1.0f : 1.0f;
                 sd = std::min(seg_dist(qx, qy, -u, s * b, 0, s * t), seg_dist(qx, qy, 0, s * t, u, s * b));
+            } else if (kind == BTN_DPAD) {
+                // a filled plus, the d-pad's own shape: signed distance to the union of its two bars
+                float qx = fabsf(px - c), qy = fabsf(py - c), a = n * 0.12f, l = n * 0.34f;
+                float dist = std::min(std::max(qx - a, qy - l), std::max(qy - a, qx - l));
+                sd = dist + hw; // filled: full symbol colour inside, the usual soft edge outside
             }
             float symA = std::max(0.0f, std::min(1.0f, hw - sd + 0.5f));
             uint8_t *o = &im.rgba[((size_t)y * n + x) * 4];

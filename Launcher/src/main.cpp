@@ -247,7 +247,7 @@ void draw_frame() {
         case T_HOME: home::draw(S.sel[T_HOME], home_info()); break;
         case T_MODS:
         case T_BROWSE: {
-            ui::Page p = ui::page("MOD MANAGER", ui::S(262));
+            ui::Page p = ui::page("MOD MANAGER", ui::S(282));
             p.foot_y -= downloads::bar_height();
             mods_panel::tiles(p, S.tab == T_BROWSE ? 1 : mods_panel::page());
             if (S.tab == T_MODS) mods_panel::draw(p);
@@ -384,6 +384,7 @@ int main() {
     mods_panel::init({[](const std::string &m) { toast(m); }, [](const char *t, mods_panel::JobFn fn) { start_job(t, fn); },
                       &S.listing, &S.listing_loaded});
     sys::init(S.boot_error);
+    home::load_avatar(user);
     refresh();
 
     ui::load();
