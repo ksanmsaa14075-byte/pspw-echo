@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <new>
 #include <mutex>
 #include <orbis/Pad.h>
 #include <thread>
@@ -71,7 +72,12 @@ void work() {
                 j->frac = 0.9f;
         };
         std::string err;
-        bool ok = mod_manager::install(j->pkg, *j->listing, p, j->cancel, err);
+        bool ok = false;
+        try { // an allocation that fails here must fail this mod, not kill the launcher
+            ok = mod_manager::install(j->pkg, *j->listing, p, j->cancel, err);
+        } catch (const std::bad_alloc &) {
+            err = "Not enough memory to install this mod.";
+        }
         std::lock_guard<std::mutex> l(g_m);
         j->error = err;
         j->frac = 1;

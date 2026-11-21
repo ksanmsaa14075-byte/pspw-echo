@@ -136,15 +136,11 @@ static bool program_bytes(const std::string &file) {
 
 // Extracts a mod zip into MODS_DIR/<folder>, replacing the old copy. All-or-nothing: unpacked aside, then renamed.
 static bool extract(const std::string &zip_path, const std::string &folder, std::string &err) {
-    std::string data;
-    if (!util::read_file(zip_path, data)) {
-        err = "Cannot read the download.";
-        return false;
-    }
+    // Read from the file, never whole: mods run to gigabytes and the launcher's heap does not.
     mz_zip_archive z;
     memset(&z, 0, sizeof z);
-    if (!mz_zip_reader_init_mem(&z, data.data(), data.size(), 0)) {
-        err = "Not a valid zip.";
+    if (!mz_zip_reader_init_file(&z, zip_path.c_str(), 0)) {
+        err = util::exists(zip_path) ? "Not a valid zip." : "Cannot read the download.";
         return false;
     }
     std::string tmp = std::string(MODS_DIR) + "/.tmp-" + folder, final_dir = std::string(MODS_DIR) + "/" + folder;
