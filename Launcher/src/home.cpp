@@ -147,7 +147,8 @@ void draw(int sel, const Info &in) {
                       : d.busy       ? "Checking the update channel..."
                                      : "Update channel unreachable";
     tile(tx0, y0, w, 118, "SETTINGS", "", &g_settings, sel == SETTINGS);
-    tile(tx0, y0 + 126, w, 118, "MOD MANAGER", "Coming soon - mod support not ready yet", &g_mods, sel == MODS, true);
+    tile(tx0, y0 + 126, w, 118, "MOD MANAGER", std::to_string(in.mods) + " installed - the game does not load mods yet", &g_mods,
+         sel == MODS);
     tile(tx0, y0 + 252, w, 118, in.plugin_ok ? "UPDATE" : "INSTALL PLUGIN", upd, &g_refresh, sel == UPDATE);
     // PLAY: the big one
     const int py = y0 + 378, ph = 138;

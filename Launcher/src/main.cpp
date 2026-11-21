@@ -256,7 +256,7 @@ void go(int tab) {
 void activate_home() {
     switch (S.sel[T_HOME]) {
     case home::SETTINGS: go(T_SETTINGS); break;
-    case home::MODS: toast("Mod support is not available yet."); break; // mods disabled until file redirection lands
+    case home::MODS: go(T_MODS); break; // the game loads none until the plugin merges them (phase 2)
     case home::UPDATE: do_update_plugin(); break;
     default: S.game ? do_play() : do_install_game(); break;
     }
