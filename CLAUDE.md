@@ -21,9 +21,10 @@ Projet de fan, non affilié à Electronic Arts ni à Full Circle. Licence : GPL-
 - L'étape 3b des challenges (`local_challenges`) est bloquée en 1.30 : les types reflétés ActivityData et Criterion ont changé (voir `00_port_130.md`).
 - Firmware console : `11.50` actuellement + GoldHEN
 
-### Objectifs, dans l'ordre
+### Objectifs
 
-Ne pas passer à la phase suivante tant que la précédente ne fonctionne pas sur la console.
+La phase 1 fonctionne sur la console. Les phases 2 (en ligne), 3 (mods) et 4 (maps custom) sont en cours en parallèle ;
+dans chacune, une étape n'est validée qu'après test sur la console.
 
 1. **Hors ligne** : le jeu démarre et se joue sans les serveurs EA ; profil, skater et progression sauvegardés en local (`/data/OrbiSkate/`).
 2. **Serveur custom** : connexion à ReSkateServer (réimplémentation de la couche réseau client de ReSkate, sockets classiques au lieu de Steam).
