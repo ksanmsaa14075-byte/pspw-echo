@@ -399,8 +399,7 @@ std::string load_job(profiles::Profile p, bool keep, const Progress &pr, const C
     for (auto &e : a.order)
         for (auto &m : have)
             if (m.folder == e.name) {
-                mods::set_enabled(m.folder, e.enabled);
-                m.enabled = e.enabled;
+                m.enabled = e.enabled; // save_order writes it
                 ordered.push_back(m);
                 break;
             }

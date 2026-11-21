@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Installed-mod semantics (port of ReSkate Launcher/mod_manager.* and the mod list of Engine/Vfs/mod_list.h).
-// A mod is a folder MODS_DIR/<Namespace-Name>; MODS_DIR/load_order.txt lists folders, highest priority first (the
-// PC keeps this in mods.json); an empty `.disabled` file in the folder switches it off; MODS_DIR/brought-in.json
+// A mod is a folder MODS_DIR/<Namespace-Name>; MODS_DIR/mods.json keeps the load order and enabled state, as on PC
+// (mod_order.h); MODS_DIR/brought-in.json
 // remembers which dependencies a mod pack's install downloaded, so uninstalling the pack can offer them.
 #pragma once
 #include "mods.h"
@@ -18,7 +18,7 @@ struct Mod {
     bool enabled = true;
 };
 
-// Every mod folder, in load order (highest priority first). Mods missing from load_order.txt go last.
+// Every mod folder, in load order (highest priority first). Mods missing from mods.json go last.
 std::vector<Mod> scan();
 bool save_order(const std::vector<Mod> &mods);
 // -1 / 0 / 1 for "1.2.3" style versions (missing parts are 0).

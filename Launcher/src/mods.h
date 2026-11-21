@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Mods in /data/OrbiSkate/mods/<Namespace-Name>/, fetched from Thunderstore (thunderstore.io/c/reskate).
-// A mod is disabled by an empty `.disabled` file in its folder.
+// Order and enabled state: MODS_DIR/mods.json (mod_order.h).
 #pragma once
 #include "progress.h"
 #include <stdint.h>

@@ -2,6 +2,7 @@
 #include "mods.h"
 #include "config.h"
 #include "json.h"
+#include "mod_order.h"
 #include "net.h"
 #include "util.h"
 
@@ -19,18 +20,16 @@ std::string dep_folder(const std::string &dep) {
 }
 
 static bool safe_folder(const std::string &f) {
-    return !f.empty() && f[0] != '.' && f.find('/') == std::string::npos && f.find('\\') == std::string::npos;
+    return mod_order::valid_name(f);
 }
 
 std::vector<Installed> installed() {
     std::vector<Installed> out;
-    for (auto &n : util::list_dir(MODS_DIR)) {
-        std::string dir = std::string(MODS_DIR) + "/" + n;
-        if (n[0] == '.' || !util::is_dir(dir))
-            continue;
+    for (auto &r : mod_order::read(MODS_DIR)) {
+        std::string dir = std::string(MODS_DIR) + "/" + r.name;
         Installed m;
-        m.folder = n;
-        m.enabled = !util::exists(dir + "/.disabled");
+        m.folder = r.name;
+        m.enabled = r.enabled;
         std::string text;
         Json j;
         if (util::read_file(dir + "/manifest.json", text) && JsonParser::parse(text, j))
@@ -42,10 +41,7 @@ std::vector<Installed> installed() {
 }
 
 bool set_enabled(const std::string &folder, bool on) {
-    if (!safe_folder(folder))
-        return false;
-    std::string flag = std::string(MODS_DIR) + "/" + folder + "/.disabled";
-    return on ? (!util::exists(flag) || unlink(flag.c_str()) == 0) : util::write_file(flag, "");
+    return safe_folder(folder) && mod_order::set_enabled(MODS_DIR, folder, on);
 }
 
 bool remove(const std::string &folder) {
@@ -114,6 +110,30 @@ bool fetch_listing(std::vector<Package> &out, const Cancel &cancel, std::string 
     return true;
 }
 
+// Program files have no use in a mod (nothing runs from MODS_DIR) and are never kept: by extension, or by their first
+// bytes (ELF, PS4 SELF, Windows MZ).
+static bool program_name(std::string n) {
+    for (auto &c : n)
+        c = (c >= 'A' && c <= 'Z') ? c + 32 : c;
+    static const char *ext[] = {".prx", ".sprx", ".elf", ".self", ".oelf", ".dll", ".exe", ".so", ".dylib", ".bat", ".cmd", ".ps1", ".sh", ".pkg"};
+    for (auto e : ext) {
+        size_t k = strlen(e);
+        if (n.size() >= k && n.compare(n.size() - k, k, e) == 0)
+            return true;
+    }
+    return false;
+}
+
+static bool program_bytes(const std::string &file) {
+    unsigned char b[4] = {0};
+    FILE *f = fopen(file.c_str(), "rb");
+    size_t got = f ? fread(b, 1, 4, f) : 0;
+    if (f)
+        fclose(f);
+    return (got == 4 && !memcmp(b, "\x7f" "ELF", 4)) || (got == 4 && !memcmp(b, "\x4f\x15\x3d\x1d", 4)) ||
+           (got >= 2 && b[0] == 'M' && b[1] == 'Z');
+}
+
 // Extracts a mod zip into MODS_DIR/<folder>, replacing the old copy. All-or-nothing: unpacked aside, then renamed.
 static bool extract(const std::string &zip_path, const std::string &folder, std::string &err) {
     std::string data;
@@ -147,22 +167,23 @@ static bool extract(const std::string &zip_path, const std::string &folder, std:
         std::string dest = tmp + "/" + name;
         if (mz_zip_reader_is_file_a_directory(&z, i)) {
             ok = util::mkdirs(dest);
+        } else if (program_name(name)) {
+            continue;
         } else {
             size_t slash = dest.rfind('/');
             ok = util::mkdirs(dest.substr(0, slash)) && mz_zip_reader_extract_to_file(&z, i, dest.c_str(), 0);
+            if (ok && program_bytes(dest))
+                unlink(dest.c_str());
         }
         if (!ok)
             err = "Cannot extract " + name;
     }
     mz_zip_reader_end(&z);
     if (ok) {
-        bool was_disabled = util::exists(final_dir + "/.disabled");
-        util::rm_rf(final_dir);
+        util::rm_rf(final_dir); // its mods.json row (order, enabled) stays
         if (rename(tmp.c_str(), final_dir.c_str()) != 0) {
             err = "Cannot move the mod into place.";
             ok = false;
-        } else if (was_disabled) {
-            util::write_file(final_dir + "/.disabled", "");
         }
     }
     if (!ok)

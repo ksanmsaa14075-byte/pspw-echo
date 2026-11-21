@@ -3,6 +3,7 @@
 #include "config.h"
 #include "gfx.h"
 #include "json.h"
+#include "mod_order.h"
 #include "util.h"
 
 #include <algorithm>
@@ -32,31 +33,11 @@ std::string owner_of(const std::string &folder) {
     return i == std::string::npos ? "" : folder.substr(0, i);
 }
 
-// ---- scan / order ----
-static std::vector<std::string> read_order() {
-    std::vector<std::string> out;
-    std::string t;
-    if (!util::read_file(std::string(MODS_DIR) + "/load_order.txt", t))
-        return out;
-    size_t pos = 0;
-    while (pos < t.size()) {
-        size_t e = t.find('\n', pos);
-        if (e == std::string::npos)
-            e = t.size();
-        std::string l = t.substr(pos, e - pos);
-        while (!l.empty() && (l.back() == '\r' || l.back() == ' '))
-            l.pop_back();
-        if (!l.empty())
-            out.push_back(l);
-        pos = e + 1;
-    }
-    return out;
-}
-
-static Mod read_mod(const std::string &folder) {
+// ---- scan / order (mods.json: mod_order.h) ----
+static Mod read_mod(const std::string &folder, bool enabled) {
     Mod m;
     m.folder = folder;
-    m.enabled = !util::exists(path(folder, ".disabled"));
+    m.enabled = enabled;
     m.title = folder;
     std::string text;
     Json j;
@@ -83,31 +64,21 @@ static Mod read_mod(const std::string &folder) {
 }
 
 std::vector<Mod> scan() {
-    std::vector<std::string> folders;
-    for (auto &n : util::list_dir(MODS_DIR))
-        if (n[0] != '.' && util::is_dir(path(n)))
-            folders.push_back(n);
-    std::sort(folders.begin(), folders.end());
     std::vector<Mod> out;
-    for (auto &o : read_order()) { // listed first, in file order
-        auto it = std::find(folders.begin(), folders.end(), o);
-        if (it != folders.end()) {
-            out.push_back(read_mod(o));
-            folders.erase(it);
-        }
-    }
-    for (auto &f : folders)
-        out.push_back(read_mod(f));
+    for (auto &r : mod_order::read(MODS_DIR))
+        out.push_back(read_mod(r.name, r.enabled));
     return out;
 }
 
+// `mods` first, in that order; mods it leaves out keep their row (and enabled state) after them.
 bool save_order(const std::vector<Mod> &mods) {
-    std::string t;
+    std::vector<mod_order::Row> rows;
     for (auto &m : mods)
-        t += m.folder + "\n";
-    util::mkdirs(MODS_DIR);
-    std::string target = std::string(MODS_DIR) + "/load_order.txt", tmp = target + ".tmp";
-    return util::write_file(tmp, t) && rename(tmp.c_str(), target.c_str()) == 0;
+        rows.push_back({m.folder, m.enabled});
+    for (auto &r : mod_order::read(MODS_DIR))
+        if (std::none_of(rows.begin(), rows.end(), [&](const mod_order::Row &k) { return fold(k.name) == fold(r.name); }))
+            rows.push_back(r);
+    return mod_order::write(MODS_DIR, rows);
 }
 
 // ---- versions / updates ----
