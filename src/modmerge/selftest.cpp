@@ -109,6 +109,7 @@ void *cas_selftest(void *) {
                     manifest = fb::read_binary_bundle(fb::decode_cas(raw));
                 }
                 ++bundles;
+                rs_log("OrbiSkate: modmerge: bundle %s, %zu ebx", b.name.c_str(), manifest.ebx.size());
                 for (std::size_t k = 0; k < manifest.ebx.size() && k + 1 < region.files.size(); ++k) {
                     const auto &file = region.files[k + 1];
                     if (file.location.patch) continue;
@@ -142,8 +143,10 @@ void *cas_selftest(void *) {
 }
 } // namespace
 
+// 4 MiB: EBX reading recurses up to 128 nested types, and a stack overflow kills the game without a log line (the
+// crash handler has no alternate stack). 512 KiB crashed the game in the EBX pass (2026-11-21, no crash line).
 extern "C" void modmerge_cas_selftest_start(void *oodle) {
     fb::set_oodle_decompress(reinterpret_cast<fb::OodleDecompress>(oodle));
-    if (!rs_thread_start(cas_selftest, nullptr, 512 * 1024, "modmerge_cas"))
+    if (!rs_thread_start(cas_selftest, nullptr, 4 * 1024 * 1024, "modmerge_cas"))
         rs_log("OrbiSkate: modmerge: CAS selftest thread not started");
 }
