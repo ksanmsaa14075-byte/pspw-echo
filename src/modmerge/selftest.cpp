@@ -8,6 +8,7 @@
 #include "modmerge/resource/ebx_writer.h"
 #include "modmerge/resource/toc.h"
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -17,6 +18,8 @@ extern "C" int sceKernelOpen(const char *path, int flags, int mode);
 extern "C" long sceKernelLseek(int fd, long offset, int whence);
 extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
 extern "C" int sceKernelClose(int fd);
+extern "C" int malloc_stats_fast(void *stats);
+extern "C" int sceKernelAvailableFlexibleMemorySize(unsigned long *size);
 extern "C" int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const char *name);
 
 namespace {
@@ -70,6 +73,23 @@ namespace {
 namespace fb = dingosdk::frostbite;
 constexpr const char *kData = "/app0/Data/Gen4b/";
 
+// The game's libc heap and the flexible memory left. game_textures.c met a full heap at 4K; the EBX check crashed the
+// game twice, the second time in game_textures, so what the check takes from the heap is logged as it goes.
+// SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
+void log_memory(const char *when) {
+    alignas(8) unsigned char raw[256] = {};
+    raw[0] = 40;
+    raw[2] = 1;
+    unsigned long flexible = 0;
+    const int heap = malloc_stats_fast(raw);
+    const int flex = sceKernelAvailableFlexibleMemorySize(&flexible);
+    std::uint64_t m[4];
+    std::memcpy(m, raw + 8, sizeof m);
+    rs_log("OrbiSkate: modmerge: memory %s: libc heap rc %d system %llu KiB (max %llu), in use %llu KiB (max %llu); "
+           "flexible left rc %d %lu KiB", when, heap, (unsigned long long)(m[1] >> 10), (unsigned long long)(m[0] >> 10),
+           (unsigned long long)(m[3] >> 10), (unsigned long long)(m[2] >> 10), flex, flexible >> 10);
+}
+
 // Kernel calls, not std::ifstream: the ifstream build crashed the game in Sony's fclose under it after a few thousand
 // reads (2026-11-21, signal 10 in libc from ~basic_filebuf). Telling that apart from a corrupted heap is this check.
 std::vector<std::byte> read_file(const std::string &path, std::uint64_t offset = 0, std::uint64_t size = 0) {
@@ -100,6 +120,7 @@ std::vector<std::byte> read_cas(const fb::BundleFileInfo &f) {
 // reproduces the bytes the game shipped reads the PS4 layout as the PC one.
 void *cas_selftest(void *) {
     try {
+        log_memory("start");
         const auto toc = fb::read_toc(read_file(std::string(kData) + "globals.toc"));
         fb::verify_toc(toc);
         std::size_t bundles = 0, ebx = 0, read = 0, same = 0, failed = 0;
@@ -117,10 +138,12 @@ void *cas_selftest(void *) {
                 }
                 ++bundles;
                 rs_log("OrbiSkate: modmerge: bundle %s, %zu ebx", b.name.c_str(), manifest.ebx.size());
+                log_memory("bundle start");
                 for (std::size_t k = 0; k < manifest.ebx.size() && k + 1 < region.files.size(); ++k) {
                     const auto &file = region.files[k + 1];
                     if (file.location.patch) continue;
                     ++ebx;
+                    if (ebx % 250 == 0) log_memory("ebx");
                     try {
                         const auto bytes = fb::decode_cas(read_cas(file));
                         const auto doc = fb::ebx::read_document(bytes);
