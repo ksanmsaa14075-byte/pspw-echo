@@ -8,7 +8,7 @@ Short answer: **filesystem and exceptions: yes on both targets** (Launcher with 
 `libc++.a` plus a few libc gap fillers). The real blocker is elsewhere: OpenOrbis ships **libc++ 11**, and ReSkate is
 C++20 (`std::ranges`, `std::bit_cast`, `<=>` on `std::array`), plus Windows-only code and Oodle loaded from a DLL.
 
-Confidence: **probable** (compile and link tests only, nothing run on the console). Tests used the system
+Confidence: **validé console** for the plugin (section 6); the rest of this note is compile and link tests. Tests used the system
 `clang 22.1.8` / `ld.lld` with the toolchain's headers, libs and `link.x` (clang-18 is not installed locally; CI uses
 clang-18, same headers and libs). Probe sources: scratchpad, not committed.
 
@@ -142,3 +142,12 @@ cannot, so any Oodle-compressed CAS data is out of reach there.
   `pthread_cond_t`, `pthread_rwlock_t` hold Sony's 8-byte pointer; `pthread_once_t` is 4 B (libthr only uses
   `state`); `pthread_mutexattr_t` is 4 B but its slot in `__libcpp_recursive_mutex_init` has 8 B (padding), and
   libc++.a passes `PTHREAD_MUTEX_RECURSIVE` = 2 (FreeBSD value). Wide-string codecvt is not supported.
+
+## 6. Console result after the fixes (commit 0874d96): validé console
+
+- **lu dans le log** (2026-11-21, build 19:31): `global constructors not run by the loader (1 run here), probe
+  'ctor'`, `exception caught ('thrown')`, `mods/patch/`, `mods/333-Skate_3_Improved/`, `mods/mods.json`,
+  `mods/Genetics-SmokeyBundle/`, `filesystem ok, 4 entries`, `filesystem_error caught ('filesystem error: in
+  file_size: No such file or directory [/data/OrbiSkate/no-such-file]')`; the game reached free skate.
+- Sony's `opendir` returned EPERM in the game process (previous build: `filesystem Operation not permitted`);
+  `libc_shim.cpp` now lists directories with `sceKernelOpen(O_DIRECTORY)` + `sceKernelGetdents`.
