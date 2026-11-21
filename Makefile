@@ -39,7 +39,7 @@ OBJS     += $(OBJDIR)/sqlite3.o
 # Mod merge (src/modmerge/, port of ReSkate's merge): C++20 with exceptions and RTTI, std::filesystem. Static libc++
 # (the system runtime is Sony's, not libc++), see LDFLAGS and notes/re/mods_toolchain_cpp.md. malloc, stat, readdir...
 # stay Sony's.
-MM_SRC   := $(wildcard src/modmerge/*.cpp)
+MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
@@ -57,7 +57,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy
+.PHONY: all clean deploy modmerge-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -92,7 +92,7 @@ MMFLAGS  := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wno-un
             -frtti -D_GNU_SOURCE -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include/c++/v1 \
             -isystem $(OO_PS4_TOOLCHAIN)/include -Isrc
 
-$(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h)
+$(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modmerge/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
 
@@ -119,6 +119,12 @@ $(CRT): $(GOLDHEN_SDK)/crt/crtprx.c
 
 clean:
 	rm -rf $(BUILD)
+
+# Host check of the ported merge on the game's TOCs (src/modmerge/test/toc_test.cpp): make modmerge-test TOCS="dir/*.toc"
+modmerge-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/toc_test.cpp src/modmerge/resource/*.cpp -o build/host/toc_test
+	build/host/toc_test $(TOCS)
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.
