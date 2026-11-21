@@ -30,7 +30,7 @@ namespace {
 
 constexpr char kIndexUrl[] = "https://thunderstore.io/c/reskate/api/v1/package-listing-index/";
 constexpr char kIconDir[] = CACHE_DIR "/icons";
-constexpr int kIconStore = 128; // decoded icon side (px); the list draws it at 52, the details panel at 160
+constexpr int kIconStore = 128; // decoded icon side (px); the cards draw it at 96, the details panel at 160
 constexpr size_t kMaxIcons = 160;
 
 // ---------------------------------------------------------------- data (Thunderstore listing)
@@ -660,9 +660,70 @@ void draw_header(const std::string &extra) {
     gfx::text(gfx::small_font(), 80, 190, s, DIM, BG, 1760);
 }
 
+// Default PS4 status of a package from its Thunderstore categories (notes/re/mods_pc_ps4_compat.md). Every
+// package is built for the PC's Win32 data: nothing in it loads on PS4 before the plugin's merge converts it.
+const char *compat(const Entry &e, Color &c) {
+    c = BAD;
+    for (auto &k : e.cats)
+        if (k == "Plugins" || k == "Tools" || k == "Camera Mods")
+            return "PC ONLY";
+    c = WARN;
+    for (auto &k : e.cats)
+        if (k == "Maps")
+            return "NOT ON PS4 YET";
+    c = DIM;
+    return "NEEDS PS4 CONVERSION";
+}
+
+// 3 x 3 cards; the selection moves by card, the view by row.
+constexpr int kCols = 3, kRowsShown = 3, kCardW = 573, kCardH = 220, kGap = 20;
+
+void draw_card(const Entry &e, int x, int y, bool sel) {
+    gfx::Font &sm = gfx::small_font();
+    const Version &v = e.versions[0];
+    Color bg = sel ? SEL : PANEL;
+    ui::tile(x, y, kCardW, kCardH, bg);
+    if (sel)
+        gfx::rect(x, y, 6, kCardH, ACCENT);
+    draw_icon(e.icon, x + 16, y + 16, 96, bg);
+    int tx = x + 128, tw = kCardW - 144;
+    std::string title = e.title + (e.pinned ? "  [PINNED]" : "") + (e.deprecated ? "  [DEPRECATED]" : "");
+    gfx::text(gfx::body_font(), tx, y + 46, title, e.deprecated ? WARN : TEXT, bg, tw);
+    gfx::text(sm, tx, y + 76, "by " + e.owner, DIM, bg, tw);
+
+    auto it = g_have.find(e.full_name);
+    std::string status;
+    Color sc = OK;
+    if (it != g_have.end() && !it->second.empty() && compare_versions(v.number, it->second) <= 0) {
+        status = "INSTALLED";
+    } else if (it != g_have.end()) {
+        status = "UPDATE";
+        sc = WARN;
+    }
+    int sw = status.empty() ? 0 : gfx::text_width(sm, status) + 16;
+    gfx::text(sm, tx, y + 104, "v" + v.number + "  -  " + util::human_size(v.size) + "  -  " + count_text(e.downloads) + " downloads",
+              DIM, bg, tw - sw);
+    if (sw)
+        gfx::text(sm, x + kCardW - sw, y + 104, status, sc, bg);
+    ui::wrapped_text(sm, x + 16, y + 142, kCardW - 32, e.description, TEXT, bg, 26, 2);
+
+    Color bc;
+    std::string badge = compat(e, bc);
+    int bw = gfx::text_width(sm, badge), cx = x + 16, right = x + kCardW - 32 - bw;
+    gfx::text(sm, x + kCardW - 16 - bw, y + 204, badge, bc, bg);
+    for (auto &c : e.cats) { // category chips, as many as fit before the badge
+        int w = gfx::text_width(sm, c) + 16;
+        if (cx + w > right)
+            break;
+        gfx::rect(cx, y + 182, w, 30, BG);
+        gfx::text(sm, cx + 8, y + 204, c, DIM, BG);
+        cx += w + 8;
+    }
+}
+
 void draw_list() {
     draw_header("");
-    const int rh = 62, step = 68, visible = 11, x = 80, y = 215, w = 1760;
+    const int x = 80, y = 215;
     int n = (int)g_view.size();
     if (n == 0) {
         gfx::text(gfx::body_font(), 80, 290, g_entries.empty() ? "Nothing on Thunderstore for ReSkate yet." : "No mod matches.",
@@ -670,49 +731,17 @@ void draw_list() {
         return;
     }
     g_sel = std::max(0, std::min(g_sel, n - 1));
-    int first = std::max(0, std::min(g_sel - visible / 2, n - visible));
+    int rows = (n + kCols - 1) / kCols;
+    int first = std::max(0, std::min(g_sel / kCols - 1, rows - kRowsShown)); // first row shown
     std::vector<std::string> urls;
-    for (int i = 0; i < visible && first + i < n; i++)
-        urls.push_back(g_entries[g_view[first + i]].icon);
+    for (int i = first * kCols; i < std::min(n, (first + kRowsShown) * kCols); i++)
+        urls.push_back(g_entries[g_view[i]].icon);
     want_icons(urls);
-    for (int i = 0; i < visible && first + i < n; i++) {
-        const Entry &e = g_entries[g_view[first + i]];
-        const Version &v = e.versions[0];
-        bool sel = first + i == g_sel;
-        Color bg = sel ? SEL : PANEL;
-        int ry = y + i * step;
-        ui::tile(x, ry, w, rh, bg);
-        if (sel)
-            gfx::rect(x, ry, 6, rh, ACCENT);
-        draw_icon(e.icon, x + 16, ry + 5, 52, bg);
-
-        auto it = g_have.find(e.full_name);
-        std::string right;
-        Color rc = DIM;
-        if (it == g_have.end()) {
-            right = "v" + v.number + "  " + util::human_size(v.size);
-        } else if (!it->second.empty() && compare_versions(v.number, it->second) <= 0) {
-            right = "INSTALLED v" + it->second;
-            rc = OK;
-        } else {
-            right = "UPDATE " + (it->second.empty() ? std::string("?") : "v" + it->second) + " > v" + v.number;
-            rc = WARN;
-        }
-        int rw = gfx::text_width(gfx::body_font(), right);
-        std::string title = e.title + (e.pinned ? "  [PINNED]" : "") + (e.deprecated ? "  [DEPRECATED]" : "");
-        gfx::text(gfx::body_font(), x + 84, ry + 31, title, e.deprecated ? WARN : TEXT, bg, w - rw - 140);
-        gfx::text(gfx::body_font(), x + w - rw - 24, ry + 31, right, rc, bg);
-        gfx::text(gfx::small_font(), x + 84, ry + 54,
-                  "by " + e.owner + "  -  " + count_text(e.downloads) + " downloads  -  " + std::to_string(e.rating) + " likes  -  " +
-                      e.description,
-                  DIM, bg, w - 110);
+    for (int i = first * kCols; i < std::min(n, (first + kRowsShown) * kCols); i++) {
+        int r = i / kCols - first, c = i % kCols;
+        draw_card(g_entries[g_view[i]], x + c * (kCardW + kGap), y + r * (kCardH + kGap), i == g_sel);
     }
-    if (n > visible) { // scrollbar
-        int bh = 6, track = visible * step - 6;
-        int th = std::max(30, track * visible / n), ty = y + (track - th) * first / std::max(1, n - visible);
-        ui::tile(x + w + 4, y, bh, track, PANEL);
-        gfx::rect(x + w + 4, ty, bh, th, ACCENT);
-    }
+    ui::scrollbar(x + 1760 + 4, y, kRowsShown * (kCardH + kGap) - kGap, first, kRowsShown, rows);
 }
 
 void panel() { ui::tile(80, 150, 1760, 840, PANEL); }
@@ -860,7 +889,7 @@ const char *hint() {
     case M_README: return "UP/DOWN: scroll   L2/R2: page   CIRCLE: back";
     case M_CATS: return "CROSS: cycle   TRIANGLE: reset all   CIRCLE: back";
     default:
-        return "CROSS: details   SQUARE: search   LEFT/RIGHT: sort   OPTIONS: categories   TRIANGLE: reload   L2/R2: page   CIRCLE: back";
+        return "CROSS: details   SQUARE: search   L1/R1: sort   OPTIONS: categories   TRIANGLE: reload   L2/R2: page   CIRCLE: back";
     }
 }
 
@@ -897,13 +926,15 @@ void on_button(unsigned b) {
     int n = (int)g_view.size();
     switch (g_mode) {
     case M_LIST:
-        if (b & ORBIS_PAD_BUTTON_UP) g_sel--;
-        if (b & ORBIS_PAD_BUTTON_DOWN) g_sel++;
-        if (b & ORBIS_PAD_BUTTON_L2) g_sel -= 10;
-        if (b & ORBIS_PAD_BUTTON_R2) g_sel += 10;
+        if (b & ORBIS_PAD_BUTTON_UP && g_sel >= kCols) g_sel -= kCols;
+        if (b & ORBIS_PAD_BUTTON_DOWN && g_sel / kCols < (n - 1) / kCols) g_sel = std::min(n - 1, g_sel + kCols);
+        if (b & ORBIS_PAD_BUTTON_LEFT) g_sel--;
+        if (b & ORBIS_PAD_BUTTON_RIGHT) g_sel++;
+        if (b & ORBIS_PAD_BUTTON_L2) g_sel -= kCols * kRowsShown;
+        if (b & ORBIS_PAD_BUTTON_R2) g_sel += kCols * kRowsShown;
         g_sel = std::max(0, std::min(g_sel, n - 1));
-        if (b & ORBIS_PAD_BUTTON_LEFT) { g_sort = (g_sort + 4) % 5; g_dirty = true; g_sel = 0; }
-        if (b & ORBIS_PAD_BUTTON_RIGHT) { g_sort = (g_sort + 1) % 5; g_dirty = true; g_sel = 0; }
+        if (b & ORBIS_PAD_BUTTON_L1) { g_sort = (g_sort + 4) % 5; g_dirty = true; g_sel = 0; }
+        if (b & ORBIS_PAD_BUTTON_R1) { g_sort = (g_sort + 1) % 5; g_dirty = true; g_sel = 0; }
         if (b & ORBIS_PAD_BUTTON_CROSS) open_detail();
         if (b & ORBIS_PAD_BUTTON_SQUARE) {
             std::string out;
