@@ -122,3 +122,23 @@ cannot, so any Oodle-compressed CAS data is out of reach there.
    plugin works only with the static libc++ + musl gap filler + init_array handling, and is the only one that could
    reach the game's Oodle.
 4. Alternative avoiding all of this: keep the merge on PC as CLAUDE.md plans.
+
+## 5. Console result of the first plugin link (commit e4b94a2): crash, link order
+
+- **lu dans le log** (klog, 2026-11-21): `modmerge: global constructors not run by the loader (1 run here), probe
+  'ctor'`, then on the first `throw`: `exception: 0xa0020101 (PRX_NOT_RESOLVED_FUNCTION)`, rip in libkernel.
+  So the PS4 loader does **not** walk a PRX's `.init_array`; `modmerge_init` does it (works).
+- Cause (link map): with `libc++.a` after `-lSceLibcInternal`, lld resolved `_Unwind_RaiseException`,
+  `_Unwind_Resume`, `__gxx_personality_v0`, `__cxa_get_globals`, `__cxa_guard_*` and the `std::*_error` typeinfo /
+  vtables against Sony's libc stub, while `__cxa_throw` came from `libc++abi`: the exception runtime was split, and
+  at least one of those imports does not exist in the game's `libSceLibcInternal.sprx`. Fix: `libc++.a` **before**
+  the Sony stubs; after that the PRX imports none of them.
+- musl `libc.a` dropped: its locale objects keep `__musl_current_locale` in a `thread_local`; in a PIE lld relaxes
+  the access to local-exec (`%fs:0` minus a fixed offset), which in a PRX loaded after the game lands in the
+  game's TLS block. The 41 missing symbols (`*_l`, `newlocale`/`uselocale`, ENOSYS file stubs, `__errno_location`
+  over libkernel `__error`, `cat*`, `mbsnrtowcs`/`wcsnrtombs` failing) are in `src/modmerge/libc_shim.cpp`. The
+  PRX then has no `PT_TLS` and the same 12 `%fs` uses as before.
+- Header types vs Sony's: `struct stat` and `dirent` are FreeBSD layout; musl's `pthread_mutex_t` (40 B),
+  `pthread_cond_t`, `pthread_rwlock_t` hold Sony's 8-byte pointer; `pthread_once_t` is 4 B (libthr only uses
+  `state`); `pthread_mutexattr_t` is 4 B but its slot in `__libcpp_recursive_mutex_init` has 8 B (padding), and
+  libc++.a passes `PTHREAD_MUTEX_RECURSIVE` = 2 (FreeBSD value). Wide-string codecvt is not supported.

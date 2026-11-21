@@ -37,8 +37,8 @@ OBJS     += $(OBJDIR)/features/overlay/ui.o $(OBJDIR)/features/debug_ui/menu.o $
 SQLITE   := reference/ReSkate/External/sqlite
 OBJS     += $(OBJDIR)/sqlite3.o
 # Mod merge (src/modmerge/, port of ReSkate's merge): C++20 with exceptions and RTTI, std::filesystem. Static libc++
-# (the system runtime is Sony's, not libc++) and OpenOrbis musl libc.a last, for the few symbols Sony's libc lacks
-# (notes/re/mods_toolchain_cpp.md). The system libraries come first, so malloc, stat, readdir... stay Sony's.
+# (the system runtime is Sony's, not libc++), see LDFLAGS and notes/re/mods_toolchain_cpp.md. malloc, stat, readdir...
+# stay Sony's.
 MM_SRC   := $(wildcard src/modmerge/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
@@ -49,9 +49,13 @@ CRT      := $(OBJDIR)/crtprx.o
 CFLAGS   := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wextra -Wno-unused-parameter \
             -O2 -isysroot $(OO_PS4_TOOLCHAIN) -isystem $(OO_PS4_TOOLCHAIN)/include -I$(GOLDHEN_SDK)/include -Isrc -I$(SQLITE) -Ireference/ReSkate/External/bcdec \
             -DPS4_VERSION_$(subst .,,$(GAME_VER))
+# libc++.a (with libc++abi and libunwind) comes before Sony's stubs: the libc stub also names _Unwind_*, __cxa_* and
+# std:: typeinfo, and taking those from it splits the exception runtime in two (the game's libc lacks some of them:
+# PRX_NOT_RESOLVED_FUNCTION on the first throw). What Sony's libc lacks comes from src/modmerge/libc_shim.cpp, not
+# musl's libc.a (its locale code uses a thread_local the PRX would reach inside the game's TLS block).
 LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh-frame-hdr \
-            -L$(OO_PS4_TOOLCHAIN)/lib -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut \
-            $(OO_PS4_TOOLCHAIN)/lib/libc++.a $(OO_PS4_TOOLCHAIN)/lib/libc.a
+            -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
+            -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
 .PHONY: all clean deploy
 all: $(BUILD)/$(NAME).prx
