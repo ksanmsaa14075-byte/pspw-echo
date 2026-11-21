@@ -4,9 +4,11 @@
 // game's own TLS block once this PRX is loaded after it. Everything here runs in the "C" locale, which is all the merge
 // needs: the *_l functions drop the locale and call Sony's plain ones.
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <locale.h>
 #include <nl_types.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <wchar.h>
@@ -79,6 +81,59 @@ size_t mbsnrtowcs(wchar_t *, const char **, size_t, size_t, mbstate_t *) {
 size_t wcsnrtombs(char *, const wchar_t **, size_t, size_t, mbstate_t *) {
     errno = EILSEQ;
     return (size_t)-1;
+}
+
+// Directories: Sony's opendir fails with EPERM in the game process (lu dans le log: "filesystem Operation not
+// permitted" on /data/OrbiSkate/mods), while sceKernelOpen(O_DIRECTORY) + sceKernelGetdents work (music.c,
+// park_editor.c). The records are FreeBSD dirents, the layout of the toolchain's struct dirent.
+int sceKernelOpen(const char *path, int flags, int mode);
+int sceKernelGetdents(int fd, char *buf, int size);
+int sceKernelClose(int fd);
+struct __dirstream {
+    int fd, len, off;
+    char buf[4096];
+};
+static int sce_errno(int r) { return r & 0xffff; } // SCE kernel errors are 0x80020000 + errno
+DIR *opendir(const char *path) {
+    int fd = sceKernelOpen(path, 0x20000 /* O_DIRECTORY */, 0);
+    if (fd < 0) {
+        errno = sce_errno(fd);
+        return nullptr;
+    }
+    DIR *d = (DIR *)calloc(1, sizeof(DIR));
+    if (!d) {
+        sceKernelClose(fd);
+        errno = ENOMEM;
+        return nullptr;
+    }
+    d->fd = fd;
+    return d;
+}
+struct dirent *readdir(DIR *d) {
+    for (;;) {
+        if (d->off + 8 <= d->len) {
+            struct dirent *e = (struct dirent *)(void *)(d->buf + d->off);
+            if (e->d_reclen) {
+                d->off += e->d_reclen;
+                if (*(const unsigned *)(const void *)e) // d_fileno (dirent.h maps the name to d_ino); 0: deleted
+                    return e;
+                continue;
+            }
+        }
+        int got = sceKernelGetdents(d->fd, d->buf, sizeof d->buf);
+        if (got <= 0) {
+            if (got < 0)
+                errno = sce_errno(got);
+            return nullptr; // end: errno untouched
+        }
+        d->len = got;
+        d->off = 0;
+    }
+}
+int closedir(DIR *d) {
+    int r = sceKernelClose(d->fd);
+    free(d);
+    return r < 0 ? (errno = sce_errno(r), -1) : 0;
 }
 
 // std::messages: no catalogs.
