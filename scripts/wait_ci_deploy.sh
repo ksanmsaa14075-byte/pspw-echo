@@ -11,5 +11,7 @@ for i in $(seq 1 90); do
   sleep 10
 done
 echo "CI $st"
+# After 15 minutes the newest artifact is still the previous commit's: deploying it would test the wrong build.
+[ "$st" = success ] || { echo "CI not done for $1, nothing deployed"; exit 1; }
 PRX=$(scripts/ci_prx.sh)
 make deploy PS4_IP=192.168.1.178 PRX=$PRX 2>&1 | tail -3
