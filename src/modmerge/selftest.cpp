@@ -20,6 +20,8 @@ extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, l
 extern "C" int sceKernelClose(int fd);
 extern "C" int malloc_stats_fast(void *stats);
 extern "C" int sceKernelAvailableFlexibleMemorySize(unsigned long *size);
+extern "C" bool mm_heap_init(void);
+extern "C" bool mm_heap_stats(unsigned long long out[4]);
 extern "C" int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const char *name);
 
 namespace {
@@ -88,6 +90,10 @@ void log_memory(const char *when) {
     rs_log("OrbiSkate: modmerge: memory %s: libc heap rc %d system %llu KiB (max %llu), in use %llu KiB (max %llu); "
            "flexible left rc %d %lu KiB", when, heap, (unsigned long long)(m[1] >> 10), (unsigned long long)(m[0] >> 10),
            (unsigned long long)(m[3] >> 10), (unsigned long long)(m[2] >> 10), flex, flexible >> 10);
+    unsigned long long h[4];
+    if (mm_heap_stats(h))
+        rs_log("OrbiSkate: modmerge: memory %s: merge heap system %llu KiB, in use %llu KiB (max %llu)", when, h[1] >> 10,
+               h[3] >> 10, h[2] >> 10);
 }
 
 // Kernel calls, not std::ifstream: the ifstream build crashed the game in Sony's fclose under it after a few thousand
@@ -177,6 +183,10 @@ void *cas_selftest(void *) {
 // crash handler has no alternate stack). 512 KiB crashed the game in the EBX pass (2026-11-21, no crash line).
 extern "C" void modmerge_cas_selftest_start(void *oodle) {
     fb::set_oodle_decompress(reinterpret_cast<fb::OodleDecompress>(oodle));
+    if (!mm_heap_init()) {
+        rs_log("OrbiSkate: modmerge: no heap of its own, CAS selftest skipped (the game's libc heap is too small)");
+        return;
+    }
     if (!rs_thread_start(cas_selftest, nullptr, 4 * 1024 * 1024, "modmerge_cas"))
         rs_log("OrbiSkate: modmerge: CAS selftest thread not started");
 }
