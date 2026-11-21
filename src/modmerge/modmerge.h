@@ -7,6 +7,9 @@ extern "C" {
 #endif
 void modmerge_init(void);     // plugin_load, first: runs the C++ global constructors if the loader did not
 void modmerge_selftest(void); // logs whether exceptions and std::filesystem work in the plugin
+// client_tick, once in a level: a thread decodes chunks of the game's globals.toc with the eboot's Oodle (`oodle`,
+// already byte-checked), file reads and buffers of its own only.
+void modmerge_cas_selftest_start(void *oodle);
 #ifdef __cplusplus
 }
 #endif

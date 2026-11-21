@@ -2,7 +2,9 @@
 // Host check of the ported TOC and bundle-region code on the game's own TOCs (not shipped: fetch them from the
 // console, /mnt/sandbox/CUSA37423_000/app0/Data/Gen4b/*.toc). Each TOC must read, its perfect hashes must resolve,
 // every bundle region must parse, and a patch TOC written from it must read back to the same bundles and chunks.
+// Raw CAS blocks must decode back to what was encoded (Oodle needs the eboot: checked on the console only).
 //   make modmerge-test TOCS="<dir>/*.toc"
+#include "modmerge/resource/cas_codec.h"
 #include "modmerge/resource/toc.h"
 #include <cstdio>
 #include <fstream>
@@ -34,6 +36,15 @@ static TocDocument sorted(TocDocument d) {
 
 int main(int argc, char **argv) {
     int failed = 0;
+    {
+        std::vector<std::byte> payload(200000);
+        for (size_t i = 0; i < payload.size(); ++i)
+            payload[i] = std::byte(i * 7 + (i >> 9));
+        const auto blocks = encode_cas(payload);
+        const bool ok = blocks.size() == payload.size() + 4 * 8 && decode_cas(blocks) == payload;
+        std::printf("%s raw CAS blocks: %zu bytes in %zu\n", ok ? "ok  " : "FAIL", payload.size(), blocks.size());
+        failed += !ok;
+    }
     for (int i = 1; i < argc; ++i) {
         std::ifstream in(argv[i], std::ios::binary);
         std::vector<std::byte> data;
