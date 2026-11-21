@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browse.h"
+#include <atomic>
 #include "config.h"
 #include "downloads.h"
 #include "gfx.h"
@@ -51,6 +52,7 @@ struct Entry {
 
 Host g_host;
 std::vector<Entry> g_entries;       // written by the listing job only; read when no job runs
+std::atomic<int> g_count{0};        // g_entries.size() once loaded, for the GET MODS tab from any time
 std::vector<mods::Package> g_pkgs;  // latest version of each, for dependency resolution in mods::install
 bool g_loaded = false;
 
@@ -304,6 +306,7 @@ bool load_listing(const Progress &prog, const Cancel &cancel, std::string &err) 
     }
     g_entries.swap(all);
     g_pkgs.swap(pk);
+    g_count = (int)g_entries.size();
     g_loaded = true;
     return true;
 }
@@ -1025,6 +1028,7 @@ const char *hint() {
     }
 }
 
+int count() { return g_count; }
 void installed_changed() { g_have_valid = false; }
 
 void draw(const ui::Page &p) {

@@ -12,6 +12,7 @@
 #include "graphics.h"
 #undef class
 #include "gfx.h"
+#include "util.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -34,7 +35,9 @@ namespace gfx {
 
 static Scene2D *g_scene;
 static int g_frame;
-static std::string g_font_dir;
+// ExtraBold read whole at init: key_font() makes its faces later, after the jailbreak has moved the root and /app0
+// no longer opens.
+static std::string g_bold_ttf;
 static Font g_small, g_body, g_title, g_tile, g_action, g_brand, g_caption, g_bold, g_big, g_marker;
 
 static inline uint32_t *raw_fb() { return (uint32_t *)g_scene->frameBuffers[g_scene->activeFrameBufferIdx]; }
@@ -61,7 +64,7 @@ bool init(const char *font_dir) {
         return false;
     g_back.assign((size_t)W * H, 0x80000000u);
     std::string d = font_dir;
-    g_font_dir = d;
+    util::read_file(d + "/Montserrat-ExtraBold.ttf", g_bold_ttf);
     std::string semi = d + "/Montserrat-SemiBold.ttf", bold = d + "/Montserrat-ExtraBold.ttf", marker = d + "/PermanentMarker-Regular.ttf";
     g_small.size = 22;
     g_body.size = 30;
@@ -105,10 +108,16 @@ Font &key_font(int px) {
     for (Font *f : made)
         if (f->size == px)
             return *f;
+    static FT_Library lib;
+    static bool lib_ok = FT_Init_FreeType(&lib) == 0;
     Font *f = new Font{nullptr, px};
-    std::string bold = g_font_dir + "/Montserrat-ExtraBold.ttf";
-    if (!g_bold.face || !g_scene->InitFont(&f->face, bold.c_str(), px))
+    if (!lib_ok || g_bold_ttf.empty() ||
+        FT_New_Memory_Face(lib, (const FT_Byte *)g_bold_ttf.data(), (FT_Long)g_bold_ttf.size(), 0, &f->face) != 0)
         f->face = nullptr;
+    else if (FT_Set_Pixel_Sizes(f->face, 0, px) != 0) {
+        FT_Done_Face(f->face);
+        f->face = nullptr;
+    }
     made.push_back(f);
     return *f;
 }

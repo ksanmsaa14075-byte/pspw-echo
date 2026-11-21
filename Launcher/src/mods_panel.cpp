@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mods_panel.h"
+#include "browse.h"
 #include "downloads.h"
 #include "ui.h"
 #include "config.h"
@@ -1026,7 +1027,9 @@ void tiles(const ui::Page &p, int shown_page) {
                                     (count.empty() ? 0 : S(14) + ui::badge_width(count)));
     };
     const std::string c0 = std::to_string(upd ? upd : (int)g_mods.size()),
-                      c1 = E.listing_loaded && *E.listing_loaded ? std::to_string(E.listing->size()) : "",
+                      c1 = browse::count()                        ? std::to_string(browse::count())
+                           : E.listing_loaded && *E.listing_loaded ? std::to_string(E.listing->size())
+                                                                   : "",
                       c2 = std::to_string(g_store.list.size());
     const int w0 = width("MY MODS", c0), w1 = width("GET MODS", c1), w2 = width("PROFILES", c2);
     const int x1 = p.rail_x + w0 + gap, x2 = x1 + w1 + gap;
