@@ -2,14 +2,19 @@
 #
 # Build a minimal Frostbite Patch layer that fills one game texture with a solid colour (PS4 1.29, Gen4b).
 # Reads an extracted Data folder (read-only), writes <out>/layout.toc (copy of Data's), the edited superbundle TOCs
-# and <out>/Gen4b/configurations/layout/<package>/cas_01.cas (raw CAS blocks, location patch=1, archive 1, as
-# ReSkate's mod merge stores its payloads). A solid fill is the same bytes in every block, so GNM tiling and mip
-# padding do not matter; the pixel chunk keeps its size, so the texture header is not touched.
+# and <out>/Gen4b/configurations/layout/<package>/cas_NN.cas (raw CAS blocks, location patch=1). NN is the lowest
+# archive index Data does not declare for that package, declared in the copied layout.toc: a patch archive with
+# an index Data uses (cas_01) hides Data's own file for every read of that index, which left loads waiting forever
+# (console, 2026-11-21). Same choice as ReSkate's mod_merge.cpp claim(). A solid fill is the same bytes in every
+# block, so GNM tiling and mip padding do not matter. The texture header keeps everything but its two mip offsets
+# (positions in the encoded chunk), moved to the raw blocks; the bundles that hold it get it, the pixel chunks and
+# their manifest (unframed, sha1s updated) from the patch archive. Validated on console 2026-11-21 (White Tee
+# magenta, Summer Camp loads).
 # Ports: ReSkate Engine/Resource/toc.cpp (read_toc), binary_bundle.cpp (read/write_bundle_region,
 # read_binary_bundle), cas_codec.cpp (encode_cas), texture.cpp (read_texture_header).
 # Usage: python3 -I texture_override.py <Data dir> <out dir> <texture name> [RRGGBB]
 #        python3 -I texture_override.py            (self-check)
-import ctypes, os, shutil, struct, sys
+import ctypes, hashlib, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tocnames
 
@@ -45,12 +50,49 @@ def dbobj(b, o=0):
     if k in (0xA, 0xB): return name, struct.unpack_from('<I', b, o)[0], o + 4
     raise ValueError('dbobject type %#x at %#x' % (t, o - 1))
 
+def enc_leb(v):
+    out = bytearray()
+    while True:
+        out.append((v & 0x7F) | (0x80 if v > 0x7F else 0)); v >>= 7
+        if not v: return bytes(out)
+
+def declare_archive(d, chunk, archive):
+    """layout.toc bytes with (archive, chunk) added to layeredInstallChunkFiles, inside its install chunk group in
+    archive order (ReSkate mod_merge.cpp declare()); the envelope is kept as is."""
+    env = ENV if d[:4] == b'\0\xd1\xce\x01' else 0
+    b = bytearray(d[env:]); o = 1
+    if not b[0] & 0x80: o = b.index(b'\0', o) + 1
+    root_at = o; root_size, o = leb(b, o)
+    while b[o]:
+        start, t = o, b[o]; o += 1
+        name = None
+        if not t & 0x80: e = b.index(b'\0', o); name = b[o:e].decode('latin1'); o = e + 1
+        if name == 'layeredInstallChunkFiles' and t & 0x1F == 0x13:
+            size, p = leb(b, o); table = b[p:p + size]; key = struct.pack('<I', chunk)
+            at = first = None
+            for i in range(0, len(table), 8):
+                if table[i + 2:i + 6] != key: continue
+                a = struct.unpack_from('<H', table, i)[0]
+                assert a != archive, 'archive already declared'
+                if first is None: first = i
+                if a < archive: at = i + 8
+            assert first is not None, 'install chunk %d has no layered archives' % chunk
+            if at is None: at = first
+            table[at:at] = struct.pack('<HIH', archive, chunk, 0)
+            field = enc_leb(len(table)) + table
+            grow = len(field) - (p + size - o)
+            b[o:p + size] = field
+            b[root_at:root_at + len(enc_leb(root_size))] = enc_leb(root_size + grow)
+            return d[:env] + bytes(b)
+        o = dbobj(b, start)[2]
+    raise ValueError('layout.toc has no layeredInstallChunkFiles')
+
 def packages(layout):
     """persistentIndex (u32, the installChunk of CAS ids) -> package folder, and the declared (archive, chunk) pairs."""
     d = open(layout, 'rb').read()
     L = dbobj(d[ENV:] if d[:4] == b'\0\xd1\xce\x01' else d)[1]
     dirs = {c['persistentIndex'] & 0xFFFFFFFF: c['name'] for c in L['installManifest']['installChunks']}
-    t = L['layeredInstallChunkFiles']
+    t = L['layeredInstallChunkFiles'] + L.get('unlayeredInstallChunkFiles', b'')
     return dirs, {struct.unpack_from('<HI', t, 8 * i) for i in range(len(t) // 8)}
 
 # --- superbundle TOC ---
@@ -149,6 +191,13 @@ def cas_raw(data):
         out += struct.pack('>Q', (len(blk) << 32) | (0x7 << 20) | len(blk)) + blk
     return bytes(out)
 
+def decoded_at(enc, at):
+    """Decoded position of the block that starts at byte `at` of an encoded chunk, or None."""
+    o = dec = 0
+    while o < at and o + 8 <= len(enc):
+        dec += be32(enc, o) & 0xFFFFFF; o += 8 + (be32(enc, o + 4) & 0xFFFFF)
+    return dec if o == at else None
+
 # --- solid BC blocks ---
 def bc1_block(r, g, b):
     c = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
@@ -187,26 +236,30 @@ def build(data_dir, out, name, rgb):
             if inline or not files: continue
             m = read(*files[0])
             try:
-                if not is_manifest(m): m = cas_decode(m)
+                if not is_manifest(m): skipped.append(bname); continue   # the game stores manifests unframed
                 ne, res, chunks = manifest(m)
             except (ValueError, AssertionError, struct.error):
                 skipped.append(bname); continue
-            for k, r in enumerate(res):
-                if r['name'] == name and r['type'] == TEXTURE and header is None:
-                    header = cas_decode(read(*files[1 + ne + k]))
-                    fmt, guid, csize, mips, sizes = texture_header(header)
-                    assert sum(sizes[:mips]) == csize, 'mip sizes do not add up to the chunk size'
-            users.append((tname, i, files, ne + len(res), chunks))
+            tex = [k for k, r in enumerate(res) if r['name'] == name and r['type'] == TEXTURE]
+            if tex and header is None:
+                header = cas_decode(read(*files[1 + ne + tex[0]]))
+                fmt, guid, csize, mips, sizes = texture_header(header)
+                assert sum(sizes[:mips]) == csize, 'mip sizes do not add up to the chunk size'
+            users.append((tname, i, files, m, [ne + k for k in tex], ne + len(res), chunks))
     if skipped: print('bundles with an unreadable manifest, not searched: %d (%s, ...)' % (len(skipped), skipped[0]))
     if header is None: raise SystemExit('texture %r not found' % name)
     print('texture %s: format %d, chunk %s, %d bytes, %d mips' % (name, fmt, guid, csize, mips))
 
     pixels = solid(fmt, csize, rgb)
     blob, where, loc = bytearray(), {}, None
-    def put(lo, ls):
-        if (lo, ls) not in where:
-            enc = cas_raw(pixels[lo:lo + ls]); where[(lo, ls)] = (len(blob), len(enc)); blob.extend(enc)
-        return where[(lo, ls)]
+    def put(data, framed=True):
+        """(offset, size, sha1 of the stored bytes) of `data` stored once in the patch archive, in raw CAS blocks
+        or, `framed` False, as is: the game stores every bundle manifest unframed (a framed one left the bundle
+        unloaded, a crash at 0x7cb047a, 2026-11-21)."""
+        if (data, framed) not in where:
+            enc = cas_raw(data) if framed else data
+            where[(data, framed)] = (len(blob), len(enc), hashlib.sha1(enc).digest()); blob.extend(enc)
+        return where[(data, framed)]
 
     edited = {}
     for tname, d in tocs.items():
@@ -214,25 +267,41 @@ def build(data_dir, out, name, rgb):
         if w is None: continue
         old = (struct.unpack_from('>Q', d, w)[0],) + struct.unpack_from('>II', d, w + 8)
         p, chunk, archive = split_id(old[0])
-        assert (1, chunk) in declared, 'archive 1 not declared for install chunk %d' % chunk
-        loc = cas_id(1, chunk, 1)
-        off, size = put(0, csize)
+        # Free in the whole folder: other install chunks share it (initialinstallpackage holds an undeclared cas_02).
+        taken = {a for a, c in declared if dirs.get(c) == dirs[chunk]}
+        archive = min(a for a in range(1, 0x10000)
+                      if a not in taken and not os.path.exists(os.path.join(gen, dirs[chunk], 'cas_%02d.cas' % a)))
+        loc = cas_id(1, chunk, archive)
+        off, size, _ = put(pixels)
+        assert off == 0, 'the full chain must open the patch archive'
+        # The header's two mip offsets are byte positions in the encoded chunk (where mips 1 and 2 start in the
+        # Kraken stream); the streamer seeks there, so they must name the same blocks in the raw one.
+        offsets = []
+        for at in struct.unpack_from('<II', header, 0):
+            dec = decoded_at(read(*old), at)
+            assert dec is not None and dec % 0x10000 == 0, 'mip offset %d is not on a 64 KiB block' % at
+            offsets.append(dec // 0x10000 * (0x10000 + 8))
+        header = struct.pack('<II', *offsets) + header[8:]
         e = edited.setdefault(tname, bytearray(d))
         struct.pack_into('>QII', e, w, loc, off, size)
-        print('%s: chunk table %s -> patch archive 1 at %d (%d bytes), was %s at %d (%d)' %
-              (tname, guid, off, size, split_id(old[0]), old[1], old[2]))
+        print('%s: chunk table %s -> patch archive %d at %d (%d bytes), was %s at %d (%d)' %
+              (tname, guid, archive, off, size, split_id(old[0]), old[1], old[2]))
     if loc is None: raise SystemExit('chunk %s is in no TOC chunk table' % guid)
 
     n = 0
-    for tname, i, files, first, chunks in users:
+    for tname, i, files, m, texs, first, chunks in users:
         hits = [k for k, c in enumerate(chunks) if c[0] == guid]
-        if not hits: continue
+        if not hits and not texs: continue
         d = tocs[tname]; b = d[ENV:]; bd = be32(b, 4)
         _, sf, ro = struct.unpack_from('>IIQ', b, bd + 16 * i)
         orig = b[ro:ro + (sf & 0x3FFFFFFF)]
         assert write_region(files) == orig, 'region writer does not round-trip bundle %d of %s' % (i, tname)
-        for k in hits:
-            off, size = put(chunks[k][1], chunks[k][2]); files[first + 1 + k] = [loc, off, size]
+        m = bytearray(m)
+        def swap(entry, data):   # files[0] is the manifest; entry j has its sha1 at 36 + 20 * (j - 1)
+            off, size, sha = put(data); files[entry] = [loc, off, size]; m[16 + 20 * entry:36 + 20 * entry] = sha
+        for k in hits: swap(first + 1 + k, pixels[chunks[k][1]:chunks[k][1] + chunks[k][2]])
+        for j in texs: swap(1 + j, header)
+        off, size, _ = put(bytes(m), framed=False); files[0] = [loc, off, size]
         e = edited.setdefault(tname, bytearray(d))
         e += b'\0' * (-(len(e) - ENV) % 4)
         region = write_region(files); at = len(e) - ENV; e += region
@@ -242,8 +311,13 @@ def build(data_dir, out, name, rgb):
 
     pkg = os.path.join(out, 'Gen4b', dirs[split_id(loc)[1]])
     os.makedirs(pkg, exist_ok=True)
-    open(os.path.join(pkg, 'cas_01.cas'), 'wb').write(blob)
-    shutil.copyfile(os.path.join(data_dir, 'layout.toc'), os.path.join(out, 'layout.toc'))
+    p, chunk, archive = split_id(loc)
+    blob += b'\0' * (-len(blob) % 0x1000)  # every game CAS file is a multiple of 4 KiB
+    open(os.path.join(pkg, 'cas_%02d.cas' % archive), 'wb').write(blob)
+    layout = declare_archive(open(os.path.join(data_dir, 'layout.toc'), 'rb').read(), chunk, archive)
+    open(os.path.join(out, 'layout.toc'), 'wb').write(layout)
+    assert packages(os.path.join(out, 'layout.toc')) == (dirs, declared | {(archive, chunk)}), 'layout.toc did not read back'
+    print('layout.toc: declared patch archive %d of install chunk %d' % (archive, chunk))
     for tname, e in edited.items(): open(os.path.join(out, 'Gen4b', tname), 'wb').write(e)
     for root, _, fs in os.walk(out):
         for f in fs: print('%10d %s' % (os.path.getsize(os.path.join(root, f)), os.path.relpath(os.path.join(root, f), out)))
@@ -252,7 +326,9 @@ def selfcheck():
     files = [[cas_id(0, 3162564249, 45), 10, 20], [cas_id(0, 3162564249, 45), 30, 5], [cas_id(1, 3162564249, 1), 0, 7]]
     r = write_region(files)
     assert read_region(r) == (files, b'') and r[r[11]:][:3] == b'\x84\x00\x80'
-    assert cas_decode(cas_raw(bytes(range(256)) * 300)) == bytes(range(256)) * 300
+    raw = cas_raw(bytes(range(256)) * 600)
+    assert cas_decode(raw) == bytes(range(256)) * 600
+    assert decoded_at(raw, 0x10008) == 0x10000 and decoded_at(raw, 0x10000) is None
     try: from PIL import Image
     except ImportError: print('selfcheck: Pillow missing, BC decode not checked'); return
     px = lambda blk, n: Image.frombytes('RGBA', (4, 4), blk, 'bcn', n).getpixel((2, 1))
