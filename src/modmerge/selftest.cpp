@@ -8,12 +8,15 @@
 #include "modmerge/resource/ebx_writer.h"
 #include "modmerge/resource/toc.h"
 #include <cstdio>
-#include <fstream>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
 
 extern "C" void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" int sceKernelOpen(const char *path, int flags, int mode);
+extern "C" long sceKernelLseek(int fd, long offset, int whence);
+extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
+extern "C" int sceKernelClose(int fd);
 extern "C" int rs_thread_start(void *(*fn)(void *), void *arg, unsigned long stack, const char *name);
 
 namespace {
@@ -67,17 +70,21 @@ namespace {
 namespace fb = dingosdk::frostbite;
 constexpr const char *kData = "/app0/Data/Gen4b/";
 
+// Kernel calls, not std::ifstream: the ifstream build crashed the game in Sony's fclose under it after a few thousand
+// reads (2026-11-21, signal 10 in libc from ~basic_filebuf). Telling that apart from a corrupted heap is this check.
 std::vector<std::byte> read_file(const std::string &path, std::uint64_t offset = 0, std::uint64_t size = 0) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + path);
-    if (!size) {
-        in.seekg(0, std::ios::end);
-        size = static_cast<std::uint64_t>(in.tellg());
-    }
+    const int fd = sceKernelOpen(path.c_str(), 0, 0);
+    if (fd < 0) throw std::runtime_error("cannot open " + path);
+    if (!size) size = static_cast<std::uint64_t>(sceKernelLseek(fd, 0, 2 /* SEEK_END */));
     std::vector<std::byte> data(size);
-    in.seekg(static_cast<std::streamoff>(offset));
-    if (!in.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(size)))
-        throw std::runtime_error("short read in " + path);
+    std::uint64_t done = 0;
+    while (done < size) {
+        const auto n = static_cast<std::int64_t>(sceKernelPread(fd, data.data() + done, size - done, offset + done));
+        if (n <= 0) break;
+        done += static_cast<std::uint64_t>(n);
+    }
+    sceKernelClose(fd);
+    if (done != size) throw std::runtime_error("short read in " + path);
     return data;
 }
 
