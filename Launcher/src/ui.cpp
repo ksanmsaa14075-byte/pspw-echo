@@ -5,6 +5,7 @@
 #include "util.h"
 #include <algorithm>
 #include <cstring>
+#include <math.h>
 #include <orbis/Pad.h>
 #include <vector>
 
@@ -50,6 +51,144 @@ unsigned poll_pad(int pad) {
         pressed |= dirs;
     prev = now;
     return pressed;
+}
+
+int badge_height() { return gfx::caption_font().size + S(8); }
+int badge_width(const std::string &label) { return gfx::text_width(gfx::caption_font(), label) + S(18); }
+void badge(int x, int y, const std::string &label, Color fill, Color ink, int fill_alpha) {
+    const int h = badge_height();
+    gfx::round_rect(x, y, badge_width(label), h, h / 2, fill, fill_alpha);
+    gfx::text_top(gfx::caption_font(), x + S(9), y + S(4) - 2, label, ink);
+}
+
+void focus_ring(int x, int y, int w, int h) { gfx::outline(x - 1, y - 1, w + 2, h + 2, TEXT, 3); }
+
+void arrow(int x, int y, Color c) {
+    const float t = S(2);
+    gfx::line(x - S(16), y, x, y, t, c);
+    gfx::line(x - S(6), y - S(6), x + 0.7f, y + 0.7f, t, c);
+    gfx::line(x - S(6), y + S(6), x + 0.7f, y - 0.7f, t, c);
+}
+
+void status_icon(int cx, int cy, Icon icon) {
+    const float r = S(9), t = 2.2f * 1.3f;
+    const Color white = {245, 245, 245};
+    switch (icon) {
+    case ICON_CHECK:
+        gfx::circle(cx, cy, r, GOOD);
+        gfx::line(cx - r * 0.45f, cy, cx - r * 0.1f, cy + r * 0.38f, t, white);
+        gfx::line(cx - r * 0.1f, cy + r * 0.38f, cx + r * 0.5f, cy - r * 0.38f, t, white);
+        break;
+    case ICON_BUSY: {
+        static unsigned spin;
+        const float a = (spin++ % 120) * 6.2831853f / 120.0f;
+        gfx::ring(cx, cy, r - 1.3f, 2.6f, white);
+        gfx::line(cx, cy, cx + cosf(a) * r * 0.6f, cy + sinf(a) * r * 0.6f, 2.6f, white);
+        gfx::line(cx, cy, cx, cy - r * 0.5f, 2.6f, white);
+        break;
+    }
+    case ICON_FAIL:
+        gfx::circle(cx, cy, r, DANGER);
+        gfx::line(cx - r * 0.4f, cy - r * 0.4f, cx + r * 0.4f, cy + r * 0.4f, t, white);
+        gfx::line(cx - r * 0.4f, cy + r * 0.4f, cx + r * 0.4f, cy - r * 0.4f, t, white);
+        break;
+    case ICON_WARNING:
+        gfx::circle(cx, cy, r, WARN);
+        gfx::line(cx, cy - r * 0.5f, cx, cy + r * 0.1f, 3.1f, INK);
+        gfx::circle(cx, cy + r * 0.45f, 1.8f, INK);
+        break;
+    }
+}
+
+void draw_switch(int x, int y, bool on, bool focused) {
+    const int r = SWITCH_H / 2;
+    gfx::round_rect(x, y, SWITCH_W, SWITCH_H, r, on ? BLUE : Color{255, 255, 255}, on ? 255 : focused ? 51 : 33);
+    gfx::circle(on ? x + SWITCH_W - r : x + r, y + SWITCH_H * 0.5f, r - S(3), on ? INK : Color{196, 202, 212});
+    if (focused)
+        focus_ring(x, y, SWITCH_W, SWITCH_H);
+}
+
+void tick_box(int x, int y, bool ticked, bool focused) {
+    const int b = TICK, r = S(4);
+    gfx::round_rect(x, y, b, b, r, ticked ? BLUE : Color{255, 255, 255}, ticked ? 255 : focused ? 41 : 23);
+    if (!ticked)
+        gfx::round_outline(x, y, b, b, r, {255, 255, 255}, focused ? 128 : 71, 1);
+    else {
+        gfx::line(x + b * 0.24f, y + b * 0.52f, x + b * 0.43f, y + b * 0.72f, S(2), INK);
+        gfx::line(x + b * 0.43f, y + b * 0.72f, x + b * 0.78f, y + b * 0.30f, S(2), INK);
+    }
+    if (focused)
+        focus_ring(x, y, b, b);
+}
+
+int segment_width(const std::string &label, const std::string &count) {
+    return S(14) * 2 + gfx::text_width(gfx::small_font(), label) +
+           (count.empty() ? 0 : S(7) + gfx::text_width(gfx::caption_font(), count));
+}
+
+int segment(int x, int y, int tall, const std::string &label, const std::string &count, bool chosen, bool focused, int place) {
+    const int w = segment_width(label, count), corners = place == 0 ? 3 : place == 1 ? 1 : place == 3 ? 2 : 0;
+    gfx::round_rect(x, y, w, tall, S(6), chosen ? BLUE : focused ? CARD_GREY : CARD, chosen ? 255 : CARD_A, corners);
+    if (!chosen) // the outline's sides, shared by neighbours
+        gfx::round_outline(x, y, w, tall, corners ? S(6) : 0, LINE, LINE_A, 1);
+    gfx::Font &f = gfx::small_font();
+    const int lx = x + S(14);
+    gfx::text_top(f, lx, y + (tall - f.size) / 2 - 2, label, chosen ? INK : TEXT);
+    if (!count.empty())
+        gfx::text_top(gfx::caption_font(), lx + gfx::text_width(f, label) + S(7), y + (tall - gfx::caption_font().size) / 2 - 1,
+                      count, chosen ? Color{0, 52, 102} : MUTED);
+    if (focused)
+        focus_ring(x, y, w, tall);
+    return w;
+}
+
+static unsigned label_seed(const std::string &label) {
+    unsigned seed = 7;
+    for (char c : label)
+        seed = seed * 31u + (unsigned)c;
+    return seed;
+}
+
+void nav_tile(int x, int y, int w, const std::string &label, bool selected, bool focused, const std::string &count, bool accent) {
+    const int h = NAV_H;
+    gfx::rough_rect(x, y, w, h, selected ? BLUE : focused ? CARD_GREY : CARD, label_seed(label), selected ? 255 : CARD_A);
+    gfx::Font &f = gfx::tile_font();
+    gfx::text_top(f, x + S(16), y + (h - f.size) / 2 - 3, label, selected ? INK : TEXT);
+    if (!count.empty()) {
+        const int bh = badge_height();
+        badge(x + w - S(14) - badge_width(count), y + (h - bh) / 2, count,
+              selected ? INK : accent ? BLUE : Color{255, 255, 255}, !selected && accent ? INK : TEXT,
+              selected ? 82 : accent ? 255 : 36);
+    }
+    if (focused)
+        focus_ring(x, y, w, h);
+}
+
+void more_dots(int x, int y, int size, bool focused) {
+    if (focused)
+        gfx::round_rect(x, y, size, size, S(4), {255, 255, 255}, 26);
+    for (int d = -1; d <= 1; d++)
+        gfx::circle(x + size * 0.5f + d * S(6), y + size * 0.5f, 2.4f, focused ? TEXT : MUTED);
+}
+
+Page page(const std::string &title, int title_w) {
+    Page p;
+    const int m = g_margin;
+    p.edge = S(28) + m;
+    p.top = S(44) + m;
+    p.right = gfx::W - p.edge;
+    p.rail_x = p.edge + title_w;
+    p.content_top = p.top + NAV_H + S(16);
+    p.foot_y = gfx::H - 61 - S(10) - S(34) + 4; // the foot line sits on the hint bar
+    gfx::rect(0, 0, gfx::W, gfx::H, PAGE);
+    gfx::Font &f = gfx::marker_font();
+    home::page_title(title, p.edge + S(2), p.top + (NAV_H - f.size) / 2 - 4, f);
+    return p;
+}
+
+void page_foot(const Page &p, const std::string &right) {
+    gfx::Font &f = gfx::small_font();
+    gfx::text_top(f, p.right - gfx::text_width(f, right), p.foot_y + (S(34) - f.size) / 2, right, MUTED);
 }
 
 void tile(int x, int y, int w, int h, Color c) { gfx::fill(x, y, w, h, c, 235); }
@@ -111,7 +250,7 @@ int hint_width(gfx::Font &f, const std::string &s) {
 void page_header(const std::string &title) {
     gfx::fill(0, 0, gfx::W, 130, {6, 8, 12}, 150);
     gfx::rect(0, 129, gfx::W, 2, BLUE);
-    home::page_title(title, 70 + g_margin, 8 + g_margin / 2);
+    home::page_title(title, 94 + g_margin, 22 + g_margin / 2, gfx::brand_font());
 }
 
 void scrollbar(int x, int y, int h, int first, int visible, int total) {

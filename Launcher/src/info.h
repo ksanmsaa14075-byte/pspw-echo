@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Full-screen information pages opened from SETTINGS: changelog, legal, account (stub), about.
+// Full-screen information pages opened from HOME and SETTINGS: changelog, news, legal, account (stub), about.
 #pragma once
 namespace info {
-enum Screen { NONE, CHANGELOG, LEGAL, ACCOUNT, ABOUT };
+enum Screen { NONE, CHANGELOG, LEGAL, ACCOUNT, ABOUT, NEWS };
 void open(Screen s);
 bool active();
 void draw();                   // call after the tab content, before the job overlay

@@ -4,6 +4,7 @@
 #include "config.h"
 #include "gfx.h"
 #include "home.h"
+#include "mod_manager.h"
 #include "mods.h"
 #include "mods_panel.h"
 #include "net.h"
@@ -89,6 +90,7 @@ struct State {
     std::vector<mods::Installed> installed;
     std::vector<mods::Package> listing; // guarded by job exclusivity: written by a job, read when it is not running
     bool listing_loaded = false;
+    int updates = 0; // installed mods the listing has a newer version of
     bool verify_tls = false; // no CA bundle on the console: verification is opt-in
 } S;
 
@@ -97,6 +99,14 @@ void refresh() {
     S.plugin_ok = plugin::installed();
     S.plugin_declared = plugin::declared();
     S.installed = mods::installed();
+    S.updates = 0;
+    if (S.listing_loaded && !job.running)
+        for (auto &i : S.installed) {
+            mod_manager::Mod m;
+            m.folder = i.folder;
+            m.version = i.version;
+            S.updates += mod_manager::update_for(m, S.listing) != nullptr;
+        }
     mods_panel::refresh();
 }
 
@@ -180,11 +190,6 @@ void do_update_plugin() {
     });
 }
 
-void draw_settings() {
-    settings::draw(S.sel[T_SETTINGS], 80, 215, 1760, S.verify_tls);
-    gfx::text(gfx::small_font(), 80, 190, "Turn TLS verification off only if downloads fail with a certificate error.", DIM, BG);
-}
-
 void draw_job() {
     ui::scrim(200);
     std::string title, msg;
@@ -203,29 +208,43 @@ void draw_job() {
     ui::hint_text(gfx::small_font(), 500, 660, "CIRCLE: cancel", DIM, PANEL);
 }
 
+home::Info home_info() {
+    home::Info hi;
+    hi.game = S.game;
+    hi.plugin_ok = S.plugin_ok;
+    hi.plugin_declared = S.plugin_declared;
+    hi.mods_total = (int)S.installed.size();
+    for (auto &i : S.installed)
+        hi.mods_on += i.enabled;
+    hi.updates = S.updates;
+    hi.user = S.user;
+    hi.boot_error = S.boot_error;
+    hi.busy = job.running;
+    if (hi.busy) {
+        std::lock_guard<std::mutex> l(job.m);
+        hi.job_title = job.title;
+        hi.job_msg = job.msg;
+        hi.job_frac = job.frac;
+    }
+    return hi;
+}
+
+// The home screen shows a running job in its own tiles; every other page gets the overlay.
+bool home_shown() { return S.tab == T_HOME && !info::active(); }
+
 void draw_frame() {
-    const bool sub = S.tab != T_HOME || info::active();
+    const bool sub = !home_shown();
     gfx::begin(BG, sub);
     if (info::active()) {
         info::draw();
     } else {
         switch (S.tab) {
-        case T_HOME: {
-            home::Info hi;
-            hi.game = S.game;
-            hi.plugin_ok = S.plugin_ok;
-            hi.plugin_declared = S.plugin_declared;
-            hi.mods = (int)S.installed.size();
-            hi.user = S.user;
-            hi.boot_error = S.boot_error;
-            home::draw(S.sel[T_HOME], hi);
-            break;
-        }
+        case T_HOME: home::draw(S.sel[T_HOME], home_info()); break;
         case T_MODS: ui::page_header("MOD MANAGER"); mods_panel::draw(); break;
         case T_BROWSE: ui::page_header("GET MODS"); browse::draw(); break;
-        case T_SETTINGS: ui::page_header("SETTINGS"); draw_settings(); break;
+        case T_SETTINGS: settings::draw(S.verify_tls, S.plugin_ok); break;
         }
-        ui::hint_bar(S.tab == T_HOME     ? "UP/DOWN  Move      CROSS  Select      TRIANGLE  Refresh"
+        ui::hint_bar(S.tab == T_HOME     ? (job.running ? "CIRCLE  Cancel" : "D-PAD  Move      CROSS  Select      TRIANGLE  Refresh")
                      : S.tab == T_MODS   ? mods_panel::hint()
                      : S.tab == T_BROWSE ? browse::hint()
                                          : settings::hint());
@@ -239,7 +258,7 @@ void draw_frame() {
             gfx::text(gfx::body_font(), 104, 969, g_toast, TEXT, PANEL, 1710);
         }
     }
-    if (job.running)
+    if (job.running && !home_shown())
         draw_job();
     ui::draw_modal();
     gfx::present();
@@ -257,16 +276,16 @@ void activate_home() {
     switch (S.sel[T_HOME]) {
     case home::SETTINGS: go(T_SETTINGS); break;
     case home::MODS: go(T_MODS); break; // the game loads none until the plugin merges them (phase 2)
-    case home::UPDATE: do_update_plugin(); break;
-    default: S.game ? do_play() : do_install_game(); break;
+    case home::PLAY: S.game ? do_play() : do_install_game(); break;
+    default: info::open(home::opens(S.sel[T_HOME], home_info())); break;
     }
 }
 
 void on_button(unsigned b) {
     if (ui::modal_button(b))
         return;
-    if (job.running) {
-        if (b & ORBIS_PAD_BUTTON_CIRCLE)
+    if (job.running) { // CANCEL on the home screen's PLAY tile, CIRCLE anywhere
+        if ((b & ORBIS_PAD_BUTTON_CIRCLE) || (home_shown() && S.sel[T_HOME] == home::PLAY && (b & ORBIS_PAD_BUTTON_CROSS)))
             job.cancel = true;
         return;
     }
@@ -284,29 +303,26 @@ void on_button(unsigned b) {
         if (browse::can_leave() && (b & ORBIS_PAD_BUTTON_CIRCLE)) go(T_MODS);
         else browse::on_button(b);
         return;
-    case T_SETTINGS:
+    case T_SETTINGS: {
         if (b & ORBIS_PAD_BUTTON_CIRCLE) { go(T_HOME); return; }
-        break;
+        bool before = S.verify_tls;
+        if (settings::on_button(b, S.verify_tls) == settings::UPDATE_PLUGIN)
+            do_update_plugin();
+        if (before != S.verify_tls)
+            save_settings();
+        return;
+    }
     default: break;
     }
     int &sel = S.sel[S.tab];
-    if (b & ORBIS_PAD_BUTTON_UP) sel--;
-    if (b & ORBIS_PAD_BUTTON_DOWN) sel++;
     if (S.tab == T_HOME) {
-        sel = std::max(0, std::min(sel, (int)home::TILE_COUNT - 1));
+        sel = home::move(sel, b, home_info());
         if (b & ORBIS_PAD_BUTTON_CROSS) activate_home();
         if (b & ORBIS_PAD_BUTTON_TRIANGLE) { // refresh: rescan the console and re-read the update channel
             refresh();
             news::refresh();
         }
         return;
-    }
-    if (sel < 0) sel = 0;
-    if (b & ORBIS_PAD_BUTTON_CROSS) {
-        bool before = S.verify_tls;
-        settings::activate(sel, S.verify_tls);
-        if (before != S.verify_tls)
-            save_settings();
     }
 }
 

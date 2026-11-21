@@ -81,6 +81,9 @@ std::string content(const char *&title) {
     switch (g_screen) {
     case LEGAL: title = "LEGAL"; return kLegal;
     case ACCOUNT: title = "ACCOUNT"; return kAccount;
+    case NEWS:
+        title = "NEWS";
+        return d.announcement + (d.announcement_link.empty() ? "" : "\n\n" + d.announcement_link);
     case ABOUT: {
         title = "ABOUT";
         std::string s = "OrbiSkate Launcher " LAUNCHER_VERSION "\nGPL-3.0-or-later. Launch and install follow Itemzflow.\n\n";

@@ -14,6 +14,44 @@ const Color BG = {9, 11, 15}, PANEL = {26, 26, 26}, TILE = {45, 45, 47}, TILE_LI
 // Overscan / safe-area margin in pixels (0..100), persisted in /data/OrbiSkate/launcher_ui.txt. Header, hint bar,
 // toasts and dialogs use it; pages should position content from margin() instead of a literal 80.
 int margin();
+
+// The ReSkate launcher's design unit (its S()) at 1080p: its layouts are written for g_scale 1.
+inline int S(float v) { return (int)(v * 1.3f + 0.5f); }
+// Its colours with their alpha (gui_internal.h color::): tiles are translucent over the photo, pages are opaque.
+const Color CARD = {26, 26, 26}, CARD_GREY = {61, 62, 66}, PAGE = {14, 15, 18}, LINE = {255, 255, 255};
+constexpr int CARD_A = 240, LINE_A = 31; // color::outline = white @ 0.12
+
+// Pill with caption text; its height is badge_height().
+int badge_width(const std::string &label);
+int badge_height();
+void badge(int x, int y, const std::string &label, Color fill, Color ink, int fill_alpha = 255);
+// The controller's cursor: a white ring just outside x,y,w,h (the PC launcher's hovered outline).
+void focus_ring(int x, int y, int w, int h);
+// "It opens": an arrow pointing right whose tip is at (x, y).
+void arrow(int x, int y, Color c);
+enum Icon { ICON_CHECK, ICON_BUSY, ICON_FAIL, ICON_WARNING };
+void status_icon(int cx, int cy, Icon icon);
+// On/off switch, S(42) x S(22).
+constexpr int SWITCH_W = 55, SWITCH_H = 29;
+void draw_switch(int x, int y, bool on, bool focused);
+// Tick box, S(18) square.
+constexpr int TICK = 23;
+void tick_box(int x, int y, bool ticked, bool focused);
+// Joined segmented control part: place 0 = alone, 1 = first, 2 = middle, 3 = last. Returns its width.
+int segment_width(const std::string &label, const std::string &count);
+int segment(int x, int y, int tall, const std::string &label, const std::string &count, bool chosen, bool focused, int place);
+// A page tile (MY MODS, GET MODS ...): S(54) tall, blue when it is the page shown, with an optional count pill.
+constexpr int NAV_H = 70;
+void nav_tile(int x, int y, int w, const std::string &label, bool selected, bool focused, const std::string &count = "",
+              bool accent = false);
+// Three dots, for a row's menu.
+void more_dots(int x, int y, int size, bool focused);
+// A page that covers the home screen (settings_window / mods_window): opaque, its title top left, the page tiles
+// along the top from rail_x, content from content_top down to foot_y, the foot line above the hint bar.
+struct Page { int edge, top, right, rail_x, content_top, foot_y; };
+Page page(const std::string &title, int title_w);
+// Muted text at the right end of the foot (what build this is, the mod totals).
+void page_foot(const Page &p, const std::string &right);
 void set_margin(int px);
 void load();
 

@@ -21,8 +21,15 @@ Font &small_font();  // 22 px, SemiBold
 Font &body_font();   // 30 px, SemiBold
 Font &title_font();  // 48 px, ExtraBold
 Font &tile_font();   // 30 px, ExtraBold: tile headers
-Font &action_font(); // 52 px, ExtraBold: the PLAY tile
+Font &action_font(); // 64 px, ExtraBold: the PLAY tile
 Font &brand_font();  // 96 px, Permanent Marker: the wordmark
+// The ReSkate launcher's caption / bold / tile faces, at about 1.3x its 720p-ish design size.
+Font &caption_font(); // 18 px, SemiBold
+Font &bold_font();    // 24 px, ExtraBold
+Font &big_font();     // 40 px, ExtraBold
+Font &marker_font();  // 44 px, Permanent Marker: a page's title (S(34))
+// Baseline offset from the top of a line (ImGui places text by its top; text() by its baseline).
+int ascent(Font &f);
 
 // Decodes the background photo (JPEG/PNG) into two framebuffer-sized caches: lightly darkened (home) and darker
 // (sub pages), with a little spare around them for the slow pan. false: begin() falls back to a flat colour.
@@ -34,7 +41,22 @@ void rect(int x, int y, int w, int h, Color c);
 void fill(int x, int y, int w, int h, Color c, int alpha);
 // 3 px outline just outside x,y,w,h.
 void outline(int x, int y, int w, int h, Color c, int t = 3);
+// Shapes, anti-aliased across (ImGui's AddConvexPolyFilled / AddRectFilled rounded / AddCircleFilled / AddLine).
+// alpha 0..255. `xy`: n points as x,y pairs, convex.
+void poly(const float *xy, int n, Color c, int alpha = 255);
+// skate.'s hand-cut tile (skate_theme::rough_rect): a rectangle with slightly wobbling edges, `seed` picks the wobble.
+void rough_rect(int x, int y, int w, int h, Color c, unsigned seed, int alpha = 255);
+// corners: 1 = left ones rounded, 2 = right ones, 3 = all.
+void round_rect(int x, int y, int w, int h, int r, Color c, int alpha = 255, int corners = 3);
+void round_outline(int x, int y, int w, int h, int r, Color c, int alpha = 255, int t = 1);
+void circle(float cx, float cy, float r, Color c, int alpha = 255);
+void ring(float cx, float cy, float r, float t, Color c, int alpha = 255);
+void line(float x0, float y0, float x1, float y1, float thick, Color c, int alpha = 255);
+// The dry-brush scribble skate. draws over locked tiles (skate_theme::scribble).
+void scribble(int x, int y, int w, int h, unsigned seed);
 int text_width(Font &f, const std::string &s);
+// text() placed by the top of the line, as ImGui does.
+void text_top(Font &f, int x, int top, const std::string &s, Color fg, int max_w = 0);
 // Baseline at y. Truncated with "..." beyond max_w (0 = no limit). Anti-aliased over what is on screen (`bg` is unused,
 // kept so older call sites compile).
 void text(Font &f, int x, int y, const std::string &s, Color fg, Color bg, int max_w = 0);

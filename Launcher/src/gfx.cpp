@@ -34,7 +34,7 @@ namespace gfx {
 
 static Scene2D *g_scene;
 static int g_frame;
-static Font g_small, g_body, g_title, g_tile, g_action, g_brand;
+static Font g_small, g_body, g_title, g_tile, g_action, g_brand, g_caption, g_bold, g_big, g_marker;
 
 static inline uint32_t *raw_fb() { return (uint32_t *)g_scene->frameBuffers[g_scene->activeFrameBufferIdx]; }
 // All drawing (including alpha read-back) goes to ordinary cached memory; the video buffer is write-combined
@@ -65,17 +65,26 @@ bool init(const char *font_dir) {
     g_body.size = 30;
     g_title.size = 48;
     g_tile.size = 30;
-    g_action.size = 52;
+    g_action.size = 64;
     g_brand.size = 96;
+    g_caption.size = 18;
+    g_bold.size = 24;
+    g_big.size = 40;
+    g_marker.size = 44;
     // Missing font: keep going with the faces null (text() draws nothing) so the UI still shows and responds.
     bool ok = g_scene->InitFont(&g_small.face, semi.c_str(), g_small.size) &&
               g_scene->InitFont(&g_body.face, semi.c_str(), g_body.size) &&
               g_scene->InitFont(&g_title.face, bold.c_str(), g_title.size) &&
               g_scene->InitFont(&g_tile.face, bold.c_str(), g_tile.size) &&
               g_scene->InitFont(&g_action.face, bold.c_str(), g_action.size) &&
-              g_scene->InitFont(&g_brand.face, marker.c_str(), g_brand.size);
+              g_scene->InitFont(&g_brand.face, marker.c_str(), g_brand.size) &&
+              g_scene->InitFont(&g_caption.face, semi.c_str(), g_caption.size) &&
+              g_scene->InitFont(&g_bold.face, bold.c_str(), g_bold.size) &&
+              g_scene->InitFont(&g_big.face, bold.c_str(), g_big.size) &&
+              g_scene->InitFont(&g_marker.face, marker.c_str(), g_marker.size);
     if (!ok)
-        g_small.face = g_body.face = g_title.face = g_tile.face = g_action.face = g_brand.face = nullptr;
+        g_small.face = g_body.face = g_title.face = g_tile.face = g_action.face = g_brand.face = g_caption.face =
+            g_bold.face = g_big.face = g_marker.face = nullptr;
     return true;
 }
 
@@ -85,6 +94,11 @@ Font &title_font() { return g_title; }
 Font &tile_font() { return g_tile; }
 Font &action_font() { return g_action; }
 Font &brand_font() { return g_brand; }
+Font &caption_font() { return g_caption; }
+Font &bold_font() { return g_bold; }
+Font &big_font() { return g_big; }
+Font &marker_font() { return g_marker; }
+int ascent(Font &f) { return f.face ? (int)(f.face->size->metrics.ascender >> 6) : f.size; }
 
 // ---- background ----
 constexpr int PAN_X = 32, PAN_Y = 18; // spare pixels on each side for the slow pan
@@ -171,6 +185,170 @@ void outline(int x, int y, int w, int h, Color c, int t) {
     rect(x - t, y + h, w + 2 * t, t, c);
     rect(x - t, y, t, h, c);
     rect(x + w, y, t, h, c);
+}
+
+// ---- shapes (ImGui's draw list, in software) ----
+// One row's span [x0, x1) at alpha a (0..256), the end pixels by their coverage.
+static void span(int y, float x0, float x1, Color c, unsigned a) {
+    if (y < 0 || y >= H || x1 <= x0 || !a)
+        return;
+    x0 = std::max(x0, 0.0f);
+    x1 = std::min(x1, (float)W);
+    if (x1 <= x0)
+        return;
+    uint32_t *row = fb() + (size_t)y * W;
+    auto put = [&](int x, float cov) {
+        unsigned k = (unsigned)(a * cov);
+        if (!k) return;
+        uint32_t crb, cg;
+        premul(c, k, crb, cg);
+        row[x] = mix(row[x], crb, cg, k);
+    };
+    int i0 = (int)x0, i1 = (int)x1; // the pixels the ends fall in
+    if (i0 == i1) {
+        put(i0, x1 - x0);
+        return;
+    }
+    put(i0, (float)(i0 + 1) - x0);
+    uint32_t crb, cg;
+    premul(c, a, crb, cg);
+    for (int x = i0 + 1; x < i1; x++)
+        row[x] = mix(row[x], crb, cg, a);
+    if (i1 < W)
+        put(i1, x1 - (float)i1);
+}
+
+static unsigned alpha256(int alpha) {
+    alpha = std::max(0, std::min(255, alpha));
+    return (unsigned)alpha + (alpha >> 7);
+}
+
+void poly(const float *xy, int n, Color c, int alpha) {
+    if (n < 3)
+        return;
+    float y0 = xy[1], y1 = xy[1];
+    for (int i = 1; i < n; i++) {
+        y0 = std::min(y0, xy[2 * i + 1]);
+        y1 = std::max(y1, xy[2 * i + 1]);
+    }
+    unsigned a = alpha256(alpha);
+    for (int y = std::max(0, (int)floorf(y0)); y <= std::min(H - 1, (int)ceilf(y1)); y++) {
+        float sy = y + 0.5f, l = 1e9f, r = -1e9f;
+        for (int i = 0; i < n; i++) { // convex: the crossings of the row's centre give one span
+            float ax = xy[2 * i], ay = xy[2 * i + 1], bx = xy[2 * ((i + 1) % n)], by = xy[2 * ((i + 1) % n) + 1];
+            if ((ay <= sy) == (by <= sy))
+                continue;
+            float x = ax + (sy - ay) * (bx - ax) / (by - ay);
+            l = std::min(l, x);
+            r = std::max(r, x);
+        }
+        if (r > l)
+            span(y, l, r, c, a);
+    }
+}
+
+static float noise(unsigned n) { // skate_theme::noise
+    n = (n << 13) ^ n;
+    return (float)((n * (n * n * 15731u + 789221u) + 1376312589u) & 0x7fffffffu) / 2147483647.0f;
+}
+
+void rough_rect(int x, int y, int w, int h, Color c, unsigned seed, int alpha) {
+    static std::vector<float> pts;
+    pts.clear();
+    const float step = 13, wobble = 1.8f, ax = x, ay = y, bx = x + w, by = y + h;
+    unsigned k = seed * 977u;
+    auto jit = [&] { return (noise(++k) - 0.5f) * wobble; };
+    auto add = [&](float px, float py) { pts.push_back(px); pts.push_back(py); };
+    for (float px = ax; px < bx; px += step) add(px, ay + jit());
+    for (float py = ay; py < by; py += step) add(bx + jit(), py);
+    for (float px = bx; px > ax; px -= step) add(px, by + jit());
+    for (float py = by; py > ay; py -= step) add(ax + jit(), py);
+    poly(pts.data(), (int)pts.size() / 2, c, alpha);
+}
+
+// How far in from the side a rounded rectangle's edge is on row centre `fy` (0 outside the corners).
+static float corner_inset(float fy, float top, float bottom, float r) {
+    float d = fy < top + r ? top + r - fy : fy > bottom - r ? fy - (bottom - r) : 0;
+    return d > 0 ? r - sqrtf(std::max(0.0f, r * r - d * d)) : 0;
+}
+
+void round_rect(int x, int y, int w, int h, int r, Color c, int alpha, int corners) {
+    r = std::max(0, std::min(r, std::min(w, h) / 2));
+    unsigned a = alpha256(alpha);
+    for (int j = 0; j < h; j++) {
+        float in = corner_inset(y + j + 0.5f, (float)y, (float)(y + h), (float)r);
+        span(y + j, x + ((corners & 1) ? in : 0), x + w - ((corners & 2) ? in : 0), c, a);
+    }
+}
+
+void round_outline(int x, int y, int w, int h, int r, Color c, int alpha, int t) {
+    r = std::max(0, std::min(r, std::min(w, h) / 2));
+    unsigned a = alpha256(alpha);
+    const int ri = std::max(0, r - t);
+    for (int j = 0; j < h; j++) {
+        float fy = y + j + 0.5f, in = corner_inset(fy, (float)y, (float)(y + h), (float)r);
+        if (j < t || j >= h - t) {
+            span(y + j, x + in, x + w - in, c, a);
+            continue;
+        }
+        float ii = t + corner_inset(fy, (float)(y + t), (float)(y + h - t), (float)ri);
+        span(y + j, x + in, x + ii, c, a);
+        span(y + j, x + w - ii, x + w - in, c, a);
+    }
+}
+
+void circle(float cx, float cy, float r, Color c, int alpha) {
+    unsigned a = alpha256(alpha);
+    for (int y = (int)floorf(cy - r); y <= (int)ceilf(cy + r); y++) {
+        float d = y + 0.5f - cy;
+        if (fabsf(d) >= r)
+            continue;
+        float hw = sqrtf(r * r - d * d);
+        span(y, cx - hw, cx + hw, c, a);
+    }
+}
+
+void ring(float cx, float cy, float r, float t, Color c, int alpha) {
+    unsigned a = alpha256(alpha);
+    const float ri = r - t;
+    for (int y = (int)floorf(cy - r); y <= (int)ceilf(cy + r); y++) {
+        float d = y + 0.5f - cy;
+        if (fabsf(d) >= r)
+            continue;
+        float ho = sqrtf(r * r - d * d), hi = fabsf(d) < ri ? sqrtf(ri * ri - d * d) : 0;
+        if (hi <= 0)
+            span(y, cx - ho, cx + ho, c, a);
+        else {
+            span(y, cx - ho, cx - hi, c, a);
+            span(y, cx + hi, cx + ho, c, a);
+        }
+    }
+}
+
+void line(float x0, float y0, float x1, float y1, float t, Color c, int alpha) {
+    float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+    if (len <= 0)
+        return;
+    float nx = -dy / len * t * 0.5f, ny = dx / len * t * 0.5f;
+    const float q[] = {x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny};
+    poly(q, 4, c, alpha);
+}
+
+void scribble(int x, int y, int w, int h, unsigned seed) {
+    for (int stroke = 0; stroke < 3; stroke++) {
+        float px[15], py[15];
+        const float base = y + h * (0.45f + 0.12f * stroke), swing = std::min(21.0f, h * 0.3f);
+        for (int i = 0; i < 15; i++) {
+            px[i] = x + w * (0.08f + 0.84f * i / 14.0f);
+            py[i] = base + (i % 2 ? -1.0f : 1.0f) * swing * (0.6f + 0.4f * noise(seed * 31u + (unsigned)(i + stroke * 17)));
+        }
+        for (int i = 0; i + 1 < 15; i++)
+            line(px[i], py[i], px[i + 1], py[i + 1], 6.5f, {0, 0, 0}, 72);
+    }
+}
+
+void text_top(Font &f, int x, int top, const std::string &s, Color fg, int max_w) {
+    text(f, x, top + ascent(f), s, fg, fg, max_w);
 }
 
 // Printable ASCII only; any other byte is drawn as '?'.
