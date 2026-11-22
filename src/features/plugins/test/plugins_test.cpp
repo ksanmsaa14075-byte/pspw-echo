@@ -19,6 +19,7 @@ static std::string g_log, g_level;
 
 std::string plug::current_level() { return g_level; }
 void plug::install_game(Plugin &, lua_State *) {}
+void plug::game_tick() {}
 
 std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t, std::uint64_t) {
     std::ifstream in(path, std::ios::binary);

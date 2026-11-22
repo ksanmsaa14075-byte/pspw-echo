@@ -13,6 +13,8 @@ extern "C" {
 
 // Any thread: queues one command line for the next client tick. 0 if one is still waiting or the line is empty.
 int console_submit(const char *line);
+// Any thread: one line into the scrollback and the on-screen feed, as a command's output (a plugin's console.print).
+void console_print(const char *line);
 // Game thread, every client tick: runs the waiting command.
 void console_tick(void);
 // Any thread: the scrollback, oldest first. Returns how many lines were copied (at most `max`).

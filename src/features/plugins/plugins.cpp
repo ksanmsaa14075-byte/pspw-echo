@@ -720,6 +720,7 @@ extern "C" void plugins_tick(void) {
         const bool save = now >= next_save;
         if (save) next_save = now + 2000;
         level_tick();
+        game_tick();
         for (auto &p : g_plugins) {
             if (p->running) tick(*p, dt);
             if (save) save_storage(*p);

@@ -16,11 +16,15 @@ static volatile int g_feed_on;
 
 enum { kWipeout = 300 };
 static volatile int g_wipeout;
+static volatile uint32_t g_state;
 
 void rs_score_hud_note_state(uint32_t state) {
     // ponytail: every selector (no local-skater check, as no_bail.c); offline there is one skater
     g_wipeout = state == kWipeout;
+    g_state = state;
 }
+
+uint32_t rs_skater_physics_state(void) { return g_state; }
 
 // ---- Score HUD (game thread) ----
 

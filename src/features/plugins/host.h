@@ -47,6 +47,7 @@ struct Plugin {
     bool storage_loaded = false, storage_dirty = false;
     double files_second = 0;                     // the second reskate.files counts its calls in
     int file_calls = 0;
+    std::map<std::string, std::vector<double>> recent; // api_game.cpp: when each limited call was made, by kind
 };
 
 double now_ms();
@@ -99,6 +100,8 @@ rapidjson::Value lua_to_json(lua_State *L, int index, rapidjson::Document::Alloc
 void push_json(lua_State *L, const rapidjson::Value &value);
 void save_storage(Plugin &p);
 
-// api_game.cpp: the level being played ("" in menus), as level.current and level_loaded give it.
+// api_game.cpp: the level being played ("" in menus), as level.current and level_loaded give it; game_tick, before
+// the plugins' own tick, samples the skater (its speed comes from two ticks).
 std::string current_level();
+void game_tick();
 } // namespace plug

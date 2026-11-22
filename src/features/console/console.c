@@ -47,6 +47,8 @@ static void out(const char *fmt, ...) {
     chat_console_line(line, !strncmp(line, "error:", 6)); // the on-screen panel (chat feed), touchpad keyboard
 }
 
+void console_print(const char *line) { out("%s", line); }
+
 int console_submit(const char *line) {
     while (*line == ' ')
         line++;

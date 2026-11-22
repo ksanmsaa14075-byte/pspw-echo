@@ -24,6 +24,8 @@ void rs_score_hud(RsScoreHud *out);
 
 /* Physics thread, from the no_bail hook: the state the selector chose (300 is a wipeout, which breaks the trick watch). */
 void rs_score_hud_note_state(uint32_t state);
+/* Any thread: the last state noted (0 before the hook saw one): 200 and 201 are the air (ReSkate board_air_states). */
+uint32_t rs_skater_physics_state(void);
 
 /* Trick feed (trick_feed_hooks to hook, trick_feed to read): the score HUD's trick list as the game writes it.
  * kind: 'n' name, 's' side, 'l' landing, 'b' body spin, 'r' board spin, 'k' stance, 'm' modifier. */
