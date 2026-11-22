@@ -41,6 +41,8 @@ OBJS     += $(OBJDIR)/sqlite3.o
 # stay Sony's.
 MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmerge/vfs/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
+# Music mods (reskate-music.json), C++ with the merge's runtime: src/features/music/mod_music.cpp.
+OBJS     += $(OBJDIR)/features/music/mod_music.o
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
             -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
@@ -93,6 +95,10 @@ MMFLAGS  := --target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -Wall -Wno-un
             -isystem $(OO_PS4_TOOLCHAIN)/include -Isrc
 
 $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modmerge/*/*.h)
+	@mkdir -p $(dir $@)
+	$(CXX) $(MMFLAGS) -c $< -o $@
+
+$(OBJDIR)/features/music/mod_music.o: src/features/music/mod_music.cpp src/features/music/music.h Launcher/src/json.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
 

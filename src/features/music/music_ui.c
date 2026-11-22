@@ -101,6 +101,8 @@ typedef struct {
 typedef struct {
     char id[RS_TEXT];
     const char *name, *art; // RS_MUSIC_CACHE_PLAYLISTS display name and file, or 0
+    const char *const *order; // a mod playlist's songs in the mod's order (mod_music_playlists), or 0: sorted
+    int order_count;
 } Playlist;
 
 typedef struct {
@@ -370,6 +372,56 @@ static void add_cache_catalog(Catalog *c) {
            songs_with_art, matched, unmatched);
 }
 
+// ReSkate read_music_catalog's mod playlists (reskate-music.json, mod_music.cpp): each a name and the ids of songs the
+// mod adds, intersected with the registered songs. A playlist with none is not created.
+static void add_mod_catalog(Catalog *c) {
+    const ModMusicPlaylist *lists;
+    int n = mod_music_playlists(&lists), matched = 0, unmatched = 0, made = 0;
+    for (int k = 0; k < n; k++) {
+        int p = 0;
+        while (p < c->playlist_count && strcmp(c->playlists[p].id, lists[k].id))
+            p++;
+        for (int s = 0; s < lists[k].song_count; s++) {
+            Song *song = 0;
+            for (int i = 0; i < c->song_count && !song; i++)
+                song = strcmp(c->songs[i].id, lists[k].songs[s]) ? 0 : &c->songs[i];
+            if (!song) {
+                unmatched++;
+                continue;
+            }
+            matched++;
+            if (p == c->playlist_count) {
+                if (p == RS_MOST_PLAYLISTS || strlen(lists[k].id) >= RS_TEXT)
+                    break;
+                snprintf(c->playlists[c->playlist_count++].id, RS_TEXT, "%s", lists[k].id);
+                made++;
+            }
+            int seen = 0;
+            for (int m = 0; m < song->playlist_count; m++)
+                seen |= song->playlists[m] == p;
+            if (!seen && song->playlist_count < RS_SONG_PLAYLISTS && c->places < RS_MOST_PLACES) {
+                song->playlists[song->playlist_count++] = (uint16_t)p;
+                c->places++;
+            }
+        }
+        if (p < c->playlist_count) {
+            c->playlists[p].name = lists[k].name;
+            c->playlists[p].order = lists[k].songs;
+            c->playlists[p].order_count = lists[k].song_count;
+        }
+    }
+    if (n)
+        rs_log("OrbiSkate: music_ui: mods: %d playlist(s) declared, %d shown; %d song(s) matched, %d not registered", n,
+               made, matched, unmatched);
+}
+
+static int in_playlist(const Song *song, int p) {
+    for (int k = 0; k < song->playlist_count; k++)
+        if (song->playlists[k] == p)
+            return 1;
+    return 0;
+}
+
 static int song_order(const void *a, const void *b) { return strcmp(((const Song *)a)->id, ((const Song *)b)->id); }
 
 // The message blocks the game builds inline (playlist IDA 0x31197f9, song 0x3127419): control block, body, context
@@ -420,10 +472,20 @@ static size_t playlist_wire(Buf *out, const Catalog *c, int p) {
         wire_string(&pres, 11, url);
     wire_number(&pres, 12, 0);
     wire_string(out, 1, c->playlists[p].id);
-    for (int i = 0; i < c->song_count; i++) // sorted songs: sorted members
-        for (int k = 0; k < c->songs[i].playlist_count; k++)
-            if (c->songs[i].playlists[k] == p)
+    // A mod's playlist keeps its authored order (ReSkate), each member once; the others are in song order.
+    for (int s = 0; s < playlist->order_count; s++) {
+        int again = 0;
+        for (int e = 0; e < s && !again; e++)
+            again = !strcmp(playlist->order[e], playlist->order[s]);
+        for (int i = 0; !again && i < c->song_count; i++)
+            if (!strcmp(c->songs[i].id, playlist->order[s]) && in_playlist(&c->songs[i], p)) {
                 wire_string(out, 2, c->songs[i].id);
+                break;
+            }
+    }
+    for (int i = 0; !playlist->order && i < c->song_count; i++) // sorted songs: sorted members
+        if (in_playlist(&c->songs[i], p))
+            wire_string(out, 2, c->songs[i].id);
     wire_number(out, 3, 1);
     wire_bytes(out, 10, pres.p, pres.len);
     return pres.ok && out->ok ? out->len : 0;
@@ -506,6 +568,7 @@ void music_ui_tick(void) {
     int published = 0;
     if (read > 0 && songs && playlists) {
         add_cache_catalog(&c);
+        add_mod_catalog(&c);
         add_local_tracks(&c);
         qsort(c.songs, (size_t)c.song_count, sizeof(Song), song_order);
         published = publish_catalog(manager, &c, songs, playlists);

@@ -18,6 +18,15 @@ int music_service_probe_start(void);
 
 #define RS_MUSIC_DIR "/data/OrbiSkate/music"
 
+// Music mods (mod_music.cpp): the playlists the enabled mods declare in reskate-music.json, read once on the first call
+// (game thread). `songs` are "artist - title" ids in the mod's order. The strings live as long as the plugin.
+typedef struct {
+    const char *id, *name; // id "mod:<mod folder>:<name>"
+    const char *const *songs;
+    int song_count;
+} ModMusicPlaylist;
+int mod_music_playlists(const ModMusicPlaylist **out);
+
 int music_enabled(void);
 void music_set_enabled(int on); // saved; off stops the playback
 int music_track_count(void);
