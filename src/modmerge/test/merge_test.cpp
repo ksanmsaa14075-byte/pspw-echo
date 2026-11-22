@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Host check of the PS4 mod merge (src/modmerge/vfs/merge.cpp) on the console's own files, read over GoldHEN's FTP:
+// /app0/Data from the game's sandbox, the mods from /data/OrbiSkate/mods. `mirror` holds a copy of the mods folder
+// with at least mods.json and the mods' .toc files (directories are walked locally); a file missing there is read from
+// the console. Oodle is ooz's (tools/ooz/libooz.so). The patch written to `out` is then read back: every bundle that
+// points into a patch archive must have its manifest there, each entry's sha1 that of its stored bytes, and each
+// merged EBX must read.
+//   make modmerge-merge-test MIRROR=<dir> OUT=<empty dir> [PS4_IP=...]
+#include "modmerge/resource/binary_bundle.h"
+#include "modmerge/resource/cas_codec.h"
+#include "modmerge/resource/ebx_document.h"
+#include "modmerge/resource/toc.h"
+#include "modmerge/vfs/io.h"
+#include "modmerge/vfs/merge.h"
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dlfcn.h>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+namespace fb = dingosdk::frostbite;
+
+static std::string g_mirror, g_ftp;
+
+static std::string remote(const std::string &path) {
+    if (path.rfind("/app0/", 0) == 0) return g_ftp + "/mnt/sandbox/CUSA37423_000" + path;
+    if (path.rfind(g_mirror, 0) == 0) return g_ftp + "/data/OrbiSkate/mods" + path.substr(g_mirror.size());
+    return {};
+}
+
+void mm::log(const char *fmt, ...) {
+    va_list a;
+    va_start(a, fmt);
+    std::vprintf(fmt, a);
+    va_end(a);
+    std::putchar('\n');
+}
+
+std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offset, std::uint64_t size) {
+    std::vector<char> c;
+    if (fs::exists(path)) {
+        std::ifstream in(path, std::ios::binary);
+        c.assign(std::istreambuf_iterator<char>(in), {});
+        if (size) {
+            if (offset + size > c.size()) throw std::runtime_error("short read in " + path);
+            c = std::vector<char>(c.begin() + offset, c.begin() + offset + size);
+        }
+    } else {
+        const auto url = remote(path);
+        if (url.empty()) throw std::runtime_error("cannot open " + path);
+        std::string cmd = "curl -sf ";
+        if (size) cmd += "-r " + std::to_string(offset) + "-" + std::to_string(offset + size - 1) + " ";
+        FILE *p = popen((cmd + "'" + url + "'").c_str(), "r");
+        char buf[65536];
+        for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, p)) > 0;) c.insert(c.end(), buf, buf + n);
+        if (pclose(p) != 0 || (size && c.size() != size)) throw std::runtime_error("cannot read " + url);
+    }
+    return {reinterpret_cast<std::byte *>(c.data()), reinterpret_cast<std::byte *>(c.data()) + c.size()};
+}
+
+bool mm::file_exists(const std::string &path) {
+    if (fs::exists(path)) return true;
+    const auto url = remote(path);
+    return !url.empty() && std::system(("curl -sfI '" + url + "' >/dev/null").c_str()) == 0;
+}
+
+void mm::write_file(const std::string &path, std::span<const std::byte> data) {
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    if (!out) throw std::runtime_error("cannot write " + path);
+}
+
+using Ooz = int (*)(const void *, int, void *, std::size_t, int, int, int, void *, std::size_t, void *, void *, void *,
+                    std::size_t, int);
+static Ooz g_ooz;
+static std::int64_t ooz(const void *a, std::int64_t b, void *c, std::int64_t d, int e, int f, int g, void *h,
+                        std::int64_t i, void *j, void *k, void *l, std::int64_t m, int n) {
+    return g_ooz(a, static_cast<int>(b), c, static_cast<std::size_t>(d), e, f, g, h, static_cast<std::size_t>(i), j, k, l,
+                 static_cast<std::size_t>(m), n);
+}
+
+// Every bundle of the written TOCs that points into the patch.
+static int check(const std::string &out) {
+    int failed = 0, bundles = 0, ebx = 0;
+    for (const auto &e : fs::recursive_directory_iterator(out + "/Gen4b")) {
+        if (e.path().extension() != ".toc") continue;
+        const auto toc = fb::read_toc(mm::read_file(e.path().string()));
+        const auto rel = fs::relative(e.path(), out + "/Gen4b").generic_string();
+        for (const auto &b : toc.bundles) {
+            const auto region = fb::read_bundle_region(b.region);
+            if (region.files.empty() || !region.files[0].location.patch) continue;
+            ++bundles;
+            // The patch archive of the manifest's install chunk: the only cas file in its folder under `out`.
+            const auto archive_of = [&](const fb::BundleFileInfo &f) {
+                for (const auto &c : fs::recursive_directory_iterator(out + "/Gen4b"))
+                    if (c.path().filename() == "cas_" + std::string(f.location.archive < 10 ? "0" : "") +
+                                                       std::to_string(f.location.archive) + ".cas")
+                        return mm::read_file(c.path().string(), f.offset, f.size);
+                throw std::runtime_error("no patch archive " + std::to_string(f.location.archive));
+            };
+            const auto raw = archive_of(region.files[0]);
+            const auto m = fb::read_binary_bundle(raw);
+            for (std::size_t k = 0; k < m.ebx.size(); ++k) {
+                const auto &f = region.files[1 + k];
+                if (!f.location.patch) continue;
+                const auto stored = archive_of(f);
+                const auto bytes = fb::decode_cas(stored);
+                const bool ok = mm::vfs::sha1(stored) == m.ebx[k].sha1 && bytes.size() == m.ebx[k].originalSize;
+                (void)fb::ebx::read_document(bytes);
+                ++ebx;
+                if (!ok) {
+                    ++failed;
+                    std::printf("%s %s: sha1 or size does not match the manifest\n", rel.c_str(), m.ebx[k].name.c_str());
+                }
+            }
+        }
+    }
+    std::printf("check: %d bundles in the patch, %d merged EBX read back, %d failed\n", bundles, ebx, failed);
+    return failed;
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) {
+        std::fprintf(stderr, "usage: %s <mods mirror> <out> <ps4 ip>\n", argv[0]);
+        return 2;
+    }
+    const std::string abc = "abc";
+    const auto d = mm::vfs::sha1({reinterpret_cast<const std::byte *>(abc.data()), abc.size()});
+    const unsigned char want[20]{0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e,
+                                 0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d};
+    if (std::memcmp(d.bytes.data(), want, 20)) return std::puts("sha1 wrong"), 1;
+    g_mirror = fs::absolute(argv[1]).lexically_normal().string();
+    if (!g_mirror.empty() && g_mirror.back() == '/') g_mirror.pop_back();
+    g_ftp = std::string("ftp://") + argv[3] + ":2121";
+    void *lib = dlopen("tools/ooz/libooz.so", RTLD_NOW);
+    if (!lib || !(g_ooz = reinterpret_cast<Ooz>(dlsym(lib, "Ooz_Decompress")))) return std::puts("no libooz"), 1;
+    fb::set_oodle_decompress(ooz);
+    try {
+        std::printf("stamp %s\n", mm::vfs::stamp(g_mirror, "host").c_str());
+        if (!mm::vfs::merge("/app0/Data", g_mirror, argv[2])) return std::puts("nothing merged"), 0;
+        return check(argv[2]) != 0;
+    } catch (const std::exception &e) {
+        std::printf("merge failed: %s\n", e.what());
+        return 1;
+    }
+}

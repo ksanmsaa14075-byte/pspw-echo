@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The mod merge on PS4, a reduced port of ReSkate Engine/Vfs/mod_merge*.cpp. Only EBX edits of assets the PS4 game
+// already has come across: a PC mod's textures, meshes, shaders and other resources are PC data, and the assets it adds
+// are left out (both counted in the log). The result is a Patch layer: layout.toc, the changed superbundle TOCs and one
+// new archive per install chunk, in raw CAS blocks.
+#pragma once
+#include "modmerge/resource/binary_io.h"
+#include <span>
+#include <string>
+
+namespace mm::vfs {
+
+namespace fb = dingosdk::frostbite;
+
+[[nodiscard]] fb::Sha1 sha1(std::span<const std::byte> bytes);
+
+// `data` is the game's Data folder (layout.toc, Gen4b/), `mods` the folder holding mods.json and the mods, `out` an
+// empty folder the patch is written to (layout.toc, Gen4b/...). Returns false when no mod changes anything, with
+// nothing written. Throws std::exception on any failure; `out` may then hold part of a patch.
+bool merge(const std::string &data, const std::string &mods, const std::string &out);
+
+// What decides whether the last merge still holds: the plugin version, mods.json and every mod file's path, size and
+// time. Throws when mods.json cannot be read.
+[[nodiscard]] std::string stamp(const std::string &mods, const char *version);
+
+} // namespace mm::vfs

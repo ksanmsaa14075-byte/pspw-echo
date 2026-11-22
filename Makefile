@@ -39,7 +39,7 @@ OBJS     += $(OBJDIR)/sqlite3.o
 # Mod merge (src/modmerge/, port of ReSkate's merge): C++20 with exceptions and RTTI, std::filesystem. Static libc++
 # (the system runtime is Sony's, not libc++), see LDFLAGS and notes/re/mods_toolchain_cpp.md. malloc, stat, readdir...
 # stay Sony's.
-MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp)
+MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmerge/vfs/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
@@ -57,7 +57,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test modmerge-ebx-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -132,6 +132,14 @@ modmerge-ebx-test:
 	@mkdir -p build/host
 	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp -o build/host/ebx_test
 	build/host/ebx_test $(EBX)
+
+# Host check of the whole merge on the console's game files and mods, read over FTP (src/modmerge/test/merge_test.cpp):
+# make modmerge-merge-test MIRROR=<copy of mods.json and the mods' .toc> OUT=<empty dir> [PS4_IP=...]
+modmerge-merge-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O1 -g -Isrc src/modmerge/test/merge_test.cpp src/modmerge/vfs/*.cpp src/modmerge/resource/*.cpp -ldl \
+	    -o build/host/merge_test
+	build/host/merge_test $(MIRROR) $(OUT) $(PS4_IP)
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.

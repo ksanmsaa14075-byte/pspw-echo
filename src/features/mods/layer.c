@@ -7,6 +7,7 @@
 
 #include "core/common.h"
 #include "features/mods/layer.h"
+#include "modmerge/modmerge.h"
 
 // Observe-only (notes/re/mods_vfs_exists.md): the game's VFS file-exists test, which the layer code runs on every
 // layer's files (sub_7C8A8D0) without opening them, so the open trace never sees what it looks for. Logs the first
@@ -86,8 +87,15 @@ static uint64_t layer_prefix_moved(uint64_t manager, uint8_t *set, int kind, uin
     uint64_t (*original)(uint64_t, uint8_t *, int, uint64_t) =
         (uint64_t (*)(uint64_t, uint8_t *, int, uint64_t))g_prefix_detour.StubPtr;
     uint8_t *text = set + 40;
-    if (kind == 2 && !g_prefix_mode)
+    if (kind == 2 && !g_prefix_mode) {
+        g_prefix_mode = 2; // set first: the merge must not run twice if the game asks again meanwhile
+        void *oodle = (void *)checked_function("oodle_lz_decompress");
+        if (oodle)
+            modmerge_run(oodle); // writes MODS_ROOT/patch/ when the mods changed; the game waits
+        else
+            rs_log("OrbiSkate: mods layer: no Oodle decoder, mods not merged");
         g_prefix_mode = mount_mods() ? 1 : 2;
+    }
     if (kind == 2 && g_prefix_mode == 1 && set && readable((uintptr_t)text, 16, NULL, NULL)) {
         const char *now = (text[15] & 0x80) ? *(const char **)(void *)text : (const char *)text;
         char seen[64] = "";

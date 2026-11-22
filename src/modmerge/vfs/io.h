@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// File access of the merge. The plugin's definitions (src/modmerge/run.cpp) use kernel calls: std::ifstream crashed the
+// game in Sony's fclose (2026-11-21). The host check (src/modmerge/test/merge_test.cpp) has its own.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace mm {
+void log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+// Throws std::runtime_error when the file cannot be opened or read. size 0 reads to the end.
+std::vector<std::byte> read_file(const std::string &path, std::uint64_t offset = 0, std::uint64_t size = 0);
+bool file_exists(const std::string &path);
+// Creates or truncates. The parent directory must exist. Throws on failure.
+void write_file(const std::string &path, std::span<const std::byte> data);
+} // namespace mm

@@ -2,7 +2,6 @@
 
 #include "core/common.h"
 #include "features/assets/game_textures.h"
-#include "modmerge/modmerge.h"
 #include "features/console/console.h"
 #include "features/multiplayer/nametags.h"
 #include "features/multiplayer/spectate.h"
@@ -167,9 +166,6 @@ static void on_client_tick(uint64_t client) {
         static int textures_started;
         if (!textures_started++) {
             game_textures_start();
-            void *oodle = (void *)checked_function("oodle_lz_decompress");
-            if (oodle)
-                modmerge_cas_selftest_start(oodle);
         }
     }
     if (state == 13 && !on_splash && !g_trace_on && cfg_enabled("expr_trace")) {

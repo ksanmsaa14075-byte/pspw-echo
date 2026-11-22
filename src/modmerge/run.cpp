@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The mod merge at boot (src/modmerge/vfs/merge.cpp) and the plugin's file access for it (vfs/io.h). The result is
+// /data/OrbiSkate/mods/patch/, which the mods layer (src/features/mods/layer.c) mounts as the game's Patch layer.
+// patch.stamp says what it was made from: "patch\n<stamp>" (patch/ holds it) or "none\n<stamp>" (no mod changes
+// anything). A merge runs only when the stamp differs.
+#include "core/version.h"
+#include "modmerge/compat.h"
+#include "modmerge/modmerge.h"
+#include "modmerge/resource/cas_codec.h"
+#include "modmerge/vfs/io.h"
+#include "modmerge/vfs/merge.h"
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+
+extern "C" void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" int sceKernelOpen(const char *path, int flags, int mode);
+extern "C" long sceKernelLseek(int fd, long offset, int whence);
+extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
+extern "C" long sceKernelWrite(int fd, const void *buf, unsigned long size);
+extern "C" int sceKernelClose(int fd);
+extern "C" unsigned long sceKernelGetProcessTime(void); // microseconds
+extern "C" int malloc_stats_fast(void *stats);
+extern "C" int sceKernelAvailableFlexibleMemorySize(unsigned long *size);
+extern "C" bool mm_heap_init(void);
+extern "C" bool mm_heap_stats(unsigned long long out[4]);
+extern "C" int scePthreadAttrInit(void **attr);
+extern "C" int scePthreadAttrSetstacksize(void **attr, unsigned long size);
+extern "C" int scePthreadAttrDestroy(void **attr);
+extern "C" int scePthreadCreate(void **thread, void **attr, void *(*fn)(void *), void *arg, const char *name);
+extern "C" int scePthreadJoin(void *thread, void **ret);
+
+namespace fs = std::filesystem;
+namespace fb = dingosdk::frostbite;
+
+void mm::log(const char *fmt, ...) {
+    char line[768];
+    va_list a;
+    va_start(a, fmt);
+    std::vsnprintf(line, sizeof line, fmt, a);
+    va_end(a);
+    rs_log("%s", line);
+}
+
+// Kernel calls, not std::ifstream: the ifstream build crashed the game in Sony's fclose under it after a few thousand
+// reads (2026-11-21, signal 10 in libc from ~basic_filebuf).
+std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offset, std::uint64_t size) {
+    const int fd = sceKernelOpen(path.c_str(), 0, 0);
+    if (fd < 0) throw std::runtime_error("cannot open " + path);
+    if (!size) {
+        const long end = sceKernelLseek(fd, 0, 2 /* SEEK_END */);
+        size = end > static_cast<long>(offset) ? static_cast<std::uint64_t>(end) - offset : 0;
+    }
+    std::vector<std::byte> data(size);
+    std::uint64_t done = 0;
+    while (done < size) {
+        const auto n = static_cast<std::int64_t>(sceKernelPread(fd, data.data() + done, size - done, offset + done));
+        if (n <= 0) break;
+        done += static_cast<std::uint64_t>(n);
+    }
+    sceKernelClose(fd);
+    if (done != size) throw std::runtime_error("short read in " + path);
+    return data;
+}
+
+bool mm::file_exists(const std::string &path) {
+    std::error_code ec;
+    return fs::is_regular_file(path, ec);
+}
+
+void mm::write_file(const std::string &path, std::span<const std::byte> data) {
+    const int fd = sceKernelOpen(path.c_str(), 0x1 | 0x200 | 0x400 /* O_WRONLY | O_CREAT | O_TRUNC */, 0644);
+    if (fd < 0) throw std::runtime_error("cannot create " + path);
+    std::size_t done = 0;
+    while (done < data.size()) {
+        const long n = sceKernelWrite(fd, data.data() + done, data.size() - done);
+        if (n <= 0) break;
+        done += static_cast<std::size_t>(n);
+    }
+    sceKernelClose(fd);
+    if (done != data.size()) throw std::runtime_error("short write in " + path);
+}
+
+namespace {
+constexpr const char *kMods = "/data/OrbiSkate/mods";
+
+// SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
+void log_memory() {
+    alignas(8) unsigned char raw[256] = {};
+    raw[0] = 40;
+    raw[2] = 1;
+    unsigned long flexible = 0;
+    const int heap = malloc_stats_fast(raw);
+    const int flex = sceKernelAvailableFlexibleMemorySize(&flexible);
+    std::uint64_t m[4];
+    std::memcpy(m, raw + 8, sizeof m);
+    unsigned long long h[4] = {};
+    mm_heap_stats(h);
+    rs_log("OrbiSkate: modmerge: memory: libc heap rc %d in use %llu KiB (max %llu); flexible left rc %d %lu KiB; "
+           "merge heap in use %llu KiB (max %llu)", heap, (unsigned long long)(m[3] >> 10),
+           (unsigned long long)(m[2] >> 10), flex, flexible >> 10, h[3] >> 10, h[2] >> 10);
+}
+
+std::string read_text(const std::string &path) {
+    try {
+        const auto b = mm::read_file(path);
+        return {reinterpret_cast<const char *>(b.data()), b.size()};
+    } catch (const std::exception &) {
+        return {};
+    }
+}
+
+void write_text(const std::string &path, const std::string &text) {
+    mm::write_file(path, {reinterpret_cast<const std::byte *>(text.data()), text.size()});
+}
+
+void run() {
+    const std::string root = kMods, patch = root + "/patch", fresh = root + "/patch.new", stamp_file = root + "/patch.stamp";
+    std::error_code ec;
+    try {
+        if (!mm::file_exists(root + "/mods.json")) {
+            if (fs::exists(patch, ec) || fs::exists(stamp_file, ec)) {
+                fs::remove_all(patch, ec);
+                fs::remove(stamp_file, ec);
+                rs_log("OrbiSkate: modmerge: no mods.json, the last patch is removed");
+            }
+            return;
+        }
+        const auto stamp = mm::vfs::stamp(root, RS_VERSION);
+        const auto last = read_text(stamp_file);
+        if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
+            rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
+                   last[0] == 'p' ? "patch kept" : "no patch");
+            return;
+        }
+        rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
+        fs::remove(stamp_file, ec);
+        fs::remove_all(fresh, ec);
+        fs::create_directories(fresh);
+        const unsigned long start = sceKernelGetProcessTime();
+        const bool changed = mm::vfs::merge("/app0/Data", root, fresh);
+        fs::remove_all(patch, ec);
+        if (changed)
+            fs::rename(fresh, patch);
+        else
+            fs::remove_all(fresh, ec);
+        write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
+        rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch",
+               (sceKernelGetProcessTime() - start) / 1000);
+    } catch (const std::exception &e) {
+        rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
+        fs::remove_all(fresh, ec);
+        fs::remove_all(patch, ec);
+        fs::remove(stamp_file, ec);
+    } catch (...) {
+        rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
+        fs::remove_all(fresh, ec);
+        fs::remove_all(patch, ec);
+        fs::remove(stamp_file, ec);
+    }
+}
+
+void *worker(void *) {
+    const mm::ExactFloats exact;
+    run();
+    log_memory();
+    return nullptr;
+}
+} // namespace
+
+// 4 MiB stack: EBX reading recurses up to 128 nested types, and a stack overflow kills the game without a log line
+// (the crash handler has no alternate stack); 512 KiB crashed the game in the EBX pass (2026-11-21).
+extern "C" void modmerge_run(void *oodle) {
+    fb::set_oodle_decompress(reinterpret_cast<fb::OodleDecompress>(oodle));
+    if (!mm_heap_init()) {
+        rs_log("OrbiSkate: modmerge: no heap of its own, no merge (the game's libc heap is too small)");
+        return;
+    }
+    void *attr = nullptr, *thread = nullptr;
+    scePthreadAttrInit(&attr);
+    scePthreadAttrSetstacksize(&attr, 4ul * 1024 * 1024);
+    const int rc = scePthreadCreate(&thread, &attr, worker, nullptr, "modmerge");
+    scePthreadAttrDestroy(&attr);
+    if (rc != 0) {
+        rs_log("OrbiSkate: modmerge: thread not started (0x%x), no merge", rc);
+        return;
+    }
+    scePthreadJoin(thread, nullptr);
+}

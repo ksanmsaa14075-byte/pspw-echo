@@ -7,9 +7,10 @@ extern "C" {
 #endif
 void modmerge_init(void);     // plugin_load, first: runs the C++ global constructors if the loader did not
 void modmerge_selftest(void); // logs whether exceptions and std::filesystem work in the plugin
-// client_tick, once in a level: a thread reads and rewrites the EBX of the game's globals.toc, decoded with the
-// eboot's Oodle (`oodle`, already byte-checked), with file reads and buffers of its own only.
-void modmerge_cas_selftest_start(void *oodle);
+// Layout bootstrap, on the game's thread before the Patch layer is looked for: merges the mods of
+// /data/OrbiSkate/mods/mods.json into mods/patch/ when they changed since the last merge, on a thread of its own the
+// caller waits for. `oodle` is the eboot's decoder, already byte-checked.
+void modmerge_run(void *oodle);
 #ifdef __cplusplus
 }
 #endif
