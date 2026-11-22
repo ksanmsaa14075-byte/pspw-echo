@@ -62,7 +62,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-levels-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -152,6 +152,12 @@ modmerge-ebx-test: $(GNM_HOST)
 	@mkdir -p build/host
 	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -o build/host/ebx_test
 	build/host/ebx_test $(EBX)
+
+# Host check of the reskate-levels.json reader (src/modmerge/test/levels_test.cpp): make modmerge-levels-test
+modmerge-levels-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O1 -g -Wall -Isrc src/modmerge/test/levels_test.cpp src/modmerge/vfs/levels.cpp -o build/host/levels_test
+	build/host/levels_test
 
 # Host check of the whole merge on the console's game files and mods, read over FTP (src/modmerge/test/merge_test.cpp):
 # make modmerge-merge-test MIRROR=<copy of mods.json and the mods' .toc> OUT=<empty dir> [PS4_IP=...]
