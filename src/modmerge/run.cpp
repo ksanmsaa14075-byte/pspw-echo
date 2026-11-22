@@ -17,6 +17,7 @@
 #include <string>
 
 extern "C" void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern "C" void rs_notify(const char *message);
 extern "C" int sceKernelOpen(const char *path, int flags, int mode);
 extern "C" long sceKernelLseek(int fd, long offset, int whence);
 extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
@@ -137,6 +138,7 @@ void run() {
             return;
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
+        rs_notify("Mods changed: merging them\nThe game starts once it is done");
         fs::remove(stamp_file, ec);
         fs::remove_all(fresh, ec);
         fs::create_directories(fresh);
@@ -148,15 +150,21 @@ void run() {
         else
             fs::remove_all(fresh, ec);
         write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
-        rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch",
-               (sceKernelGetProcessTime() - start) / 1000);
+        const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
+        rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
+        char text[128];
+        std::snprintf(text, sizeof text, changed ? "Mods merged in %lu s" : "Mods merged in %lu s\nNothing the PS4 game can use",
+                      (ms + 999) / 1000);
+        rs_notify(text);
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
+        rs_notify("Mod merge failed\nPlaying without mods");
         fs::remove_all(fresh, ec);
         fs::remove_all(patch, ec);
         fs::remove(stamp_file, ec);
     } catch (...) {
         rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
+        rs_notify("Mod merge failed\nPlaying without mods");
         fs::remove_all(fresh, ec);
         fs::remove_all(patch, ec);
         fs::remove(stamp_file, ec);
