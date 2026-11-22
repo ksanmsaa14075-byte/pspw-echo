@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mod merge on PS4, a reduced port of ReSkate Engine/Vfs/mod_merge*.cpp. Only EBX edits of assets the PS4 game
-// already has come across: a PC mod's textures, meshes, shaders and other resources are PC data, and the assets it adds
-// are left out (both counted in the log). The result is a Patch layer: layout.toc, the changed superbundle TOCs and one
-// new archive per install chunk, in raw CAS blocks.
+// already has come across, with the textures, meshes, Lua and chunks the plugin converts; other PC resources are left
+// out (counted in the log). A mod's own superbundle (a map's level) is written whole as a new TOC and registered in
+// layout.toc, its references to the game's files taken from the PS4 superbundles. The result is a Patch layer:
+// layout.toc, the changed and new superbundle TOCs and one new archive per install chunk, in raw CAS blocks.
 #pragma once
 #include "modmerge/resource/binary_io.h"
 #include <span>

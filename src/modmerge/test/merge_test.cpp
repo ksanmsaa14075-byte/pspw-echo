@@ -5,7 +5,9 @@
 // the console. Oodle is ooz's (tools/ooz/libooz.so). The patch written to `out` is then read back: every bundle that
 // points into a patch archive must have its manifest there, each entry's sha1 that of its stored bytes, and each
 // merged EBX must read.
-//   make modmerge-merge-test MIRROR=<dir> OUT=<empty dir> [PS4_IP=...]
+// DATA=<dir> reads the game's files from a local copy instead (layout.toc and Gen4b/ TOCs; what it lacks, such as
+// the cas files, fails to read).
+//   make modmerge-merge-test MIRROR=<dir> OUT=<empty dir> [PS4_IP=...] [DATA=<dir>]
 #include "modmerge/resource/binary_bundle.h"
 #include "modmerge/resource/cas_codec.h"
 #include "modmerge/resource/ebx_document.h"
@@ -21,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -52,11 +55,11 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
     std::vector<char> c;
     if (fs::exists(path)) {
         std::ifstream in(path, std::ios::binary);
-        c.assign(std::istreambuf_iterator<char>(in), {});
         if (size) {
-            if (offset + size > c.size()) throw std::runtime_error("short read in " + path);
-            c = std::vector<char>(c.begin() + offset, c.begin() + offset + size);
-        }
+            c.resize(size);
+            if (!in.seekg(offset).read(c.data(), size)) throw std::runtime_error("short read in " + path);
+        } else
+            c.assign(std::istreambuf_iterator<char>(in), {});
     } else {
         const auto url = remote(path);
         if (url.empty()) throw std::runtime_error("cannot open " + path);
@@ -100,17 +103,31 @@ static std::int64_t ooz(const void *a, std::int64_t b, void *c, std::int64_t d, 
 // Every bundle of the written TOCs that points into the patch.
 static int check(const std::string &out) {
     int failed = 0, bundles = 0, ebx = 0, resources = 0, chunks = 0, toc_chunks = 0;
+    // install chunk -> its package folder, from the written layout.toc (persistentIndex and name)
+    std::map<std::uint32_t, std::string> dirs;
+    const auto raw = mm::read_file(out + "/layout.toc");
+    const auto layout = ndb::read({reinterpret_cast<const unsigned char *>(raw.data()) + ndb::envelope_size,
+                                   raw.size() - ndb::envelope_size}, "layout.toc", nullptr, {.unique_fields = false});
+    if (const auto *m = layout.field("installManifest"); m && m->field("installChunks"))
+        for (const auto &c : m->field("installChunks")->children) {
+            const auto *name = c.field("name");
+            const auto *index = c.field("persistentIndex");
+            if (!name || !index || index->payload().size() != 4) continue;
+            const auto v = index->payload();
+            dirs.emplace(v[0] | (v[1] << 8) | (v[2] << 16) | (static_cast<std::uint32_t>(v[3]) << 24), name->text);
+        }
     for (const auto &e : fs::recursive_directory_iterator(out + "/Gen4b")) {
         if (e.path().extension() != ".toc") continue;
         const auto toc = fb::read_toc(mm::read_file(e.path().string()));
         const auto rel = fs::relative(e.path(), out + "/Gen4b").generic_string();
-        // The patch archive of the manifest's install chunk: the only cas file in its folder under `out`.
+        // The patch archive of the file's install chunk, in that chunk's folder under `out`.
         const auto archive_of = [&](const fb::BundleFileInfo &f) {
-            for (const auto &c : fs::recursive_directory_iterator(out + "/Gen4b"))
-                if (c.path().filename() == "cas_" + std::string(f.location.archive < 10 ? "0" : "") +
-                                                   std::to_string(f.location.archive) + ".cas")
-                    return mm::read_file(c.path().string(), f.offset, f.size);
-            throw std::runtime_error("no patch archive " + std::to_string(f.location.archive));
+            const auto dir = dirs.find(f.location.installChunk);
+            if (dir == dirs.end())
+                throw std::runtime_error("install chunk " + std::to_string(f.location.installChunk) + " has no folder");
+            return mm::read_file(out + "/Gen4b/" + dir->second + "/cas_" + (f.location.archive < 10 ? "0" : "") +
+                                     std::to_string(f.location.archive) + ".cas",
+                                 f.offset, f.size);
         };
         const auto archive_of_toc = [&](const fb::TocChunk &c) {
             return archive_of(fb::BundleFileInfo{c.location, c.offset, c.size});
@@ -169,7 +186,7 @@ static int check(const std::string &out) {
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        std::fprintf(stderr, "usage: %s <mods mirror> <out> <ps4 ip>\n", argv[0]);
+        std::fprintf(stderr, "usage: %s <mods mirror> <out> <ps4 ip> [game Data folder]\n", argv[0]);
         return 2;
     }
     const std::string abc = "abc";
@@ -185,7 +202,7 @@ int main(int argc, char **argv) {
     fb::set_oodle_decompress(ooz);
     try {
         std::printf("stamp %s\n", mm::vfs::stamp(g_mirror, "host").c_str());
-        if (!mm::vfs::merge("/app0/Data", g_mirror, argv[2])) return std::puts("nothing merged"), 0;
+        if (!mm::vfs::merge(argc > 4 ? argv[4] : "/app0/Data", g_mirror, argv[2])) return std::puts("nothing merged"), 0;
         return check(argv[2]) != 0;
     } catch (const std::exception &e) {
         std::printf("merge failed: %s\n", e.what());

@@ -341,6 +341,78 @@ void make_dirs(const std::string &path) {
     if (ec) throw std::runtime_error("cannot create " + path + ": " + ec.message());
 }
 
+// A node read from a buffer, made to hold its own bytes: it outlives the buffer.
+void own(ndb::Node &n) {
+    if (n.owned.empty() && !n.bytes.empty()) n.owned.assign(n.bytes.begin(), n.bytes.end());
+    n.bytes = {};
+    for (auto &c : n.children) own(c);
+}
+
+const ndb::Node *superbundle_row(const ndb::Node &layout, const std::string &name) {
+    const auto *list = layout.field("superBundles");
+    if (list)
+        for (const auto &row : list->children)
+            if (const auto *n = row.field("name"); n && n->type == 7 && lower(n->text) == lower(name)) return &row;
+    return nullptr;
+}
+
+// mod_merge_layout.cpp merge_layout: `name` in superBundles, in name order (the engine searches it that way), and in
+// the superbundles of install chunk `chunk`, which tell the engine where its bundles' data lives.
+void add_superbundle(ndb::Node &layout, const std::string &name, const std::string &chunk) {
+    auto *list = layout.field("superBundles");
+    if (!list || list->type != 1) throw std::runtime_error("layout.toc has no superBundles list");
+    const auto key = lower(name);
+    if (!superbundle_row(layout, name)) {
+        auto at = list->children.begin();
+        for (; at != list->children.end(); ++at)
+            if (const auto *n = at->field("name"); n && n->type == 7 && lower(n->text) > key) break;
+        list->children.insert(at, ndb::make_named_record("name", name));
+    }
+    auto *manifest = layout.field("installManifest");
+    auto *chunks = manifest ? manifest->field("installChunks") : nullptr;
+    ndb::Node *held = nullptr, *fallback = nullptr; // an install chunk the PS4 game has not: its own levels' one
+    if (chunks)
+        for (auto &c : chunks->children)
+            if (const auto *n = c.field("name")) {
+                if (n->text == chunk) held = c.field("superbundles");
+                if (n->text == "configurations/layout/defaultinstallpackage") fallback = c.field("superbundles");
+            }
+    if (!held) held = fallback;
+    if (!held) throw std::runtime_error("layout.toc has no install chunk " + chunk + " with superbundles");
+    auto at = held->children.begin();
+    for (; at != held->children.end(); ++at) {
+        if (at->type != 7) continue;
+        if (lower(at->text) == key) return;
+        if (lower(at->text) > key) break;
+    }
+    ndb::Node entry;
+    entry.type = 7;
+    entry.text = name;
+    entry.owned.assign(name.begin(), name.end()); // a string node is written from its payload, terminator included
+    entry.owned.push_back(0);
+    held->children.insert(at, std::move(entry));
+}
+
+// The install chunk a mod's layout.toc puts its superbundle `rel` (no .toc) in, by name.
+std::string install_chunk_of(const ndb::Node &layout, const std::string &rel) {
+    const auto *manifest = layout.field("installManifest");
+    const auto *chunks = manifest ? manifest->field("installChunks") : nullptr;
+    const auto key = "/" + lower(rel);
+    if (chunks)
+        for (const auto &c : chunks->children) {
+            const auto *n = c.field("name");
+            const auto *held = c.field("superbundles");
+            if (!n || !held) continue;
+            for (const auto &e : held->children) {
+                const auto t = lower(e.text);
+                if (e.type == 7 && t.size() > key.size() && t.compare(t.size() - key.size(), key.size(), key) == 0 &&
+                    t.find('/') == t.size() - key.size())
+                    return n->text;
+            }
+        }
+    return "configurations/layout/defaultinstallpackage"; // where the PS4 game keeps its own levels
+}
+
 } // namespace
 
 // --- SHA-1 (FIPS 180-4) ------------------------------------------------------------------------------------------
@@ -452,6 +524,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::map<std::pair<std::size_t, fb::Guid>, Bytes> pc_textures; // (mod, chunk guid) -> the mod's PC texture header
     std::set<fb::Guid> dropped; // EBX the mods add to bundles the PS4 game has not: nothing may refer to them
     std::set<std::string> missing_superbundles; // the mods' superbundles the PS4 game has not, lower case, no .toc
+    std::vector<std::pair<std::size_t, std::string>> fresh; // mod, path of such a superbundle's TOC under Win32
     for (std::size_t m = 0; m < list.size(); ++m) {
         const auto &mod = *list[m];
         mm::progress(mod.name);
@@ -462,9 +535,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             const auto rel = it->path().lexically_relative(mod.win32).generic_string();
             if (rel == "layout.toc") continue;
             if (!file_exists(data + "/Gen4b/" + rel)) {
-                missing_superbundles.insert(lower(rel.substr(0, rel.size() - 4)));
-                mm::log("OrbiSkate: modmerge: mod %s: %s is not a PS4 superbundle (a new level?), left out", mod.name.c_str(),
-                        rel.c_str());
+                if (missing_superbundles.insert(lower(rel.substr(0, rel.size() - 4))).second) fresh.emplace_back(m, rel);
+                else mm::log("OrbiSkate: modmerge: mod %s: %s is a mod of higher priority's, left out", mod.name.c_str(), rel.c_str());
                 continue;
             }
             Counts n;
@@ -747,6 +819,369 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::size_t merged_ebx = 0, new_ebx = 0, borrowed_ebx = 0, new_resources = 0, new_chunks = 0, textures = 0;
     std::map<std::uint32_t, std::size_t> left_types; // resource types the PS4 game cannot take from a PC mod
     std::set<std::string> touched;
+    // The file a mod stores, as the patch stores it.
+    const auto store_copy = [&](const Pick &p, const Bytes &bytes, fb::BundleAsset &asset) {
+        const auto stored = fb::encode_cas(bytes);
+        const auto file = archive_for(p.file.location.installChunk).put(stored);
+        asset.sha1 = sha1(stored);
+        asset.originalSize = bytes.size();
+        return file;
+    };
+    const auto take_resource = [&](const Pick &p, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
+        const auto type = p.asset.resourceType;
+        if (type != tex::resourceType && type != meshSetType && type != luaScriptType) {
+            ++left_types[type];
+            return false;
+        }
+        auto bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
+        auto copy = p.asset;
+        if (type == tex::resourceType) {
+            bytes = tex::ps4_header(bytes);
+            fb::Guid chunk;
+            std::memcpy(chunk.bytes.data(), bytes.data() + 0x28, 16);
+            if (whole.contains({p.mod, chunk})) bytes[0x1f] = bytes[0x20] = std::byte{0};
+            tex::set_meta_flags(copy.resourceMeta, bytes);
+            ++textures;
+        }
+        file = store_copy(p, bytes, copy);
+        asset = std::move(copy);
+        return true;
+    };
+
+    // A mod's own superbundle (a map's level): written whole as a new TOC of the patch, which the PC merge keeps as the
+    // mod has it, and registered in layout.toc (mod_merge_layout.cpp). The game finds it by name in the patch layout's
+    // superBundles and opens <layer>/<name>.toc (notes/re/mods_new_superbundle.md). Its PC bundles list the game's files
+    // in the PC cas by name (EBX, resources) or guid (chunks): each is taken as the PS4 game has it, looked for in every
+    // PS4 superbundle; what the PS4 game has not is left out and counted. The mod's own files go through the same
+    // conversions as above; the PC resources the PS4 game cannot read (physics, shader block depots) are left out.
+    // ponytail: every PS4 manifest is read once per new superbundle (6003 manifests, 125 MiB on 1.29), and a PS4 texture's
+    // chunk is found only in its own bundle or TOC or a later one. Index the game's files once if maps get slow or many.
+    struct BaseFile {
+        fb::BundleAsset asset; // without its name: the mod's manifest has it
+        fb::BundleFileInfo file;
+        fb::Guid chunk;        // a texture's PS4 chunk
+        bool texture{};
+    };
+    struct BaseChunk {
+        fb::BundleAsset asset;
+        fb::BundleFileInfo file;
+        ndb::Node entry;       // its chunkMetadata entry
+    };
+    const ndb::Options big{.unique_fields = false, .max_entries = 1u << 20};
+    const auto read_meta = [&](const Bytes &raw) {
+        return ndb::read({reinterpret_cast<const unsigned char *>(raw.data()), raw.size()}, "chunkMetadata", nullptr, big);
+    };
+    std::vector<std::pair<std::string, std::string>> registered; // PS4 superbundle name, install chunk name
+    for (const auto &[m, rel] : fresh) {
+        const auto &mod = *list[m];
+        const auto stem = rel.substr(0, rel.size() - 4);
+        const auto sb = "Gen4b/" + stem;
+        mm::progress(mod.name);
+        try {
+            if (!live.empty() && !superbundle_row(mounted.root, sb))
+                throw NeedsRestart(sb + " is a new superbundle the mounted layout.toc does not list");
+            const auto toc = fb::read_toc(read_file(mod.win32 + "/" + rel));
+
+            // What its bundles list of the game's, and the file guids of the EBX the mod stores.
+            std::set<std::size_t> want_ebx, want_res;
+            std::set<fb::Guid> want_chunks, own_guids;
+            for (const auto &b : toc.bundles) {
+                const auto region = fb::read_bundle_region(b.region);
+                const auto manifest = region_manifest(region, mod.store);
+                check_files(region, manifest);
+                const auto at = first_file(region);
+                const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
+                for (std::size_t k = 0; k < ne; ++k) {
+                    if (!region.files[at + k].location.patch) want_ebx.insert(std::hash<std::string>{}(lower(manifest.ebx[k].name)));
+                    else try {
+                        own_guids.insert(fb::ebx::read_file_guid(fb::decode_cas(mod.store.read(region.files[at + k]))));
+                    } catch (const std::exception &) {
+                    }
+                }
+                for (std::size_t k = 0; k < nr; ++k) {
+                    const auto &file = region.files[at + ne + k];
+                    const auto &asset = manifest.resources[k];
+                    if (!file.location.patch) want_res.insert(std::hash<std::string>{}(lower(asset.name)));
+                    else if (asset.resourceType == tex::resourceType) try {
+                        auto header = fb::decode_cas(mod.store.read(file));
+                        if (header.size() < tex::headerSize) throw std::runtime_error("texture header is truncated");
+                        fb::Guid chunk;
+                        std::memcpy(chunk.bytes.data(), header.data() + 0x28, 16);
+                        pc_textures[{m, chunk}] = std::move(header);
+                    } catch (const std::exception &e) {
+                        mm::log("OrbiSkate: modmerge: %s: texture %s unreadable: %.120s", mod.name.c_str(), asset.name.c_str(), e.what());
+                    }
+                }
+                for (std::size_t k = 0; k < manifest.chunks.size(); ++k)
+                    if (!region.files[at + ne + nr + k].location.patch) want_chunks.insert(manifest.chunks[k].guid);
+            }
+            for (const auto &c : toc.chunks) {
+                if (c.removed) continue;
+                if (!c.location.patch) want_chunks.insert(c.guid);
+                else if (const auto h = pc_textures.find({m, c.guid}); h != pc_textures.end() && h->second[0x1f] != std::byte{0})
+                    whole.emplace(std::pair{m, c.guid}, c);
+            }
+
+            // The PS4 game's copies, from every superbundle it lists.
+            std::map<std::size_t, BaseFile> base_ebx, base_res;
+            std::map<fb::Guid, BaseChunk> base_chunks;
+            std::map<fb::Guid, fb::TocChunk> base_toc;
+            std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
+            ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
+            std::size_t unread = 0;
+            if (const auto *rows = game.root.field("superBundles"))
+                for (const auto &row : rows->children) {
+                    const auto *n = row.field("name");
+                    if (!n || n->type != 7) continue;
+                    fb::TocDocument doc;
+                    try {
+                        doc = fb::read_toc(read_file(data + "/" + n->text + ".toc"));
+                    } catch (const std::exception &) {
+                        ++unread;
+                        continue;
+                    }
+                    for (const auto &b : doc.bundles) {
+                        try {
+                            const auto region = fb::read_bundle_region(b.region);
+                            auto manifest = region_manifest(region, base);
+                            check_files(region, manifest);
+                            const auto at = first_file(region);
+                            const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
+                            for (std::size_t k = 0; k < ne; ++k) {
+                                const auto h = std::hash<std::string>{}(lower(manifest.ebx[k].name));
+                                if (!want_ebx.contains(h) || base_ebx.contains(h)) continue;
+                                auto &f = base_ebx[h] = {std::move(manifest.ebx[k]), region.files[at + k], {}, false};
+                                f.asset.name.clear();
+                            }
+                            for (std::size_t k = 0; k < nr; ++k) {
+                                const auto h = std::hash<std::string>{}(lower(manifest.resources[k].name));
+                                if (!want_res.contains(h) || base_res.contains(h)) continue;
+                                BaseFile f{std::move(manifest.resources[k]), region.files[at + ne + k], {}, false};
+                                f.asset.name.clear();
+                                if (f.asset.resourceType == tex::resourceType) try {
+                                    const auto header = fb::decode_cas(base.read(f.file));
+                                    if (header.size() < 0x38) throw std::runtime_error("texture header is truncated");
+                                    std::memcpy(f.chunk.bytes.data(), header.data() + 0x28, 16);
+                                    f.texture = true;
+                                    tex_chunks.insert(f.chunk);
+                                } catch (const std::exception &) {
+                                    continue; // without its chunk the texture would draw nothing
+                                }
+                                base_res.emplace(h, std::move(f));
+                            }
+                            ndb::Node meta;
+                            for (std::size_t k = 0; k < manifest.chunks.size(); ++k) {
+                                const auto &g = manifest.chunks[k].guid;
+                                if ((!want_chunks.contains(g) && !tex_chunks.contains(g)) || base_chunks.contains(g)) continue;
+                                if (meta.children.empty()) {
+                                    meta = read_meta(manifest.chunkMetadata);
+                                    if (meta.children.size() != manifest.chunks.size()) break;
+                                    if (meta_root.name.empty() && !meta_root.type) {
+                                        meta_root = meta;
+                                        meta_root.children.clear();
+                                        own(meta_root);
+                                    }
+                                }
+                                auto entry = meta.children[k];
+                                own(entry);
+                                base_chunks.emplace(g, BaseChunk{manifest.chunks[k], region.files[at + ne + nr + k], std::move(entry)});
+                            }
+                        } catch (const std::exception &) {
+                            ++unread;
+                        }
+                    }
+                    for (const auto &c : doc.chunks)
+                        if (!c.removed && (want_chunks.contains(c.guid) || tex_chunks.contains(c.guid))) base_toc.emplace(c.guid, c);
+                }
+            mm::log("OrbiSkate: modmerge: mod %s: %s: the PS4 game has %zu of the %zu EBX, %zu of the %zu resources and %zu "
+                    "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable)", mod.name.c_str(),
+                    rel.c_str(), base_ebx.size(), want_ebx.size(), base_res.size(), want_res.size(),
+                    base_chunks.size() + base_toc.size(), want_chunks.size(), unread);
+            want_ebx.clear(), want_res.clear(), want_chunks.clear();
+
+            // Its bundles, as the PS4 game reads them.
+            Counts mine, theirs, lost;
+            std::vector<fb::TocBundle> bundles;
+            for (const auto &b : toc.bundles) {
+                auto region = fb::read_bundle_region(b.region);
+                auto manifest = region_manifest(region, mod.store);
+                check_files(region, manifest);
+                const auto at = first_file(region);
+                const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
+                fb::BinaryBundle out_manifest;
+                std::vector<fb::BundleFileInfo> E, R, C;
+                for (std::size_t k = 0; k < ne; ++k) {
+                    const auto &file = region.files[at + k];
+                    auto &asset = manifest.ebx[k];
+                    if (file.location.patch) {
+                        try {
+                            const auto bytes = repaired(fb::decode_cas(mod.store.read(file)), asset.name);
+                            fb::BundleAsset copy{fb::AssetKind::ebx, asset.name};
+                            E.push_back(store_copy({m, {}, file, k, {}}, bytes, copy));
+                            out_manifest.ebx.push_back(std::move(copy));
+                            ++mine.ebx;
+                        } catch (const std::exception &e) {
+                            mm::log("OrbiSkate: modmerge: %s: EBX %s: %.160s, left out", mod.name.c_str(), asset.name.c_str(), e.what());
+                        }
+                    } else if (const auto f = base_ebx.find(std::hash<std::string>{}(lower(asset.name))); f != base_ebx.end()) {
+                        auto copy = f->second.asset;
+                        copy.name = std::move(asset.name);
+                        E.push_back(f->second.file);
+                        out_manifest.ebx.push_back(std::move(copy));
+                        ++theirs.ebx;
+                    } else
+                        ++lost.ebx;
+                }
+                std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
+                for (std::size_t k = 0; k < nr; ++k) {
+                    const auto &file = region.files[at + ne + k];
+                    auto &asset = manifest.resources[k];
+                    if (file.location.patch) {
+                        try {
+                            fb::BundleAsset copy;
+                            fb::BundleFileInfo stored;
+                            if (!take_resource({m, asset, file, k, {}}, copy, stored)) continue;
+                            R.push_back(stored);
+                            out_manifest.resources.push_back(std::move(copy));
+                            ++mine.resources;
+                        } catch (const std::exception &e) {
+                            mm::log("OrbiSkate: modmerge: %s: resource %s: %.160s, left out", mod.name.c_str(), asset.name.c_str(),
+                                    e.what());
+                        }
+                    } else if (const auto f = base_res.find(std::hash<std::string>{}(lower(asset.name))); f != base_res.end()) {
+                        auto copy = f->second.asset;
+                        copy.name = std::move(asset.name);
+                        R.push_back(f->second.file);
+                        out_manifest.resources.push_back(std::move(copy));
+                        if (f->second.texture) ps4_textures.push_back(f->second.chunk);
+                        ++theirs.resources;
+                    } else
+                        ++lost.resources;
+                }
+                // Chunks, and their chunkMetadata entries (one per chunk, in the same order).
+                ndb::Node meta, out_meta = meta_root;
+                if (!manifest.chunkMetadata.empty()) {
+                    meta = read_meta(manifest.chunkMetadata);
+                    if (meta.children.size() != manifest.chunks.size())
+                        throw std::runtime_error("bundle " + b.name + ": chunkMetadata does not hold one entry per chunk");
+                    out_meta = meta;
+                    out_meta.children.clear();
+                } else if (!manifest.chunks.empty())
+                    throw std::runtime_error("bundle " + b.name + " has chunks and no chunkMetadata");
+                std::set<fb::Guid> have;
+                for (std::size_t k = 0; k < manifest.chunks.size(); ++k) {
+                    const auto &file = region.files[at + ne + nr + k];
+                    const auto &g = manifest.chunks[k].guid;
+                    if (file.location.patch) {
+                        try {
+                            const Pick p{m, manifest.chunks[k], file, k, {}};
+                            auto asset = p.asset;
+                            auto entry = meta.children[k];
+                            Bytes bytes;
+                            if (const auto w = whole.find({m, g}); w != whole.end()) {
+                                bytes = fb::decode_cas(mod.store.read({w->second.location, w->second.offset, w->second.size}));
+                                bytes = ps4_chunk(p, std::move(bytes), 0, &asset);
+                                auto *e = entry.field("meta");
+                                if (auto *mip = e ? e->field("firstMip") : nullptr) mip->owned.assign(4, 0);
+                            } else {
+                                bytes = fb::decode_cas(mod.store.read(file));
+                                bytes = ps4_chunk(p, std::move(bytes), p.asset.logicalOffset, &asset);
+                            }
+                            C.push_back(store_copy(p, bytes, asset));
+                            out_manifest.chunks.push_back(std::move(asset));
+                            out_meta.children.push_back(std::move(entry));
+                            have.insert(g);
+                            ++mine.chunks;
+                        } catch (const std::exception &e) {
+                            mm::log("OrbiSkate: modmerge: %s: chunk %s: %.160s, left out", mod.name.c_str(), g.string().c_str(),
+                                    e.what());
+                        }
+                        continue;
+                    }
+                    if (const auto f = base_chunks.find(g); f != base_chunks.end()) {
+                        if (!have.insert(g).second) continue;
+                        C.push_back(f->second.file);
+                        out_manifest.chunks.push_back(f->second.asset);
+                        out_meta.children.push_back(f->second.entry);
+                        ++theirs.chunks;
+                    } else if (!base_toc.contains(g)) // a TOC chunk on PS4 only: the TOC gets it below
+                        ++lost.chunks;
+                }
+                for (const auto &g : ps4_textures)
+                    if (const auto f = base_chunks.find(g); f != base_chunks.end() && have.insert(g).second) {
+                        C.push_back(f->second.file);
+                        out_manifest.chunks.push_back(f->second.asset);
+                        out_meta.children.push_back(f->second.entry);
+                        ++theirs.chunks;
+                    }
+                if (!out_manifest.chunks.empty()) {
+                    if (!out_meta.type) throw std::runtime_error("bundle " + b.name + ": no chunkMetadata to give its chunks");
+                    const auto written = ndb::write(out_meta);
+                    out_manifest.chunkMetadata.assign(reinterpret_cast<const std::byte *>(written.data()),
+                                                      reinterpret_cast<const std::byte *>(written.data()) + written.size());
+                }
+                const auto bytes = fb::write_binary_bundle(out_manifest);
+                std::vector<fb::BundleFileInfo> files;
+                Bytes inline_manifest;
+                if (region.inlineManifest.empty()) files.push_back(archive_for(region.files[0].location.installChunk).put(bytes));
+                else inline_manifest = bytes;
+                for (const auto *kind : {&E, &R, &C}) files.insert(files.end(), kind->begin(), kind->end());
+                const fb::BundleRegion written{files, inline_manifest};
+                check_files(written, fb::read_binary_bundle(bytes));
+                bundles.push_back({ps4_bundle(b.name), fb::write_bundle_region(files, inline_manifest)});
+                ++mine.bundles;
+            }
+            base_ebx.clear(), base_res.clear(), base_chunks.clear();
+
+            // Its own chunks (a texture's whole data), and the game's it lists as the PS4 game has them.
+            std::vector<fb::TocChunk> chunks;
+            std::set<fb::Guid> seen;
+            for (const auto &c : toc.chunks) {
+                if (c.removed || !seen.insert(c.guid).second) continue;
+                if (!c.location.patch) {
+                    if (const auto f = base_toc.find(c.guid); f != base_toc.end()) chunks.push_back(f->second), ++theirs.toc_chunks;
+                    else ++lost.toc_chunks;
+                    continue;
+                }
+                try {
+                    const Pick p{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
+                    auto bytes = fb::decode_cas(mod.store.read(p.file)); // the read freed before the conversion
+                    bytes = ps4_chunk(p, std::move(bytes), 0, nullptr);
+                    const auto file = archive_for(c.location.installChunk).put_cas(bytes);
+                    chunks.push_back({c.guid, file.location, file.offset, file.size, false});
+                    ++mine.toc_chunks;
+                } catch (const std::exception &e) {
+                    mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", mod.name.c_str(), c.guid.string().c_str(),
+                            e.what());
+                }
+            }
+            for (const auto &[g, c] : base_toc) // the chunks of the PS4 textures taken
+                if (seen.insert(g).second) chunks.push_back(c), ++theirs.toc_chunks;
+
+            // flags 0: the whole superbundle, the engine looks in no lower layer for it (0x7CB8A60, (flags & 3) == 0).
+            auto bytes = fb::write_patch_toc(bundles, chunks, 0);
+            const auto doc = fb::read_toc(bytes);
+            fb::verify_toc(doc);
+            bundle_names[rel].clear();
+            for (const auto &b : doc.bundles) bundle_names[rel].push_back(b.name);
+            toc_bytes[rel] = std::move(bytes);
+            touched.insert(rel);
+            missing_superbundles.erase(lower(stem));
+            added.insert(own_guids.begin(), own_guids.end());
+            registered.emplace_back(sb, install_chunk_of(mod.layout.root, stem));
+            mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %zu bundles; its own %zu EBX, %zu resources, %zu chunks "
+                    "and %zu TOC chunks; the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
+                    "PS4): %zu EBX, %zu resources, %zu chunks and %zu TOC chunks", mod.name.c_str(), sb.c_str(), mine.bundles,
+                    mine.ebx, mine.resources, mine.chunks, mine.toc_chunks, theirs.ebx, theirs.resources, theirs.chunks,
+                    theirs.toc_chunks, lost.ebx, lost.resources, lost.chunks, lost.toc_chunks);
+        } catch (const NeedsRestart &) {
+            throw;
+        } catch (const std::exception &e) {
+            mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %.160s, left out", mod.name.c_str(), rel.c_str(), e.what());
+        }
+    }
+    fresh.clear();
+
     for (auto &[rel, bundles] : targets) {
         auto &toc = toc_bytes[rel];
         const auto base_toc = fb::read_toc(toc); // the regions as the game has them, before set_region appends
@@ -824,14 +1259,6 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             const auto from = t.region.files.begin();
             std::vector<fb::BundleFileInfo> E(from + at, from + at + ne), R(from + at + ne, from + at + ne + nr),
                 C(from + at + ne + nr, t.region.files.end());
-            // The file a mod stores, as the patch stores it.
-            const auto store_copy = [&](const Pick &p, const Bytes &bytes, fb::BundleAsset &asset) {
-                const auto stored = fb::encode_cas(bytes);
-                const auto file = archive_for(p.file.location.installChunk).put(stored);
-                asset.sha1 = sha1(stored);
-                asset.originalSize = bytes.size();
-                return file;
-            };
 
             for (const auto &[ebx_name, p] : t.added_ebx) {
                 try {
@@ -864,26 +1291,6 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         ++borrowed_ebx;
                     }
 
-            const auto take_resource = [&](const Pick &p, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
-                const auto type = p.asset.resourceType;
-                if (type != tex::resourceType && type != meshSetType && type != luaScriptType) {
-                    ++left_types[type];
-                    return false;
-                }
-                auto bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
-                auto copy = p.asset;
-                if (type == tex::resourceType) {
-                    bytes = tex::ps4_header(bytes);
-                    fb::Guid chunk;
-                    std::memcpy(chunk.bytes.data(), bytes.data() + 0x28, 16);
-                    if (whole.contains({p.mod, chunk})) bytes[0x1f] = bytes[0x20] = std::byte{0};
-                    tex::set_meta_flags(copy.resourceMeta, bytes);
-                    ++textures;
-                }
-                file = store_copy(p, bytes, copy);
-                asset = std::move(copy);
-                return true;
-            };
             for (const auto &[k, p] : t.resources) {
                 try {
                     if (take_resource(p, t.manifest.resources[k], R[k])) ++done;
@@ -1086,20 +1493,23 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         mm::log("OrbiSkate: modmerge: patch archive Gen4b/%s/cas_%02u.cas, %llu KiB", a.dir.c_str(),
                 static_cast<unsigned>(a.id.archive), static_cast<unsigned long long>(a.size >> 10));
     }
-    if (!live.empty()) return true; // the mounted layout.toc already declares them (archive_for)
+    if (!live.empty()) return true; // the mounted layout.toc already declares them (archive_for) and lists the new ones
+    for (const auto &[sb, chunk] : registered) add_superbundle(game.root, sb, chunk);
     write_file(out + "/layout.toc", declare_archives(game, used));
     const auto again = read_layout(out + "/layout.toc");
     for (const auto &[chunk, archive] : used)
         if (!again.declared.contains(chunk) || !again.declared.at(chunk).contains(archive) || again.dirs != game.dirs)
             throw std::runtime_error("layout.toc does not read back with its patch archives");
-    mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives", used.size());
+    for (const auto &[sb, chunk] : registered)
+        if (!superbundle_row(again.root, sb)) throw std::runtime_error("layout.toc does not read back with " + sb);
+    mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives and %zu new superbundles", used.size(),
+            registered.size());
     // A map whose level lives in a superbundle the merge left out would only be refused by request_level.
-    // ponytail: no new superbundle is written yet. It needs base refs resolved against the PS4 manifests, the PS4 forms
-    // of the shader block depot 0x73312045 and physics 0x41759364, and the shader lookups rebuilt
-    // (notes/re/mods_pc_ps4_compat.md, section 6); then register it in layout.toc as mod_merge_layout.cpp does.
+    // ponytail: a new superbundle comes without its physics (0x41759364) and shader block depots (0x73312045), and the
+    // shader lookups of dingolevel_root are not rebuilt: their PS4 forms are unknown (notes/re/mods_new_superbundle.md).
     std::erase_if(levels, [&](const Level &l) {
         if (!missing_superbundles.contains(lower(l.asset))) return false;
-        mm::log("OrbiSkate: modmerge: map '%s' left out: %s is a new superbundle, not supported on PS4 yet", l.name.c_str(),
+        mm::log("OrbiSkate: modmerge: map '%s' left out: its superbundle %s could not be written", l.name.c_str(),
                 l.asset.c_str());
         return true;
     });
