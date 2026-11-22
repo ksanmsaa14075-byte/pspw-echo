@@ -381,7 +381,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         std::error_code ec;
         for (fs::recursive_directory_iterator it(mod.win32, ec), end; it != end && !ec; it.increment(ec)) {
             if (!it->is_regular_file(ec) || lower(it->path().extension().string()) != ".toc") continue;
-            const auto rel = fs::relative(it->path(), mod.win32, ec).generic_string();
+            // lexically: fs::relative gives "." on the console (2026-11-22, its canonical paths fail there)
+            const auto rel = it->path().lexically_relative(mod.win32).generic_string();
             if (rel == "layout.toc") continue;
             if (!file_exists(data + "/Gen4b/" + rel)) {
                 missing_superbundles.insert(lower(rel.substr(0, rel.size() - 4)));

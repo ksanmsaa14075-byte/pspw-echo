@@ -23,6 +23,9 @@ extern "C" long sceKernelLseek(int fd, long offset, int whence);
 extern "C" unsigned long sceKernelPread(int fd, void *buf, unsigned long size, long offset);
 extern "C" long sceKernelWrite(int fd, const void *buf, unsigned long size);
 extern "C" int sceKernelClose(int fd);
+extern "C" int sceKernelUnlink(const char *path);
+extern "C" int sceKernelRmdir(const char *path);
+extern "C" int sceKernelRename(const char *from, const char *to);
 extern "C" unsigned long sceKernelGetProcessTime(void); // microseconds
 extern "C" int malloc_stats_fast(void *stats);
 extern "C" int sceKernelAvailableFlexibleMemorySize(unsigned long *size);
@@ -105,6 +108,19 @@ void log_memory() {
            (unsigned long long)(m[2] >> 10), flex, flexible >> 10, h[3] >> 10, h[2] >> 10);
 }
 
+// Kernel calls: fs::remove_all leaves directories behind on the console (an empty patch.new stayed, 2026-11-22).
+void remove_tree(const std::string &path) {
+    std::error_code ec;
+    if (!fs::is_directory(fs::symlink_status(path, ec))) {
+        sceKernelUnlink(path.c_str());
+        return;
+    }
+    std::vector<std::string> children;
+    for (const auto &e : fs::directory_iterator(path, ec)) children.push_back(e.path().string());
+    for (const auto &c : children) remove_tree(c);
+    sceKernelRmdir(path.c_str());
+}
+
 std::string read_text(const std::string &path) {
     try {
         const auto b = mm::read_file(path);
@@ -124,13 +140,14 @@ void run() {
     try {
         if (!mm::file_exists(root + "/mods.json")) {
             if (fs::exists(patch, ec) || fs::exists(stamp_file, ec)) {
-                fs::remove_all(patch, ec);
-                fs::remove(stamp_file, ec);
+                remove_tree(patch);
+                remove_tree(stamp_file);
                 rs_log("OrbiSkate: modmerge: no mods.json, the last patch is removed");
             }
             return;
         }
-        const auto stamp = mm::vfs::stamp(root, RS_VERSION);
+        // The build time too: a fixed merge must run again over a stamp written by the previous build of the same version.
+        const auto stamp = mm::vfs::stamp(root, RS_VERSION " " __DATE__ " " __TIME__);
         const auto last = read_text(stamp_file);
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
             rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
@@ -139,16 +156,16 @@ void run() {
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
         rs_notify("Mods changed: merging them\nThe game starts once it is done");
-        fs::remove(stamp_file, ec);
-        fs::remove_all(fresh, ec);
+        remove_tree(stamp_file);
+        remove_tree(fresh);
         fs::create_directories(fresh);
         const unsigned long start = sceKernelGetProcessTime();
         const bool changed = mm::vfs::merge("/app0/Data", root, fresh);
-        fs::remove_all(patch, ec);
+        remove_tree(patch);
         if (changed)
-            fs::rename(fresh, patch);
+            if (sceKernelRename(fresh.c_str(), patch.c_str()) != 0) throw std::runtime_error("cannot rename " + fresh);
         else
-            fs::remove_all(fresh, ec);
+            remove_tree(fresh);
         write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
         const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
         rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
@@ -159,15 +176,15 @@ void run() {
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
         rs_notify("Mod merge failed\nPlaying without mods");
-        fs::remove_all(fresh, ec);
-        fs::remove_all(patch, ec);
-        fs::remove(stamp_file, ec);
+        remove_tree(fresh);
+        remove_tree(patch);
+        remove_tree(stamp_file);
     } catch (...) {
         rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
         rs_notify("Mod merge failed\nPlaying without mods");
-        fs::remove_all(fresh, ec);
-        fs::remove_all(patch, ec);
-        fs::remove(stamp_file, ec);
+        remove_tree(fresh);
+        remove_tree(patch);
+        remove_tree(stamp_file);
     }
 }
 
