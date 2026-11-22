@@ -182,7 +182,9 @@ void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
 int game_map_picture(int index, uint32_t *out); // features/assets/game_textures.c
 extern "C" int travel_destination_count(void);
+extern "C" int travel_custom_first(void);
 extern "C" const char *travel_destination_id(int index);
+extern "C" const char *travel_destination_name(int index);
 extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
@@ -509,21 +511,28 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         static const char *const maps[] = {"Isle of Grom", "San Vansterdam", "Stadium 1", "Stadium 2", "Super Ultra Mega Resort"};
         // travel catalog ids of the five official maps, in the order above
         static const char *const ids[] = {"location_isleofgrom", "location_bam", "location_stadium", "extra_sdm_int_002", "location_mpr"};
-        static int focus, last_buttons, queued_at = -1, refused;
+        static int focus, row, custom_focus, last_buttons, queued_at = -1, refused;
         if (fresh)
-            focus = 0, refused = 0;
+            focus = 0, row = 0, custom_focus = 0, refused = 0;
         const int press = buttons & ~last_buttons;
         last_buttons = buttons;
-        focus = clampi(focus + ((press & 0x20) ? 1 : 0) - ((press & 0x80) ? 1 : 0), 0, 4); // D-pad right / left
+        // the CUSTOM MAPS row (reskate-levels.json of the enabled mods, travel.c): D-pad down / up between the rows
+        const int custom_first = travel_custom_first(), customs = travel_destination_count() - custom_first;
+        row = customs <= 0 ? 0 : (press & 0x40) ? 1 : (press & 0x10) ? 0 : row;
+        const int step = ((press & 0x20) ? 1 : 0) - ((press & 0x80) ? 1 : 0); // D-pad right / left
+        if (row == 0)
+            focus = clampi(focus + step, 0, 4);
+        else
+            custom_focus = clampi(custom_focus + step, 0, customs - 1);
         if (press & 0x4000) { // Cross: go to the map
-            int found = -1;
-            for (int d = 0; d < travel_destination_count() && found < 0; d++)
+            int found = row ? custom_first + custom_focus : -1;
+            for (int d = 0; !row && d < travel_destination_count() && found < 0; d++)
                 if (!strcmp(travel_destination_id(d), ids[focus]))
                     found = d;
             // not from the paused game (the crash came after travelling with the pause menu up): Circle closes the menu, the trip starts
             // a moment later (rs_ui_travel_tick)
             refused = found < 0;
-            queued_at = refused ? -1 : focus;
+            queued_at = refused ? -1 : found;
             if (!refused) {
                 g_travel_dest = found, g_travel_due = sceKernelGetProcessTime() + 900000u;
                 overlay_pad_press_back();
@@ -531,7 +540,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         }
         for (int i = 0; i < 5; i++) {
             const float mx = 40.f + (float)i * 335.f;
-            if (i == focus) { // outline outside the picture (the picture is blitted over the tile after the render)
+            if (row == 0 && i == focus) { // outline outside the picture (the picture is blitted over the tile after the render)
                 rect(mx - 6.f, 404.f, mx + 326.f, 410.f, white);
                 rect(mx - 6.f, 650.f, mx + 326.f, 656.f, white);
                 rect(mx - 6.f, 404.f, mx, 656.f, white);
@@ -544,7 +553,20 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(body, 20.f, 1200.f, 376.f, grey, refused ? "Cannot travel now (one is queued, or you are a session guest)"
                                                      : queued_at >= 0 ? "Travelling..." : "Cross: go to the map");
         text(bold, 26.f, 40.f, 690.f, white, "CUSTOM MAPS");
-        text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
+        if (customs <= 0)
+            text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
+        // ponytail: name tiles only, five at a time; the mod's icon.png on the tile later (blit_map's PNG path)
+        for (int i = 0, first = custom_focus > 4 ? custom_focus - 4 : 0; i < 5 && first + i < customs; i++) {
+            const float mx = 40.f + (float)i * 335.f;
+            if (row == 1 && first + i == custom_focus) {
+                rect(mx - 6.f, 724.f, mx + 326.f, 730.f, white);
+                rect(mx - 6.f, 810.f, mx + 326.f, 816.f, white);
+                rect(mx - 6.f, 724.f, mx, 816.f, white);
+                rect(mx + 320.f, 724.f, mx + 326.f, 816.f, white);
+            }
+            rect(mx, 730.f, mx + 320.f, 810.f, dark);
+            text(bold, 22.f, mx + 12.f, 758.f, white, travel_destination_name(custom_first + first + i));
+        }
     } else if (slot == 2) { // mod manager
         rect(40.f, 395.f, 495.f, 445.f, white);
         text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search mods");

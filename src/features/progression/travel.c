@@ -47,6 +47,57 @@ static const struct {
 };
 #define RS_MENU_EXTRA_COUNT (sizeof(RS_MENU_EXTRAS) / sizeof(RS_MENU_EXTRAS[0]))
 #define RS_MENU_DEST_COUNT (RS_DESTINATION_COUNT + RS_MENU_EXTRA_COUNT)
+// Custom maps (ReSkate custom_level_manifest.cpp), after the extras: the levels of the enabled mods'
+// reskate-levels.json, which the mod merge writes to its patch (src/modmerge/vfs/levels.h). Read by the first client
+// tick, after the merge; g_custom_count is set last, so a menu only sees whole rows.
+// ponytail: 32 of the 256 maps a merge may list, raise RS_CUSTOM_MAX if mods ship more.
+#define RS_CUSTOM_LEVELS "/data/OrbiSkate/mods/patch/levels.txt"
+#define RS_CUSTOM_MAX 32
+static struct {
+    char id[65], asset[256], name[97];
+} g_custom[RS_CUSTOM_MAX];
+static volatile int g_custom_count;
+
+static void read_custom_maps(void) {
+    static char text[RS_CUSTOM_MAX * 512];
+    int32_t fd = sceKernelOpen(RS_CUSTOM_LEVELS, 0, 0);
+    if (fd < 0)
+        return;
+    long n = sceKernelRead(fd, text, sizeof(text) - 1);
+    sceKernelClose(fd);
+    text[n > 0 ? n : 0] = 0;
+    int count = 0;
+    for (char *line = text, *next; *line && count < RS_CUSTOM_MAX; line = next) {
+        next = line + strcspn(line, "\n");
+        if (*next)
+            *next++ = 0;
+        char *name = strchr(line, '\t'), *start = name ? strchr(name + 1, '\t') : NULL;
+        if (!start)
+            continue;
+        *name++ = 0;
+        *start = 0;
+        const char *leaf = strrchr(line, '/');
+        // the id the session map publishes (64 characters at most): custom_<level folder>, lower case
+        snprintf(g_custom[count].id, sizeof(g_custom[count].id), "custom_%s", leaf ? leaf + 1 : line);
+        for (char *c = g_custom[count].id; *c; c++)
+            if (*c >= 'A' && *c <= 'Z')
+                *c += 'a' - 'A';
+        snprintf(g_custom[count].asset, sizeof(g_custom[count].asset), "%s", line);
+        snprintf(g_custom[count].name, sizeof(g_custom[count].name), "%s", name);
+        rs_log("OrbiSkate: travel: custom map '%s' (%s)", g_custom[count].name, g_custom[count].asset);
+        count++;
+    }
+    __sync_synchronize();
+    g_custom_count = count;
+}
+
+static const char *destination_asset(int i) {
+    if (i < (int)RS_DESTINATION_COUNT)
+        return RS_DESTINATIONS[i].asset;
+    if (i < (int)RS_MENU_DEST_COUNT)
+        return RS_MENU_EXTRAS[i - RS_DESTINATION_COUNT].asset;
+    return g_custom[i - RS_MENU_DEST_COUNT].asset;
+}
 static const struct {
     const char *id;
     uint8_t destinations[RS_DESTINATION_COUNT]; // indexes + 1 into RS_DESTINATIONS, 0 ends
@@ -323,13 +374,14 @@ static uint64_t record(uint64_t model, uint64_t type, const char *id) {
 // runs a queued travel. ponytail: no model write lock, as neighborhoods.c.
 void update_travel(uint64_t client) {
     static uint64_t s_done_owner;
-    static int s_logged;
+    static int s_logged, s_custom_read;
+    if (!s_custom_read++)
+        read_custom_maps();
     if (!g_find)
         return;
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
-        request_level(client, pending <= (int)RS_DESTINATION_COUNT ? RS_DESTINATIONS[pending - 1].asset
-                                                                   : RS_MENU_EXTRAS[pending - 1 - RS_DESTINATION_COUNT].asset);
+        request_level(client, destination_asset(pending - 1));
         if (g_busy_held)
             g_busy_held = 2;
     }
@@ -430,29 +482,37 @@ void update_travel(uint64_t client) {
 
 // Debug UI / MAP teleports: local destinations (same catalog as ferry travel). Safe to call from the game thread.
 int travel_destination_count(void) {
-    return RS_MENU_DEST_COUNT;
+    return (int)RS_MENU_DEST_COUNT + g_custom_count;
+}
+
+int travel_custom_first(void) {
+    return (int)RS_MENU_DEST_COUNT;
 }
 
 const char *travel_destination_name(int index) {
-    if (index < 0 || index >= RS_MENU_DEST_COUNT)
+    if (index < 0 || index >= travel_destination_count())
         return "";
-    if (index < RS_DESTINATION_COUNT)
+    if (index < (int)RS_DESTINATION_COUNT)
         return RS_DESTINATIONS[index].name;
-    return RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].name;
+    if (index < (int)RS_MENU_DEST_COUNT)
+        return RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].name;
+    return g_custom[index - RS_MENU_DEST_COUNT].name;
 }
 
 const char *travel_destination_id(int index) {
-    if (index < 0 || index >= RS_MENU_DEST_COUNT)
+    if (index < 0 || index >= travel_destination_count())
         return "";
-    if (index < RS_DESTINATION_COUNT)
+    if (index < (int)RS_DESTINATION_COUNT)
         return RS_DESTINATIONS[index].id;
-    return RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].id;
+    if (index < (int)RS_MENU_DEST_COUNT)
+        return RS_MENU_EXTRAS[index - RS_DESTINATION_COUNT].id;
+    return g_custom[index - RS_MENU_DEST_COUNT].id;
 }
 
 int travel_queue_destination(int index) {
     if (!cfg_enabled("local_travel"))
         return 0;
-    if (index < 0 || index >= RS_MENU_DEST_COUNT)
+    if (index < 0 || index >= travel_destination_count())
         return 0;
     if (g_travel_pending || !session_map_allows_travel(index))
         return 0;
@@ -462,8 +522,8 @@ int travel_queue_destination(int index) {
 
 // Index of a destination by its level asset (the client's LevelDescription lm_level), -1 if it is not one of ours.
 int travel_level_index(const char *asset) {
-    for (int i = 0; asset && *asset && i < (int)RS_MENU_DEST_COUNT; i++)
-        if (ieq(asset, i < (int)RS_DESTINATION_COUNT ? RS_DESTINATIONS[i].asset : RS_MENU_EXTRAS[i - RS_DESTINATION_COUNT].asset))
+    for (int i = 0; asset && *asset && i < travel_destination_count(); i++)
+        if (ieq(asset, destination_asset(i)))
             return i;
     return -1;
 }
@@ -472,6 +532,7 @@ void hook_travel(void) { rs_log("OrbiSkate: local_travel: no address for this ga
 void travel_from_expression(uint64_t vm, int after) {}
 void update_travel(uint64_t client) {}
 int travel_destination_count(void) { return 0; }
+int travel_custom_first(void) { return 0; }
 const char *travel_destination_name(int index) { (void)index; return ""; }
 const char *travel_destination_id(int index) { (void)index; return ""; }
 int travel_queue_destination(int index) { (void)index; return 0; }
