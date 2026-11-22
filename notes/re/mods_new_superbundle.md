@@ -66,6 +66,12 @@ PS4 layout (every PS4 level is named that way), not proven in IDA.
 6. **Time and heap**: one read of every PS4 manifest (6003, 125 MiB on 1.29) per new superbundle, and the mod's main
    bundle holds 42854 EBX and 21849 resources (Mirage). Not measured on the console.
 
-Host check (2026-11-22): `make modmerge-merge-test DATA=<local copy of layout.toc and the Gen4b TOCs>` on Mirage,
-without the PS4 cas (the game was not running), so no file of the game's was found; it checks the TOC, the bundles,
-the mod's own files and the layout, not the base lookups.
+Host check (2026-11-22): `make modmerge-merge-test DATA=<local copy of layout.toc and the Gen4b TOCs>` on Mirage alone,
+without the PS4 cas (the game was not running, `/app0` not mounted), so the PS4 manifests in cas were not read: only
+the 15469 base TOC chunks were found, no EBX, resource or bundle chunk of the game's (59506 EBX, 30186 resources, 8723
+chunks and 28285 TOC chunks left out in that run). Result: 44 bundles, the mod's 1057 EBX, 703 resources (698
+textures converted), 703 chunks and 705 TOC chunks read back with matching sha1 and sizes; flags 0 in the TOC header;
+`superBundles` gets the row between `dingolevel_mpr` and `dingolevel_root`, `defaultinstallpackage` the entry; the
+map stays in `levels.txt`. Left out: 107 physics, 1 shader block depot, 1 `0x70C5CB3E`, 360 TOC chunks of texture
+format 63 (no PS4 conversion). The `dingolevel_root` and description edits were not merged in that run (their PS4
+bundles are in cas). The base lookups and the whole patch are to be checked on the console.
