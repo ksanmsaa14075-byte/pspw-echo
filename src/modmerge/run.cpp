@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <set>
 #include <stdexcept>
 #include <string>
 
@@ -136,6 +137,8 @@ void write_text(const std::string &path, const std::string &text) {
 std::atomic_flag g_status_lock = ATOMIC_FLAG_INIT;
 std::atomic<int> g_merging{0}; // a merge runs (boot or live)
 char g_status[96];
+std::set<std::string> g_notified; // the mods a boot merge has shown a notification for (merge thread only)
+bool g_notify;                    // a boot merge: a live one has the in-game toast
 
 void set_status(const char *text) {
     while (g_status_lock.test_and_set(std::memory_order_acquire)) {
@@ -161,6 +164,12 @@ void mm::progress(const std::string &what) {
     char text[96];
     std::snprintf(text, sizeof text, "Merging %.70s...", what.c_str());
     set_status(text);
+    // Before the game draws (boot merge), the system notifications are all there is to see: one per mod, the first time
+    // the merge reaches it (it goes over the mods again for new superbundles and the patch).
+    if (!g_notify || !g_notified.insert(what).second) return;
+    if (what == "the patch") std::snprintf(text, sizeof text, "Writing the mod patch");
+    else std::snprintf(text, sizeof text, "Merging mod\n%.80s", what.c_str());
+    rs_notify(text);
 }
 
 extern "C" int modmerge_status(char *out, unsigned n) {
@@ -197,6 +206,8 @@ void run() {
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
         rs_notify("Mods changed: merging them\nThe game starts once it is done");
+        g_notified.clear();
+        g_notify = true;
         mm::remove_tree(stamp_file);
         mm::remove_tree(fresh);
         fs::create_directories(fresh);
@@ -311,6 +322,7 @@ void *worker(void *arg) {
     else
         run();
     g_merging.store(0, std::memory_order_release);
+    g_notify = false;
     log_memory();
     return nullptr;
 }
