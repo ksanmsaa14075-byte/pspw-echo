@@ -151,3 +151,21 @@ cannot, so any Oodle-compressed CAS data is out of reach there.
   file_size: No such file or directory [/data/OrbiSkate/no-such-file]')`; the game reached free skate.
 - Sony's `opendir` returned EPERM in the game process (previous build: `filesystem Operation not permitted`);
   `libc_shim.cpp` now lists directories with `sceKernelOpen(O_DIRECTORY)` + `sceKernelGetdents`.
+
+## 7. Heap and floating point for the merge (EBX check on globals.toc): validé console
+
+- **Heap.** The game's libc heap is fixed at about 13 MiB and nearly full in a level. Lu dans le log (2026-11-21,
+  bb1d193): `libc heap rc 0 system 13712 KiB (max 13712), in use 12075 KiB (max 13668)` while the check ran, then
+  game_textures crashed on a null malloc (signal 11, rax 0). `src/modmerge/heap.cpp` replaces the PRX's
+  `operator new`/`delete` (weak in libc++.a) with an mspace of 64 MiB on flexible memory
+  (`sceKernelMapFlexibleMemory` prot 3, flags 0; `sceLibcMspaceCreate(name, base, size, 0)`). Lu (0a444e3): `heap: 64
+  MiB at 8814e4000`, merge heap at most 36753 KiB, libc heap at most 9965 KiB, flexible left 166912 KiB, no crash.
+- **MXCSR.** Lu (e34fba0): `thread MXCSR 0x9FC0` (FTZ 0x8000 and DAZ 0x0040 set) in the thread the plugin starts.
+  The EBX reader widens floats to double and the writer narrows them back, so denormals (0x00000001, 0x80000001 in a
+  FloatCurveCollectionAsset) came out as 0 / -0. `mm::ExactFloats` (`src/modmerge/compat.h`) clears both bits for
+  its scope and restores them; every read / merge / write must hold one, also on a game thread.
+- **Result** (e34fba0): `14 bundles, 8130 ebx: 8130 read, 6512 rewritten identical, 1618 failed`. The rewrites that
+  differ are layout only: `make modmerge-ebx-test` on the 12 dumped pairs (first file of 12 types) reads each rewrite
+  back to the same instances, imports and values, and the host writer gives the console's bytes for all 12. ReSkate
+  rewrites only the EBX it merges, so a byte-identical rewrite is not required. Not yet tested: the game loading a
+  rewritten EBX.
