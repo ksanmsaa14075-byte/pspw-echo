@@ -17,6 +17,7 @@
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
 #include "features/assets/game_textures.h"
+#include "features/assets/morph_pool.h"
 #include "features/mods/probe.h"
 #include "features/mods/layer.h"
 #include "modmerge/modmerge.h"
@@ -145,6 +146,7 @@ static int32_t do_plugin_init(void) {
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
     hook_mods_layer_prefix();   // Patch layer in /mods/patch/ (mods_layer)
+    hook_morph_pool();          // morph_pool: before the engine init builds the DingoMorph heaps
     hook_mods_layer_trace();    // observe-only: the game's file-exists tests under /LCU (mods_layer)
     hook_export_trace();        // observe-only: the files a replay export opens, writes, unlinks (trace_export)
     hook_key_smooth();          // key_smooth: free camera replay keys smoothed at their rebuild

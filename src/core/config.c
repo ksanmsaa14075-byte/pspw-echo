@@ -30,6 +30,8 @@ static struct {
     // Mods phase 0 (features/mods/layer.c): copies /data/OrbiSkate/mods/lcu/* into /download0/LCU/, the game's own top
     // layout layer (read at the next boot). Nothing happens without that folder. File I/O only, own thread.
     {"mods_layer", 1},
+    // DingoMorph render heaps raised to 64 MiB for mod morph data (features/assets/morph_pool.c), like ReSkate.
+    {"morph_pool", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch; trick_names replaces
     // the trick names the string table lacks in the game's own ticker (at the model write).
     {"score_hud", 1}, {"trick_feed_hooks", 1}, {"trick_feed", 0}, {"trick_names", 1},

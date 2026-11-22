@@ -650,12 +650,12 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     };
     // A file of the mod's, as the PS4 game reads it: texture headers and their chunks are tiled for the GPU.
     const auto ps4_chunk = [&](const Pick &p, Bytes bytes, std::uint64_t pc_offset, fb::BundleAsset *asset) {
-        // The game copies a chunk into a buffer of 16 MiB and writes past it: a 27 MB SmokeyBundle chunk that is no
-        // texture crashed it at the buffer's base + 16 MiB (lu dans le log, 2026-11-22, memcpy under IDA 0x38f6f00).
-        // ponytail: the cap is that one buffer's size, not a limit found in the game's code.
-        constexpr std::size_t game_chunk_max = 16u << 20;
+        // A morph chunk goes in one DingoMorph render heap: a 27 MB SmokeyBundle chunk crashed the game's 16 MiB heap at
+        // its base + 16 MiB (lu dans le log, 2026-11-22). morph_pool (src/features/assets/morph_pool.c) raises the heaps
+        // to 64 MiB; a bigger chunk would still overflow, so it is left out. ponytail: same cap for every chunk kind.
+        constexpr std::size_t game_chunk_max = 64u << 20;
         if (bytes.size() > game_chunk_max)
-            throw std::runtime_error(std::to_string(bytes.size()) + " bytes, more than the 16 MiB the game loads at once");
+            throw std::runtime_error(std::to_string(bytes.size()) + " bytes, more than the 64 MiB morph heap");
         const auto header = pc_textures.find({p.mod, p.asset.guid});
         if (header == pc_textures.end()) return bytes; // ponytail: a mesh chunk is taken as the PC has it (MeshSet as-is)
         auto t = tex::to_ps4(header->second, bytes, pc_offset);
