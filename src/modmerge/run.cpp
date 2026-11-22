@@ -102,6 +102,9 @@ void mm::append_file(const std::string &path, std::span<const std::byte> data) {
 
 namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
+// In the stamp: bump the date part when a change to the merge changes what it writes, so the patch is merged again. Was the build
+// time, which made every build merge again (775 s with 4 maps, 2026-11-22).
+constexpr const char *kStampVersion = RS_VERSION " merge 2026-11-22.1";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -205,8 +208,7 @@ void run() {
             }
             return;
         }
-        // The build time too: a fixed merge must run again over a stamp written by the previous build of the same version.
-        const auto stamp = mm::vfs::stamp(root, RS_VERSION " " __DATE__ " " __TIME__);
+        const auto stamp = mm::vfs::stamp(root, kStampVersion);
         const auto last = read_text(stamp_file);
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
             rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
@@ -259,7 +261,7 @@ int run_live() {
     std::error_code ec;
     try {
         if (!mm::file_exists(root + "/mods.json")) return 1;
-        const auto stamp = mm::vfs::stamp(root, RS_VERSION " " __DATE__ " " __TIME__);
+        const auto stamp = mm::vfs::stamp(root, kStampVersion);
         const auto last = read_text(stamp_file);
         if (last == "patch\n" + stamp || last == "live\n" + stamp) {
             rs_log("OrbiSkate: modmerge: live: mods unchanged (%s)", stamp.c_str());
