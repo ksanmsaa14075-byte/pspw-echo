@@ -51,7 +51,7 @@ void mm::log(const char *fmt, ...) {
     va_start(a, fmt);
     std::vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
-    rs_log("%s", line);
+    rs_log("[%lu s] %s", sceKernelGetProcessTime() / 1000000, line); // the time since the game started: which step is slow
 }
 
 // Kernel calls, not std::ifstream: the ifstream build crashed the game in Sony's fclose under it after a few thousand
