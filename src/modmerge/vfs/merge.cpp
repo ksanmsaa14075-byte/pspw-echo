@@ -22,6 +22,7 @@
 #include "modmerge/vfs/levels.h"
 #include "modmerge/vfs/native_db.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -880,6 +881,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         const auto stem = rel.substr(0, rel.size() - 4);
         const auto sb = "Gen4b/" + stem;
         mm::progress("map:" + mod.name, i + 1, fresh.size());
+        // Seconds since the map's start, in its log lines: which of the game scan and the build takes the minutes.
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
         try {
             if (!live.empty() && !superbundle_row(mounted.root, sb))
                 throw NeedsRestart(sb + " is a new superbundle the mounted layout.toc does not list");
@@ -997,9 +1001,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         if (!c.removed && (want_chunks.contains(c.guid) || tex_chunks.contains(c.guid))) base_toc.emplace(c.guid, c);
                 }
             mm::log("OrbiSkate: modmerge: mod %s: %s: the PS4 game has %zu of the %zu EBX, %zu of the %zu resources and %zu "
-                    "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable)", mod.name.c_str(),
+                    "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable), read in %.1f s", mod.name.c_str(),
                     rel.c_str(), base_ebx.size(), want_ebx.size(), base_res.size(), want_res.size(),
-                    base_chunks.size() + base_toc.size(), want_chunks.size(), unread);
+                    base_chunks.size() + base_toc.size(), want_chunks.size(), unread, secs());
             want_ebx.clear(), want_res.clear(), want_chunks.clear();
 
             // Its bundles, as the PS4 game reads them.
@@ -1174,9 +1178,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             registered.emplace_back(sb, install_chunk_of(mod.layout.root, stem));
             mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %zu bundles; its own %zu EBX, %zu resources, %zu chunks "
                     "and %zu TOC chunks; the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
-                    "PS4): %zu EBX, %zu resources, %zu chunks and %zu TOC chunks", mod.name.c_str(), sb.c_str(), mine.bundles,
-                    mine.ebx, mine.resources, mine.chunks, mine.toc_chunks, theirs.ebx, theirs.resources, theirs.chunks,
-                    theirs.toc_chunks, lost.ebx, lost.resources, lost.chunks, lost.toc_chunks);
+                    "PS4): %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; done at %.1f s", mod.name.c_str(), sb.c_str(),
+                    mine.bundles, mine.ebx, mine.resources, mine.chunks, mine.toc_chunks, theirs.ebx, theirs.resources,
+                    theirs.chunks, theirs.toc_chunks, lost.ebx, lost.resources, lost.chunks, lost.toc_chunks, secs());
         } catch (const NeedsRestart &) {
             throw;
         } catch (const std::exception &e) {
