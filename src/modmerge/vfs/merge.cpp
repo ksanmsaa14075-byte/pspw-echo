@@ -216,6 +216,15 @@ struct Archive {
         size += stored.size();
         return at;
     }
+    // `decoded` as raw CAS blocks, encoded 1 MiB at a time: a whole encoded copy of a big texture does not fit in the
+    // heap beside it (two SmokeyBundle textures of 13 and 27 MB hit std::bad_alloc, 2026-11-22).
+    fb::BundleFileInfo put_cas(std::span<const std::byte> decoded) {
+        constexpr std::size_t piece = 16 * 0x10000;
+        if (decoded.size() <= piece) return put(fb::encode_cas(decoded));
+        const auto start = size;
+        for (std::size_t at = 0; at < decoded.size(); at += piece) put(fb::encode_cas(decoded.subspan(at, std::min(piece, decoded.size() - at))));
+        return {id, static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(size - start)};
+    }
     void pad() {
         const Bytes zeros(((size + 0xFFF) & ~std::uint64_t{0xFFF}) - size);
         if (!zeros.empty()) append_file(path, zeros);
@@ -836,11 +845,13 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         Bytes bytes;
                         if (const auto w = whole.find({p.mod, p.asset.guid}); w != whole.end()) {
                             const fb::BundleFileInfo all{w->second.location, w->second.offset, w->second.size};
-                            bytes = ps4_chunk(p, fb::decode_cas(list[p.mod]->store.read(all)), 0, &asset);
+                            bytes = fb::decode_cas(list[p.mod]->store.read(all)); // the read freed before the conversion
+                            bytes = ps4_chunk(p, std::move(bytes), 0, &asset);
                             auto *m = entry.field("meta");
                             if (auto *mip = m ? m->field("firstMip") : nullptr) mip->owned.assign(4, 0);
                         } else {
-                            bytes = ps4_chunk(p, fb::decode_cas(list[p.mod]->store.read(p.file)), p.asset.logicalOffset, &asset);
+                            bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
+                            bytes = ps4_chunk(p, std::move(bytes), p.asset.logicalOffset, &asset);
                         }
                         const auto file = store_copy(p, bytes, asset);
                         if (k < C.size()) {
@@ -906,8 +917,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             if (!seen.insert(c.guid).second) continue;
             try {
                 const Pick p{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
-                const auto bytes = ps4_chunk(p, fb::decode_cas(list[m]->store.read(p.file)), 0, nullptr);
-                const auto file = archive_for(c.location.installChunk).put(fb::encode_cas(bytes));
+                auto bytes = fb::decode_cas(list[m]->store.read(p.file)); // the read freed before the conversion
+                bytes = ps4_chunk(p, std::move(bytes), 0, nullptr);
+                const auto file = archive_for(c.location.installChunk).put_cas(bytes);
                 put.push_back({c.guid, file.location, file.offset, file.size, false});
             } catch (const std::exception &e) {
                 mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", list[m]->name.c_str(),

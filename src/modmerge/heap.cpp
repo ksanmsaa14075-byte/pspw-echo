@@ -20,9 +20,9 @@ void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 
 namespace {
-// ponytail: fixed 64 MiB out of the ~227 MiB of flexible memory left in a level; size it from the mods if a merge
-// ever needs more.
-constexpr size_t kHeapSize = 64u << 20;
+// ponytail: fixed 96 MiB out of the ~227 MiB of flexible memory left in a level (64 MiB ran out on a 27 MB texture,
+// 2026-11-22); size it from the mods if a merge ever needs more.
+constexpr size_t kHeapSize = 96u << 20;
 std::atomic<void *> g_msp{nullptr};
 std::atomic<char *> g_base{nullptr};
 
