@@ -37,5 +37,8 @@ jobs:
         uses: actions/upload-artifact@v3
         with:
           name: orbiskate-${{ matrix.game_ver }}
-          path: build/${{ matrix.game_ver }}/orbiskate.prx
+          # The ELF too: a crash's p+ offsets only read against the exact build (llvm-addr2line).
+          path: |
+            build/${{ matrix.game_ver }}/orbiskate.prx
+            build/${{ matrix.game_ver }}/orbiskate.elf
           if-no-files-found: error

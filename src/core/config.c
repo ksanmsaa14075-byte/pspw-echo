@@ -59,8 +59,9 @@ static struct {
     {"music_service_probe", 0},
     // Luau plugins (features/plugins/): the enabled mods with a reskate-plugin.json, under ReSkate's manifest rules. Every
     // ReSkate function exists; one OrbiSkate lacks returns nil and says so once. Nothing runs without such a mod.
-    // Untested on console.
-    {"plugins", 1},
+    // Untested on console. Off: the first boot with it on crashed in plugins_tick with no plugin installed (2026-11-22,
+    // signal 11 at the first client ticks); on again once that crash is read with the CI's ELF.
+    {"plugins", 0},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
     {"park_randomize", 1},
     // World layers (features/world/time_of_day.c): Default / On / Off per layer of the level, MAP > LAYERS AND CROWDS. Untested on console.
