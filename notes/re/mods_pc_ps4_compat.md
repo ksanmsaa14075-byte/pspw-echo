@@ -144,7 +144,10 @@ same mip, `logicalSize` = `originalSize` = the PS4 bytes from that mip to the en
 copies the mod's child as it is.
 
 2D arrays (type 3): the depth field 0x1a repeats the slice count (SmokeyBundle: 15 BC7 arrays of 2 slices). They are
-converted slice by slice, mip-major, as on PC. No PS4 array was found to compare: **à vérifier**.
+converted slice by slice, mip-major, as on PC. **validé console** (2026-11-22, commit `99f4786`): `smokeysweater`,
+a BC7 array of 2 slices, shows its pattern correctly in the clothes menu. On the console the merge took 14 s and wrote a
+219 MiB patch archive. The merge heap's "max" read 65484 KiB of its 64 MiB (65536 KiB). This may be the mspace footprint rather than the
+bytes in use. Check the headroom before adding more mods.
 
 ### 5. Meshes
 
