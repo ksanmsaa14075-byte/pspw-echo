@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Toolchain check for the mod merge (notes/re/mods_toolchain_cpp.md): the ported ReSkate merge code needs C++
 // exceptions, std::filesystem and global constructors inside the plugin. Runs once from plugin_load, file I/O only.
+#include "modmerge/compat.h"
 #include "modmerge/modmerge.h"
 #include "modmerge/resource/binary_bundle.h"
 #include "modmerge/resource/cas_codec.h"
@@ -137,6 +138,8 @@ constexpr const char *kDumpDir = "/data/OrbiSkate/probe/ebx";
 // globals.toc, its manifest read from cas, its EBX decoded, read as a document and written back. A writer that
 // reproduces the bytes the game shipped reads the PS4 layout as the PC one.
 void *cas_selftest(void *) {
+    const mm::ExactFloats exact;
+    rs_log("OrbiSkate: modmerge: thread MXCSR 0x%04X, 0x%04X for the check", exact.saved(), _mm_getcsr());
     try {
         log_memory("start");
         const auto toc = fb::read_toc(read_file(std::string(kData) + "globals.toc"));

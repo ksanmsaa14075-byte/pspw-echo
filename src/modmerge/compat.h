@@ -7,8 +7,25 @@
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#include <xmmintrin.h>
 
 namespace mm {
+
+// The game's threads flush denormal floats (MXCSR FTZ and DAZ): the EBX reader widens each float to a double and the
+// writer narrows it back, which there turns the game's 0x00000001 / 0x80000001 into 0 / -0 (2026-11-22, a
+// FloatCurveCollectionAsset written on the console differed from the same code on the host in those two words only).
+// Hold one of these for the whole read / merge / write, on the thread that does it; it puts the mode back.
+class ExactFloats {
+public:
+    ExactFloats() noexcept : saved_(_mm_getcsr()) { _mm_setcsr(saved_ & ~0x8040u); }
+    ~ExactFloats() { _mm_setcsr(saved_); }
+    ExactFloats(const ExactFloats &) = delete;
+    ExactFloats &operator=(const ExactFloats &) = delete;
+    [[nodiscard]] unsigned saved() const noexcept { return saved_; }
+
+private:
+    unsigned saved_;
+};
 
 template <class To, class From> constexpr To bit_cast(const From &value) noexcept {
     static_assert(sizeof(To) == sizeof(From));

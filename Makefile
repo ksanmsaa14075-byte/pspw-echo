@@ -57,7 +57,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -125,6 +125,13 @@ modmerge-test:
 	@mkdir -p build/host
 	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/toc_test.cpp src/modmerge/resource/*.cpp -o build/host/toc_test
 	build/host/toc_test $(TOCS)
+
+# Host check of the EBX reader and writer on the pairs the console check dumps (src/modmerge/test/ebx_test.cpp):
+# make modmerge-ebx-test EBX="dir/*_shipped.ebx"
+modmerge-ebx-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp -o build/host/ebx_test
+	build/host/ebx_test $(EBX)
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.
