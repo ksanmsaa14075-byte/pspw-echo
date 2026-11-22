@@ -741,9 +741,11 @@ static void draw_home_page(void) {
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
                  IME_FOR_CONSOLE, IME_FOR_ITEMS,
                  IME_FOR_RIP, // IME_FOR_RIP + i: s_rip_edit[i]
-                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH, IME_FOR_SET_NAME };
+                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH, IME_FOR_SET_NAME,
+                 IME_FOR_MODS_SEARCH };
 static float s_set_radius;                  // BUILD > PARK EDITOR: the radius SAVE SET asked with, kept while the keyboard is up
 static char s_challenge_search[65], s_mission_search[65]; // PROGRESS search fields (system keyboard)
+static char s_mods_search[65];                            // MODS > GET MODS search field
 static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
 static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
 static char s_item_search[65];           // SKATER > OUTFIT > ITEM BROWSER
@@ -813,6 +815,8 @@ static bool keyboard_running(void) {
             snprintf(s_challenge_search, sizeof(s_challenge_search), "%s", text);
         else if (s_ime_for == IME_FOR_MISSION_SEARCH)
             snprintf(s_mission_search, sizeof(s_mission_search), "%s", text);
+        else if (s_ime_for == IME_FOR_MODS_SEARCH)
+            snprintf(s_mods_search, sizeof(s_mods_search), "%s", text);
         else if (s_ime_for == IME_FOR_SET_NAME && text[0])
             park_editor_request_set(PARK_EDIT_SET_SAVE, text, s_set_radius);
     }
@@ -2539,7 +2543,7 @@ static void draw_mods_page(void) {
     static ModsRow rows[64];
     static int row_count = -1, row_sel;
     static unsigned rows_serial = ~0u;
-    static ModsPackage *catalog; // libc heap: a few hundred entries
+    static ModsPackage *catalog; // libc heap: ~6000 entries (2.6 MB) on Thunderstore
     static int catalog_count, catalog_cap, catalog_sel = -1, catalog_seen;
     static unsigned catalog_serial = ~0u;
     char buf[160];
@@ -2615,6 +2619,7 @@ static void draw_mods_page(void) {
         }
         catalog_seen = state;
         begin_card("CATALOG", "Thunderstore, ReSkate community (the launcher's list)");
+        keyboard_running(); // a typed search lands in s_mods_search
         if (message[0])
             note(message);
         if (state == 0 || state == 3) {
@@ -2627,14 +2632,28 @@ static void draw_mods_page(void) {
         } else {
             if (!catalog_count)
                 note("The catalog is empty.");
+            // One page drawn per frame: all ~6000 rows filled ImGui's draw list until an allocation failed (crash of
+            // 2026-11-22, memcpy to NULL under the menu draw).
+            enum { kPage = 30 };
+            static int page;
+            static char last_search[65];
+            if (strcmp(last_search, s_mods_search))
+                snprintf(last_search, sizeof(last_search), "%s", s_mods_search), page = 0, catalog_sel = -1;
+            search_row("mods-search", s_mods_search, IME_FOR_MODS_SEARCH, "Search mods");
+            const size_t len = strlen(s_mods_search);
+            auto has = [len](const char *text) {
+                for (; *text; text++)
+                    if (!strncasecmp(text, s_mods_search, len))
+                        return true;
+                return false;
+            };
+            int found = 0;
             for (int i = 0; i < catalog_count; i++) {
                 const ModsPackage &k = catalog[i];
-                char id[16];
-                snprintf(id, sizeof(id), "##pkg-%d", i);
-                snprintf(buf, sizeof(buf), "%s%s", k.installed ? "installed   " : "", k.version);
-                if (list_row(id, k.title, buf, i == catalog_sel, true))
-                    catalog_sel = i == catalog_sel ? -1 : i;
-                if (i != catalog_sel)
+                if (len && !has(k.title) && !has(k.owner) && !has(k.id))
+                    continue;
+                const int at = found++;
+                if (at < page * kPage || at >= (page + 1) * kPage)
                     continue;
                 // The chosen mod opens under its row.
                 snprintf(buf, sizeof(buf), "%s, %.1f MB, %llu downloads", k.owner, (double)k.size / (1024.0 * 1024.0), k.downloads);
@@ -2644,6 +2663,15 @@ static void draw_mods_page(void) {
                 if (primary_button(k.installed ? "INSTALL AGAIN" : "INSTALL", !jobs && !busy,
                                    "Downloads it and its dependencies into /data/OrbiSkate/mods/, then enables it."))
                     mods_install_async(k.id);
+            }
+            const int pages = found ? (found + kPage - 1) / kPage : 1;
+            page = page < pages ? page : pages - 1;
+            snprintf(buf, sizeof(buf), "%d mods, page %d of %d.", found, page + 1, pages);
+            note(buf);
+            const RowButton nav[2] = {{"PREVIOUS PAGE", page > 0, false, nullptr}, {"NEXT PAGE", page + 1 < pages, false, nullptr}};
+            switch (button_row("##mods-pages", nav, 2)) {
+            case 0: page--, catalog_sel = -1; break;
+            case 1: page++, catalog_sel = -1; break;
             }
         }
         end_card();
