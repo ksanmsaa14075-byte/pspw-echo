@@ -279,6 +279,18 @@ Bytes repaired(Bytes ebx, const std::string &name) {
     return std::move(r->bytes);
 }
 
+extern "C" bool mm_heap_stats(unsigned long long out[4]);
+
+// The merge heap in use at a phase, and its peak so far: where a merge that runs out of memory spends it.
+void log_heap(const char *phase, const std::map<std::string, Bytes> &tocs) {
+    unsigned long long h[4] = {};
+    if (!mm_heap_stats(h)) return;
+    std::size_t toc = 0;
+    for (const auto &[rel, b] : tocs) toc += b.size();
+    mm::log("OrbiSkate: modmerge: heap %s: %llu KiB in use (peak %llu), %zu TOCs of %zu KiB", phase, h[3] >> 10,
+            h[2] >> 10, tocs.size(), toc >> 10);
+}
+
 std::string ps4_bundle(const std::string &name) {
     auto n = lower(name);
     if (n.rfind("win32/", 0) == 0) n.replace(0, 5, "gen4b");
@@ -605,10 +617,15 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             if (t.edits.empty() && t.added_ebx.empty() && t.resources.empty() && t.chunks.empty() &&
                 t.added_resources.empty() && t.added_chunks.empty() && t.tables.empty())
                 continue;
+            // Read again when the bundle is written: every base manifest kept until then did not fit in the heap
+            // (seven bam_levelroot bundles of a map mod, std::bad_alloc, 2026-11-22).
+            t.region = {};
+            t.manifest = {};
             targets[rel].emplace(name, std::move(t));
         }
     }
     changed.clear();
+    log_heap("after the bundle scan", toc_bytes);
     mm::log("OrbiSkate: modmerge: left out: %zu bundles the PS4 game does not have; %zu EBX added to the PS4 bundles",
             total.added_bundles, added.size());
 
@@ -647,7 +664,20 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::set<std::string> touched;
     for (auto &[rel, bundles] : targets) {
         auto &toc = toc_bytes[rel];
+        const auto base_toc = fb::read_toc(toc); // the regions as the game has them, before set_region appends
         for (auto &[name, t] : bundles) {
+            struct Release {
+                Target &t;
+                ~Release() { t.region = {}, t.manifest = {}; }
+            } release{t};
+            try {
+                t.region = fb::read_bundle_region(base_toc.bundles[t.index].region);
+                t.manifest = region_manifest(t.region, base);
+            } catch (const std::exception &e) {
+                mm::log("OrbiSkate: modmerge: %s: bundle %s: %.160s, left as the game has it", rel.c_str(), name.c_str(),
+                        e.what());
+                continue;
+            }
             const auto at = first_file(t.region);
             std::size_t done = 0;
             for (auto &[k, list_of] : t.edits) {
@@ -909,6 +939,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     targets.clear();
 
     // The superbundles' own chunks (a texture's whole data): added to the TOC, or in place of the game's.
+    log_heap("after the bundles", toc_bytes);
     std::size_t toc_added = 0;
     for (auto &[rel, chunks] : toc_chunks) {
         std::vector<fb::TocChunk> put;
@@ -935,6 +966,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     for (const auto &[type, n] : left_types)
         mm::log("OrbiSkate: modmerge: %zu resources of type %08X left out (PC data the PS4 game cannot read)", n,
                 static_cast<unsigned>(type));
+    log_heap("after the TOC chunks", toc_bytes);
     mm::log("OrbiSkate: modmerge: %zu EBX merged, %zu EBX, %zu resources and %zu chunks added, %zu textures converted, "
             "%zu TOC chunks, in %zu superbundles", merged_ebx, new_ebx, new_resources, new_chunks, textures, toc_added,
             touched.size());
