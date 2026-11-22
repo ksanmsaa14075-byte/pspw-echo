@@ -64,6 +64,7 @@
 #include "features/online/chat.h"
 #include "features/online/online.h"
 #include "features/online/session_map.h"
+#include "features/online/session_mods.h"
 #include "features/profile/cosmetics.h"
 #include "features/profile/entitlements.h"
 #include "features/profile/hub.h"

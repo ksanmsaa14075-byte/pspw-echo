@@ -75,6 +75,12 @@ void session_map_tick(uint64_t client) {
     int host = destination_index(s.destination);
     if (host < 0 || host == here || now - s_tried < RS_MAP_FOLLOW_US)
         return;
+    if (session_mods_holding()) { // the host's mods first: their merge reloads the level, the host's map then loads once
+        static uint64_t s_said;
+        if (now - s_said >= 5000000u)
+            s_said = now, rs_log("OrbiSkate: session_map: travel to '%s' waits for the host's mods", s.destination);
+        return;
+    }
     s_tried = now;
     int queued = travel_queue_destination(host);
     rs_log("OrbiSkate: [+%lu ms] session_map: guest on '%s', host on '%s': travel %s", elapsed_ms(), lm, s.destination,

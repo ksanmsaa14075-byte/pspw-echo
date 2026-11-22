@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,6 +80,13 @@ type Session struct {
 	kicked   map[uint32]bool   // accounts the host kicked: they cannot join this session again
 	banned   map[uint32]string // accounts the host banned (id -> name): same, but listed and reversible by unban
 	code     string            // short join code, unique among open sessions
+	mods     []ModRef          // the host's enabled mods (SetMods), nil until it says
+}
+
+// ModRef is one enabled mod: its catalog id (the mods.json folder name, "Namespace-Name") and version.
+type ModRef struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
 }
 
 type passwordHash struct{ salt, hash []byte }
@@ -89,17 +97,18 @@ func hashPass(salt []byte, pw string) []byte {
 }
 
 type SessionInfo struct {
-	ID       uint32 `json:"id"`
-	Name     string `json:"name"`
-	Map      string `json:"map"`
-	Dest     string `json:"destination"`
-	Capacity int    `json:"capacity"`
-	Players  int    `json:"players"`
-	Locked   bool   `json:"locked"`
-	Host     string `json:"host"`
-	HostID   uint32 `json:"host_id"`         // the host's account id (favorites)
-	Names    string `json:"names,omitempty"` // list only: players, host first, comma-joined
-	Code     string `json:"code,omitempty"`  // members only: create / join replies, never the list
+	ID       uint32   `json:"id"`
+	Name     string   `json:"name"`
+	Map      string   `json:"map"`
+	Dest     string   `json:"destination"`
+	Capacity int      `json:"capacity"`
+	Players  int      `json:"players"`
+	Locked   bool     `json:"locked"`
+	Host     string   `json:"host"`
+	HostID   uint32   `json:"host_id"`         // the host's account id (favorites)
+	Names    string   `json:"names,omitempty"` // list only: players, host first, comma-joined
+	Code     string   `json:"code,omitempty"`  // members only: create / join replies, never the list
+	Mods     []ModRef `json:"mods,omitempty"`  // members only, kept last: old clients read the fields above with strstr
 }
 
 // Joined is what create and join return; the API adds the relay address.
@@ -157,7 +166,7 @@ func printable(s string, min, max int) bool {
 }
 
 func (s *Session) info() SessionInfo { // s.mu held
-	return SessionInfo{s.id, s.name, s.mapName, s.dest, s.capacity, s.count, s.pass != nil, s.members[s.host].name, s.members[s.host].account, "", s.code}
+	return SessionInfo{s.id, s.name, s.mapName, s.dest, s.capacity, s.count, s.pass != nil, s.members[s.host].name, s.members[s.host].account, "", s.code, s.mods}
 }
 
 // names is the players' names, host first, comma-joined, cut at a name boundary under 250 bytes. s.mu held.
@@ -527,6 +536,54 @@ func (h *Hub) SetMap(acc Account, id uint32, dest, name string) error {
 	return nil
 }
 
+const (
+	maxMods       = 32
+	maxModsLength = 2048 // the JSON of the list: the plugin keeps it in a fixed buffer
+)
+
+// modToken is a catalog id or version: Thunderstore characters only, so the plugin's flat JSON reading stays safe.
+func modToken(s string, min, max int) bool {
+	if len(s) < min || len(s) > max {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_.+-", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// SetMods records the host's enabled mods and tells the guests (EVENT 6), who read them back with GET /v1/sessions/{id}
+// and install the ones they lack.
+func (h *Hub) SetMods(acc Account, id uint32, mods []ModRef) error {
+	if len(mods) > maxMods {
+		return &apiError{http.StatusBadRequest, "too_many_mods"}
+	}
+	for _, m := range mods {
+		if !modToken(m.ID, 1, 96) || !modToken(m.Version, 0, 24) {
+			return &apiError{http.StatusBadRequest, "bad_mod"}
+		}
+	}
+	if b, _ := json.Marshal(mods); len(b) > maxModsLength {
+		return &apiError{http.StatusBadRequest, "too_many_mods"}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, err := h.hostOf(acc, id)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if slices.Equal(s.mods, mods) {
+		return nil
+	}
+	s.mods = mods
+	h.announce(s, s.host, evMods, s.members[s.host].peer)
+	return nil
+}
+
 // announce sends an EVENT (1 joined, 2 left) about slot to everyone else in s. s.mu held.
 func (h *Hub) announce(s *Session, slot int, what byte, except *Peer) {
 	ev := [10]byte{magic, typeEvent, byte(slot), 0, 0, 0, 0, 0, what, byte(slot)}
@@ -626,7 +683,8 @@ func (h *Hub) List() []byte {
 			s.mu.RLock()
 			row := s.info()
 			row.Names = s.names()
-			row.Code = "" // the list is public (/sessionbrowser.json) and shown to every account
+			row.Code = ""  // the list is public (/sessionbrowser.json) and shown to every account
+			row.Mods = nil // the plugin splits list rows at '}': no nested objects there
 			rows = append(rows, row)
 			s.mu.RUnlock()
 		}

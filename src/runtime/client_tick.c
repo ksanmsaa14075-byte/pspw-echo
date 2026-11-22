@@ -143,6 +143,7 @@ static void on_client_tick(uint64_t client) {
             if (lm[0])
                 request_level(client, lm);
         }
+        session_mods_tick(); // before session_map_tick: its worker holds the guest's travel
         session_map_tick(client);
         discord_tick(); // after session_map_tick: the map it found
         update_placements(client);
