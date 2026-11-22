@@ -109,7 +109,6 @@ void log_memory() {
 }
 
 // Kernel calls: fs::remove_all leaves directories behind on the console (an empty patch.new stayed, 2026-11-22).
-// No stat either: fs::symlink_status (Sony's lstat) is what is suspected of calling patch.new a file (2026-11-22).
 void remove_tree(const std::string &path) {
     if (sceKernelUnlink(path.c_str()) == 0 || sceKernelRmdir(path.c_str()) == 0) return;
     std::error_code ec;
@@ -162,10 +161,10 @@ void run() {
         const unsigned long start = sceKernelGetProcessTime();
         const bool changed = mm::vfs::merge("/app0/Data", root, fresh);
         remove_tree(patch);
-        if (changed)
-            if (sceKernelRename(fresh.c_str(), patch.c_str()) != 0) throw std::runtime_error("cannot rename " + fresh);
-        else
+        if (!changed)
             remove_tree(fresh);
+        else if (sceKernelRename(fresh.c_str(), patch.c_str()) != 0)
+            throw std::runtime_error("cannot rename " + fresh);
         write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
         const unsigned long ms = (sceKernelGetProcessTime() - start) / 1000;
         rs_log("OrbiSkate: modmerge: %s in %lu ms", changed ? "patch written" : "nothing to patch", ms);
