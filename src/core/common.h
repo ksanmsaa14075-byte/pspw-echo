@@ -106,6 +106,7 @@
 #include "features/world/population.h"
 #include "features/world/time_of_day.h"
 #include "features/music/music.h"
+#include "features/plugins/plugins.h"
 #include "runtime/client_tick.h"
 #include "runtime/diagnostics.h"
 #include "runtime/expressions.h"

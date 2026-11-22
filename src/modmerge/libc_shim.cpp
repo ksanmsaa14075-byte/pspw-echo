@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <locale.h>
 #include <nl_types.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -140,4 +141,19 @@ int closedir(DIR *d) {
 nl_catd catopen(const char *, int) { return (nl_catd)-1; }
 char *catgets(nl_catd, int, int, const char *s) { return (char *)s; }
 int catclose(nl_catd) { return 0; }
+
+// Luau's base library print writes to stdout, a data import Sony's libc may not have: a null one of the PRX's own.
+// features/plugins/plugins.cpp replaces print before any script runs, so that print is never called.
+FILE *const stdout = nullptr;
+
+// Luau's os.date (plugins): Sony's libc has gmtime and localtime, not the _r ones. Copied from their static result;
+// ponytail: racy if another thread calls gmtime/localtime at the same moment, a lock if that ever shows.
+struct tm *gmtime_r(const time_t *t, struct tm *out) {
+    const struct tm *r = gmtime(t);
+    return r ? (*out = *r, out) : nullptr;
+}
+struct tm *localtime_r(const time_t *t, struct tm *out) {
+    const struct tm *r = localtime(t);
+    return r ? (*out = *r, out) : nullptr;
+}
 }

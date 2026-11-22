@@ -4,6 +4,7 @@
 // come with the mod's game data (the merge); music_ui.c lists a playlist's songs that are registered. Covers
 // ("artwork", "song_artwork") are not taken: ReSkate serves them from a loopback HTTP server the PS4 plugin has not.
 #include "features/music/music.h"
+#include "features/mods/enabled.h"
 #include "modmerge/vfs/io.h"
 #include "../../../Launcher/src/json.h"
 #include <algorithm>
@@ -14,8 +15,6 @@
 extern "C" void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 namespace {
-constexpr const char *kMods = "/data/OrbiSkate/mods";
-
 // ReSkate text_ok: non-empty, at most 255 bytes, no control character.
 bool text_ok(const std::string &v) {
     return !v.empty() && v.size() <= 255 && std::none_of(v.begin(), v.end(), [](unsigned char c) { return c < 32 || c == 127; });
@@ -53,21 +52,6 @@ std::vector<Playlist> parse(const std::string &mod, const std::string &json) {
     return out;
 }
 
-// mods.json (written by the launcher): the enabled mods' folders, highest priority first, as the merge reads it.
-std::vector<std::string> enabled_mods() {
-    Json root;
-    if (!JsonParser::parse(read_text(std::string(kMods) + "/mods.json"), root)) throw std::runtime_error("mods.json is not JSON");
-    std::vector<std::string> out;
-    if (const Json *mods = root.get("mods"))
-        for (const auto &m : mods->arr) {
-            const Json *on = m.get("enabled");
-            const auto name = m.s("name");
-            if ((!on || m.b("enabled")) && !name.empty() && name[0] != '.' && name.find_first_of("/\\") == std::string::npos)
-                out.push_back(name);
-        }
-    return out;
-}
-
 std::vector<Playlist> g_lists;
 std::vector<std::vector<const char *>> g_songs;
 std::vector<ModMusicPlaylist> g_view;
@@ -81,7 +65,7 @@ void read_all() {
         return;
     }
     for (const auto &mod : mods) {
-        const auto path = std::string(kMods) + "/" + mod + "/reskate-music.json";
+        const auto path = std::string(RS_MODS_DIR "/") + mod + "/reskate-music.json";
         if (!mm::file_exists(path)) continue;
         try {
             auto lists = parse(mod, read_text(path));

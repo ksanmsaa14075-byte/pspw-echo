@@ -41,8 +41,14 @@ OBJS     += $(OBJDIR)/sqlite3.o
 # stay Sony's.
 MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmerge/vfs/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
-# Music mods (reskate-music.json), C++ with the merge's runtime: src/features/music/mod_music.cpp.
-OBJS     += $(OBJDIR)/features/music/mod_music.o
+# The readers of a mod's own files (music playlists, Luau plugins): C++ with the merge's runtime (MMFLAGS).
+FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music plugins/plugins)
+OBJS     += $(FEAT_MM)
+# Luau (VM and compiler), built from the ReSkate submodule as SQLite is: the plugins' VM.
+LUAU     := reference/ReSkate/External/luau
+LUAU_OBJS := $(patsubst $(LUAU)/%.cpp,$(OBJDIR)/luau/%.o,$(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp))
+LUAU_INC := $(patsubst %,-I$(LUAU)/%/include,Common Ast Bytecode Compiler VM)
+OBJS     += $(LUAU_OBJS)
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
             -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
@@ -59,7 +65,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test plugins-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -98,9 +104,13 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
 
-$(OBJDIR)/features/music/mod_music.o: src/features/music/mod_music.cpp src/features/music/music.h Launcher/src/json.h
+$(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h Launcher/src/json.h
 	@mkdir -p $(dir $@)
-	$(CXX) $(MMFLAGS) -c $< -o $@
+	$(CXX) $(MMFLAGS) $(LUAU_INC) -c $< -o $@
+
+$(LUAU_OBJS): $(OBJDIR)/luau/%.o: $(LUAU)/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(MMFLAGS) $(LUAU_INC) -w -c $< -o $@
 
 # The PC to PS4 texture conversion tiles with opengnm's gpuaddr.
 $(OBJDIR)/modmerge/resource/texture_ps4.o: MMFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
@@ -156,6 +166,14 @@ modmerge-merge-test: $(GNM_HOST)
 	c++ -std=c++20 -O1 -g -Isrc src/modmerge/test/merge_test.cpp src/modmerge/vfs/*.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -ldl \
 	    -o build/host/merge_test
 	build/host/merge_test $(MIRROR) $(OUT) $(PS4_IP)
+
+# Host check of the Luau plugin host (src/features/plugins/test/plugins_test.cpp): make plugins-test
+plugins-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O1 -g -Isrc $(LUAU_INC) -DRS_MODS_DIR='"/tmp/orbiskate-plugins-test"' src/features/plugins/test/plugins_test.cpp \
+	    src/features/plugins/plugins.cpp src/features/mods/enabled.cpp $(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp \
+	    $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp) -lpthread -o build/host/plugins_test
+	build/host/plugins_test
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.
