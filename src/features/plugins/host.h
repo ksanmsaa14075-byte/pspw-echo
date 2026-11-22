@@ -4,12 +4,18 @@
 #pragma once
 #include "lua.h"
 #include "lualib.h"
+#include "rapidjson/document.h"
 #include <initializer_list>
 #include <map>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
+
+// A plugin's own files on the console: <id>/storage.json and <id>/data/ (ReSkate's mods/plugin_data/<id>).
+#ifndef RS_PLUGIN_DATA
+#define RS_PLUGIN_DATA "/data/OrbiSkate/plugins"
+#endif
 
 namespace plug {
 struct Timer {
@@ -37,6 +43,10 @@ struct Plugin {
     std::map<int, Timer> timers;
     std::set<std::string> loading_modules, told; // told: the events and functions it was warned about once
     std::vector<double> errors;
+    rapidjson::Document storage;                 // reskate.storage, an object read on first use (api_data.cpp)
+    bool storage_loaded = false, storage_dirty = false;
+    double files_second = 0;                     // the second reskate.files counts its calls in
+    int file_calls = 0;
 };
 
 double now_ms();
@@ -80,7 +90,14 @@ int open_table(lua_State *L, const std::string &table); // reskate[table] pushed
 // The API modules, installed in this order over the reskate table on top: every ReSkate name first (unavailable),
 // then what OrbiSkate has, which replaces it.
 void install_stubs(lua_State *L);
+void install_data(lua_State *L);            // api_data.cpp: json, hash, storage, package, files
 void install_game(Plugin &p, lua_State *L); // api_game.cpp: what needs the game (the host test has its own)
+
+// api_data.cpp: Lua values to JSON and back (plugin_api.cpp to_json / push_json_value), and the storage written out.
+// `a` owns what the value points to (a Document's allocator).
+rapidjson::Value lua_to_json(lua_State *L, int index, rapidjson::Document::AllocatorType &a);
+void push_json(lua_State *L, const rapidjson::Value &value);
+void save_storage(Plugin &p);
 
 // api_game.cpp: the level being played ("" in menus), as level.current and level_loaded give it.
 std::string current_level();

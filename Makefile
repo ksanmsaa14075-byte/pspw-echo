@@ -43,7 +43,7 @@ MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmer
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 # The readers of a mod's own files (music playlists, Luau plugins): C++ with the merge's runtime (MMFLAGS).
 # plugins/: the host and the API modules the host test also builds (PLUGIN_HOST), then api_game (the game, console only).
-PLUGIN_HOST := plugins/plugins plugins/api_stubs
+PLUGIN_HOST := plugins/plugins plugins/api_stubs plugins/api_data
 FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music $(PLUGIN_HOST) plugins/api_game)
 OBJS     += $(FEAT_MM)
 # Luau (VM and compiler), built from the ReSkate submodule as SQLite is: the plugins' VM.
@@ -113,7 +113,7 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 
 $(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h src/features/plugins/host.h Launcher/src/json.h
 	@mkdir -p $(dir $@)
-	$(CXX) $(MMFLAGS) $(LUAU_INC) -c $< -o $@
+	$(CXX) $(MMFLAGS) $(LUAU_INC) -I$(RAPIDJSON) -c $< -o $@
 
 $(LUAU_OBJS): $(OBJDIR)/luau/%.o: $(LUAU)/%.cpp
 	@mkdir -p $(dir $@)
@@ -188,7 +188,9 @@ modmerge-merge-test: $(GNM_HOST)
 # Host check of the Luau plugin host (src/features/plugins/test/plugins_test.cpp): make plugins-test
 plugins-test:
 	@mkdir -p build/host
-	c++ -std=c++20 -O1 -g -Isrc $(LUAU_INC) -DRS_MODS_DIR='"/tmp/orbiskate-plugins-test"' src/features/plugins/test/plugins_test.cpp \
+	c++ -std=c++20 -O1 -g -Isrc $(LUAU_INC) -I$(RAPIDJSON) -DRS_MODS_DIR='"/tmp/orbiskate-plugins-test"' \
+	    -DRS_PLUGIN_DATA='"/tmp/orbiskate-plugins-test-data"' src/features/plugins/test/plugins_test.cpp \
+	    -x c -DRS_HOST_TEST src/core/sha256.c -x none \
 	    $(patsubst %,src/features/%.cpp,$(PLUGIN_HOST)) src/features/mods/enabled.cpp $(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp \
 	    $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp) -lpthread -o build/host/plugins_test
 	build/host/plugins_test

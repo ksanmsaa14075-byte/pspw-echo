@@ -579,6 +579,7 @@ void install(Plugin &p, lua_State *L) {
     lua_setfield(L, -2, "on");
     add_functions(L, "time", {{"now", api_now}, {"after", api_after}, {"every", api_every}, {"cancel", api_cancel}});
     add_functions(L, "level", {{"current", api_level}});
+    install_data(L);
     install_game(p, L);
     lock(L, 2);
     lua_setglobal(L, "reskate");
@@ -652,6 +653,7 @@ void tick(Plugin &p, double dt_ms) {
 void close_stopped() {
     for (auto &p : g_plugins)
         if (!p->running && p->L) {
+            save_storage(*p);
             lua_close(p->L);
             p->L = nullptr;
             p->handlers.clear();
@@ -712,9 +714,16 @@ extern "C" void plugins_tick(void) {
         }
         const double dt = now - g_last_tick;
         g_last_tick = now;
+        // plugin_host.cpp Host::tick: the storage that changed is written every 2 s (unload never comes on the console:
+        // the game process ends without a call on its thread).
+        static double next_save;
+        const bool save = now >= next_save;
+        if (save) next_save = now + 2000;
         level_tick();
-        for (auto &p : g_plugins)
+        for (auto &p : g_plugins) {
             if (p->running) tick(*p, dt);
+            if (save) save_storage(*p);
+        }
         close_stopped();
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: plugins: %.200s, plugins stopped", e.what());

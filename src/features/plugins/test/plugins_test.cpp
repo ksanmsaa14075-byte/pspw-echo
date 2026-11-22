@@ -29,6 +29,11 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t, std
     return b;
 }
 bool mm::file_exists(const std::string &path) { return fs::exists(path); }
+void mm::write_file(const std::string &path, std::span<const std::byte> data) {
+    std::ofstream out(path, std::ios::binary);
+    out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    if (!out) throw std::runtime_error("cannot write " + path);
+}
 
 extern "C" {
 void rs_log(const char *fmt, ...) {
@@ -66,8 +71,9 @@ static void put(const std::string &path, const std::string &text) {
 int main() {
     const std::string m = RS_MODS_DIR;
     fs::remove_all(m);
+    fs::remove_all(RS_PLUGIN_DATA);
     put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"}]})");
-    put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay"]})");
+    put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay","storage","files"]})");
     put(m + "/Good/plugin/util/greet.luau", "return { hello = function(n) return 'hello ' .. n end }");
     put(m + "/Good/plugin/main.lua", R"lua(
 local greet = require("util/greet")
@@ -87,6 +93,27 @@ assert(none == nil and why == "reskate.vehicles.take is not in OrbiSkate (PS4)")
 reskate.vehicles.take()
 assert(not pcall(function() reskate.vehicles.take = nil end))
 assert(reskate.level.current() == nil)
+local j = reskate.json.decode(reskate.json.encode({a = {1, 2, 3}, b = "x", c = true}))
+assert(j.a[3] == 3 and j.b == "x" and j.c == true)
+assert(reskate.json.encode({1, 2}) == "[1,2]")
+assert(reskate.hash.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+assert(reskate.hash.crc32("123456789") == 3421780262)
+assert(reskate.storage.get("runs") == nil)
+reskate.storage.set("best", {score = 12})
+assert(reskate.storage.add("runs") == 1 and reskate.storage.add("runs", 2) == 3)
+assert(reskate.storage.get("best").score == 12 and #reskate.storage.keys() == 2)
+assert(not pcall(reskate.storage.set, "big", string.rep("x", 2 * 1024 * 1024)))
+assert(reskate.package.read("plugin/util/greet.luau"):find("hello") and reskate.package.read("none.txt") == nil)
+assert(not pcall(reskate.package.read, "../x"))
+assert(reskate.package.list("plugin")[1] == "main.lua")
+assert(reskate.files.write("notes/a.txt", "hi") == true and reskate.files.read("notes/a.txt") == "hi")
+assert(reskate.files.list()[1] == "notes/" and reskate.files.list("notes")[1] == "a.txt")
+assert(reskate.files.info("notes/a.txt").size == 2 and reskate.files.hash("notes/a.txt") == reskate.hash.sha256("hi"))
+assert(reskate.files.copy("notes/a.txt", "b.txt") and reskate.files.move("b.txt", "c.txt") and reskate.files.read("c.txt") == "hi")
+assert(reskate.files.remove("notes") == false and reskate.files.remove("c.txt") == true)
+local none, why = reskate.files.read("c.txt")
+assert(none == nil and why == "not found")
+assert(not pcall(reskate.files.read, "../escape") and not pcall(reskate.files.read, "x:y"))
 reskate.on("level_loaded", function(name) reskate.log("in " .. name .. " " .. reskate.level.current().name) end)
 reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end)
 )lua");
@@ -117,6 +144,9 @@ reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end
     assert(has("plugin Good: in Levels/Park Levels/Park"));
     assert(has("plugin Good: leaving Levels/Park"));
     assert(has("plugin Good: in Levels/Other Levels/Other"));
+    std::ifstream stored(RS_PLUGIN_DATA "/Good/storage.json");
+    assert(std::string((std::istreambuf_iterator<char>(stored)), {}) == R"({"best":{"score":12},"runs":3})");
     fs::remove_all(m);
+    fs::remove_all(RS_PLUGIN_DATA);
     std::puts("plugins_test: ok");
 }
