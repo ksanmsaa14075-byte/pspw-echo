@@ -945,6 +945,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
     std::size_t unread = 0;
     if (!maps.empty()) {
+        mm::progress("maps:the game's files");
             if (const auto *rows = game.root.field("superBundles"))
                 for (const auto &row : rows->children) {
                     const auto *n = row.field("name");
@@ -1017,14 +1018,15 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     }
     want_ebx.clear(), want_res.clear(), want_chunks.clear();
 
-    for (auto &map : maps) {
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        auto &map = maps[i];
         const auto m = map.m;
         const auto &mod = *list[m];
         const auto &rel = map.rel;
         const auto &toc = map.toc;
         const auto stem = rel.substr(0, rel.size() - 4);
         const auto sb = "Gen4b/" + stem;
-        mm::progress(mod.name);
+        mm::progress("map:" + mod.name, i + 1, maps.size());
         try {
             std::set<fb::Guid> used_tex; // the chunks of the PS4 textures its bundles take
 
