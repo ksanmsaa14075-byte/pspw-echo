@@ -131,14 +131,27 @@ Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> dat
         GpaSurfaceContext ctx;
         if (sceGpaInitSurfaceContext(&ctx, mip.ps4Size, &tp) != GPA_ERR_OK) throw std::runtime_error("GNM surface context failed");
         const auto to = mip.ps4Offset - out.offset, from = mip.pcOffset - pcOffset;
-        for (std::uint32_t by = 0; by < mip.blocksHigh; ++by)
-            for (std::uint32_t bx = 0; bx < mip.blocksWide; ++bx) {
-                uint64_t at = 0, bits = 0;
-                if (sceGpaComputeSurfaceCoord(&at, &bits, &ctx, bx, by, 0, 0) != GPA_ERR_OK || at + l.unit > mip.ps4Size)
-                    throw std::runtime_error("GNM surface coord failed");
-                const auto block = (std::uint64_t{by} * mip.blocksWide + bx) * l.unit;
-                for (std::uint32_t s = 0; s < l.slices; ++s)
-                    std::memcpy(out.data.data() + to + s * mip.ps4Size + at, data.data() + from + s * mip.pcSize + block, l.unit);
+        const auto coord = [&](std::uint32_t x, std::uint32_t y) {
+            uint64_t at = 0, bits = 0;
+            if (sceGpaComputeSurfaceCoord(&at, &bits, &ctx, x, y, 0, 0) != GPA_ERR_OK) throw std::runtime_error("GNM surface coord failed");
+            return at;
+        };
+        // 1D thin tiling: 8x8 micro tiles, each laid out alike, and no bank or pipe swizzle. One coord call per tile
+        // and the in-tile offsets of tile (0, 0), instead of one call per block (most of the merge's minutes).
+        std::uint64_t in_tile[64];
+        for (std::uint32_t y = 0; y < 8; ++y)
+            for (std::uint32_t x = 0; x < 8; ++x) in_tile[y * 8 + x] = coord(x, y) - coord(0, 0);
+        for (std::uint32_t ty = 0; ty < mip.blocksHigh; ty += 8)
+            for (std::uint32_t tx = 0; tx < mip.blocksWide; tx += 8) {
+                const auto base = coord(tx, ty);
+                for (std::uint32_t by = ty; by < std::min(ty + 8, mip.blocksHigh); ++by)
+                    for (std::uint32_t bx = tx; bx < std::min(tx + 8, mip.blocksWide); ++bx) {
+                        const auto at = base + in_tile[(by - ty) * 8 + (bx - tx)];
+                        if (at + l.unit > mip.ps4Size) throw std::runtime_error("GNM surface coord failed");
+                        const auto block = (std::uint64_t{by} * mip.blocksWide + bx) * l.unit;
+                        for (std::uint32_t s = 0; s < l.slices; ++s)
+                            std::memcpy(out.data.data() + to + s * mip.ps4Size + at, data.data() + from + s * mip.pcSize + block, l.unit);
+                    }
             }
     }
     return out;
