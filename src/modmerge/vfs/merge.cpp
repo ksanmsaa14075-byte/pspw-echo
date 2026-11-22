@@ -19,6 +19,7 @@
 #include "modmerge/resource/texture_ps4.h"
 #include "modmerge/resource/toc.h"
 #include "modmerge/vfs/io.h"
+#include "modmerge/vfs/levels.h"
 #include "modmerge/vfs/native_db.h"
 #include <algorithm>
 #include <cstdio>
@@ -422,6 +423,18 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         auto mod = std::make_unique<Mod>(Mod{name, win32, read_layout(pkg + "/layout.toc"), {}});
         mod->store = Store{win32, &mod->layout, &game};
         list.push_back(std::move(mod));
+    }
+    // The maps the mods add to the level selection (reskate-levels.json, beside the mod's package).
+    std::vector<Level> levels;
+    for (const auto &mod : list) {
+        const auto path = mods + "/" + mod->name + "/reskate-levels.json";
+        if (!file_exists(path)) continue;
+        std::string issue;
+        const auto more = parse_levels(read_text(path), issue);
+        if (!issue.empty())
+            mm::log("OrbiSkate: modmerge: mod %s: reskate-levels.json refused: %.160s", mod->name.c_str(), issue.c_str());
+        for (const auto &l : more) mm::log("OrbiSkate: modmerge: mod %s: map '%s' (%s)", mod->name.c_str(), l.name.c_str(), l.asset.c_str());
+        add_levels(levels, more);
     }
 
     // superbundle (path under Gen4b) -> PS4 bundle name -> the mods' copies of it, in priority order.
@@ -1058,6 +1071,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         if (!again.declared.contains(chunk) || !again.declared.at(chunk).contains(archive) || again.dirs != game.dirs)
             throw std::runtime_error("layout.toc does not read back with its patch archives");
     mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives", used.size());
+    if (!levels.empty()) {
+        const auto text = levels_text(levels);
+        write_file(out + "/levels.txt", {reinterpret_cast<const std::byte *>(text.data()), text.size()});
+    }
     return true;
 }
 
