@@ -368,10 +368,11 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     }
 
     // superbundle (path under Gen4b) -> PS4 bundle name -> the mods' copies of it, in priority order
+    // Only the EBX a mod changes or adds: a whole manifest names thousands of files per level, and 64 MiB of heap
+    // ran out holding them (2026-11-22).
     struct Copy {
         std::size_t mod;
-        fb::BundleRegion region;
-        fb::BinaryBundle manifest;
+        std::vector<std::pair<std::string, fb::BundleFileInfo>> ebx; // name, where the mod stores it
     };
     std::map<std::string, std::map<std::string, std::vector<Copy>>> changed;
     std::set<fb::Guid> dropped; // EBX the mods add: the PS4 game has no such asset, so nothing may refer to them
@@ -396,13 +397,16 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 const auto toc = fb::read_toc(read_file(it->path().string()));
                 n.toc_chunks = toc.chunks.size();
                 for (const auto &b : toc.bundles) {
-                    Copy c{m, fb::read_bundle_region(b.region), {}};
-                    c.manifest = region_manifest(c.region, mod.store);
-                    check_files(c.region, c.manifest);
-                    const auto at = first_file(c.region);
-                    const auto ne = c.manifest.ebx.size(), nr = c.manifest.resources.size();
-                    for (std::size_t r = 0; r < nr + c.manifest.chunks.size(); ++r)
-                        if (c.region.files[at + ne + r].location.patch) ++(r < nr ? n.resources : n.chunks);
+                    const auto region = fb::read_bundle_region(b.region);
+                    const auto manifest = region_manifest(region, mod.store);
+                    check_files(region, manifest);
+                    const auto at = first_file(region);
+                    const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
+                    for (std::size_t r = 0; r < nr + manifest.chunks.size(); ++r)
+                        if (region.files[at + ne + r].location.patch) ++(r < nr ? n.resources : n.chunks);
+                    Copy c{m, {}};
+                    for (std::size_t k = 0; k < ne; ++k)
+                        if (region.files[at + k].location.patch) c.ebx.emplace_back(manifest.ebx[k].name, region.files[at + k]);
                     ++n.bundles;
                     copies.emplace_back(ps4_bundle(b.name), std::move(c));
                 }
@@ -423,7 +427,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         fb::BinaryBundle manifest;
         std::map<std::string, std::size_t> ebx; // lower-case name -> index in manifest.ebx
     };
-    std::map<std::string, fb::TocDocument> tocs;
+    std::map<std::string, std::vector<std::string>> bundle_names; // the base TOCs' bundle order, to check the writes
     std::map<std::string, Bytes> toc_bytes;
     std::map<std::string, std::map<std::string, Target>> targets;
     std::map<std::string, std::map<std::string, std::map<std::size_t, std::vector<Edit>>>> edits; // sb -> bundle -> ebx -> edits
@@ -432,7 +436,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         if (bundles.empty()) continue;
         toc_bytes[rel] = read_file(data + "/Gen4b/" + rel);
         if (!has_envelope(toc_bytes[rel])) throw std::runtime_error("unrecognized envelope in Gen4b/" + rel);
-        const auto &doc = tocs[rel] = fb::read_toc(toc_bytes[rel]);
+        const auto doc = fb::read_toc(toc_bytes[rel]);
+        for (const auto &b : doc.bundles) bundle_names[rel].push_back(b.name);
         std::map<std::string, std::size_t> by_name;
         for (std::size_t i = 0; i < doc.bundles.size(); ++i) by_name.emplace(lower(doc.bundles[i].name), i);
         for (auto &[name, copies] : bundles) {
@@ -440,9 +445,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             if (found == by_name.end()) {
                 total.added_bundles += copies.size();
                 for (const auto &c : copies)
-                    for (std::size_t k = 0; k < c.manifest.ebx.size(); ++k) {
-                        const auto &file = c.region.files[first_file(c.region) + k];
-                        if (!file.location.patch) continue;
+                    for (const auto &[ebx_name, file] : c.ebx) {
                         ++total.added_ebx;
                         try {
                             dropped.insert(fb::ebx::read_file_guid(fb::decode_cas(list[c.mod]->store.read(file))));
@@ -463,12 +466,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         e.what());
                 continue;
             }
-            for (const auto &[m, region, manifest] : copies) {
+            for (const auto &[m, ebx] : copies) {
                 const auto &store = list[m]->store;
-                for (std::size_t k = 0; k < manifest.ebx.size(); ++k) {
-                    const auto &file = region.files[first_file(region) + k];
-                    if (!file.location.patch) continue; // the PC game's own copy: nothing changed
-                    const auto known = t.ebx.find(lower(manifest.ebx[k].name));
+                for (const auto &[ebx_name, file] : ebx) {
+                    const auto known = t.ebx.find(lower(ebx_name));
                     if (known != t.ebx.end()) {
                         edits[rel][name][known->second].push_back({m, &store, file});
                         continue;
@@ -478,13 +479,18 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         dropped.insert(fb::ebx::read_file_guid(fb::decode_cas(store.read(file))));
                     } catch (const std::exception &e) {
                         mm::log("OrbiSkate: modmerge: %s: added EBX %s unreadable: %.120s", list[m]->name.c_str(),
-                                manifest.ebx[k].name.c_str(), e.what());
+                                ebx_name.c_str(), e.what());
                     }
                 }
             }
-            targets[rel].emplace(name, std::move(t));
+            if (edits.contains(rel) && edits[rel].contains(name)) {
+                t.ebx.clear();
+                targets[rel].emplace(name, std::move(t));
+            }
         }
+        if (!edits.contains(rel)) toc_bytes.erase(rel);
     }
+    changed.clear();
     mm::log("OrbiSkate: modmerge: left out: %zu bundles and %zu EBX the PS4 game does not have", total.added_bundles,
             total.added_ebx);
 
@@ -583,9 +589,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         const auto &bytes = toc_bytes[rel];
         const auto doc = fb::read_toc(bytes);
         fb::verify_toc(doc);
-        if (doc.bundles.size() != tocs[rel].bundles.size()) throw std::runtime_error("Gen4b/" + rel + " lost bundles");
+        const auto &names = bundle_names[rel];
+        if (doc.bundles.size() != names.size()) throw std::runtime_error("Gen4b/" + rel + " lost bundles");
         for (std::size_t i = 0; i < doc.bundles.size(); ++i)
-            if (doc.bundles[i].name != tocs[rel].bundles[i].name) throw std::runtime_error("Gen4b/" + rel + " reordered");
+            if (doc.bundles[i].name != names[i]) throw std::runtime_error("Gen4b/" + rel + " reordered");
         const auto path = out + "/Gen4b/" + rel;
         make_dirs(fs::path(path).parent_path().string());
         write_file(path, bytes);
