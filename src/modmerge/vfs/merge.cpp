@@ -397,8 +397,9 @@ std::string stamp(const std::string &mods, const char *version) {
     return hex;
 }
 
-bool merge(const std::string &data, const std::string &mods, const std::string &out) {
+bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live) {
     Layout game = read_layout(data + "/layout.toc");
+    const Layout mounted = live.empty() ? Layout{} : read_layout(live + "/layout.toc");
     const Store base{data + "/Gen4b", &game, nullptr};
 
     // Every enabled mod's package, in priority order (highest first).
@@ -440,6 +441,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::set<std::string> missing_superbundles; // the mods' superbundles the PS4 game has not, lower case, no .toc
     for (std::size_t m = 0; m < list.size(); ++m) {
         const auto &mod = *list[m];
+        mm::progress(mod.name);
         std::error_code ec;
         for (fs::recursive_directory_iterator it(mod.win32, ec), end; it != end && !ec; it.increment(ec)) {
             if (!it->is_regular_file(ec) || lower(it->path().extension().string()) != ".toc") continue;
@@ -690,9 +692,19 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         std::uint16_t index = 1;
         while (taken.contains(index) || file_exists(cas_path(data + "/Gen4b", dir->second, index)))
             if (++index == 0) throw std::runtime_error("no free archive in " + dir->second);
-        make_dirs(out + "/Gen4b/" + dir->second);
-        const auto path = cas_path(out + "/Gen4b", dir->second, index);
-        return archives.emplace(chunk, Archive{{true, chunk, index}, dir->second, path, 0}).first->second;
+        const auto &root = live.empty() ? out : live;
+        std::uint64_t size = 0;
+        if (!live.empty()) {
+            if (!mounted.declared.contains(chunk) || !mounted.declared.at(chunk).contains(index))
+                throw NeedsRestart("install chunk " + std::to_string(chunk) + " needs cas_" + std::to_string(index) +
+                                   ", which the mounted layout.toc does not declare");
+            std::error_code ec;
+            const auto have = fs::file_size(cas_path(root + "/Gen4b", dir->second, index), ec);
+            size = ec ? 0 : have; // the boot merge padded it to whole 4 KiB pages
+        }
+        make_dirs(root + "/Gen4b/" + dir->second);
+        const auto path = cas_path(root + "/Gen4b", dir->second, index);
+        return archives.emplace(chunk, Archive{{true, chunk, index}, dir->second, path, size}).first->second;
     };
     // A file of the mod's, as the PS4 game reads it: texture headers and their chunks are tiled for the GPU.
     const auto ps4_chunk = [&](const Pick &p, Bytes bytes, std::uint64_t pc_offset, fb::BundleAsset *asset) {
@@ -1031,6 +1043,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             "%zu textures converted, %zu TOC chunks, in %zu superbundles", merged_ebx, new_ebx, borrowed_ebx, new_resources,
             new_chunks, textures, toc_added, touched.size());
     if (touched.empty()) return false;
+    mm::progress("the patch");
 
     // Read back what is written: every changed TOC must read and check, its bundles in the same order.
     for (const auto &rel : touched) {
@@ -1052,6 +1065,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         mm::log("OrbiSkate: modmerge: patch archive Gen4b/%s/cas_%02u.cas, %llu KiB", a.dir.c_str(),
                 static_cast<unsigned>(a.id.archive), static_cast<unsigned long long>(a.size >> 10));
     }
+    if (!live.empty()) return true; // the mounted layout.toc already declares them (archive_for)
     write_file(out + "/layout.toc", declare_archives(game, used));
     const auto again = read_layout(out + "/layout.toc");
     for (const auto &[chunk, archive] : used)

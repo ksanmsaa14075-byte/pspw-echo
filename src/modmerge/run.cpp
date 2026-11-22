@@ -2,13 +2,16 @@
 // The mod merge at boot (src/modmerge/vfs/merge.cpp) and the plugin's file access for it (vfs/io.h). The result is
 // /data/OrbiSkate/mods/patch/, which the mods layer (src/features/mods/layer.c) mounts as the game's Patch layer.
 // patch.stamp says what it was made from: "patch\n<stamp>" (patch/ holds it) or "none\n<stamp>" (no mod changes
-// anything). A merge runs only when the stamp differs.
+// anything). A merge runs only when the stamp differs. A live merge (modmerge_live, ReSkate live_mods.cpp) writes
+// "live\n<stamp>": the boot after it merges again, so the archives lose what the live merges left behind.
 #include "core/version.h"
 #include "modmerge/compat.h"
 #include "modmerge/modmerge.h"
 #include "modmerge/resource/cas_codec.h"
 #include "modmerge/vfs/io.h"
 #include "modmerge/vfs/merge.h"
+#include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -116,18 +119,6 @@ void log_memory() {
            (unsigned long long)(m[2] >> 10), flex, flexible >> 10, h[3] >> 10, h[2] >> 10);
 }
 
-// Kernel calls: fs::remove_all leaves directories behind on the console (an empty patch.new stayed, 2026-11-22).
-void remove_tree(const std::string &path) {
-    if (sceKernelUnlink(path.c_str()) == 0 || sceKernelRmdir(path.c_str()) == 0) return;
-    std::error_code ec;
-    std::vector<std::string> children;
-    for (const auto &e : fs::directory_iterator(path, ec)) children.push_back(e.path().string());
-    if (ec) return; // not there (or not a folder)
-    for (const auto &c : children) remove_tree(c);
-    const int rc = sceKernelRmdir(path.c_str());
-    if (rc != 0) rs_log("OrbiSkate: modmerge: %s not removed (0x%x)", path.c_str(), rc);
-}
-
 std::string read_text(const std::string &path) {
     try {
         const auto b = mm::read_file(path);
@@ -141,14 +132,57 @@ void write_text(const std::string &path, const std::string &text) {
     mm::write_file(path, {reinterpret_cast<const std::byte *>(text.data()), text.size()});
 }
 
+// The step shown by the toast. A spin lock: the ui thread only copies a few bytes under it.
+std::atomic_flag g_status_lock = ATOMIC_FLAG_INIT;
+std::atomic<int> g_merging{0}; // a merge runs (boot or live)
+char g_status[96];
+
+void set_status(const char *text) {
+    while (g_status_lock.test_and_set(std::memory_order_acquire)) {
+    }
+    std::snprintf(g_status, sizeof g_status, "%s", text);
+    g_status_lock.clear(std::memory_order_release);
+}
+} // namespace
+
+// Kernel calls: fs::remove_all leaves directories behind on the console (an empty patch.new stayed, 2026-11-22).
+void mm::remove_tree(const std::string &path) {
+    if (sceKernelUnlink(path.c_str()) == 0 || sceKernelRmdir(path.c_str()) == 0) return;
+    std::error_code ec;
+    std::vector<std::string> children;
+    for (const auto &e : fs::directory_iterator(path, ec)) children.push_back(e.path().string());
+    if (ec) return; // not there (or not a folder)
+    for (const auto &c : children) mm::remove_tree(c);
+    const int rc = sceKernelRmdir(path.c_str());
+    if (rc != 0) rs_log("OrbiSkate: modmerge: %s not removed (0x%x)", path.c_str(), rc);
+}
+
+void mm::progress(const std::string &what) {
+    char text[96];
+    std::snprintf(text, sizeof text, "Merging %.70s...", what.c_str());
+    set_status(text);
+}
+
+extern "C" int modmerge_status(char *out, unsigned n) {
+    if (!g_merging.load(std::memory_order_acquire)) return 0;
+    if (out && n) {
+        while (g_status_lock.test_and_set(std::memory_order_acquire)) {
+        }
+        std::snprintf(out, n, "%s", g_status[0] ? g_status : "Merging mods...");
+        g_status_lock.clear(std::memory_order_release);
+    }
+    return 1;
+}
+
+namespace {
 void run() {
     const std::string root = kMods, patch = root + "/patch", fresh = root + "/patch.new", stamp_file = root + "/patch.stamp";
     std::error_code ec;
     try {
         if (!mm::file_exists(root + "/mods.json")) {
             if (fs::exists(patch, ec) || fs::exists(stamp_file, ec)) {
-                remove_tree(patch);
-                remove_tree(stamp_file);
+                mm::remove_tree(patch);
+                mm::remove_tree(stamp_file);
                 rs_log("OrbiSkate: modmerge: no mods.json, the last patch is removed");
             }
             return;
@@ -163,14 +197,14 @@ void run() {
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
         rs_notify("Mods changed: merging them\nThe game starts once it is done");
-        remove_tree(stamp_file);
-        remove_tree(fresh);
+        mm::remove_tree(stamp_file);
+        mm::remove_tree(fresh);
         fs::create_directories(fresh);
         const unsigned long start = sceKernelGetProcessTime();
         const bool changed = mm::vfs::merge("/app0/Data", root, fresh);
-        remove_tree(patch);
+        mm::remove_tree(patch);
         if (!changed)
-            remove_tree(fresh);
+            mm::remove_tree(fresh);
         else if (sceKernelRename(fresh.c_str(), patch.c_str()) != 0)
             throw std::runtime_error("cannot rename " + fresh);
         write_text(stamp_file, (changed ? "patch\n" : "none\n") + stamp);
@@ -183,42 +217,135 @@ void run() {
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
         rs_notify("Mod merge failed\nPlaying without mods");
-        remove_tree(fresh);
-        remove_tree(patch);
-        remove_tree(stamp_file);
+        mm::remove_tree(fresh);
+        mm::remove_tree(patch);
+        mm::remove_tree(stamp_file);
     } catch (...) {
         rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
         rs_notify("Mod merge failed\nPlaying without mods");
-        remove_tree(fresh);
-        remove_tree(patch);
-        remove_tree(stamp_file);
+        mm::remove_tree(fresh);
+        mm::remove_tree(patch);
+        mm::remove_tree(stamp_file);
     }
 }
 
-void *worker(void *) {
+// Live merge (ReSkate live_mods.cpp) over the patch the game has mounted: the archives grow in place, the new TOCs are
+// written aside, then renamed over the mounted ones. A TOC the new mods no longer change goes back to the game's own.
+// The game reads a superbundle's TOC when it mounts it (notes/re/mods_live_merge.md): a level loaded after this may see
+// the new TOCs. 0 applied, 1 restart needed (the next boot merges), 2 nothing changed, -1 failed.
+int run_live() {
+    const std::string root = kMods, patch = root + "/patch", staging = root + "/.patch-live",
+                      stamp_file = root + "/patch.stamp";
+    std::error_code ec;
+    try {
+        if (!mm::file_exists(root + "/mods.json")) return 1;
+        const auto stamp = mm::vfs::stamp(root, RS_VERSION " " __DATE__ " " __TIME__);
+        const auto last = read_text(stamp_file);
+        if (last == "patch\n" + stamp || last == "live\n" + stamp) {
+            rs_log("OrbiSkate: modmerge: live: mods unchanged (%s)", stamp.c_str());
+            return 2;
+        }
+        rs_log("OrbiSkate: modmerge: live: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
+        mm::remove_tree(staging);
+        fs::create_directories(staging);
+        const unsigned long start = sceKernelGetProcessTime();
+        mm::vfs::merge("/app0/Data", root, staging, patch);
+        // Every TOC of the mounted patch: the staged one, or the game's own when no mod changes it any more.
+        std::vector<std::string> tocs;
+        for (auto it = fs::recursive_directory_iterator(patch + "/Gen4b", ec); !ec && it != fs::end(it); it.increment(ec))
+            if (it->path().extension() == ".toc") tocs.push_back(fs::relative(it->path(), patch, ec).string());
+        for (auto it = fs::recursive_directory_iterator(staging + "/Gen4b", ec); !ec && it != fs::end(it); it.increment(ec))
+            if (it->path().extension() == ".toc") {
+                const auto rel = fs::relative(it->path(), staging, ec).string();
+                if (std::find(tocs.begin(), tocs.end(), rel) == tocs.end()) tocs.push_back(rel);
+            }
+        std::size_t staged = 0, restored = 0;
+        for (const auto &rel : tocs) {
+            const auto to = patch + "/" + rel, tmp = to + ".tmp";
+            std::string from = staging + "/" + rel;
+            if (!mm::file_exists(from)) {
+                const auto base = mm::read_file("/app0/Data/" + rel);
+                mm::write_file(tmp, base);
+                from = tmp;
+                ++restored;
+            } else {
+                ++staged;
+            }
+            fs::create_directories(fs::path(to).parent_path(), ec);
+            if (sceKernelRename(from.c_str(), to.c_str()) != 0) throw std::runtime_error("cannot replace " + to);
+        }
+        mm::remove_tree(staging);
+        write_text(stamp_file, "live\n" + stamp);
+        rs_log("OrbiSkate: modmerge: live: %zu TOCs replaced, %zu back to the game's, in %lu ms", staged, restored,
+               (sceKernelGetProcessTime() - start) / 1000);
+        return 0;
+    } catch (const mm::vfs::NeedsRestart &e) {
+        rs_log("OrbiSkate: modmerge: live: restart needed: %.300s", e.what());
+        mm::remove_tree(staging);
+        mm::remove_tree(stamp_file); // the next boot merges
+        return 1;
+    } catch (const std::exception &e) {
+        rs_log("OrbiSkate: modmerge: live: merge failed, the next boot merges again: %.300s", e.what());
+    } catch (...) {
+        rs_log("OrbiSkate: modmerge: live: merge failed (unknown exception), the next boot merges again");
+    }
+    mm::remove_tree(staging);
+    mm::remove_tree(stamp_file);
+    return -1;
+}
+
+std::atomic<bool> g_oodle{false}; // modmerge_run set the decoder
+
+struct Job {
+    bool live;
+    int result;
+};
+
+void *worker(void *arg) {
+    auto *job = static_cast<Job *>(arg);
     const mm::ExactFloats exact;
-    run();
+    set_status("Merging mods...");
+    g_merging.store(1, std::memory_order_release);
+    if (job->live)
+        job->result = run_live();
+    else
+        run();
+    g_merging.store(0, std::memory_order_release);
     log_memory();
     return nullptr;
 }
-} // namespace
 
 // 4 MiB stack: EBX reading recurses up to 128 nested types, and a stack overflow kills the game without a log line
 // (the crash handler has no alternate stack); 512 KiB crashed the game in the EBX pass (2026-11-21).
+bool on_merge_thread(Job &job) {
+    void *attr = nullptr, *thread = nullptr;
+    scePthreadAttrInit(&attr);
+    scePthreadAttrSetstacksize(&attr, 4ul * 1024 * 1024);
+    const int rc = scePthreadCreate(&thread, &attr, worker, &job, "modmerge");
+    scePthreadAttrDestroy(&attr);
+    if (rc != 0) {
+        rs_log("OrbiSkate: modmerge: thread not started (0x%x), no merge", rc);
+        return false;
+    }
+    scePthreadJoin(thread, nullptr);
+    return true;
+}
+} // namespace
+
 extern "C" void modmerge_run(void *oodle) {
     fb::set_oodle_decompress(reinterpret_cast<fb::OodleDecompress>(oodle));
+    g_oodle.store(oodle != nullptr);
     if (!mm_heap_init()) {
         rs_log("OrbiSkate: modmerge: no heap of its own, no merge (the game's libc heap is too small)");
         return;
     }
-    void *attr = nullptr, *thread = nullptr;
-    scePthreadAttrInit(&attr);
-    scePthreadAttrSetstacksize(&attr, 4ul * 1024 * 1024);
-    const int rc = scePthreadCreate(&thread, &attr, worker, nullptr, "modmerge");
-    scePthreadAttrDestroy(&attr);
-    if (rc != 0) {
-        rs_log("OrbiSkate: modmerge: thread not started (0x%x), no merge", rc);
-        return;
-    }
-    scePthreadJoin(thread, nullptr);
+    Job job{false, 0};
+    on_merge_thread(job);
+}
+
+extern "C" int modmerge_live(int mounted) {
+    if (!g_oodle.load() || !mm_heap_init()) return -1; // only after modmerge_run, which set the decoder
+    Job job{mounted != 0, 1};
+    if (!on_merge_thread(job)) return -1;
+    return mounted ? job.result : 1; // not mounted: run() wrote the patch the next boot mounts
 }
