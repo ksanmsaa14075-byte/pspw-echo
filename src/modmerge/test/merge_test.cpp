@@ -27,6 +27,9 @@ namespace fs = std::filesystem;
 namespace fb = dingosdk::frostbite;
 namespace ndb = dingosdk::native_db;
 
+// The merge's heap (src/modmerge/heap.cpp) is the console's; the host merge has none to report.
+extern "C" bool mm_heap_stats(unsigned long long[4]) { return false; }
+
 static std::string g_mirror, g_ftp;
 
 static std::string remote(const std::string &path) {
