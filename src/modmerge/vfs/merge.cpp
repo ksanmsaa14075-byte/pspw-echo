@@ -254,6 +254,9 @@ struct Pick {
 
 // MeshSet: its vertex and index streams read alike on PC and PS4 (notes/re/mods_pc_ps4_compat.md), taken as it is.
 constexpr std::uint32_t meshSetType = 0x49B156D4;
+// Lua script (ReSkate luaScriptResourceType): Lua source text, the same on PC and PS4. Cosmetic mods ship the
+// game's SkaterLoader.lua with ReSkate's material targets, which their costume parts need to draw.
+constexpr std::uint32_t luaScriptType = 0xEC383B87;
 
 // Asset k of kind `kind` in a region: the manifest comes first unless it is inline, then ebx, resources, chunks.
 std::size_t first_file(const fb::BundleRegion &r) { return r.inlineManifest.empty() ? 1 : 0; }
@@ -779,7 +782,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
 
             const auto take_resource = [&](const Pick &p, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
                 const auto type = p.asset.resourceType;
-                if (type != tex::resourceType && type != meshSetType) {
+                if (type != tex::resourceType && type != meshSetType && type != luaScriptType) {
                     ++left_types[type];
                     return false;
                 }
