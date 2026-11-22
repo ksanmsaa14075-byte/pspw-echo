@@ -414,6 +414,369 @@ std::string install_chunk_of(const ndb::Node &layout, const std::string &rel) {
     return "configurations/layout/defaultinstallpackage"; // where the PS4 game keeps its own levels
 }
 
+
+// The PS4 game's copy of an asset a custom map lists without storing it.
+struct BaseFile {
+    fb::BundleAsset asset; // without its name: the mod's manifest has it
+    fb::BundleFileInfo file;
+    fb::Guid chunk;        // a texture's PS4 chunk
+    bool texture{};
+};
+struct BaseChunk {
+    fb::BundleAsset asset;
+    fb::BundleFileInfo file;
+    ndb::Node entry;       // its chunkMetadata entry
+};
+// What a custom map takes of the PS4 game.
+struct GameAssets {
+    std::map<std::size_t, BaseFile> ebx, res; // by the hash of the lower-case name
+    std::map<fb::Guid, BaseChunk> chunks;
+    std::map<fb::Guid, fb::TocChunk> toc;
+    std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
+    ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
+    std::size_t unread{};          // PS4 TOCs or bundles the index could not read
+};
+
+const ndb::Options big_meta{.unique_fields = false, .max_entries = 1u << 20};
+
+// The game index: every asset of every superbundle the PS4 game lists, read once into <mods>/gameindex.bin and read
+// back for each custom map. Reading the game's TOCs and bundle manifests again for each map took minutes per map (775 s
+// for 4 maps), and holding what 4 maps take of the game at once ran the merge heap out (2026-11-22). Records in the
+// order of the game's superbundles, as the scan met them: the first copy of an asset is the one taken. The game's files
+// do not change, so the index stays until layout.toc, the name hash or the record format does. A texture's PS4 chunk is
+// in its header: read only for the textures a map takes, then kept in <mods>/gameindex.tex.
+namespace gix {
+constexpr std::uint32_t magic = 0x5849474F; // "OGIX"
+constexpr std::uint32_t format = 1;         // bump when a record changes
+enum Tag : std::uint8_t { ebx = 1, res, chunk, toc, meta, end };
+constexpr std::size_t headerSize = 4 + 4 + 8 + 20, endSize = 1 + 4 + 4, texRecord = 8 + 1 + 16;
+
+struct Writer {
+    std::string path;
+    Bytes buf;
+    std::uint64_t written = 0;
+    std::uint64_t at() const { return written + buf.size(); }
+    template <class T> void put(T v) {
+        static_assert(std::is_unsigned_v<T>);
+        for (std::size_t i = 0; i < sizeof v; ++i) buf.push_back(static_cast<std::byte>(static_cast<std::uint64_t>(v) >> (8 * i)));
+    }
+    void raw(const void *p, std::size_t n) {
+        const auto *b = static_cast<const std::byte *>(p);
+        buf.insert(buf.end(), b, b + n);
+    }
+    void flush(bool force = false) {
+        if (buf.empty() || (!force && buf.size() < (1u << 20))) return;
+        append_file(path, buf);
+        written += buf.size();
+        buf.clear();
+    }
+    void file(const fb::BundleFileInfo &f) {
+        put<std::uint8_t>(f.location.patch), put(f.location.installChunk), put(f.location.archive), put(f.offset), put(f.size);
+    }
+    void asset(const fb::BundleAsset &a) {
+        put(static_cast<std::uint8_t>(a.kind));
+        raw(a.sha1.bytes.data(), a.sha1.bytes.size()), raw(a.guid.bytes.data(), a.guid.bytes.size());
+        put(a.resourceId), put(a.resourceType), put(a.originalSize), put(a.logicalOffset), put(a.logicalSize);
+        put(static_cast<std::uint32_t>(a.resourceMeta.size())), raw(a.resourceMeta.data(), a.resourceMeta.size());
+    }
+};
+
+struct Reader {
+    std::string path;
+    std::uint64_t size{}, pos{}; // the file's size; the file offset of buf[0]
+    Bytes buf;
+    std::size_t at{};
+    void need(std::size_t n) {
+        if (at + n <= buf.size()) return;
+        if (pos + at + n > size) throw std::runtime_error("the game index is truncated");
+        pos += at;
+        buf.erase(buf.begin(), buf.begin() + static_cast<std::ptrdiff_t>(at));
+        at = 0;
+        const auto more = std::min<std::uint64_t>(size - pos - buf.size(), std::max<std::size_t>(n, 1u << 20));
+        const auto b = read_file(path, pos + buf.size(), more);
+        buf.insert(buf.end(), b.begin(), b.end());
+        if (buf.size() < n) throw std::runtime_error("the game index is truncated");
+    }
+    template <class T> T get() {
+        need(sizeof(T));
+        std::uint64_t v = 0;
+        for (std::size_t i = 0; i < sizeof(T); ++i) v |= std::to_integer<std::uint64_t>(buf[at + i]) << (8 * i);
+        at += sizeof(T);
+        return static_cast<T>(v);
+    }
+    void raw(void *p, std::size_t n) {
+        need(n);
+        std::memcpy(p, buf.data() + at, n);
+        at += n;
+    }
+    void skip(std::size_t n) {
+        if (at + n <= buf.size()) return void(at += n);
+        pos += at + n, buf.clear(), at = 0;
+        if (pos > size) throw std::runtime_error("the game index is truncated");
+    }
+    std::uint64_t offset() const { return pos + at; }
+    fb::BundleFileInfo file() {
+        fb::BundleFileInfo f;
+        f.location.patch = get<std::uint8_t>() != 0;
+        f.location.installChunk = get<std::uint32_t>(), f.location.archive = get<std::uint16_t>();
+        f.offset = get<std::uint32_t>(), f.size = get<std::uint32_t>();
+        return f;
+    }
+    fb::BundleAsset asset() {
+        fb::BundleAsset a;
+        a.kind = static_cast<fb::AssetKind>(get<std::uint8_t>());
+        raw(a.sha1.bytes.data(), a.sha1.bytes.size()), raw(a.guid.bytes.data(), a.guid.bytes.size());
+        a.resourceId = get<std::uint64_t>(), a.resourceType = get<std::uint32_t>(), a.originalSize = get<std::uint64_t>();
+        a.logicalOffset = get<std::uint32_t>(), a.logicalSize = get<std::uint32_t>();
+        a.resourceMeta.resize(get<std::uint32_t>());
+        raw(a.resourceMeta.data(), a.resourceMeta.size());
+        return a;
+    }
+};
+
+std::size_t name_key(const std::string &name) { return std::hash<std::string>{}(lower(name)); }
+
+// What an index must say to be this game's: its layout.toc, and a name hash that reads the same.
+Bytes header(const Bytes &layout) {
+    Writer w;
+    w.put(magic), w.put(format), w.put(static_cast<std::uint64_t>(name_key("OrbiSkate game index")));
+    const auto d = sha1(layout);
+    w.raw(d.bytes.data(), d.bytes.size());
+    return w.buf;
+}
+
+std::uint64_t file_size(const std::string &path) {
+    std::error_code ec;
+    const auto n = fs::file_size(path, ec);
+    return ec ? 0 : n;
+}
+
+bool usable(const std::string &path, const Bytes &head) {
+    const auto n = file_size(path);
+    if (n < head.size() + endSize) return false;
+    try {
+        if (read_file(path, 0, head.size()) != head) return false;
+        Reader r{path, n, {}};
+        r.pos = n - endSize;
+        return r.get<std::uint8_t>() == end && (r.get<std::uint32_t>(), r.get<std::uint32_t>() == magic);
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
+// Every superbundle the game lists, its bundles' assets and its TOC's chunks.
+void build(const std::string &path, const Bytes &head, const ndb::Node &layout, const std::string &data, const Store &base) {
+    write_file(path, head);
+    Writer w{path};
+    w.written = head.size();
+    std::uint32_t unread = 0;
+    std::size_t tocs = 0, assets = 0;
+    if (const auto *rows = layout.field("superBundles"))
+        for (const auto &row : rows->children) {
+            const auto *n = row.field("name");
+            if (!n || n->type != 7) continue;
+            fb::TocDocument doc;
+            try {
+                doc = fb::read_toc(read_file(data + "/" + n->text + ".toc"));
+            } catch (const std::exception &) {
+                ++unread;
+                continue;
+            }
+            ++tocs;
+            for (const auto &b : doc.bundles) {
+                fb::BundleRegion region;
+                fb::BinaryBundle manifest;
+                try {
+                    region = fb::read_bundle_region(b.region);
+                    manifest = region_manifest(region, base);
+                    check_files(region, manifest);
+                } catch (const std::exception &) {
+                    ++unread;
+                    continue;
+                }
+                const auto at = first_file(region);
+                const auto ne = manifest.ebx.size(), nr = manifest.resources.size(), nc = manifest.chunks.size();
+                for (std::size_t k = 0; k < ne; ++k) {
+                    w.put<std::uint8_t>(ebx), w.put(static_cast<std::uint64_t>(name_key(manifest.ebx[k].name)));
+                    w.asset(manifest.ebx[k]), w.file(region.files[at + k]);
+                }
+                for (std::size_t k = 0; k < nr; ++k) {
+                    w.put<std::uint8_t>(res), w.put(static_cast<std::uint64_t>(name_key(manifest.resources[k].name)));
+                    w.asset(manifest.resources[k]), w.file(region.files[at + ne + k]);
+                }
+                if (nc) {
+                    const auto &raw = manifest.chunkMetadata;
+                    w.put<std::uint8_t>(meta), w.put(static_cast<std::uint32_t>(raw.size()));
+                    const auto meta_at = w.at();
+                    w.raw(raw.data(), raw.size());
+                    for (std::size_t k = 0; k < nc; ++k) {
+                        w.put<std::uint8_t>(chunk), w.asset(manifest.chunks[k]), w.file(region.files[at + ne + nr + k]);
+                        w.put(static_cast<std::uint64_t>(meta_at)), w.put(static_cast<std::uint32_t>(raw.size()));
+                        w.put(static_cast<std::uint32_t>(k)), w.put(static_cast<std::uint32_t>(nc));
+                    }
+                }
+                assets += ne + nr + nc;
+                w.flush();
+            }
+            for (const auto &c : doc.chunks) {
+                if (c.removed) continue;
+                w.put<std::uint8_t>(toc), w.raw(c.guid.bytes.data(), c.guid.bytes.size());
+                w.file({c.location, c.offset, c.size});
+            }
+            w.flush();
+        }
+    w.put<std::uint8_t>(end), w.put(unread), w.put(magic);
+    w.flush(true);
+    mm::log("OrbiSkate: modmerge: game index: %zu superbundles, %zu bundle assets, %u TOCs or bundles unreadable, %llu KiB",
+            tocs, assets, unread, static_cast<unsigned long long>(w.written / 1024));
+}
+
+// The index of this game at <mods>/gameindex.bin, built when missing or another game's.
+std::string ready(const std::string &mods, const std::string &data, const ndb::Node &layout, const Store &base) {
+    const auto path = mods + "/gameindex.bin";
+    const auto head = header(read_file(data + "/layout.toc"));
+    if (usable(path, head)) return path;
+    mm::progress("the game index");
+    const auto t0 = std::chrono::steady_clock::now();
+    remove_tree(mods + "/gameindex.tex"); // its textures' places were the old game's
+    build(path, head, layout, data, base);
+    if (!usable(path, head)) throw std::runtime_error("the game index just written does not read back");
+    mm::log("OrbiSkate: modmerge: game index built in %.1f s",
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    return path;
+}
+
+// What a map lists of the game's: its EBX and resources by name, its chunks by guid.
+GameAssets take(const std::string &path, const std::string &mods, const Store &base, const std::set<std::size_t> &want_ebx,
+                const std::set<std::size_t> &want_res, const std::set<fb::Guid> &want_chunks) {
+    GameAssets g;
+    const auto size = file_size(path);
+    // EBX and resources.
+    {
+        Reader r{path, size, {}};
+        r.skip(headerSize);
+        for (bool done = false; !done;) {
+            const auto tag = r.get<std::uint8_t>();
+            switch (tag) {
+            case ebx:
+            case res: {
+                const bool is_ebx = tag == ebx;
+                const auto key = static_cast<std::size_t>(r.get<std::uint64_t>());
+                auto asset = r.asset();
+                const auto file = r.file();
+                auto &to = is_ebx ? g.ebx : g.res;
+                if ((is_ebx ? want_ebx : want_res).contains(key) && !to.contains(key)) to.emplace(key, BaseFile{std::move(asset), file, {}, false});
+                break;
+            }
+            case chunk: (void)r.asset(), (void)r.file(), r.skip(8 + 4 + 4 + 4); break;
+            case toc: r.skip(16), (void)r.file(); break;
+            case meta: r.skip(r.get<std::uint32_t>()); break;
+            case end: g.unread = r.get<std::uint32_t>(), done = true; break;
+            default: throw std::runtime_error("the game index has an unknown record");
+            }
+        }
+    }
+    // The textures' chunks, from gameindex.tex or their headers.
+    const auto tex_path = mods + "/gameindex.tex";
+    std::map<std::size_t, std::pair<bool, fb::Guid>> known;
+    if (const auto n = file_size(tex_path) / texRecord * texRecord) {
+        Reader r{tex_path, n, {}};
+        while (r.offset() < n) {
+            const auto key = static_cast<std::size_t>(r.get<std::uint64_t>());
+            const bool ok = r.get<std::uint8_t>() != 0;
+            fb::Guid c;
+            r.raw(c.bytes.data(), c.bytes.size());
+            known.emplace(key, std::pair{ok, c});
+        }
+    }
+    Writer fresh{tex_path};
+    for (auto it = g.res.begin(); it != g.res.end();) {
+        auto &f = it->second;
+        if (f.asset.resourceType != tex::resourceType) {
+            ++it;
+            continue;
+        }
+        auto k = known.find(it->first);
+        if (k == known.end()) {
+            std::pair<bool, fb::Guid> v{false, {}};
+            try {
+                const auto h = fb::decode_cas(base.read(f.file));
+                if (h.size() >= 0x38) v.first = true, std::memcpy(v.second.bytes.data(), h.data() + 0x28, 16);
+            } catch (const std::exception &) {
+            }
+            fresh.put(static_cast<std::uint64_t>(it->first)), fresh.put<std::uint8_t>(v.first);
+            fresh.raw(v.second.bytes.data(), v.second.bytes.size());
+            k = known.emplace(it->first, v).first;
+        }
+        if (!k->second.first) { // without its chunk the texture would draw nothing
+            it = g.res.erase(it);
+            continue;
+        }
+        f.chunk = k->second.second, f.texture = true;
+        g.tex_chunks.insert(f.chunk);
+        ++it;
+    }
+    fresh.flush(true);
+    // Chunks: the TOC's, and the bundles' with their chunkMetadata entries.
+    struct Found {
+        fb::BundleAsset asset;
+        fb::BundleFileInfo file;
+        std::uint32_t k, count;
+    };
+    std::map<std::uint64_t, std::pair<std::uint32_t, std::vector<Found>>> by_meta; // by the chunkMetadata's place
+    {
+        std::set<fb::Guid> found;
+        Reader r{path, size, {}};
+        r.skip(headerSize);
+        for (bool done = false; !done;) {
+            switch (r.get<std::uint8_t>()) {
+            case ebx:
+            case res: r.skip(8), (void)r.asset(), (void)r.file(); break;
+            case chunk: {
+                auto asset = r.asset();
+                const auto file = r.file();
+                const auto meta_at = r.get<std::uint64_t>();
+                const auto meta_size = r.get<std::uint32_t>(), k = r.get<std::uint32_t>(), count = r.get<std::uint32_t>();
+                const auto guid = asset.guid;
+                if ((want_chunks.contains(guid) || g.tex_chunks.contains(guid)) && found.insert(guid).second) {
+                    auto &m = by_meta[meta_at];
+                    m.first = meta_size;
+                    m.second.push_back({std::move(asset), file, k, count});
+                }
+                break;
+            }
+            case toc: {
+                fb::Guid guid;
+                r.raw(guid.bytes.data(), guid.bytes.size());
+                const auto f = r.file();
+                if (want_chunks.contains(guid) || g.tex_chunks.contains(guid)) g.toc.emplace(guid, fb::TocChunk{guid, f.location, f.offset, f.size, false});
+                break;
+            }
+            case meta: r.skip(r.get<std::uint32_t>()); break;
+            case end: done = true; break;
+            default: throw std::runtime_error("the game index has an unknown record");
+            }
+        }
+    }
+    for (auto &[at, m] : by_meta) {
+        const auto raw = read_file(path, at, m.first);
+        auto meta = ndb::read({reinterpret_cast<const unsigned char *>(raw.data()), raw.size()}, "chunkMetadata", nullptr, big_meta);
+        if (meta.children.size() != m.second.front().count) continue;
+        if (g.meta_root.name.empty() && !g.meta_root.type) {
+            g.meta_root = meta;
+            g.meta_root.children.clear();
+            own(g.meta_root);
+        }
+        for (auto &f : m.second) {
+            auto entry = meta.children[f.k];
+            own(entry);
+            const auto guid = f.asset.guid;
+            g.chunks.emplace(guid, BaseChunk{std::move(f.asset), f.file, std::move(entry)});
+        }
+    }
+    return g;
+}
+} // namespace gix
 } // namespace
 
 // --- SHA-1 (FIPS 180-4) ------------------------------------------------------------------------------------------
@@ -857,21 +1220,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // conversions as above; the PC resources the PS4 game cannot read (physics, shader block depots) are left out.
     // ponytail: every PS4 manifest is read once per new superbundle (6003 manifests, 125 MiB on 1.29), and a PS4 texture's
     // chunk is found only in its own bundle or TOC or a later one. Index the game's files once if maps get slow or many.
-    struct BaseFile {
-        fb::BundleAsset asset; // without its name: the mod's manifest has it
-        fb::BundleFileInfo file;
-        fb::Guid chunk;        // a texture's PS4 chunk
-        bool texture{};
-    };
-    struct BaseChunk {
-        fb::BundleAsset asset;
-        fb::BundleFileInfo file;
-        ndb::Node entry;       // its chunkMetadata entry
-    };
-    const ndb::Options big{.unique_fields = false, .max_entries = 1u << 20};
     const auto read_meta = [&](const Bytes &raw) {
-        return ndb::read({reinterpret_cast<const unsigned char *>(raw.data()), raw.size()}, "chunkMetadata", nullptr, big);
+        return ndb::read({reinterpret_cast<const unsigned char *>(raw.data()), raw.size()}, "chunkMetadata", nullptr, big_meta);
     };
+    std::string index, index_error; // the game index, built at the first custom map
     std::vector<std::pair<std::string, std::string>> registered; // PS4 superbundle name, install chunk name
     for (std::size_t i = 0; i < fresh.size(); ++i) {
         // One scan of the game's superbundles per map: a single scan for all of them held what every map takes of
@@ -929,81 +1281,23 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     whole.emplace(std::pair{m, c.guid}, c);
             }
 
-            // The PS4 game's copies, from every superbundle it lists.
-            std::map<std::size_t, BaseFile> base_ebx, base_res;
-            std::map<fb::Guid, BaseChunk> base_chunks;
-            std::map<fb::Guid, fb::TocChunk> base_toc;
-            std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
-            ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
-            std::size_t unread = 0;
-            if (const auto *rows = game.root.field("superBundles"))
-                for (const auto &row : rows->children) {
-                    const auto *n = row.field("name");
-                    if (!n || n->type != 7) continue;
-                    fb::TocDocument doc;
-                    try {
-                        doc = fb::read_toc(read_file(data + "/" + n->text + ".toc"));
-                    } catch (const std::exception &) {
-                        ++unread;
-                        continue;
-                    }
-                    for (const auto &b : doc.bundles) {
-                        try {
-                            const auto region = fb::read_bundle_region(b.region);
-                            auto manifest = region_manifest(region, base);
-                            check_files(region, manifest);
-                            const auto at = first_file(region);
-                            const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
-                            for (std::size_t k = 0; k < ne; ++k) {
-                                const auto h = std::hash<std::string>{}(lower(manifest.ebx[k].name));
-                                if (!want_ebx.contains(h) || base_ebx.contains(h)) continue;
-                                auto &f = base_ebx[h] = {std::move(manifest.ebx[k]), region.files[at + k], {}, false};
-                                f.asset.name.clear();
-                            }
-                            for (std::size_t k = 0; k < nr; ++k) {
-                                const auto h = std::hash<std::string>{}(lower(manifest.resources[k].name));
-                                if (!want_res.contains(h) || base_res.contains(h)) continue;
-                                BaseFile f{std::move(manifest.resources[k]), region.files[at + ne + k], {}, false};
-                                f.asset.name.clear();
-                                if (f.asset.resourceType == tex::resourceType) try {
-                                    const auto header = fb::decode_cas(base.read(f.file));
-                                    if (header.size() < 0x38) throw std::runtime_error("texture header is truncated");
-                                    std::memcpy(f.chunk.bytes.data(), header.data() + 0x28, 16);
-                                    f.texture = true;
-                                    tex_chunks.insert(f.chunk);
-                                } catch (const std::exception &) {
-                                    continue; // without its chunk the texture would draw nothing
-                                }
-                                base_res.emplace(h, std::move(f));
-                            }
-                            ndb::Node meta;
-                            for (std::size_t k = 0; k < manifest.chunks.size(); ++k) {
-                                const auto &g = manifest.chunks[k].guid;
-                                if ((!want_chunks.contains(g) && !tex_chunks.contains(g)) || base_chunks.contains(g)) continue;
-                                if (meta.children.empty()) {
-                                    meta = read_meta(manifest.chunkMetadata);
-                                    if (meta.children.size() != manifest.chunks.size()) break;
-                                    if (meta_root.name.empty() && !meta_root.type) {
-                                        meta_root = meta;
-                                        meta_root.children.clear();
-                                        own(meta_root);
-                                    }
-                                }
-                                auto entry = meta.children[k];
-                                own(entry);
-                                base_chunks.emplace(g, BaseChunk{manifest.chunks[k], region.files[at + ne + nr + k], std::move(entry)});
-                            }
-                        } catch (const std::exception &) {
-                            ++unread;
-                        }
-                    }
-                    for (const auto &c : doc.chunks)
-                        if (!c.removed && (want_chunks.contains(c.guid) || tex_chunks.contains(c.guid))) base_toc.emplace(c.guid, c);
-                }
+            // The PS4 game's copies, from the game index.
+            if (index.empty() && index_error.empty()) try {
+                index = gix::ready(mods, data, game.root, base);
+            } catch (const std::exception &e) {
+                index_error = e.what();
+                mm::log("OrbiSkate: modmerge: game index: %.200s", e.what());
+            }
+            if (index.empty()) throw std::runtime_error("no game index: " + index_error);
+            auto taken = gix::take(index, mods, base, want_ebx, want_res, want_chunks);
+            auto &base_ebx = taken.ebx, &base_res = taken.res;
+            auto &base_chunks = taken.chunks;
+            const auto &base_toc = taken.toc;
+            const auto &meta_root = taken.meta_root;
             mm::log("OrbiSkate: modmerge: mod %s: %s: the PS4 game has %zu of the %zu EBX, %zu of the %zu resources and %zu "
                     "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable), read in %.1f s", mod.name.c_str(),
                     rel.c_str(), base_ebx.size(), want_ebx.size(), base_res.size(), want_res.size(),
-                    base_chunks.size() + base_toc.size(), want_chunks.size(), unread, secs());
+                    base_chunks.size() + base_toc.size(), want_chunks.size(), taken.unread, secs());
             want_ebx.clear(), want_res.clear(), want_chunks.clear();
 
             // Its bundles, as the PS4 game reads them.
