@@ -223,6 +223,12 @@ static struct {
     char destination[65], name[65];
 } s_map;
 static volatile int s_map_req;
+// The host's enabled mods: session.mods as the server has it (a JSON array, "" when it has none), and ours to publish.
+#define RS_MODS_JSON 2304
+static char s_host_mods[RS_MODS_JSON], s_mods_out[RS_MODS_JSON];
+static volatile int s_mods_req;
+static void post_mods(void);
+static void take_mods(const char *session);
 
 int online_state(void) { return s_state; }
 static void *online_thread(void *arg);
@@ -339,7 +345,7 @@ int online_recv(int *src_slot, void *buf, size_t cap) {
 
 // ---- net thread ------------------------------------------------------------------------------------------------
 
-static char s_reply[8192]; // a full session list (16 entries) or 32 favorites
+static char s_reply[16384]; // a full session list (16 entries), 32 favorites, or 32 members and the host's mods
 
 // 401 means the token is gone (expired, revoked): forget it and go back offline, the player pairs again.
 static int api_call(int post, const char *path, const char *body) {
@@ -434,6 +440,7 @@ static int relay_open(const char *reply) {
                 s_current.host_id = (uint32_t)sid2;
             s_current.capacity = ack[3];
             s_current.locked = strstr(session, "\"locked\":true") != NULL;
+            take_mods(session);
             cmd_unlock();
             s_ended = NULL;
             s_members_req = 1;
@@ -665,12 +672,12 @@ static void pump(void) {
             s_ring_head++;
         } else if (pkt[1] == R_EVENT && n >= 10) {
             rs_log("OrbiSkate: online: relay event %s slot %d",
-                   pkt[8] == 1 ? "joined" : pkt[8] == 2 ? "left" : pkt[8] == 5 ? "map changed" : "?", pkt[9]);
+                   pkt[8] == 1 ? "joined" : pkt[8] == 2 ? "left" : pkt[8] == 5 ? "map changed" : pkt[8] == 6 ? "mods changed" : "?", pkt[9]);
             if (pkt[8] == 1)
                 s_present[pkt[9] >> 3] |= (uint8_t)(1u << (pkt[9] & 7));
             else if (pkt[8] == 2)
                 s_present[pkt[9] >> 3] &= (uint8_t) ~(1u << (pkt[9] & 7));
-            if (pkt[8] == 1 || pkt[8] == 2 || pkt[8] == 5) // 5: the host's map, read back with the members
+            if (pkt[8] == 1 || pkt[8] == 2 || pkt[8] == 5 || pkt[8] == 6) // 5, 6: the host's map, mods, read back with the members
                 s_members_req = 1;
             if (pkt[8] == 3 || pkt[8] == 4) { // the server already removed us: no leave call
                 s_ended = pkt[8] == 3 ? "The host removed you from the session." : "The host closed the session.";
@@ -831,6 +838,8 @@ static void *online_thread(void *arg) {
         }
         if (s_state == ONLINE_IN_SESSION && s_map_req)
             post_map();
+        if (s_state == ONLINE_IN_SESSION && s_mods_req)
+            post_mods();
         if (s_state == ONLINE_IN_SESSION && s_bans_req) {
             s_bans_req = 0;
             fetch_bans();
@@ -1055,6 +1064,7 @@ static void fetch_members(void) {
     if (session) { // the host's map: guests follow it (session_map.c)
         json_str(session, "destination", s_current.destination, sizeof(s_current.destination));
         json_str(session, "map", s_current.map, sizeof(s_current.map));
+        take_mods(session);
     }
     cmd_unlock();
 }
@@ -1099,6 +1109,51 @@ static void post_map(void) {
     cmd_lock();
     memcpy(s_current.destination, dest, sizeof(s_current.destination));
     snprintf(s_current.map, sizeof(s_current.map), "%s", name);
+    cmd_unlock();
+}
+
+// session.mods of a create / join / members reply: the array after "mods" (ModRef has no nested array), "" without one.
+// cmd_lock held.
+static void take_mods(const char *session) {
+    const char *p = strstr(session, "\"mods\":[");
+    const char *e = p ? strchr(p, ']') : NULL;
+    s_host_mods[0] = 0;
+    if (p && e && (size_t)(e - p - 6) < sizeof(s_host_mods)) {
+        memcpy(s_host_mods, p + 7, (size_t)(e - p - 6));
+        s_host_mods[e - p - 6] = 0;
+    }
+}
+
+int online_session_mods(char *out, size_t cap) {
+    cmd_lock();
+    int n = copy_out(out, cap, s_host_mods);
+    cmd_unlock();
+    return n;
+}
+
+void online_request_mods(const char *json) {
+    if (!json || json[0] != '[' || strlen(json) >= sizeof(s_mods_out))
+        return;
+    cmd_lock();
+    snprintf(s_mods_out, sizeof(s_mods_out), "%s", json);
+    cmd_unlock();
+    s_mods_req = 1;
+}
+
+static void post_mods(void) {
+    static char body[RS_MODS_JSON + 16];
+    char path[64];
+    s_mods_req = 0;
+    cmd_lock();
+    snprintf(body, sizeof(body), "{\"mods\":%s}", s_mods_out);
+    cmd_unlock();
+    snprintf(path, sizeof(path), "/v1/sessions/%lu/mods", (unsigned long)s_session);
+    int st = api_call(1, path, body);
+    rs_log("OrbiSkate: online: host mods %s -> HTTP %d", body, st);
+    if (st / 100 != 2)
+        return;
+    cmd_lock();
+    take_mods(body);
     cmd_unlock();
 }
 
