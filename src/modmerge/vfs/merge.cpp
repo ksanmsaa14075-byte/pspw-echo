@@ -13,6 +13,7 @@
 #include "modmerge/resource/bundle_ref_table.h"
 #include "modmerge/resource/cas_codec.h"
 #include "modmerge/resource/ebx_document.h"
+#include "modmerge/resource/ebx_fixup_repair.h"
 #include "modmerge/resource/ebx_merge.h"
 #include "modmerge/resource/ebx_writer.h"
 #include "modmerge/resource/texture_ps4.h"
@@ -257,6 +258,16 @@ fb::BinaryBundle region_manifest(const fb::BundleRegion &region, const Store &st
 void check_files(const fb::BundleRegion &r, const fb::BinaryBundle &m) {
     if (r.files.size() != first_file(r) + m.ebx.size() + m.resources.size() + m.chunks.size())
         throw std::runtime_error("bundle region does not match its manifest");
+}
+
+// A mod's EBX without the type references it lists on a slot another fixup writes: the game reads that slot as a type
+// index after its import is resolved and crashes (a SmokeyBundle costume preset, 2026-11-22, in the EBX load at
+// IDA 0x77e22c3). ReSkate repairs every mod EBX the same way (Engine/Vfs/mod_merge_files.cpp, repair_ebx_payload).
+Bytes repaired(Bytes ebx, const std::string &name) {
+    auto r = fb::ebx::repair_type_fixups(ebx);
+    if (!r) return ebx;
+    mm::log("OrbiSkate: modmerge: %s: %zu type references on another fixup's slot removed", name.c_str(), r->removed);
+    return std::move(r->bytes);
 }
 
 std::string ps4_bundle(const std::string &name) {
@@ -669,7 +680,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                 foreign, missing);
                         continue;
                     }
-                    const auto merged = fb::ebx::write_document(result);
+                    const auto merged = repaired(fb::ebx::write_document(result), asset.name);
                     const auto stored = fb::encode_cas(merged);
                     file = archive_for(file.location.installChunk).put(stored);
                     asset.sha1 = sha1(stored);
@@ -700,7 +711,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
 
             for (const auto &[ebx_name, p] : t.added_ebx) {
                 try {
-                    const auto bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
+                    const auto bytes = repaired(fb::decode_cas(list[p.mod]->store.read(p.file)), ebx_name);
                     const auto doc = fb::ebx::read_document(bytes);
                     std::size_t foreign = 0;
                     for (const auto &i : doc.imports) foreign += dropped.contains(i.fileGuid);
