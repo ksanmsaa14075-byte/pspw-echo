@@ -1836,7 +1836,9 @@ static void *overlay_thread(void *arg) {
     for (int i = 0; i < 300 && !g_client; i++)
         sceKernelUsleep(200 * 1000);
     sceKernelUsleep((late ? 1 : 3) * 1000 * 1000);
-    for (int i = 0; i < (late ? 2 : 60) && g_vo_handle < 0; i++)
+    // No limit on a normal load: the boot mod merge (src/modmerge/run.cpp) holds the game for minutes before its
+    // RegisterBuffers call (108 s seen with 9 mods), and the hook stays in place whatever the wait.
+    for (int i = 0; (!late || i < 2) && g_vo_handle < 0; i++)
         sceKernelUsleep(500 * 1000);
     // Only on a late load: a PS4 that missed the call for another reason keeps the old behaviour (no flip hook on running code).
     if (g_vo_handle < 0 && !(late && late_buffers())) {
