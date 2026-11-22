@@ -40,6 +40,7 @@ extern "C" int scePthreadAttrSetstacksize(void **attr, unsigned long size);
 extern "C" int scePthreadAttrDestroy(void **attr);
 extern "C" int scePthreadCreate(void **thread, void **attr, void *(*fn)(void *), void *arg, const char *name);
 extern "C" int scePthreadJoin(void *thread, void **ret);
+extern "C" int sceKernelUsleep(unsigned int us);
 
 namespace fs = std::filesystem;
 namespace fb = dingosdk::frostbite;
@@ -142,6 +143,15 @@ std::atomic<int> g_merging{0}; // a merge runs (boot or live)
 char g_status[96];
 std::set<std::string> g_notified; // the mods a boot merge has shown a notification for (merge thread only)
 bool g_notify;                    // a boot merge: a live one has the in-game toast
+char g_shown[96];                 // the boot merge's last notification, repeated while it runs (under g_status_lock)
+std::atomic_flag g_notify_lock = ATOMIC_FLAG_INIT; // rs_notify fills one static request
+
+void notify(const char *text) {
+    while (g_notify_lock.test_and_set(std::memory_order_acquire)) {
+    }
+    rs_notify(text);
+    g_notify_lock.clear(std::memory_order_release);
+}
 
 void set_status(const char *text) {
     while (g_status_lock.test_and_set(std::memory_order_acquire)) {
@@ -184,7 +194,11 @@ void mm::progress(const std::string &what, std::size_t index, std::size_t total)
         std::snprintf(text, sizeof text, "Building custom map %zu/%zu\n%.70s", index, total, display_name(what.substr(4)).c_str());
     else if (total) std::snprintf(text, sizeof text, "Merging mod %zu/%zu\n%.75s", index, total, display_name(what).c_str());
     else std::snprintf(text, sizeof text, "Merging mod\n%.80s", display_name(what).c_str());
-    rs_notify(text);
+    while (g_status_lock.test_and_set(std::memory_order_acquire)) {
+    }
+    std::snprintf(g_shown, sizeof g_shown, "%s", text);
+    g_status_lock.clear(std::memory_order_release);
+    notify(text);
 }
 
 extern "C" int modmerge_status(char *out, unsigned n) {
@@ -219,7 +233,7 @@ void run() {
             return;
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
-        rs_notify("Mods changed: merging them\nThe game starts once it is done");
+        notify("Mods changed: merging them\nThe game starts once it is done");
         g_notified.clear();
         g_notify = true;
         mm::remove_tree(stamp_file);
@@ -238,16 +252,16 @@ void run() {
         char text[128];
         std::snprintf(text, sizeof text, changed ? "Mods merged in %lu s" : "Mods merged in %lu s\nNothing the PS4 game can use",
                       (ms + 999) / 1000);
-        rs_notify(text);
+        notify(text);
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: modmerge: merge failed, the game runs without mods: %.300s", e.what());
-        rs_notify("Mod merge failed\nPlaying without mods");
+        notify("Mod merge failed\nPlaying without mods");
         mm::remove_tree(fresh);
         mm::remove_tree(patch);
         mm::remove_tree(stamp_file);
     } catch (...) {
         rs_log("OrbiSkate: modmerge: merge failed (unknown exception), the game runs without mods");
-        rs_notify("Mod merge failed\nPlaying without mods");
+        notify("Mod merge failed\nPlaying without mods");
         mm::remove_tree(fresh);
         mm::remove_tree(patch);
         mm::remove_tree(stamp_file);
@@ -324,6 +338,7 @@ std::atomic<bool> g_oodle{false}; // modmerge_run set the decoder
 struct Job {
     bool live;
     int result;
+    std::atomic<bool> done{false};
 };
 
 void *worker(void *arg) {
@@ -338,6 +353,7 @@ void *worker(void *arg) {
     g_merging.store(0, std::memory_order_release);
     g_notify = false;
     log_memory();
+    job->done.store(true, std::memory_order_release);
     return nullptr;
 }
 
@@ -352,6 +368,18 @@ bool on_merge_thread(Job &job) {
     if (rc != 0) {
         rs_log("OrbiSkate: modmerge: thread not started (0x%x), no merge", rc);
         return false;
+    }
+    // A notification shows about 5 s and a custom map takes minutes: while a boot merge runs, its last step comes
+    // again every 10 s with the time so far, so the screen never stays empty.
+    for (unsigned s = 1; !job.done.load(std::memory_order_acquire); ++s) {
+        sceKernelUsleep(1000000);
+        if (s % 10 || !g_notify) continue;
+        char text[160];
+        while (g_status_lock.test_and_set(std::memory_order_acquire)) {
+        }
+        std::snprintf(text, sizeof text, "%s\nStill merging: %u:%02u", g_shown[0] ? g_shown : "Merging mods", s / 60, s % 60);
+        g_status_lock.clear(std::memory_order_release);
+        notify(text);
     }
     scePthreadJoin(thread, nullptr);
     return true;
