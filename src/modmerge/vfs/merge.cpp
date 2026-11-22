@@ -1071,6 +1071,16 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         if (!again.declared.contains(chunk) || !again.declared.at(chunk).contains(archive) || again.dirs != game.dirs)
             throw std::runtime_error("layout.toc does not read back with its patch archives");
     mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives", used.size());
+    // A map whose level lives in a superbundle the merge left out would only be refused by request_level.
+    // ponytail: no new superbundle is written yet. It needs base refs resolved against the PS4 manifests, the PS4 forms
+    // of the shader block depot 0x73312045 and physics 0x41759364, and the shader lookups rebuilt
+    // (notes/re/mods_pc_ps4_compat.md, section 6); then register it in layout.toc as mod_merge_layout.cpp does.
+    std::erase_if(levels, [&](const Level &l) {
+        if (!missing_superbundles.contains(lower(l.asset))) return false;
+        mm::log("OrbiSkate: modmerge: map '%s' left out: %s is a new superbundle, not supported on PS4 yet", l.name.c_str(),
+                l.asset.c_str());
+        return true;
+    });
     if (!levels.empty()) {
         const auto text = levels_text(levels);
         write_file(out + "/levels.txt", {reinterpret_cast<const std::byte *>(text.data()), text.size()});
