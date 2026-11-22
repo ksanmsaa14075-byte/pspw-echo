@@ -62,6 +62,7 @@ extern const unsigned char rs_font_brush[], rs_font_brush_end[];
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <type_traits>
@@ -2532,10 +2533,122 @@ static void draw_addons_page(void) {
     end_tabs();
 }
 
+// The launcher's mod manager in game (features/mods/live.h): the mods in /data/OrbiSkate/mods/ in mods.json's order, the
+// catalog it installs from, and the live merge. Disk and network run on the mods' own threads; the page keeps copies.
 static void draw_mods_page(void) {
-    begin_card("INSTALLED MODS", nullptr);
-    not_yet("Mods", "Mods are merged on a PC (pc/modmerge) and loaded by file redirection: a later phase.");
-    end_card();
+    static ModsRow rows[64];
+    static int row_count = -1, row_sel;
+    static unsigned rows_serial = ~0u;
+    static ModsPackage *catalog; // libc heap: a few hundred entries
+    static int catalog_count, catalog_cap, catalog_sel = -1, catalog_seen;
+    static unsigned catalog_serial = ~0u;
+    char buf[160];
+    const unsigned serial = mods_serial();
+    if (serial != rows_serial || row_count < 0) {
+        const int n = mods_installed(rows, 64);
+        if (n >= 0) // -1: an install or a merge holds the folder, the last copy stays
+            row_count = n, rows_serial = serial, row_sel = row_sel < n ? row_sel : 0;
+    }
+    const bool busy = mods_busy(), jobs = mods_job_running() != 0;
+    char message[200];
+    mods_message(message, sizeof(message));
+
+    static const char *const k_tabs[] = {"INSTALLED", "GET MODS"};
+    const int tab = category_tabs(k_tabs, 2);
+    if (tab == 0) {
+        begin_card("INSTALLED MODS", "Top of the list wins when two mods change the same file");
+        if (row_count <= 0)
+            note(row_count < 0 ? "Reading /data/OrbiSkate/mods/..." : "No mod in /data/OrbiSkate/mods/: get one in GET MODS.");
+        for (int i = 0; i < row_count; i++) {
+            char id[16];
+            snprintf(id, sizeof(id), "##mod-%d", i);
+            snprintf(buf, sizeof(buf), "%s%s%s", rows[i].enabled ? "on" : "off", rows[i].version[0] ? "   v" : "", rows[i].version);
+            if (list_row(id, rows[i].name, buf, i == row_sel, true))
+                row_sel = i;
+        }
+        if (row_count > 0) {
+            const ModsRow &m = rows[row_sel];
+            const RowButton edit[] = {{m.enabled ? "DISABLE" : "ENABLE", !busy, false, "Takes effect on the next apply or boot."},
+                                      {"MOVE UP", !busy && row_sel > 0, false, "Higher priority."},
+                                      {"MOVE DOWN", !busy && row_sel + 1 < row_count, false, "Lower priority."}};
+            switch (button_row("##mod-edit", edit, 3)) {
+            case 0: mods_set_enabled(m.name, !m.enabled); break;
+            case 1:
+                if (mods_move(m.name, -1) == 0)
+                    row_sel--;
+                break;
+            case 2:
+                if (mods_move(m.name, +1) == 0)
+                    row_sel++;
+                break;
+            }
+        }
+        end_card();
+        begin_card("APPLY", "Merges the enabled mods into the patch the game loads. Untested on console.");
+        const RowButton apply[] = {{"APPLY NOW", !busy, false, "Merge now; the levels loaded after it use the result."},
+                                   {"APPLY + RELOAD", !busy, false, "Merge now, then load the current level again."}};
+        switch (button_row("##mods-apply", apply, 2)) {
+        case 0: mods_request_apply(false); break;
+        case 1: mods_request_apply(true); break;
+        }
+        char status[96];
+        info_row("Status", mods_status(status, sizeof(status)) ? status : busy ? "Waiting to merge" : "Idle");
+        if (message[0])
+            note(message);
+        end_card();
+    }
+    if (tab == 1) {
+        const int state = mods_catalog_state();
+        if (state == 2 && (catalog_seen != 2 || serial != catalog_serial)) { // a new listing, or a mod installed since
+            const int n = mods_catalog_count();
+            if (n > catalog_cap) {
+                ModsPackage *grown = (ModsPackage *)realloc(catalog, (size_t)n * sizeof(ModsPackage));
+                if (grown)
+                    catalog = grown, catalog_cap = n;
+            }
+            catalog_count = 0;
+            for (int i = 0; i < n && i < catalog_cap; i++)
+                if (mods_catalog_get(i, &catalog[catalog_count]) == 0)
+                    catalog_count++;
+            catalog_serial = serial;
+            catalog_sel = catalog_sel < catalog_count ? catalog_sel : -1;
+        }
+        catalog_seen = state;
+        begin_card("CATALOG", "Thunderstore, ReSkate community (the launcher's list)");
+        if (message[0])
+            note(message);
+        if (state == 0 || state == 3) {
+            if (state == 3)
+                note("The catalog could not be fetched.");
+            if (primary_button(state == 3 ? "TRY AGAIN" : "LOAD CATALOG", !jobs, "Downloads the list of mods (a few MB)."))
+                mods_catalog_request();
+        } else if (state == 1) {
+            note("Loading the catalog...");
+        } else {
+            if (!catalog_count)
+                note("The catalog is empty.");
+            for (int i = 0; i < catalog_count; i++) {
+                const ModsPackage &k = catalog[i];
+                char id[16];
+                snprintf(id, sizeof(id), "##pkg-%d", i);
+                snprintf(buf, sizeof(buf), "%s%s", k.installed ? "installed   " : "", k.version);
+                if (list_row(id, k.title, buf, i == catalog_sel, true))
+                    catalog_sel = i == catalog_sel ? -1 : i;
+                if (i != catalog_sel)
+                    continue;
+                // The chosen mod opens under its row.
+                snprintf(buf, sizeof(buf), "%s, %.1f MB, %llu downloads", k.owner, (double)k.size / (1024.0 * 1024.0), k.downloads);
+                info_row("By", buf);
+                if (k.description[0])
+                    note(k.description);
+                if (primary_button(k.installed ? "INSTALL AGAIN" : "INSTALL", !jobs && !busy,
+                                   "Downloads it and its dependencies into /data/OrbiSkate/mods/, then enables it."))
+                    mods_install_async(k.id);
+            }
+        }
+        end_card();
+    }
+    end_tabs();
 }
 
 // ReSkate's developer console (Extension/Console/commands.cpp, overlay_console.cpp): the command line comes from the system
