@@ -183,9 +183,10 @@ What a PS4 map needs on top of the cosmetic case:
 
 State in the plugin (2026-11-22): the merge reads every enabled mod's `reskate-levels.json` (`src/modmerge/vfs/levels.cpp`)
 and writes the maps to `<patch>/levels.txt`; `travel.c` lists them after the map extras and the overlay shows them in
-the CUSTOM MAPS row. A map whose level is a new superbundle is still left out, with a log line: writing that
-superbundle needs the items above, plus base refs resolved by name against the PS4 manifests, plus registration in
-`superBundles` and in the install chunk's `superbundles` list (`mod_merge_layout.cpp`). Both lists must stay sorted.
+the CUSTOM MAPS row. The merge now writes a map's new superbundle as a whole TOC (flags 0) of the patch, its base refs
+resolved by name (EBX, resources) or guid (chunks) against the PS4 superbundles, and registers it in `superBundles` and
+in its install chunk's `superbundles` list (`notes/re/mods_new_superbundle.md`). Still left out: physics, the shader
+block depot and the shader lookups (no PS4 form). Not tested on the console.
 
 ### 7. Luau plugins
 
@@ -208,6 +209,8 @@ superbundle needs the items above, plus base refs resolved by name against the P
 2. Tile mode per texture size and per mip on PS4 (1D thin vs 2D thin, PRT): read on more base textures.
 3. Why 155 of 329 base MeshSets differ while their size and meta match. Needs PC base bytes, which are not in the repo.
 4. Does the PS4 TOC reader accept flags 3 (plain names) and 0, or must the converter write Huffman names (flags 4)?
+   Probable yes: `0x7D093E0` reads the Huffman words only when `flags & 4`, and `0x7CB8A60` stops at a TOC with
+   `flags & 3 == 0` (`mods_new_superbundle.md`). Not yet seen on the console.
 5. Shader block depot `0x73312045` on PS4, and physics `0x41759364` layout: needed for maps only.
 6. Language install chunks (`initialinstallpackage/br` vs `_br`, ids differ by one byte): needed only if a mod touches
    localized bundles.
