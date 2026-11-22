@@ -129,6 +129,23 @@ pad each mip to a tile, rewrite mip sizes, chunk size and flags `|= 0x800` in th
 texture (1D thin vs 2D thin, by size) is still to be determined. Texture EBX also differ (same size, 1070/1084 bytes,
 different sha1): open question below.
 
+**Converter (`src/modmerge/resource/texture_ps4.cpp`, host-checked 2026-11-22):** every mip tiled `THIN_1D_THIN`
+with the BC blocks as elements and padded to a micro tile. On the PS4 base tattoo texture, converting its linear
+bytes back gives the PS4 data byte for byte, header from 0x08 included. Header changes: mip sizes at 0x38, per-slice
+total at 0x74, flags `|= 0x800` at 0x14 (and meta bytes 4-5), and at 0x00/0x04 the compressed offsets of the CAS
+blocks holding mips 1 and 2 (raw 64 KiB blocks, 8-byte header each). Bytes 0x24-0x27 have the same distribution on PC
+and PS4 (`02020100`, `02010000`, `00000000`): kept.
+
+Texture chunks in a bundle: `logicalOffset` 0 holds the whole texture. A non-zero one is the offset of a mip, and the
+bundle holds only the tail mips (the TOC chunk holds the whole). PC tails are not padded (BC1 mip 8 = 8 bytes). PS4
+rule, checked on the tattoo (PC tail at 1398016 = PS4 1398784, same bytes): new `logicalOffset` = PS4 offset of the
+same mip, `logicalSize` = `originalSize` = the PS4 bytes from that mip to the end. A bundle's `chunkMetadata`
+(native_db, root `chunkMeta`) holds one child `{h64, meta{firstMip}}` per bundle chunk, in chunk order. The merge
+copies the mod's child as it is.
+
+2D arrays (type 3): the depth field 0x1a repeats the slice count (SmokeyBundle: 15 BC7 arrays of 2 slices). They are
+converted slice by slice, mip-major, as on PC. No PS4 array was found to compare: **à vérifier**.
+
 ### 5. Meshes
 
 - MeshSet resources keep the same size and meta on both platforms, even when the sha1 differs.

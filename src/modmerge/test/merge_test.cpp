@@ -11,6 +11,7 @@
 #include "modmerge/resource/ebx_document.h"
 #include "modmerge/resource/toc.h"
 #include "modmerge/vfs/io.h"
+#include "modmerge/vfs/native_db.h"
 #include "modmerge/vfs/merge.h"
 #include <cstdarg>
 #include <cstdio>
@@ -24,6 +25,7 @@
 
 namespace fs = std::filesystem;
 namespace fb = dingosdk::frostbite;
+namespace ndb = dingosdk::native_db;
 
 static std::string g_mirror, g_ftp;
 
@@ -75,6 +77,12 @@ void mm::write_file(const std::string &path, std::span<const std::byte> data) {
     if (!out) throw std::runtime_error("cannot write " + path);
 }
 
+void mm::append_file(const std::string &path, std::span<const std::byte> data) {
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    if (!out) throw std::runtime_error("cannot write " + path);
+}
+
 using Ooz = int (*)(const void *, int, void *, std::size_t, int, int, int, void *, std::size_t, void *, void *, void *,
                     std::size_t, int);
 static Ooz g_ooz;
@@ -86,41 +94,71 @@ static std::int64_t ooz(const void *a, std::int64_t b, void *c, std::int64_t d, 
 
 // Every bundle of the written TOCs that points into the patch.
 static int check(const std::string &out) {
-    int failed = 0, bundles = 0, ebx = 0;
+    int failed = 0, bundles = 0, ebx = 0, resources = 0, chunks = 0, toc_chunks = 0;
     for (const auto &e : fs::recursive_directory_iterator(out + "/Gen4b")) {
         if (e.path().extension() != ".toc") continue;
         const auto toc = fb::read_toc(mm::read_file(e.path().string()));
         const auto rel = fs::relative(e.path(), out + "/Gen4b").generic_string();
+        // The patch archive of the manifest's install chunk: the only cas file in its folder under `out`.
+        const auto archive_of = [&](const fb::BundleFileInfo &f) {
+            for (const auto &c : fs::recursive_directory_iterator(out + "/Gen4b"))
+                if (c.path().filename() == "cas_" + std::string(f.location.archive < 10 ? "0" : "") +
+                                                   std::to_string(f.location.archive) + ".cas")
+                    return mm::read_file(c.path().string(), f.offset, f.size);
+            throw std::runtime_error("no patch archive " + std::to_string(f.location.archive));
+        };
+        const auto archive_of_toc = [&](const fb::TocChunk &c) {
+            return archive_of(fb::BundleFileInfo{c.location, c.offset, c.size});
+        };
         for (const auto &b : toc.bundles) {
             const auto region = fb::read_bundle_region(b.region);
             if (region.files.empty() || !region.files[0].location.patch) continue;
             ++bundles;
-            // The patch archive of the manifest's install chunk: the only cas file in its folder under `out`.
-            const auto archive_of = [&](const fb::BundleFileInfo &f) {
-                for (const auto &c : fs::recursive_directory_iterator(out + "/Gen4b"))
-                    if (c.path().filename() == "cas_" + std::string(f.location.archive < 10 ? "0" : "") +
-                                                       std::to_string(f.location.archive) + ".cas")
-                        return mm::read_file(c.path().string(), f.offset, f.size);
-                throw std::runtime_error("no patch archive " + std::to_string(f.location.archive));
-            };
-            const auto raw = archive_of(region.files[0]);
-            const auto m = fb::read_binary_bundle(raw);
-            for (std::size_t k = 0; k < m.ebx.size(); ++k) {
-                const auto &f = region.files[1 + k];
+            const bool inl = !region.inlineManifest.empty();
+            const auto m = fb::read_binary_bundle(inl ? region.inlineManifest : archive_of(region.files[0]));
+            std::vector<const fb::BundleAsset *> assets;
+            for (const auto *kind : {&m.ebx, &m.resources, &m.chunks})
+                for (const auto &a : *kind) assets.push_back(&a);
+            const std::size_t at = inl ? 0 : 1;
+            if (region.files.size() != at + assets.size()) {
+                ++failed;
+                std::printf("%s %s: %zu files for %zu assets\n", rel.c_str(), b.name.c_str(), region.files.size(), assets.size());
+                continue;
+            }
+            if (!m.chunks.empty()) {
+                const auto &raw = m.chunkMetadata;
+                const auto meta = ndb::read({reinterpret_cast<const unsigned char *>(raw.data()), raw.size()}, "chunkMetadata",
+                                            nullptr, {.unique_fields = false, .max_entries = 1u << 20});
+                if (meta.children.size() != m.chunks.size()) {
+                    ++failed;
+                    std::printf("%s %s: %zu chunkMetadata entries for %zu chunks\n", rel.c_str(), b.name.c_str(),
+                                meta.children.size(), m.chunks.size());
+                }
+            }
+            for (std::size_t k = 0; k < assets.size(); ++k) {
+                const auto &f = region.files[at + k];
                 if (!f.location.patch) continue;
+                const auto &a = *assets[k];
                 const auto stored = archive_of(f);
                 const auto bytes = fb::decode_cas(stored);
-                const bool ok = mm::vfs::sha1(stored) == m.ebx[k].sha1 && bytes.size() == m.ebx[k].originalSize;
-                (void)fb::ebx::read_document(bytes);
-                ++ebx;
+                bool ok = mm::vfs::sha1(stored) == a.sha1 && bytes.size() == a.originalSize;
+                if (a.kind == fb::AssetKind::ebx) (void)fb::ebx::read_document(bytes), ++ebx;
+                else if (a.kind == fb::AssetKind::resource) ++resources;
+                else ++chunks, ok = ok && a.logicalSize == bytes.size();
                 if (!ok) {
                     ++failed;
-                    std::printf("%s %s: sha1 or size does not match the manifest\n", rel.c_str(), m.ebx[k].name.c_str());
+                    std::printf("%s %s: sha1 or size does not match the manifest\n", rel.c_str(), a.name.c_str());
                 }
             }
         }
+        for (const auto &c : toc.chunks) {
+            if (!c.location.patch || c.removed) continue;
+            ++toc_chunks;
+            (void)fb::decode_cas(archive_of_toc(c));
+        }
     }
-    std::printf("check: %d bundles in the patch, %d merged EBX read back, %d failed\n", bundles, ebx, failed);
+    std::printf("check: %d bundles in the patch, %d EBX, %d resources, %d chunks and %d TOC chunks read back, %d failed\n",
+                bundles, ebx, resources, chunks, toc_chunks, failed);
     return failed;
 }
 

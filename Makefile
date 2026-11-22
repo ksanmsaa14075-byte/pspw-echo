@@ -96,6 +96,9 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
 
+# The PC to PS4 texture conversion tiles with opengnm's gpuaddr.
+$(OBJDIR)/modmerge/resource/texture_ps4.o: MMFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
+
 $(OBJDIR)/imgui/%.o: $(IMGUI)/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -w -c $< -o $@
@@ -120,24 +123,31 @@ $(CRT): $(GOLDHEN_SDK)/crt/crtprx.c
 clean:
 	rm -rf $(BUILD)
 
+# The host checks build opengnm's gpuaddr for the host (texture_ps4.cpp).
+GNM_HOST := $(patsubst %,build/host/opengnm/%.o,$(GNM_SRC))
+HOST_GNM  = -I$(OPENGNM)/include $(GNM_HOST) -lm
+build/host/opengnm/%.o: $(OPENGNM)/src/%.c
+	@mkdir -p $(dir $@)
+	clang -O2 -w -I$(OPENGNM)/include -I$(OPENGNM)/src -c $< -o $@
+
 # Host check of the ported merge on the game's TOCs (src/modmerge/test/toc_test.cpp): make modmerge-test TOCS="dir/*.toc"
-modmerge-test:
+modmerge-test: $(GNM_HOST)
 	@mkdir -p build/host
-	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/toc_test.cpp src/modmerge/resource/*.cpp -o build/host/toc_test
+	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/toc_test.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -o build/host/toc_test
 	build/host/toc_test $(TOCS)
 
 # Host check of the EBX reader and writer on the pairs the console check dumps (src/modmerge/test/ebx_test.cpp):
 # make modmerge-ebx-test EBX="dir/*_shipped.ebx"
-modmerge-ebx-test:
+modmerge-ebx-test: $(GNM_HOST)
 	@mkdir -p build/host
-	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp -o build/host/ebx_test
+	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -o build/host/ebx_test
 	build/host/ebx_test $(EBX)
 
 # Host check of the whole merge on the console's game files and mods, read over FTP (src/modmerge/test/merge_test.cpp):
 # make modmerge-merge-test MIRROR=<copy of mods.json and the mods' .toc> OUT=<empty dir> [PS4_IP=...]
-modmerge-merge-test:
+modmerge-merge-test: $(GNM_HOST)
 	@mkdir -p build/host
-	c++ -std=c++20 -O1 -g -Isrc src/modmerge/test/merge_test.cpp src/modmerge/vfs/*.cpp src/modmerge/resource/*.cpp -ldl \
+	c++ -std=c++20 -O1 -g -Isrc src/modmerge/test/merge_test.cpp src/modmerge/vfs/*.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -ldl \
 	    -o build/host/merge_test
 	build/host/merge_test $(MIRROR) $(OUT) $(PS4_IP)
 

@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "texture_ps4.h"
+
+#include <algorithm>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+
+extern "C" {
+#include "gpuaddr.h"
+}
+
+namespace dingosdk::frostbite::texture {
+namespace {
+
+std::uint32_t get(std::span<const std::byte> h, std::size_t at, std::size_t size) {
+    std::uint32_t value{};
+    std::memcpy(&value, h.data() + at, size); // little-endian on both machines
+    return value;
+}
+
+void put(std::span<std::byte> h, std::size_t at, std::uint32_t value, std::size_t size) {
+    std::memcpy(h.data() + at, &value, size);
+}
+
+// Bytes per 4x4 block (Engine/Resource/texture.cpp ordinals, as src/features/assets/game_textures.c).
+std::uint32_t block_bytes(std::uint32_t format) {
+    switch (format) {
+    case 54: case 55: case 56: case 57: return 8;          // BC1
+    case 58: case 59: case 60: case 61: case 66: case 67: return 16; // BC2, BC3, BC7
+    }
+    throw std::runtime_error("texture format " + std::to_string(format) + " has no PS4 conversion");
+}
+
+struct Mip {
+    std::uint32_t blocksWide{}, blocksHigh{};
+    std::uint64_t pcSize{}, pcOffset{}, ps4Size{}, ps4Offset{};
+};
+
+struct Layout {
+    std::uint32_t unit{}, slices{};
+    std::uint64_t pcTotal{}, ps4Total{};
+    std::vector<Mip> mips;
+};
+
+GpaTilingParams tiling(const Mip& mip, std::uint32_t unit) {
+    GpaTilingParams tp;
+    std::memset(&tp, 0, sizeof tp);
+    tp.tilemode = GNM_TM_THIN_1D_THIN;
+    tp.mingpumode = GNM_GPU_BASE;
+    tp.linearwidth = mip.blocksWide;
+    tp.linearheight = mip.blocksHigh;
+    tp.lineardepth = 1;
+    tp.numfragsperpixel = 1;
+    tp.bitsperfrag = unit * 8;
+    tp.surfaceflags.texture = 1;
+    return tp;
+}
+
+Layout layout(std::span<const std::byte> h) {
+    if (h.size() < headerSize) throw std::runtime_error("texture header is truncated");
+    const auto type = get(h, 0x08, 4);
+    if (type != 0 && type != 3) throw std::runtime_error("texture type " + std::to_string(type) + " has no PS4 conversion");
+    Layout l;
+    l.unit = block_bytes(get(h, 0x0c, 4));
+    l.slices = get(h, 0x1c, 2);
+    // A 2D array (type 3) repeats its slice count in the depth field.
+    // ponytail: array slices tiled one surface each, mip-major as the PC stores them; no PS4 array was at hand to
+    // compare (the 1.29 bundles read held none), check one if mod arrays show garbled.
+    const auto depth = get(h, 0x1a, 2);
+    if (depth != 1 && !(type == 3 && depth == l.slices)) throw std::runtime_error("volume texture has no PS4 conversion");
+    const auto width = get(h, 0x16, 2), height = get(h, 0x18, 2), count = get(h, 0x1e, 1);
+    if (!l.slices || !width || !height || !count || count > 15) throw std::runtime_error("texture header is invalid");
+    std::uint64_t pc{}, ps4{};
+    for (std::uint32_t m = 0; m < count; ++m) {
+        Mip mip;
+        mip.blocksWide = (std::max(1u, width >> m) + 3) / 4;
+        mip.blocksHigh = (std::max(1u, height >> m) + 3) / 4;
+        mip.pcSize = get(h, 0x38 + 4 * m, 4);
+        if (mip.pcSize < std::uint64_t{mip.blocksWide} * mip.blocksHigh * l.unit)
+            throw std::runtime_error("texture mip " + std::to_string(m) + " is smaller than its blocks");
+        const auto tp = tiling(mip, l.unit);
+        GpaSurfaceInfo si;
+        if (sceGpaComputeSurfaceInfo(&si, &tp) != GPA_ERR_OK) throw std::runtime_error("GNM surface info failed");
+        mip.ps4Size = si.surfacesize;
+        mip.pcOffset = pc;
+        mip.ps4Offset = ps4;
+        pc += mip.pcSize * l.slices;
+        ps4 += mip.ps4Size * l.slices;
+        l.mips.push_back(mip);
+    }
+    l.pcTotal = pc;
+    l.ps4Total = ps4;
+    return l;
+}
+
+// Compressed offset of the CAS block holding `decoded`, for the raw 64 KiB blocks the merge writes (8-byte block header).
+std::uint32_t block_offset(std::uint64_t decoded) {
+    return static_cast<std::uint32_t>(decoded / 0x10000 * (0x10000 + 8));
+}
+
+} // namespace
+
+std::vector<std::byte> ps4_header(std::span<const std::byte> header) {
+    const auto l = layout(header);
+    std::vector<std::byte> out(header.begin(), header.end());
+    std::uint32_t perSlice{};
+    for (std::size_t m = 0; m < l.mips.size(); ++m) {
+        put(out, 0x38 + 4 * m, static_cast<std::uint32_t>(l.mips[m].ps4Size), 4);
+        perSlice += static_cast<std::uint32_t>(l.mips[m].ps4Size);
+    }
+    put(out, 0x74, perSlice, 4);
+    put(out, 0x00, l.mips.size() > 1 ? block_offset(l.mips[1].ps4Offset) : 0, 4);
+    put(out, 0x04, l.mips.size() > 2 ? block_offset(l.mips[2].ps4Offset) : 0, 4);
+    put(out, 0x14, get(header, 0x14, 2) | 0x800, 2);
+    return out;
+}
+
+Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> data, std::uint64_t pcOffset) {
+    const auto l = layout(header);
+    std::size_t first = 0;
+    while (first < l.mips.size() && l.mips[first].pcOffset != pcOffset) ++first;
+    if (first == l.mips.size()) throw std::runtime_error("no texture mip starts at " + std::to_string(pcOffset));
+    if (l.pcTotal - pcOffset != data.size()) throw std::runtime_error("texture data does not end with the last mip");
+    Ps4Data out;
+    out.offset = l.mips[first].ps4Offset;
+    out.data.assign(l.ps4Total - out.offset, std::byte{});
+    for (std::size_t m = first; m < l.mips.size(); ++m) {
+        const auto& mip = l.mips[m];
+        const auto tp = tiling(mip, l.unit);
+        GpaSurfaceContext ctx;
+        if (sceGpaInitSurfaceContext(&ctx, mip.ps4Size, &tp) != GPA_ERR_OK) throw std::runtime_error("GNM surface context failed");
+        const auto to = mip.ps4Offset - out.offset, from = mip.pcOffset - pcOffset;
+        for (std::uint32_t by = 0; by < mip.blocksHigh; ++by)
+            for (std::uint32_t bx = 0; bx < mip.blocksWide; ++bx) {
+                uint64_t at = 0, bits = 0;
+                if (sceGpaComputeSurfaceCoord(&at, &bits, &ctx, bx, by, 0, 0) != GPA_ERR_OK || at + l.unit > mip.ps4Size)
+                    throw std::runtime_error("GNM surface coord failed");
+                const auto block = (std::uint64_t{by} * mip.blocksWide + bx) * l.unit;
+                for (std::uint32_t s = 0; s < l.slices; ++s)
+                    std::memcpy(out.data.data() + to + s * mip.ps4Size + at, data.data() + from + s * mip.pcSize + block, l.unit);
+            }
+    }
+    return out;
+}
+
+void set_meta_flags(std::span<std::byte> meta, std::span<const std::byte> ps4Header) {
+    if (meta.size() >= 6) std::memcpy(meta.data() + 4, ps4Header.data() + 0x14, 2);
+}
+
+} // namespace dingosdk::frostbite::texture

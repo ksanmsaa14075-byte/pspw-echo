@@ -47,6 +47,9 @@ struct TocDocument {
 [[nodiscard]] std::vector<std::byte> write_patch_toc(std::span<const TocBundle> bundles,
                                                      std::span<const TocChunk> chunks = {},
                                                      std::uint32_t flags = 3);
+// Adds `chunks` to a shipped TOC (`toc`, envelope included), or replaces the entries with the same guid: new chunk
+// tables are appended and the header points at them, the rest of the file is kept byte for byte.
+void set_toc_chunks(std::vector<std::byte>& toc, std::span<const TocChunk> chunks);
 [[nodiscard]] TocDocument read_toc(std::span<const std::byte> data,
                                    std::span<const std::byte> externalBundleData = {});
 void verify_toc(const TocDocument& document);

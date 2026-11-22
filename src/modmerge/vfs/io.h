@@ -15,4 +15,6 @@ std::vector<std::byte> read_file(const std::string &path, std::uint64_t offset =
 bool file_exists(const std::string &path);
 // Creates or truncates. The parent directory must exist. Throws on failure.
 void write_file(const std::string &path, std::span<const std::byte> data);
+// Adds `data` at the end of the file, created when missing. Throws on failure.
+void append_file(const std::string &path, std::span<const std::byte> data);
 } // namespace mm

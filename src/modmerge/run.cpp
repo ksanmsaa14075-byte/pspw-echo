@@ -75,8 +75,8 @@ bool mm::file_exists(const std::string &path) {
     return fs::is_regular_file(path, ec);
 }
 
-void mm::write_file(const std::string &path, std::span<const std::byte> data) {
-    const int fd = sceKernelOpen(path.c_str(), 0x1 | 0x200 | 0x400 /* O_WRONLY | O_CREAT | O_TRUNC */, 0644);
+static void write_with(const std::string &path, std::span<const std::byte> data, int flags) {
+    const int fd = sceKernelOpen(path.c_str(), flags, 0644);
     if (fd < 0) throw std::runtime_error("cannot create " + path);
     std::size_t done = 0;
     while (done < data.size()) {
@@ -86,6 +86,14 @@ void mm::write_file(const std::string &path, std::span<const std::byte> data) {
     }
     sceKernelClose(fd);
     if (done != data.size()) throw std::runtime_error("short write in " + path);
+}
+
+void mm::write_file(const std::string &path, std::span<const std::byte> data) {
+    write_with(path, data, 0x1 | 0x200 | 0x400); // O_WRONLY | O_CREAT | O_TRUNC
+}
+
+void mm::append_file(const std::string &path, std::span<const std::byte> data) {
+    write_with(path, data, 0x1 | 0x8 | 0x200); // O_WRONLY | O_APPEND | O_CREAT
 }
 
 namespace {

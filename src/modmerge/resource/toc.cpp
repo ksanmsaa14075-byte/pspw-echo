@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <optional>
 #include <stdexcept>
@@ -337,6 +338,99 @@ std::vector<std::byte> write_patch_toc(const std::span<const TocBundle> bundles,
         writer.bytes(bundles[bundleHash.order[orderedIndex]].region);
     }
     return writer.take();
+}
+
+void set_toc_chunks(std::vector<std::byte>& toc, const std::span<const TocChunk> changes) {
+    if (changes.empty()) return;
+    if (toc.size() < tocEnvelopeSize + 48) throw std::invalid_argument("TOC is truncated");
+    const auto body = std::span<const std::byte>(toc).subspan(tocEnvelopeSize);
+    BinaryReader header(body);
+    std::array<std::uint32_t, 12> word{};
+    for (auto& value : word) value = header.u32(Endian::big);
+    const auto guidTable = word[4], count = word[5], dataTable = word[9], dataCount = word[10];
+    std::vector<std::uint32_t> words(dataCount);
+    BinaryReader reader(body);
+    if (count) {
+        reader.seek(dataTable);
+        expect_table(reader, dataCount, 4, "TOC chunk data count exceeds the file");
+        for (auto& value : words) value = reader.u32(Endian::big);
+        reader.seek(guidTable);
+        expect_table(reader, count, 20, "TOC chunk count exceeds the file");
+    }
+    // Each entry as its 16 table bytes and its 4 data words (none when removed).
+    struct Entry {
+        std::array<std::byte, 16> reversed;
+        std::optional<std::array<std::uint32_t, 4>> data;
+    };
+    std::vector<Entry> entries(count);
+    std::map<std::array<std::byte, 16>, std::size_t> byGuid;
+    for (std::size_t index = 0; index < count; ++index) {
+        const auto raw = reader.view(16);
+        std::copy(raw.begin(), raw.end(), entries[index].reversed.begin());
+        const auto encoded = static_cast<std::uint32_t>(reader.i32(Endian::big));
+        if (encoded != 0xFFFFFFFFU) {
+            const auto at = encoded & 0xFFFFFFU;
+            if ((encoded >> 24U) != 0x80 || at > words.size() || words.size() - at < 4)
+                throw std::invalid_argument("TOC chunk data reference is invalid");
+            entries[index].data = std::array<std::uint32_t, 4>{words[at], words[at + 1], words[at + 2], words[at + 3]};
+        }
+        byGuid.emplace(chunk_key(guid_from_reversed_bytes(raw)), index);
+    }
+    for (const auto& chunk : changes) {
+        Entry entry;
+        entry.reversed = chunk_key(chunk.guid);
+        mm::ranges::reverse(entry.reversed);
+        if (!chunk.removed) {
+            const auto id = (static_cast<std::uint64_t>(chunk.location.patch ? 1 : 0) << 48U) |
+                            (static_cast<std::uint64_t>(chunk.location.installChunk) << 16U) | chunk.location.archive;
+            entry.data = std::array<std::uint32_t, 4>{static_cast<std::uint32_t>(id >> 32U), static_cast<std::uint32_t>(id),
+                                                      chunk.offset, chunk.size};
+        }
+        const auto [it, added] = byGuid.emplace(chunk_key(chunk.guid), entries.size());
+        if (added) entries.push_back(entry);
+        else entries[it->second] = entry;
+    }
+    std::vector<std::array<std::byte, 16>> keys;
+    keys.reserve(entries.size());
+    for (const auto& entry : entries) {
+        auto key = entry.reversed;
+        mm::ranges::reverse(key);
+        keys.push_back(key);
+    }
+    const auto hash = perfect_hash(keys);
+    std::size_t dataWords{};
+    for (const auto& entry : entries) dataWords += entry.data ? 4 : 0;
+    if (dataWords > 0xFFFFFFU) throw std::overflow_error("TOC chunk data index exceeds 24 bits");
+    const auto hashAt = align_up(body.size(), 4);
+    const auto guidAt = hashAt + entries.size() * 4;
+    const auto dataAt = guidAt + entries.size() * 20;
+    if (dataAt + dataWords * 4 > std::numeric_limits<std::uint32_t>::max()) throw std::overflow_error("TOC exceeds 4 GiB");
+    BinaryWriter writer;
+    for (const auto value : hash.map) writer.i32(value, Endian::big);
+    std::uint32_t next{};
+    for (const auto source : hash.order) {
+        const auto& entry = entries[source];
+        writer.bytes(entry.reversed);
+        writer.u32(entry.data ? (0x80U << 24U) | next : 0xFFFFFFFFU, Endian::big);
+        next += entry.data ? 4 : 0;
+    }
+    for (const auto source : hash.order)
+        if (const auto& data = entries[source].data)
+            for (const auto value : *data) writer.u32(value, Endian::big);
+    toc.resize(tocEnvelopeSize + hashAt);
+    toc.insert(toc.end(), writer.data().begin(), writer.data().end());
+    const auto put = [&toc](const std::size_t index, const std::size_t value) {
+        BinaryWriter field;
+        field.u32(static_cast<std::uint32_t>(value), Endian::big);
+        std::copy(field.data().begin(), field.data().end(), toc.begin() + tocEnvelopeSize + index * 4);
+    };
+    put(3, hashAt);
+    put(4, guidAt);
+    put(5, entries.size());
+    put(6, dataAt); // the shipped and the ReSkate TOCs both repeat the chunk data offset here
+    put(7, dataAt);
+    put(9, dataAt);
+    put(10, dataWords);
 }
 
 TocDocument read_toc(const std::span<const std::byte> data,
