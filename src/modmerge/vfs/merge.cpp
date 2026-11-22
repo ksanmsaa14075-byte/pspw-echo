@@ -592,7 +592,15 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             for (const auto &c : copies) {
                 const auto &store = list[c.mod]->store;
                 for (const auto &[ebx_name, file] : c.ebx) {
-                    const auto key = lower(ebx_name);
+                    auto key = lower(ebx_name);
+                    // A PC-only name (meshvariationdb_win32, ..._win32_metricsasset, ..._networkregistry_win32) is the
+                    // PS4 bundle's `gen4b` one (notes/re/mods_pc_ps4_compat.md): an edit of it, never a second copy.
+                    // The edit only comes across when both are one file (same file guid), else the game's stays.
+                    if (const auto w = key.rfind("win32"); w != std::string::npos && !ebx.contains(key)) {
+                        auto ps4 = key;
+                        ps4.replace(w, 5, "gen4b");
+                        if (ebx.contains(ps4)) key = std::move(ps4);
+                    }
                     if (const auto known = ebx.find(key); known != ebx.end()) {
                         t.edits[known->second].push_back({c.mod, &store, file});
                         continue;
