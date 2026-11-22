@@ -160,12 +160,12 @@ modmerge-levels-test:
 	build/host/levels_test
 
 # Host check of the whole merge on the console's game files and mods, read over FTP (src/modmerge/test/merge_test.cpp):
-# make modmerge-merge-test MIRROR=<copy of mods.json and the mods' .toc> OUT=<empty dir> [PS4_IP=...]
+# make modmerge-merge-test MIRROR=<copy of mods.json and the mods' .toc> OUT=<empty dir> [PS4_IP=...] [DATA=<local Data copy>]
 modmerge-merge-test: $(GNM_HOST)
 	@mkdir -p build/host
 	c++ -std=c++20 -O1 -g -Isrc src/modmerge/test/merge_test.cpp src/modmerge/vfs/*.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -ldl \
 	    -o build/host/merge_test
-	build/host/merge_test $(MIRROR) $(OUT) $(PS4_IP)
+	build/host/merge_test $(MIRROR) $(OUT) $(PS4_IP) $(DATA)
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.
