@@ -160,7 +160,15 @@ void mm::remove_tree(const std::string &path) {
     if (rc != 0) rs_log("OrbiSkate: modmerge: %s not removed (0x%x)", path.c_str(), rc);
 }
 
-void mm::progress(const std::string &what) {
+// "owner-Package_Name", the launcher's folder: "Package Name (owner)".
+static std::string display_name(const std::string &folder) {
+    const auto dash = folder.find('-');
+    auto name = dash == std::string::npos ? folder : folder.substr(dash + 1);
+    std::replace(name.begin(), name.end(), '_', ' ');
+    return dash == std::string::npos ? name : name + " (" + folder.substr(0, dash) + ")";
+}
+
+void mm::progress(const std::string &what, std::size_t index, std::size_t total) {
     char text[96];
     std::snprintf(text, sizeof text, "Merging %.70s...", what.c_str());
     set_status(text);
@@ -168,7 +176,8 @@ void mm::progress(const std::string &what) {
     // the merge reaches it (it goes over the mods again for new superbundles and the patch).
     if (!g_notify || !g_notified.insert(what).second) return;
     if (what == "the patch") std::snprintf(text, sizeof text, "Writing the mod patch");
-    else std::snprintf(text, sizeof text, "Merging mod\n%.80s", what.c_str());
+    else if (total) std::snprintf(text, sizeof text, "Merging mod %zu/%zu\n%.75s", index, total, display_name(what).c_str());
+    else std::snprintf(text, sizeof text, "Merging mod\n%.80s", display_name(what).c_str());
     rs_notify(text);
 }
 

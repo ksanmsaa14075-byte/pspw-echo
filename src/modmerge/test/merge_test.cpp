@@ -41,7 +41,7 @@ static std::string remote(const std::string &path) {
     return {};
 }
 
-void mm::progress(const std::string &) {}
+void mm::progress(const std::string &, std::size_t, std::size_t) {}
 
 void mm::log(const char *fmt, ...) {
     va_list a;

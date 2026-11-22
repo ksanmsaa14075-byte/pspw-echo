@@ -527,7 +527,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::vector<std::pair<std::size_t, std::string>> fresh; // mod, path of such a superbundle's TOC under Win32
     for (std::size_t m = 0; m < list.size(); ++m) {
         const auto &mod = *list[m];
-        mm::progress(mod.name);
+        mm::progress(mod.name, m + 1, list.size());
         std::error_code ec;
         for (fs::recursive_directory_iterator it(mod.win32, ec), end; it != end && !ec; it.increment(ec)) {
             if (!it->is_regular_file(ec) || lower(it->path().extension().string()) != ".toc") continue;

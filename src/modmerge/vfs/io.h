@@ -20,5 +20,5 @@ void append_file(const std::string &path, std::span<const std::byte> data);
 // Removes a file or a folder tree; logs what stays. Never throws.
 void remove_tree(const std::string &path);
 // The merge's step, for the plugin's toast (modmerge_status): "Merging <what>...". Any thread may read it.
-void progress(const std::string &what);
+void progress(const std::string &what, std::size_t index = 0, std::size_t total = 0); // index from 1, 0: unknown
 } // namespace mm
