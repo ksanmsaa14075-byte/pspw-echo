@@ -109,16 +109,16 @@ void log_memory() {
 }
 
 // Kernel calls: fs::remove_all leaves directories behind on the console (an empty patch.new stayed, 2026-11-22).
+// No stat either: fs::symlink_status (Sony's lstat) is what is suspected of calling patch.new a file (2026-11-22).
 void remove_tree(const std::string &path) {
+    if (sceKernelUnlink(path.c_str()) == 0 || sceKernelRmdir(path.c_str()) == 0) return;
     std::error_code ec;
-    if (!fs::is_directory(fs::symlink_status(path, ec))) {
-        sceKernelUnlink(path.c_str());
-        return;
-    }
     std::vector<std::string> children;
     for (const auto &e : fs::directory_iterator(path, ec)) children.push_back(e.path().string());
+    if (ec) return; // not there (or not a folder)
     for (const auto &c : children) remove_tree(c);
-    sceKernelRmdir(path.c_str());
+    const int rc = sceKernelRmdir(path.c_str());
+    if (rc != 0) rs_log("OrbiSkate: modmerge: %s not removed (0x%x)", path.c_str(), rc);
 }
 
 std::string read_text(const std::string &path) {
