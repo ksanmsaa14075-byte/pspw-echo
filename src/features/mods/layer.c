@@ -123,3 +123,8 @@ void hook_mods_layer_prefix(void) {
     install_logging_hook("mods_layer", "layout_layer_prefix", &g_prefix_detour, (void *)layer_prefix_moved, displaced,
                          sizeof(displaced), &g_prefix_installed);
 }
+
+// features/mods/live.h: a live merge writes into /mods/patch/ only when the game mounted it at boot.
+int mods_patch_mounted(void) {
+    return g_prefix_mode == 1;
+}

@@ -41,6 +41,11 @@ OBJS     += $(OBJDIR)/sqlite3.o
 # stay Sony's.
 MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmerge/vfs/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
+# The in-game mod install (src/modmerge/live.cpp) reads the catalog with RapidJSON and unzips with miniz, both from the
+# ReSkate submodule, as the launcher does.
+MINIZ    := reference/ReSkate/External/miniz
+RAPIDJSON := reference/ReSkate/External
+OBJS     += $(OBJDIR)/miniz.o
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
             -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
@@ -98,6 +103,11 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 
 # The PC to PS4 texture conversion tiles with opengnm's gpuaddr.
 $(OBJDIR)/modmerge/resource/texture_ps4.o: MMFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
+$(OBJDIR)/modmerge/live.o: MMFLAGS += -I$(MINIZ) -I$(RAPIDJSON) -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
+
+$(OBJDIR)/miniz.o: $(MINIZ)/miniz.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -w -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -c $< -o $@
 
 $(OBJDIR)/imgui/%.o: $(IMGUI)/%.cpp
 	@mkdir -p $(dir $@)

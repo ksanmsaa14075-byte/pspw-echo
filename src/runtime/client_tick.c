@@ -3,6 +3,7 @@
 #include "core/common.h"
 #include "features/assets/game_textures.h"
 #include "features/console/console.h"
+#include "features/mods/live.h"
 #include "features/multiplayer/nametags.h"
 #include "features/multiplayer/spectate.h"
 #include "features/multiplayer/voice.h"
@@ -135,6 +136,13 @@ static void on_client_tick(uint64_t client) {
         update_player_card();
         update_hub();
         update_travel(client);
+        if (g_world_ready && mods_take_reload()) { // MODS page, APPLY + RELOAD: the same level again, over the new TOCs
+            char lm[160];
+            read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+            rs_log("OrbiSkate: mods: reloading '%s' after the live merge", lm);
+            if (lm[0])
+                request_level(client, lm);
+        }
         session_map_tick(client);
         discord_tick(); // after session_map_tick: the map it found
         update_placements(client);
