@@ -30,6 +30,9 @@ static struct {
     // Mods phase 0 (features/mods/layer.c): copies /data/OrbiSkate/mods/lcu/* into /download0/LCU/, the game's own top
     // layout layer (read at the next boot). Nothing happens without that folder. File I/O only, own thread.
     {"mods_layer", 1},
+    // In-game mods (MODS page, src/modmerge/live.cpp): APPLY merges again into the mounted patch at once, as ReSkate does;
+    // off, the changes wait for the next start.
+    {"mods_live", 1},
     // DingoMorph render heaps raised to 64 MiB for mod morph data (features/assets/morph_pool.c), like ReSkate.
     {"morph_pool", 1},
     // Skater API (src/features/skater/): score HUD reader, trick feed hook (read-only) and its switch; trick_names replaces
@@ -65,6 +68,9 @@ static struct {
     // Online sessions on the host's map (features/online/session_map.c): the host publishes it, guests follow, a guest's own
     // travel is refused.
     {"mp_host_map", 1},
+    // Mods follow the session (features/online/session_mods.c): the host publishes its enabled mods, a guest installs the
+    // missing ones from the catalog and merges them live before following the host's map. Untested on console.
+    {"mp_host_mods", 1},
     // Nametags: names over the remote skaters (menu ONLINE > CONNECTION). Reads only; drawn by the overlay with the menu closed.
     {"nametags", 1},
     {"hide_challenges", 0}, // ReSkate hidden_challenges: local challenges answer "not available" (features/progression/challenges.c)

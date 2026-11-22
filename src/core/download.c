@@ -44,7 +44,9 @@ static void download_lock(void) {
 
 // Downloads `url` to `path` (through `path`.part, renamed on success). Off the game thread only: it blocks up to a few
 // timeouts. Returns 1 on success; on any failure the existing file is left as is.
-int rs_download(const char *url, const char *path) {
+int rs_download(const char *url, const char *path) { return rs_download_max(url, path, RS_DOWNLOAD_MAX); }
+
+int rs_download_max(const char *url, const char *path, uint64_t max) {
     rs_log("OrbiSkate: download %s: start", url);
     download_lock();
     s_last_status = 0;
@@ -82,7 +84,7 @@ int rs_download(const char *url, const char *path) {
             ok = total > 0;
             break;
         }
-        if (n < 0 || (total += (uint64_t)n) > RS_DOWNLOAD_MAX || (int64_t)sceKernelWrite(fd, buf, (size_t)n) != n)
+        if (n < 0 || (total += (uint64_t)n) > max || (int64_t)sceKernelWrite(fd, buf, (size_t)n) != n)
             break;
     }
 done:

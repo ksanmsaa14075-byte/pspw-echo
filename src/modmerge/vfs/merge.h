@@ -6,6 +6,7 @@
 #pragma once
 #include "modmerge/resource/binary_io.h"
 #include <span>
+#include <stdexcept>
 #include <string>
 
 namespace mm::vfs {
@@ -17,7 +18,15 @@ namespace fb = dingosdk::frostbite;
 // `data` is the game's Data folder (layout.toc, Gen4b/), `mods` the folder holding mods.json and the mods, `out` an
 // empty folder the patch is written to (layout.toc, Gen4b/...). Returns false when no mod changes anything, with
 // nothing written. Throws std::exception on any failure; `out` may then hold part of a patch.
-bool merge(const std::string &data, const std::string &mods, const std::string &out);
+//
+// Live merge (`live` = the patch folder the game has mounted, ReSkate live_mods.cpp): the archives grow in `live` from
+// their current size, never truncated (the game may hold them open), the changed TOCs go to `out` and layout.toc is not
+// written. Throws NeedsRestart, before anything goes to that archive, when the result needs an archive the mounted
+// layout.toc does not declare.
+struct NeedsRestart : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live = {});
 
 // What decides whether the last merge still holds: the plugin version, mods.json and every mod file's path, size and
 // time. Throws when mods.json cannot be read.

@@ -32,6 +32,7 @@ static uint32_t g_stage[RS_UI_W * RS_UI_H];
 static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H_MAX]; // nametag labels, one row of rs_ui_labels' *row_h pixels each
 static uint32_t g_page[RS_PAGE_W * RS_PAGE_H];                   // pause-menu page, transparent where nothing is drawn
 static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H_MAX];  // chat panel, one row of rs_ui_chat's *row_h pixels each
+static uint32_t g_toast[RS_CHAT_W * RS_CHAT_H_MAX];                // merge toast, one row
 static uint32_t *g_dst = g_stage; // what the rasterizer draws into, g_dst_w wide and g_dst_h high
 static int g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
 static bool g_ready;
@@ -182,7 +183,9 @@ void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
 int game_map_picture(int index, uint32_t *out); // features/assets/game_textures.c
 extern "C" int travel_destination_count(void);
+extern "C" int travel_custom_first(void);
 extern "C" const char *travel_destination_id(int index);
+extern "C" const char *travel_destination_name(int index);
 extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
@@ -359,6 +362,33 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
     return g_chat;
 }
 
+// One row like a chat line, on the menu's blue instead of the dark pill.
+extern "C" const uint32_t *rs_ui_toast(const char *text, int *w, int *h) {
+    ensure_ready();
+    const float s = rs_ui_text_scale();
+    const int CH = (int)(RS_CHAT_H * s);
+    *h = CH;
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2((float)RS_CHAT_W, (float)CH);
+    io.DeltaTime = 1.f / 60.f;
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
+    const float px = RS_CHAT_FONT * s, pad = 12.f * s, top = 3.f * s, bh = CH - 6.f * s;
+    const ImVec2 size = bold->CalcTextSizeA(px, FLT_MAX, 0.f, text);
+    float width = pad * 2.f + size.x;
+    width = width > (float)RS_CHAT_W ? (float)RS_CHAT_W : width;
+    dl->AddRectFilled(ImVec2(0.f, top), ImVec2(width, top + bh), orbiskate::skate_theme::blue);
+    dl->AddText(bold, px, ImVec2(pad, top + (bh - size.y) * 0.5f), orbiskate::skate_theme::white, text);
+    *w = clampi((int)width + 1, 0, RS_CHAT_W);
+    ImGui::Render();
+    memset(g_toast, 0, sizeof(g_toast));
+    g_dst = g_toast, g_dst_w = RS_CHAT_W, g_dst_h = CH;
+    render(ImGui::GetDrawData());
+    g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
+    return g_toast;
+}
+
 
 // ---- pause-menu pages (Multiplayer, Mod Options, Mod Manager) ----
 // ReSkate's layout (Extension/UI/Overlay/hub_page.cpp): the game keeps the frame (top bar, title, Back), this is drawn under the title:
@@ -509,21 +539,28 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         static const char *const maps[] = {"Isle of Grom", "San Vansterdam", "Stadium 1", "Stadium 2", "Super Ultra Mega Resort"};
         // travel catalog ids of the five official maps, in the order above
         static const char *const ids[] = {"location_isleofgrom", "location_bam", "location_stadium", "extra_sdm_int_002", "location_mpr"};
-        static int focus, last_buttons, queued_at = -1, refused;
+        static int focus, row, custom_focus, last_buttons, queued_at = -1, refused;
         if (fresh)
-            focus = 0, refused = 0;
+            focus = 0, row = 0, custom_focus = 0, refused = 0;
         const int press = buttons & ~last_buttons;
         last_buttons = buttons;
-        focus = clampi(focus + ((press & 0x20) ? 1 : 0) - ((press & 0x80) ? 1 : 0), 0, 4); // D-pad right / left
+        // the CUSTOM MAPS row (reskate-levels.json of the enabled mods, travel.c): D-pad down / up between the rows
+        const int custom_first = travel_custom_first(), customs = travel_destination_count() - custom_first;
+        row = customs <= 0 ? 0 : (press & 0x40) ? 1 : (press & 0x10) ? 0 : row;
+        const int step = ((press & 0x20) ? 1 : 0) - ((press & 0x80) ? 1 : 0); // D-pad right / left
+        if (row == 0)
+            focus = clampi(focus + step, 0, 4);
+        else
+            custom_focus = clampi(custom_focus + step, 0, customs - 1);
         if (press & 0x4000) { // Cross: go to the map
-            int found = -1;
-            for (int d = 0; d < travel_destination_count() && found < 0; d++)
+            int found = row ? custom_first + custom_focus : -1;
+            for (int d = 0; !row && d < travel_destination_count() && found < 0; d++)
                 if (!strcmp(travel_destination_id(d), ids[focus]))
                     found = d;
             // not from the paused game (the crash came after travelling with the pause menu up): Circle closes the menu, the trip starts
             // a moment later (rs_ui_travel_tick)
             refused = found < 0;
-            queued_at = refused ? -1 : focus;
+            queued_at = refused ? -1 : found;
             if (!refused) {
                 g_travel_dest = found, g_travel_due = sceKernelGetProcessTime() + 900000u;
                 overlay_pad_press_back();
@@ -531,7 +568,7 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         }
         for (int i = 0; i < 5; i++) {
             const float mx = 40.f + (float)i * 335.f;
-            if (i == focus) { // outline outside the picture (the picture is blitted over the tile after the render)
+            if (row == 0 && i == focus) { // outline outside the picture (the picture is blitted over the tile after the render)
                 rect(mx - 6.f, 404.f, mx + 326.f, 410.f, white);
                 rect(mx - 6.f, 650.f, mx + 326.f, 656.f, white);
                 rect(mx - 6.f, 404.f, mx, 656.f, white);
@@ -544,7 +581,20 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(body, 20.f, 1200.f, 376.f, grey, refused ? "Cannot travel now (one is queued, or you are a session guest)"
                                                      : queued_at >= 0 ? "Travelling..." : "Cross: go to the map");
         text(bold, 26.f, 40.f, 690.f, white, "CUSTOM MAPS");
-        text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
+        if (customs <= 0)
+            text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
+        // ponytail: name tiles only, five at a time; the mod's icon.png on the tile later (blit_map's PNG path)
+        for (int i = 0, first = custom_focus > 4 ? custom_focus - 4 : 0; i < 5 && first + i < customs; i++) {
+            const float mx = 40.f + (float)i * 335.f;
+            if (row == 1 && first + i == custom_focus) {
+                rect(mx - 6.f, 724.f, mx + 326.f, 730.f, white);
+                rect(mx - 6.f, 810.f, mx + 326.f, 816.f, white);
+                rect(mx - 6.f, 724.f, mx, 816.f, white);
+                rect(mx + 320.f, 724.f, mx + 326.f, 816.f, white);
+            }
+            rect(mx, 730.f, mx + 320.f, 810.f, dark);
+            text(bold, 22.f, mx + 12.f, 758.f, white, travel_destination_name(custom_first + first + i));
+        }
     } else if (slot == 2) { // mod manager
         rect(40.f, 395.f, 495.f, 445.f, white);
         text(body, 22.f, 52.f, 408.f, IM_COL32(120, 120, 124, 255), "Search mods");

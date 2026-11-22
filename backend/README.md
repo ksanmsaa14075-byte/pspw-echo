@@ -4,7 +4,7 @@ Go, standard library plus `modernc.org/sqlite` (pure Go, no cgo) and `x/crypto/a
 
 - **Accounts** (SQLite, argon2id, bearer tokens): `POST /v1/register`, `/v1/login`, `/v1/logout`, `GET /v1/me`.
 - **Console pairing** (device flow, in memory) and a **web page** at `GET /` (register / log in, then enter the console's code).
-- **Sessions** (in memory): `GET/POST /v1/sessions`, `GET /v1/sessions/{id}`, `POST /v1/sessions/{id}/join|leave|kick|close|map`.
+- **Sessions** (in memory): `GET/POST /v1/sessions`, `GET /v1/sessions/{id}`, `POST /v1/sessions/{id}/join|leave|kick|close|map|mods`.
   Join and create return a relay ticket.
 - **UDP relay** (TURN-like, game traffic only): header format in `relay.go`. Auth is a 60 s HMAC ticket; no per-packet crypto.
 
@@ -39,6 +39,7 @@ Datagrams are capped at 1500 bytes: the game transport must fragment ReSkate's l
 | `POST /v1/me/tag` `{color: "RRGGBB", hidden}` | Bearer, creator | `{ok}`; `403 not_creator`, `400 bad_color`. `/v1/me` and login gain `tag_color`, `tag_hidden`; session members gain `id` and `tag_color`; hidden: member `tag` and `tag_color` are `""`. Removing the creator tag clears the style |
 | `POST /v1/sessions/{id}/close` | Bearer, host | relay EVENT 4 to everyone, session removed |
 | `POST /v1/sessions/{id}/map` `{destination, name?}` | Bearer, host | the map the host is on (travel destination id, shown name); relay EVENT 5 to the guests, who read `session.destination` back and travel there |
+| `POST /v1/sessions/{id}/mods` `{mods: [{id, version}]}` | Bearer, host | the host's enabled mods (catalog id = `mods.json` folder name, `[A-Za-z0-9_.+-]`, 32 at most, 2 KiB of JSON); relay EVENT 6 to the guests, who read `session.mods` back (members only, not in the list) and install the missing ones. `400 bad_mod`, `400 too_many_mods` |
 | `GET /` | none | the web page (single file `page.html`, CSP by hash, no external asset) |
 | `GET /sessionbrowser`, `/sessionbrowser.json` | none | public session list (page that polls the JSON every 5 s) |
 | `GET /healthz` | none | |

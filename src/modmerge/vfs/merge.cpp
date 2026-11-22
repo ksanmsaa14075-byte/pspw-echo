@@ -19,6 +19,7 @@
 #include "modmerge/resource/texture_ps4.h"
 #include "modmerge/resource/toc.h"
 #include "modmerge/vfs/io.h"
+#include "modmerge/vfs/levels.h"
 #include "modmerge/vfs/native_db.h"
 #include <algorithm>
 #include <cstdio>
@@ -397,8 +398,9 @@ std::string stamp(const std::string &mods, const char *version) {
     return hex;
 }
 
-bool merge(const std::string &data, const std::string &mods, const std::string &out) {
+bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live) {
     Layout game = read_layout(data + "/layout.toc");
+    const Layout mounted = live.empty() ? Layout{} : read_layout(live + "/layout.toc");
     const Store base{data + "/Gen4b", &game, nullptr};
 
     // Every enabled mod's package, in priority order (highest first).
@@ -423,6 +425,18 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         mod->store = Store{win32, &mod->layout, &game};
         list.push_back(std::move(mod));
     }
+    // The maps the mods add to the level selection (reskate-levels.json, beside the mod's package).
+    std::vector<Level> levels;
+    for (const auto &mod : list) {
+        const auto path = mods + "/" + mod->name + "/reskate-levels.json";
+        if (!file_exists(path)) continue;
+        std::string issue;
+        const auto more = parse_levels(read_text(path), issue);
+        if (!issue.empty())
+            mm::log("OrbiSkate: modmerge: mod %s: reskate-levels.json refused: %.160s", mod->name.c_str(), issue.c_str());
+        for (const auto &l : more) mm::log("OrbiSkate: modmerge: mod %s: map '%s' (%s)", mod->name.c_str(), l.name.c_str(), l.asset.c_str());
+        add_levels(levels, more);
+    }
 
     // superbundle (path under Gen4b) -> PS4 bundle name -> the mods' copies of it, in priority order.
     // Only what a mod stores itself (in its patch archives): a whole manifest names thousands of files per level, and
@@ -440,6 +454,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::set<std::string> missing_superbundles; // the mods' superbundles the PS4 game has not, lower case, no .toc
     for (std::size_t m = 0; m < list.size(); ++m) {
         const auto &mod = *list[m];
+        mm::progress(mod.name);
         std::error_code ec;
         for (fs::recursive_directory_iterator it(mod.win32, ec), end; it != end && !ec; it.increment(ec)) {
             if (!it->is_regular_file(ec) || lower(it->path().extension().string()) != ".toc") continue;
@@ -698,9 +713,19 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         std::uint16_t index = 1;
         while (taken.contains(index) || file_exists(cas_path(data + "/Gen4b", dir->second, index)))
             if (++index == 0) throw std::runtime_error("no free archive in " + dir->second);
-        make_dirs(out + "/Gen4b/" + dir->second);
-        const auto path = cas_path(out + "/Gen4b", dir->second, index);
-        return archives.emplace(chunk, Archive{{true, chunk, index}, dir->second, path, 0}).first->second;
+        const auto &root = live.empty() ? out : live;
+        std::uint64_t size = 0;
+        if (!live.empty()) {
+            if (!mounted.declared.contains(chunk) || !mounted.declared.at(chunk).contains(index))
+                throw NeedsRestart("install chunk " + std::to_string(chunk) + " needs cas_" + std::to_string(index) +
+                                   ", which the mounted layout.toc does not declare");
+            std::error_code ec;
+            const auto have = fs::file_size(cas_path(root + "/Gen4b", dir->second, index), ec);
+            size = ec ? 0 : have; // the boot merge padded it to whole 4 KiB pages
+        }
+        make_dirs(root + "/Gen4b/" + dir->second);
+        const auto path = cas_path(root + "/Gen4b", dir->second, index);
+        return archives.emplace(chunk, Archive{{true, chunk, index}, dir->second, path, size}).first->second;
     };
     // A file of the mod's, as the PS4 game reads it: texture headers and their chunks are tiled for the GPU.
     const auto ps4_chunk = [&](const Pick &p, Bytes bytes, std::uint64_t pc_offset, fb::BundleAsset *asset) {
@@ -1039,6 +1064,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             "%zu textures converted, %zu TOC chunks, in %zu superbundles", merged_ebx, new_ebx, borrowed_ebx, new_resources,
             new_chunks, textures, toc_added, touched.size());
     if (touched.empty()) return false;
+    mm::progress("the patch");
 
     // Read back what is written: every changed TOC must read and check, its bundles in the same order.
     for (const auto &rel : touched) {
@@ -1060,12 +1086,27 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         mm::log("OrbiSkate: modmerge: patch archive Gen4b/%s/cas_%02u.cas, %llu KiB", a.dir.c_str(),
                 static_cast<unsigned>(a.id.archive), static_cast<unsigned long long>(a.size >> 10));
     }
+    if (!live.empty()) return true; // the mounted layout.toc already declares them (archive_for)
     write_file(out + "/layout.toc", declare_archives(game, used));
     const auto again = read_layout(out + "/layout.toc");
     for (const auto &[chunk, archive] : used)
         if (!again.declared.contains(chunk) || !again.declared.at(chunk).contains(archive) || again.dirs != game.dirs)
             throw std::runtime_error("layout.toc does not read back with its patch archives");
     mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives", used.size());
+    // A map whose level lives in a superbundle the merge left out would only be refused by request_level.
+    // ponytail: no new superbundle is written yet. It needs base refs resolved against the PS4 manifests, the PS4 forms
+    // of the shader block depot 0x73312045 and physics 0x41759364, and the shader lookups rebuilt
+    // (notes/re/mods_pc_ps4_compat.md, section 6); then register it in layout.toc as mod_merge_layout.cpp does.
+    std::erase_if(levels, [&](const Level &l) {
+        if (!missing_superbundles.contains(lower(l.asset))) return false;
+        mm::log("OrbiSkate: modmerge: map '%s' left out: %s is a new superbundle, not supported on PS4 yet", l.name.c_str(),
+                l.asset.c_str());
+        return true;
+    });
+    if (!levels.empty()) {
+        const auto text = levels_text(levels);
+        write_file(out + "/levels.txt", {reinterpret_cast<const std::byte *>(text.data()), text.size()});
+    }
     return true;
 }
 

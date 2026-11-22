@@ -39,6 +39,7 @@ import (
 //	POST /v1/favorites/{host_account_id}, DELETE same    -> {ok}
 //	POST /v1/sessions/{id}/close                         (host only; everyone leaves)
 //	POST /v1/sessions/{id}/map {destination, name?}      (host only; the map the host is on, guests follow)
+//	POST /v1/sessions/{id}/mods {mods: [{id, version}]}  (host only; its enabled mods, guests install the missing ones)
 //	POST /v1/device/code                                 -> {code, device_secret, expires_in, interval}
 //	POST /v1/device/poll {device_secret}                 -> 202 pending | 200 {token, account} | 410
 //	POST /v1/device/approve {code}                       (Bearer token of a web user)
@@ -580,6 +581,21 @@ func (a *API) Handler() http.Handler {
 			return err
 		}
 		if err := a.hub.SetMap(acc, id, b.Destination, b.Name); err != nil {
+			return err
+		}
+		reply(w, 200, map[string]bool{"ok": true})
+		return nil
+	}))
+	mux.HandleFunc("POST /v1/sessions/{id}/mods", a.wrap(true, false, func(w http.ResponseWriter, r *http.Request, acc Account, _ string) error {
+		id, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		var b struct{ Mods []ModRef }
+		if err := readBody(w, r, &b); err != nil {
+			return err
+		}
+		if err := a.hub.SetMods(acc, id, b.Mods); err != nil {
 			return err
 		}
 		reply(w, 200, map[string]bool{"ok": true})

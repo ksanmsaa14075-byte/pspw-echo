@@ -51,6 +51,11 @@ LUAU     := reference/ReSkate/External/luau
 LUAU_OBJS := $(patsubst $(LUAU)/%.cpp,$(OBJDIR)/luau/%.o,$(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp))
 LUAU_INC := $(patsubst %,-I$(LUAU)/%/include,Common Ast Bytecode Compiler VM)
 OBJS     += $(LUAU_OBJS)
+# The in-game mod install (src/modmerge/live.cpp) reads the catalog with RapidJSON and unzips with miniz, both from the
+# ReSkate submodule, as the launcher does.
+MINIZ    := reference/ReSkate/External/miniz
+RAPIDJSON := reference/ReSkate/External
+OBJS     += $(OBJDIR)/miniz.o
 SQLITE_DEFS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_TEMP_STORE=3 -DSQLITE_OMIT_WAL \
             -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_SHARED_CACHE \
             -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0
@@ -67,7 +72,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test plugins-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-levels-test plugins-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -116,6 +121,11 @@ $(LUAU_OBJS): $(OBJDIR)/luau/%.o: $(LUAU)/%.cpp
 
 # The PC to PS4 texture conversion tiles with opengnm's gpuaddr.
 $(OBJDIR)/modmerge/resource/texture_ps4.o: MMFLAGS += -DOPENGNM_ORBIS -I$(OPENGNM)/include
+$(OBJDIR)/modmerge/live.o: MMFLAGS += -I$(MINIZ) -I$(RAPIDJSON) -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
+
+$(OBJDIR)/miniz.o: $(MINIZ)/miniz.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -w -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES -c $< -o $@
 
 $(OBJDIR)/imgui/%.o: $(IMGUI)/%.cpp
 	@mkdir -p $(dir $@)
@@ -160,6 +170,12 @@ modmerge-ebx-test: $(GNM_HOST)
 	@mkdir -p build/host
 	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -o build/host/ebx_test
 	build/host/ebx_test $(EBX)
+
+# Host check of the reskate-levels.json reader (src/modmerge/test/levels_test.cpp): make modmerge-levels-test
+modmerge-levels-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O1 -g -Wall -Isrc src/modmerge/test/levels_test.cpp src/modmerge/vfs/levels.cpp -o build/host/levels_test
+	build/host/levels_test
 
 # Host check of the whole merge on the console's game files and mods, read over FTP (src/modmerge/test/merge_test.cpp):
 # make modmerge-merge-test MIRROR=<copy of mods.json and the mods' .toc> OUT=<empty dir> [PS4_IP=...]

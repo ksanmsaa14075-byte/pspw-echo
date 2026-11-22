@@ -95,6 +95,12 @@ void online_request_favorite(uint32_t host_id, int on);
 // The map the host is on (host only): POST /v1/sessions/{id}/map, then online_current().destination; guests are told
 // by the relay (EVENT 5) and read it back with the members. online_is_host(): 1 host, 0 guest, -1 not known yet.
 void online_request_map(const char *destination, const char *name);
+// The host's enabled mods (host only): POST /v1/sessions/{id}/mods {mods: json}, json a JSON array [{"id":..,"version":..}]
+// of Thunderstore characters only (session_mods.c builds it). Guests are told by the relay (EVENT 6) and read it back
+// with the members: online_session_mods() copies the array as the server has it ("" when it has none, cap >= 1) and
+// returns its length. Any thread.
+void online_request_mods(const char *json);
+int online_session_mods(char *out, size_t cap);
 int online_is_host(void);
 const char *online_account_name(void); // the linked account's name, "" until the backend said (not a PSN name)
 const char *online_ended(void);      // why the last session ended (kicked, closed), NULL in a session or if left on purpose

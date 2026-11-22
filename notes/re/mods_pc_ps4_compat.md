@@ -181,6 +181,12 @@ What a PS4 map needs on top of the cosmetic case:
 - The new superbundle (`gen4b/levels/game/dingolevel_reskate_…`) must go in the PS4 `layout.toc` of the Patch layer,
   and the level must be reachable from the menu (`reskate-levels.json`: asset path and start point `DefaultStartPoint`).
 
+State in the plugin (2026-11-22): the merge reads every enabled mod's `reskate-levels.json` (`src/modmerge/vfs/levels.cpp`)
+and writes the maps to `<patch>/levels.txt`; `travel.c` lists them after the map extras and the overlay shows them in
+the CUSTOM MAPS row. A map whose level is a new superbundle is still left out, with a log line: writing that
+superbundle needs the items above, plus base refs resolved by name against the PS4 manifests, plus registration in
+`superBundles` and in the install chunk's `superbundles` list (`mod_merge_layout.cpp`). Both lists must stay sorted.
+
 ### 7. Luau plugins
 
 - `reskate-plugin.json`: `api 1`, `side client`, permissions `board`, `skater.read`, `skater.control`, `world.raycast`,

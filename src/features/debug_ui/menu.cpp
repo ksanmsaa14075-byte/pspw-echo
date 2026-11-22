@@ -29,6 +29,7 @@ extern "C" {
 #include "features/update/update.h"
 #include "features/multiplayer/voice.h"
 #include "features/music/music.h"
+#include "features/mods/live.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
@@ -61,6 +62,7 @@ extern const unsigned char rs_font_brush[], rs_font_brush_end[];
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <type_traits>
@@ -739,9 +741,11 @@ static void draw_home_page(void) {
 enum ImeTarget { IME_FOR_NONE, IME_FOR_NAME, IME_FOR_PASSWORD, IME_FOR_JOIN, IME_FOR_CODE, IME_FOR_CODE_PASSWORD,
                  IME_FOR_CONSOLE, IME_FOR_ITEMS,
                  IME_FOR_RIP, // IME_FOR_RIP + i: s_rip_edit[i]
-                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH, IME_FOR_SET_NAME };
+                 IME_FOR_CHALLENGE_SEARCH = IME_FOR_RIP + 3, IME_FOR_MISSION_SEARCH, IME_FOR_SET_NAME,
+                 IME_FOR_MODS_SEARCH };
 static float s_set_radius;                  // BUILD > PARK EDITOR: the radius SAVE SET asked with, kept while the keyboard is up
 static char s_challenge_search[65], s_mission_search[65]; // PROGRESS search fields (system keyboard)
+static char s_mods_search[65];                            // MODS > GET MODS search field
 static int s_rip_edit[3], s_rip_loaded; // RIP score card: score, cap, level; seeded once from the save
 static bool s_console_busy;              // the last typed command was refused: one is still waiting for the game thread
 static char s_item_search[65];           // SKATER > OUTFIT > ITEM BROWSER
@@ -811,6 +815,8 @@ static bool keyboard_running(void) {
             snprintf(s_challenge_search, sizeof(s_challenge_search), "%s", text);
         else if (s_ime_for == IME_FOR_MISSION_SEARCH)
             snprintf(s_mission_search, sizeof(s_mission_search), "%s", text);
+        else if (s_ime_for == IME_FOR_MODS_SEARCH)
+            snprintf(s_mods_search, sizeof(s_mods_search), "%s", text);
         else if (s_ime_for == IME_FOR_SET_NAME && text[0])
             park_editor_request_set(PARK_EDIT_SET_SAVE, text, s_set_radius);
     }
@@ -2531,10 +2537,146 @@ static void draw_addons_page(void) {
     end_tabs();
 }
 
+// The launcher's mod manager in game (features/mods/live.h): the mods in /data/OrbiSkate/mods/ in mods.json's order, the
+// catalog it installs from, and the live merge. Disk and network run on the mods' own threads; the page keeps copies.
 static void draw_mods_page(void) {
-    begin_card("INSTALLED MODS", nullptr);
-    not_yet("Mods", "Mods are merged on a PC (pc/modmerge) and loaded by file redirection: a later phase.");
-    end_card();
+    static ModsRow rows[64];
+    static int row_count = -1, row_sel;
+    static unsigned rows_serial = ~0u;
+    static ModsPackage *catalog; // libc heap: ~6000 entries (2.6 MB) on Thunderstore
+    static int catalog_count, catalog_cap, catalog_sel = -1, catalog_seen;
+    static unsigned catalog_serial = ~0u;
+    char buf[160];
+    const unsigned serial = mods_serial();
+    if (serial != rows_serial || row_count < 0) {
+        const int n = mods_installed(rows, 64);
+        if (n >= 0) // -1: an install or a merge holds the folder, the last copy stays
+            row_count = n, rows_serial = serial, row_sel = row_sel < n ? row_sel : 0;
+    }
+    const bool busy = mods_busy(), jobs = mods_job_running() != 0;
+    char message[200];
+    mods_message(message, sizeof(message));
+
+    static const char *const k_tabs[] = {"INSTALLED", "GET MODS"};
+    const int tab = category_tabs(k_tabs, 2);
+    if (tab == 0) {
+        begin_card("INSTALLED MODS", "Top of the list wins when two mods change the same file");
+        if (row_count <= 0)
+            note(row_count < 0 ? "Reading /data/OrbiSkate/mods/..." : "No mod in /data/OrbiSkate/mods/: get one in GET MODS.");
+        for (int i = 0; i < row_count; i++) {
+            char id[16];
+            snprintf(id, sizeof(id), "##mod-%d", i);
+            snprintf(buf, sizeof(buf), "%s%s%s", rows[i].enabled ? "on" : "off", rows[i].version[0] ? "   v" : "", rows[i].version);
+            if (list_row(id, rows[i].name, buf, i == row_sel, true))
+                row_sel = i;
+        }
+        if (row_count > 0) {
+            const ModsRow &m = rows[row_sel];
+            const RowButton edit[] = {{m.enabled ? "DISABLE" : "ENABLE", !busy, false, "Takes effect on the next apply or boot."},
+                                      {"MOVE UP", !busy && row_sel > 0, false, "Higher priority."},
+                                      {"MOVE DOWN", !busy && row_sel + 1 < row_count, false, "Lower priority."}};
+            switch (button_row("##mod-edit", edit, 3)) {
+            case 0: mods_set_enabled(m.name, !m.enabled); break;
+            case 1:
+                if (mods_move(m.name, -1) == 0)
+                    row_sel--;
+                break;
+            case 2:
+                if (mods_move(m.name, +1) == 0)
+                    row_sel++;
+                break;
+            }
+        }
+        end_card();
+        begin_card("APPLY", "Merges the enabled mods into the patch the game loads. Untested on console.");
+        const RowButton apply[] = {{"APPLY NOW", !busy, false, "Merge now; the levels loaded after it use the result."},
+                                   {"APPLY + RELOAD", !busy, false, "Merge now, then load the current level again."}};
+        switch (button_row("##mods-apply", apply, 2)) {
+        case 0: mods_request_apply(false); break;
+        case 1: mods_request_apply(true); break;
+        }
+        char status[96];
+        info_row("Status", mods_status(status, sizeof(status)) ? status : busy ? "Waiting to merge" : "Idle");
+        if (message[0])
+            note(message);
+        end_card();
+    }
+    if (tab == 1) {
+        const int state = mods_catalog_state();
+        if (state == 2 && (catalog_seen != 2 || serial != catalog_serial)) { // a new listing, or a mod installed since
+            const int n = mods_catalog_count();
+            if (n > catalog_cap) {
+                ModsPackage *grown = (ModsPackage *)realloc(catalog, (size_t)n * sizeof(ModsPackage));
+                if (grown)
+                    catalog = grown, catalog_cap = n;
+            }
+            catalog_count = 0;
+            for (int i = 0; i < n && i < catalog_cap; i++)
+                if (mods_catalog_get(i, &catalog[catalog_count]) == 0)
+                    catalog_count++;
+            catalog_serial = serial;
+            catalog_sel = catalog_sel < catalog_count ? catalog_sel : -1;
+        }
+        catalog_seen = state;
+        begin_card("CATALOG", "Thunderstore, ReSkate community (the launcher's list)");
+        keyboard_running(); // a typed search lands in s_mods_search
+        if (message[0])
+            note(message);
+        if (state == 0 || state == 3) {
+            if (state == 3)
+                note("The catalog could not be fetched.");
+            if (primary_button(state == 3 ? "TRY AGAIN" : "LOAD CATALOG", !jobs, "Downloads the list of mods (a few MB)."))
+                mods_catalog_request();
+        } else if (state == 1) {
+            note("Loading the catalog...");
+        } else {
+            if (!catalog_count)
+                note("The catalog is empty.");
+            // One page drawn per frame: all ~6000 rows filled ImGui's draw list until an allocation failed (crash of
+            // 2026-11-22, memcpy to NULL under the menu draw).
+            enum { kPage = 30 };
+            static int page;
+            static char last_search[65];
+            if (strcmp(last_search, s_mods_search))
+                snprintf(last_search, sizeof(last_search), "%s", s_mods_search), page = 0, catalog_sel = -1;
+            search_row("mods-search", s_mods_search, IME_FOR_MODS_SEARCH, "Search mods");
+            const size_t len = strlen(s_mods_search);
+            auto has = [len](const char *text) {
+                for (; *text; text++)
+                    if (!strncasecmp(text, s_mods_search, len))
+                        return true;
+                return false;
+            };
+            int found = 0;
+            for (int i = 0; i < catalog_count; i++) {
+                const ModsPackage &k = catalog[i];
+                if (len && !has(k.title) && !has(k.owner) && !has(k.id))
+                    continue;
+                const int at = found++;
+                if (at < page * kPage || at >= (page + 1) * kPage)
+                    continue;
+                // The chosen mod opens under its row.
+                snprintf(buf, sizeof(buf), "%s, %.1f MB, %llu downloads", k.owner, (double)k.size / (1024.0 * 1024.0), k.downloads);
+                info_row("By", buf);
+                if (k.description[0])
+                    note(k.description);
+                if (primary_button(k.installed ? "INSTALL AGAIN" : "INSTALL", !jobs && !busy,
+                                   "Downloads it and its dependencies into /data/OrbiSkate/mods/, then enables it."))
+                    mods_install_async(k.id);
+            }
+            const int pages = found ? (found + kPage - 1) / kPage : 1;
+            page = page < pages ? page : pages - 1;
+            snprintf(buf, sizeof(buf), "%d mods, page %d of %d.", found, page + 1, pages);
+            note(buf);
+            const RowButton nav[2] = {{"PREVIOUS PAGE", page > 0, false, nullptr}, {"NEXT PAGE", page + 1 < pages, false, nullptr}};
+            switch (button_row("##mods-pages", nav, 2)) {
+            case 0: page--, catalog_sel = -1; break;
+            case 1: page++, catalog_sel = -1; break;
+            }
+        }
+        end_card();
+    }
+    end_tabs();
 }
 
 // ReSkate's developer console (Extension/Console/commands.cpp, overlay_console.cpp): the command line comes from the system
@@ -2991,6 +3133,17 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
         }
     }
     ImGui::End();
+
+    // A merge running (features/mods/live.h): the overlay's toast, here above the footer at the bottom right.
+    char merging[96];
+    if (mods_status(merging, sizeof(merging))) {
+        ImDrawList *fg = ImGui::GetForegroundDrawList();
+        const ImVec2 text = s_bold->CalcTextSizeA(px(16), FLT_MAX, 0, merging);
+        const float right = io.DisplaySize.x - px(20), bottom = io.DisplaySize.y - px(56) - px(12);
+        const ImVec2 a(right - text.x - px(24), bottom - text.y - px(16));
+        fg->AddRectFilled(a, ImVec2(right, bottom), blue);
+        fg->AddText(s_bold, px(16), ImVec2(a.x + px(12), a.y + px(8)), paper, merging);
+    }
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(6);
     ImGui::PopFont();

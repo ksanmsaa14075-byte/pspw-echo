@@ -36,6 +36,9 @@ float rs_ui_text_scale(void); // 1, 1.25 or 1.5
 #define RS_CHAT_W 1024
 #define RS_CHAT_FONT 20.f
 const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, const uint8_t *alpha, int n, int *width, int *row_h);
+// The merge toast (features/mods/live.h, "Merging <mod>..."): `text` in white on a filled rectangle of the menu's blue, at the left
+// of an RS_CHAT_W x *h image (RS_CHAT_H_MAX lines at most). *w its width in pixels. Same thread as rs_ui_frame.
+const uint32_t *rs_ui_toast(const char *text, int *w, int *h);
 
 // A page of the game's pause menu, Multiplayer (slot 0), Mod Options (1) or Mod Manager (2), drawn under the game's own title the way
 // ReSkate's overlay draws it (hub_page.cpp): an RS_PAGE_W x RS_PAGE_H image that starts RS_PAGE_Y lines down a 1080-line screen,
