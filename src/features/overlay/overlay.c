@@ -10,6 +10,7 @@
 #include <pm4/sid.h>  // opengnm (MIT): PM4 packet encodings (DMA_DATA, ACQUIRE_MEM), see notes/re/overlay_01_gpu.md
 #include <orbis/VideoOut.h>
 
+#include "features/mods/live.h" // mods_status: the merge toast
 #include "features/multiplayer/nametags.h"
 #include "features/online/chat.h"
 #include "features/profile/hub.h" // rs_hub_pause_menu_open: hide the HUD/nametags/chat over the game's pause menu
@@ -661,8 +662,50 @@ static void chat_ui(void) {
     __atomic_store_n(&g_chat_front, back, __ATOMIC_RELEASE);
 }
 
-// Overlay thread, after a flip: the lines right-aligned, the newest at the bottom, `margin` from the edges.
-static void draw_chat(uint8_t *buf) {
+// ---- merge toast (features/mods/live.h), menu closed: "Merging <mod>..." at the bottom right while a merge runs ----
+// Two sheets as the chat's; the chat goes up above it. No g_world_ready: a merge may run on a loading screen.
+typedef struct {
+    uint32_t px[RS_CHAT_W * RS_CHAT_H_MAX];
+    int w, h;
+} toast_sheet;
+static toast_sheet g_toast_sheets[2];
+static toast_sheet *volatile g_toast_front;
+
+static void toast_ui(void) {
+    static char shown[96];
+    static float scale;
+    char text[96];
+    if (!mods_status(text, sizeof(text))) {
+        shown[0] = 0;
+        __atomic_store_n(&g_toast_front, (toast_sheet *)NULL, __ATOMIC_RELEASE);
+        return;
+    }
+    if (g_toast_front && strcmp(text, shown) == 0 && scale == rs_ui_text_scale())
+        return;
+    snprintf(shown, sizeof(shown), "%s", text);
+    scale = rs_ui_text_scale();
+    toast_sheet *back = g_toast_front == &g_toast_sheets[0] ? &g_toast_sheets[1] : &g_toast_sheets[0];
+    memcpy(back->px, rs_ui_toast(text, &back->w, &back->h), sizeof(back->px));
+    __atomic_store_n(&g_toast_front, back, __ATOMIC_RELEASE);
+}
+
+static int toast_shown(void) {
+    return __atomic_load_n(&g_toast_front, __ATOMIC_ACQUIRE) && !overlay_menu_open() && g_layout.valid && format_handled();
+}
+
+// Overlay thread, after a flip: the toast's height above the bottom margin (0: none).
+static int draw_toast(uint8_t *buf) {
+    const toast_sheet *sh = __atomic_load_n(&g_toast_front, __ATOMIC_ACQUIRE);
+    if (!buf || !sh || sh->w <= 0 || !toast_shown())
+        return 0;
+    tag_tiles();
+    const int W = (int)g_attr.width, H = (int)g_attr.height, margin = W / 48, line = sheet_px(sh->h);
+    write_sheet(buf, sh->px, RS_CHAT_W, W - margin - sheet_px(sh->w), H - margin - line, sh->w, sh->h);
+    return line;
+}
+
+// Overlay thread, after a flip: the lines right-aligned, the newest at the bottom, `margin` from the edges, above the toast (`lift`).
+static void draw_chat(uint8_t *buf, int lift) {
     const chat_sheet *sh = __atomic_load_n(&g_chat_front, __ATOMIC_ACQUIRE);
     if (!buf || !sh || overlay_menu_open() || rs_hub_pause_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
         return;
@@ -673,7 +716,7 @@ static void draw_chat(uint8_t *buf) {
         return;
     tag_tiles();
     const int W = (int)g_attr.width, H = (int)g_attr.height, margin = W / 48;
-    const int line = sheet_px(sh->row_h), top = H - margin - rows * line;
+    const int line = sheet_px(sh->row_h), top = H - margin - lift - rows * line;
     static int logged_rows, logged_top; // what the klog says about the panel, once per layout of the lines
     if (rows != logged_rows || top != logged_top) {
         logged_rows = rows, logged_top = top;
@@ -1275,6 +1318,7 @@ static void *ui_thread(void *arg) {
             if (!overlay_menu_open() && !g_gpu_mem_ok) { // ponytail: no nametags or chat on the GPU path (its panel frame runs ImGui on the overlay thread)
                 tags_ui();
                 chat_ui();
+                toast_ui();
                 hud_ui();
                 page_ui();
             }
@@ -1888,7 +1932,8 @@ static void *overlay_thread(void *arg) {
             else if (!g_gpu_mem_ok) // gpu_overlay on but not hooked (yet): draw nothing, the CPU copy of 1080x720 into video memory tears badly
                 draw_ui(g_buffers[cur]);
             draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
-            draw_chat(g_buffers[cur]); // the same, at the bottom right
+            const int lift = draw_toast(g_buffers[cur]); // the merge toast at the bottom right, the chat above it
+            draw_chat(g_buffers[cur], lift ? lift + sheet_px(4) : 0); // the same, at the bottom right
             draw_page(g_buffers[cur]); // the pause menu's Multiplayer / Mod Options / Mod Manager page, when one is selected
             uint64_t dt = sceKernelGetProcessTime() - t0;
             if (dt > worst_us)

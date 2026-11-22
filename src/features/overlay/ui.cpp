@@ -32,6 +32,7 @@ static uint32_t g_stage[RS_UI_W * RS_UI_H];
 static uint32_t g_labels[RS_UI_W * RS_LABEL_ROWS * RS_LABEL_H_MAX]; // nametag labels, one row of rs_ui_labels' *row_h pixels each
 static uint32_t g_page[RS_PAGE_W * RS_PAGE_H];                   // pause-menu page, transparent where nothing is drawn
 static uint32_t g_chat[RS_CHAT_W * RS_CHAT_ROWS * RS_CHAT_H_MAX];  // chat panel, one row of rs_ui_chat's *row_h pixels each
+static uint32_t g_toast[RS_CHAT_W * RS_CHAT_H_MAX];                // merge toast, one row
 static uint32_t *g_dst = g_stage; // what the rasterizer draws into, g_dst_w wide and g_dst_h high
 static int g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
 static bool g_ready;
@@ -357,6 +358,33 @@ extern "C" const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *c
     render(ImGui::GetDrawData());
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
     return g_chat;
+}
+
+// One row like a chat line, on the menu's blue instead of the dark pill.
+extern "C" const uint32_t *rs_ui_toast(const char *text, int *w, int *h) {
+    ensure_ready();
+    const float s = rs_ui_text_scale();
+    const int CH = (int)(RS_CHAT_H * s);
+    *h = CH;
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2((float)RS_CHAT_W, (float)CH);
+    io.DeltaTime = 1.f / 60.f;
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
+    const float px = RS_CHAT_FONT * s, pad = 12.f * s, top = 3.f * s, bh = CH - 6.f * s;
+    const ImVec2 size = bold->CalcTextSizeA(px, FLT_MAX, 0.f, text);
+    float width = pad * 2.f + size.x;
+    width = width > (float)RS_CHAT_W ? (float)RS_CHAT_W : width;
+    dl->AddRectFilled(ImVec2(0.f, top), ImVec2(width, top + bh), orbiskate::skate_theme::blue);
+    dl->AddText(bold, px, ImVec2(pad, top + (bh - size.y) * 0.5f), orbiskate::skate_theme::white, text);
+    *w = clampi((int)width + 1, 0, RS_CHAT_W);
+    ImGui::Render();
+    memset(g_toast, 0, sizeof(g_toast));
+    g_dst = g_toast, g_dst_w = RS_CHAT_W, g_dst_h = CH;
+    render(ImGui::GetDrawData());
+    g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
+    return g_toast;
 }
 
 

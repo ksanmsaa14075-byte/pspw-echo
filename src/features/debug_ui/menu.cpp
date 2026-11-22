@@ -29,6 +29,7 @@ extern "C" {
 #include "features/update/update.h"
 #include "features/multiplayer/voice.h"
 #include "features/music/music.h"
+#include "features/mods/live.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
@@ -2991,6 +2992,17 @@ extern "C" void debug_ui_menu_draw(int just_opened) {
         }
     }
     ImGui::End();
+
+    // A merge running (features/mods/live.h): the overlay's toast, here above the footer at the bottom right.
+    char merging[96];
+    if (mods_status(merging, sizeof(merging))) {
+        ImDrawList *fg = ImGui::GetForegroundDrawList();
+        const ImVec2 text = s_bold->CalcTextSizeA(px(16), FLT_MAX, 0, merging);
+        const float right = io.DisplaySize.x - px(20), bottom = io.DisplaySize.y - px(56) - px(12);
+        const ImVec2 a(right - text.x - px(24), bottom - text.y - px(16));
+        fg->AddRectFilled(a, ImVec2(right, bottom), blue);
+        fg->AddText(s_bold, px(16), ImVec2(a.x + px(12), a.y + px(8)), paper, merging);
+    }
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(6);
     ImGui::PopFont();
