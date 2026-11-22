@@ -338,6 +338,46 @@ func TestHostMap(t *testing.T) {
 	}
 }
 
+// The host publishes its enabled mods; guests are told (EVENT 6) and read them from the session, never from the list.
+func TestHostMods(t *testing.T) {
+	r := newRig(t)
+	a, b := r.register("host7"), r.register("guest8")
+	made := r.call("POST", "/v1/sessions", map[string]any{"name": "Mod room", "capacity": 4}, a)
+	path := "/v1/sessions/" + itoa(int(made.body["session"].(map[string]any)["id"].(float64)))
+	mods := []map[string]string{{"id": "Dingo-SuperMap", "version": "1.2.0"}, {"id": "Someone-Boards", "version": ""}}
+	if s := r.call("POST", path+"/mods", map[string]any{"mods": mods}, a).status; s != 200 {
+		t.Fatalf("set mods: %d", s)
+	}
+	joined := r.call("POST", path+"/join", nil, b)
+	if !bytes.Contains(joined.raw, []byte(`"mods":[{"id":"Dingo-SuperMap","version":"1.2.0"},{"id":"Someone-Boards","version":""}]}`)) {
+		t.Fatalf("join reply without the host's mods (last in session): %s", joined.raw)
+	}
+	cb := dial(t, r.port)
+	cb.hello(joined)
+	if s := r.call("POST", path+"/mods", map[string]any{"mods": mods}, b).status; s != 403 {
+		t.Fatalf("guest set the mods: %d", s)
+	}
+	if s := r.call("POST", path+"/mods", map[string]any{"mods": []map[string]string{{"id": `x"y`}}}, a).status; s != 400 {
+		t.Fatalf("bad mod id accepted: %d", s)
+	}
+	if s := r.call("POST", path+"/mods", map[string]any{"mods": mods[:1]}, a).status; s != 200 {
+		t.Fatalf("change mods: %d", s)
+	}
+	if ev, ok := cb.next(time.Second); !ok || ev[1] != typeEvent || ev[8] != evMods {
+		t.Fatalf("guest not told of the mods change: %v", ev)
+	}
+	if got := r.call("GET", path, nil, b).body["session"].(map[string]any)["mods"].([]any); len(got) != 1 {
+		t.Fatalf("session mods after the change: %v", got)
+	}
+	r.call("POST", path+"/mods", map[string]any{"mods": mods[:1]}, a) // unchanged: nobody told
+	if ev, ok := cb.next(300 * time.Millisecond); ok && ev[1] == typeEvent {
+		t.Fatalf("event for unchanged mods: %v", ev)
+	}
+	if list := r.call("GET", "/v1/sessions", nil, b); bytes.Contains(list.raw, []byte(`"mods"`)) {
+		t.Fatalf("mods in the session list: %s", list.raw)
+	}
+}
+
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 func TestRegisterRateLimitAndNames(t *testing.T) {
