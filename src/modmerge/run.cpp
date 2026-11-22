@@ -104,7 +104,7 @@ namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
 // In the stamp: bump the date part when a change to the merge changes what it writes, so the patch is merged again. Was the build
 // time, which made every build merge again (775 s with 4 maps, 2026-11-22).
-constexpr const char *kStampVersion = RS_VERSION " merge 2026-11-22.1";
+constexpr const char *kStampVersion = RS_VERSION " merge 2026-11-22.2";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -173,14 +173,13 @@ static std::string display_name(const std::string &folder) {
 
 void mm::progress(const std::string &what, std::size_t index, std::size_t total) {
     char text[96];
-    const auto colon = what.find(':'); // "map:<mod>", "maps:<step>": the toast shows the rest
+    const auto colon = what.find(':'); // "map:<mod>": the toast shows the rest
     std::snprintf(text, sizeof text, "Merging %.70s...", what.c_str() + (colon == std::string::npos ? 0 : colon + 1));
     set_status(text);
     // Before the game draws (boot merge), the system notifications are all there is to see: one per mod, the first time
     // the merge reaches it, then the custom maps' steps (their new superbundles, the longest part) and the patch.
     if (!g_notify || !g_notified.insert(what).second) return;
     if (what == "the patch") std::snprintf(text, sizeof text, "Writing the mod patch");
-    else if (what == "maps:the game's files") std::snprintf(text, sizeof text, "Custom maps\nReading the game's files");
     else if (what.rfind("map:", 0) == 0)
         std::snprintf(text, sizeof text, "Building custom map %zu/%zu\n%.70s", index, total, display_name(what.substr(4)).c_str());
     else if (total) std::snprintf(text, sizeof text, "Merging mod %zu/%zu\n%.75s", index, total, display_name(what).c_str());
