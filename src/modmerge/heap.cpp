@@ -12,6 +12,7 @@
 
 extern "C" {
 int sceKernelMapFlexibleMemory(void **addr, size_t len, int prot, int flags);
+int sceKernelMunmap(void *addr, size_t len);
 void *sceLibcMspaceCreate(const char *name, void *base, size_t capacity, unsigned int flag);
 void *sceLibcMspaceMalloc(void *msp, size_t size);
 int sceLibcMspaceFree(void *msp, void *ptr);
@@ -20,14 +21,55 @@ void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 
 namespace {
-// ponytail: fixed 96 MiB out of the ~227 MiB of flexible memory left in a level (64 MiB ran out on a 27 MB texture,
+// ponytail: fixed 96 MiB for the small blocks out of the ~227 MiB of flexible memory left in a level (64 MiB ran out on a 27 MB texture,
 // 2026-11-22); size it from the mods if a merge ever needs more.
 constexpr size_t kHeapSize = 96u << 20;
 std::atomic<void *> g_msp{nullptr};
 std::atomic<char *> g_base{nullptr};
 
+// Big blocks (a texture's whole data) get a flexible mapping of their own, given back when freed: in the mspace they
+// failed beside 29 MiB in use (a 13.6 MB texture, std::bad_alloc with a 74 MiB peak in 96, 2026-11-22).
+constexpr size_t kBigBlock = 4u << 20, kPage = 16u << 10, kBigSlots = 32;
+struct Big {
+    void *p;
+    size_t len;
+};
+Big g_big[kBigSlots];
+std::atomic_flag g_big_lock = ATOMIC_FLAG_INIT;
+
+struct BigLock {
+    BigLock() { while (g_big_lock.test_and_set(std::memory_order_acquire)) {} }
+    ~BigLock() { g_big_lock.clear(std::memory_order_release); }
+};
+
+void *map_big(size_t n) {
+    const size_t len = (n + kPage - 1) & ~(kPage - 1);
+    BigLock lock;
+    for (auto &b : g_big) {
+        if (b.p) continue;
+        void *p = nullptr;
+        if (sceKernelMapFlexibleMemory(&p, len, 0x03 /* CPU read | write */, 0) != 0 || !p) return nullptr;
+        b = {p, len};
+        return p;
+    }
+    return nullptr; // every slot taken: the mspace serves it
+}
+
+bool unmap_big(void *p) {
+    BigLock lock;
+    for (auto &b : g_big)
+        if (b.p == p) {
+            sceKernelMunmap(b.p, b.len);
+            b = {};
+            return true;
+        }
+    return false;
+}
+
 void *allocate(size_t n) {
     if (!n) n = 1;
+    if (n >= kBigBlock && g_msp.load(std::memory_order_acquire))
+        if (void *p = map_big(n)) return p;
     if (void *m = g_msp.load(std::memory_order_acquire))
         if (void *p = sceLibcMspaceMalloc(m, n)) return p;
     return std::malloc(n);
@@ -38,7 +80,7 @@ void release(void *p) {
     char *base = g_base.load(std::memory_order_acquire);
     if (base && static_cast<char *>(p) >= base && static_cast<char *>(p) < base + kHeapSize)
         sceLibcMspaceFree(g_msp.load(std::memory_order_relaxed), p);
-    else
+    else if (!unmap_big(p))
         std::free(p);
 }
 } // namespace
