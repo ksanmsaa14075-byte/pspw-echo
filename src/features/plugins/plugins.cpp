@@ -1,36 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Luau plugins: port of the base of ReSkate's Extension/Plugins. An enabled mod with a reskate-plugin.json
+// Luau plugins: port of ReSkate's Extension/Plugins. An enabled mod with a reskate-plugin.json
 // ({"api":1,"entry":"plugin/main.lua","side":"client"}) runs its entry in a sandboxed Luau VM of its own (vendored
 // Luau, MIT, reference/ReSkate/External/luau), as plugin_vm.cpp does: luaL_openlibs, luaL_sandbox, a sandboxed script
 // thread, the time limits (100 ms said, 1000 ms stopped) checked at Luau's interrupts, a memory limit.
 //
-// API (plugin_api.cpp's base set, the parts that need no game function): reskate.api_version / id / side,
-// reskate.Enums.Side / Event / LogLevel, reskate.log, reskate.on ("load" and "tick" are fired; the other ReSkate
-// events are taken and never fired), reskate.time.now / after / every / cancel, print, require. The rest of ReSkate's
-// API (skater, world, ui, storage, files, net, session ...) needs game functions or services not found on PS4 yet:
-// a plugin reaching for it gets Lua's "attempt to index nil" and is reported.
+// This file is the host and the base set of plugin_api.cpp (api_version / id / side, Enums, log, on, time, print,
+// require, level). Every other name of ReSkate's API exists too (api_stubs.cpp): what OrbiSkate has is bound by the
+// API modules (api_*.cpp, host.h), the rest says once that it is not in OrbiSkate and returns nil and why. A function
+// checks the permission reskate-plugin.json grants, as ReSkate's do; an unknown permission refuses the manifest.
 //
 // Every source file of the package is read and compiled once, on a thread with a stack of its own (the parser
-// recurses), before the first tick; the VMs only run on the game thread (client tick). No permission is granted:
-// none of the base API needs one. No exception leaves plugins_tick.
+// recurses), before the first tick; the VMs only run on the game thread (client tick). No exception leaves
+// plugins_tick.
 #include "features/plugins/plugins.h"
+#include "features/plugins/host.h"
 #include "features/mods/enabled.h"
 #include "modmerge/vfs/io.h"
 #include "../../../Launcher/src/json.h"
-#include "lua.h"
 #include "luacode.h"
-#include "lualib.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <new>
-#include <set>
 #include <stdexcept>
-#include <string>
-#include <vector>
 
 extern "C" {
 void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -46,6 +41,7 @@ int scePthreadJoin(void *thread, void **ret);
 
 namespace fs = std::filesystem;
 
+namespace plug {
 namespace {
 constexpr int kApi = 1;
 constexpr std::size_t kManifestBytes = 64u << 10, kSourceBytes = 1u << 20, kMostSources = 512;
@@ -55,14 +51,64 @@ constexpr double kCallMs = 100, kHangMs = 1000;
 constexpr int kErrors = 5; // more errors than this in 10 s stop the plugin (ReSkate Limits)
 constexpr double kErrorWindowMs = 10'000;
 
-// plugin_api.cpp events: every name ReSkate knows, so a plugin's handlers for the others do not fail its load.
-constexpr const char *kEvents[] = {
-    "load", "unload", "tick", "level_loaded", "level_unloading", "trick_started", "trick_landed", "line_broken", "draw",
-    "player_joined", "player_left", "message", "skater_state", "bail", "chat", "track_changed", "throwdown", "action",
-    "screen_closed", "board_landed", "body_hit", "bail_end", "physics_step", "launch", "trick_notes", "throwdown_ui",
-    "touch", "touch_end", "camera_cycle", "poll_answer", "poll_closed", "favorites_changed", "menu_changed"};
-constexpr const char *kFired[] = {"load", "tick"};
-constexpr const char *kLogLevels[] = {"info", "warn", "error"};
+// plugin_api.cpp events and the permission each needs; `fired`: OrbiSkate calls its handlers. "unload" is never
+// fired: the game's process ends without a call on the game thread (plugin_unload is not on it).
+struct Event {
+    const char *name, *permission;
+    bool fired;
+};
+constexpr Event kEvents[] = {
+    {"load", "", true}, {"unload", "", false}, {"tick", "", true}, {"level_loaded", "", true},
+    {"level_unloading", "", true}, {"trick_started", "events.tricks", false}, {"trick_landed", "events.tricks", false},
+    {"line_broken", "events.tricks", false}, {"draw", "overlay", false}, {"player_joined", "session.read", false},
+    {"player_left", "session.read", false}, {"message", "net.session", false}, {"skater_state", "events.skater", false},
+    {"bail", "events.skater", false}, {"chat", "chat.read", false}, {"track_changed", "music", false},
+    {"throwdown", "throwdowns", false}, {"action", "input", false}, {"screen_closed", "ui.screen", false},
+    {"board_landed", "events.skater", false}, {"body_hit", "events.skater", false}, {"bail_end", "events.skater", false},
+    {"physics_step", "events.physics", false}, {"launch", "events.skater", false}, {"trick_notes", "events.tricks", false},
+    {"throwdown_ui", "throwdowns", false}, {"touch", "session.skaters", false}, {"touch_end", "session.skaters", false},
+    {"camera_cycle", "camera", false}, {"poll_answer", "server", false}, {"poll_closed", "server", false},
+    {"favorites_changed", "menu", false}, {"menu_changed", "menu", false}};
+
+// plugin_manifest.cpp permissions: a manifest with any other name is refused.
+constexpr const char *kPermissions[] = {
+    "console", "storage", "overlay", "menu", "ui.screen", "input", "input.write", "hud", "events.tricks", "events.skater",
+    "skater.read", "skater.teleport", "skater.control", "skater.animation", "trainer", "camera", "world.raycast",
+    "world.vehicles", "world.physics", "world.physics.observe", "world.physics.reuse", "world.objects", "world.entities",
+    "world.environment", "world.ai", "travel", "session.read", "session.skaters", "session.nametags", "net.session",
+    "net.http", "voice.control", "chat.read", "chat.send", "chat.local", "chat.commands", "server", "server.parks",
+    "throwdowns", "replay", "music", "progression.read", "settings.read", "audio.ui", "audio", "outfit", "board",
+    "mods.read", "events.physics", "game.speed", "files", "variants", "settings.write", "room", "capture", "effects",
+    "events.physics.geometry", "viewmodel", "strings", "outfit.stand_ins", "objects.physics", "marker.read", "ui.models",
+    "hud.score", "effects.game", "screen.shader", "world.shader", "world.sets", "skater.copy", "files.folders"};
+
+// plugin_api.h's word lists (Enums.*); Enums.Key is key_names' names.
+using Words = std::initializer_list<const char *>;
+const std::pair<const char *, Words> kEnums[] = {
+    {"LogLevel", {"info", "warn", "error"}},
+    {"Align", {"left", "centre", "center", "right"}},
+    {"Launch", {"grind", "ollie", "no_comply", "boneless"}},
+    {"Stance", {"regular", "goofy"}},
+    {"Pop", {"low", "mid", "high"}},
+    {"Space", {"local", "world"}},
+    {"Throwdown", {"jam", "spot_battle", "skate"}},
+    {"Card", {"skate", "spot", "spot_battle", "jam"}},
+    {"EntityStatus", {"waiting", "loading", "missing", "ready", "hidden"}},
+    {"Target", {"all", "server"}},
+    {"ItemSource", {"mod", "changed", "game", "unknown"}},
+    {"MenuPage", {"multiplayer", "mod_options", "mod_manager"}},
+    {"Key", {"Enter", "Backspace", "Escape", "End", "Home", "PageUp", "PageDown", "Space", "Shift", "Ctrl", "Alt", "Tab",
+             "Left", "Up", "Right", "Down", "[", "]", "Delete", "LeftMouse", "RightMouse", "MiddleMouse"}}};
+
+bool ends_with_lua(const std::string &path) {
+    const auto l = lower(path);
+    return l.ends_with(".lua") || l.ends_with(".luau");
+}
+
+std::vector<std::unique_ptr<Plugin>> g_plugins;
+double g_last_tick;
+std::string g_level; // the level the plugins were last told of
+} // namespace
 
 double now_ms() { return static_cast<double>(sceKernelGetProcessTime()) / 1000.0; }
 
@@ -70,11 +116,6 @@ std::string lower(std::string s) {
     for (auto &c : s)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
     return s;
-}
-
-bool ends_with_lua(const std::string &path) {
-    const auto l = lower(path);
-    return l.ends_with(".lua") || l.ends_with(".luau");
 }
 
 // plugin_manifest.cpp safe_relative_path: a path inside the package, or empty.
@@ -97,44 +138,26 @@ std::string read_text(const std::string &path, std::size_t most) {
     return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
 }
 
-struct Timer {
-    double due, every;
-    int function;
-};
-
-struct Chunk {
-    std::string name, bytecode; // name as the package spells it
-};
-
-struct Plugin {
-    std::string id, directory, entry, code_root;
-    std::map<std::string, Chunk> chunks; // lowercase path in the package
-    lua_State *L = nullptr;
-    bool running = false, halted = false, over_memory = false, timed = false;
-    std::size_t memory = 0;
-    double deadline = 0;
-    unsigned interrupts = 0;
-    int script_thread = 0, modules = 0, next_timer = 1;
-    std::map<std::string, std::vector<int>> handlers;
-    std::map<int, Timer> timers;
-    std::set<std::string> loading_modules, told_events;
-    std::vector<double> errors;
-};
-
-std::vector<std::unique_ptr<Plugin>> g_plugins;
-double g_last_tick;
-
 void say(const Plugin &p, const char *level, const std::string &text) {
     rs_log("OrbiSkate: plugin %s: %s%.600s", p.id.c_str(), level, text.c_str());
 }
 
+namespace {
 // --- reading the packages (worker thread) ---------------------------------------------------------------------------
 
-// plugin_manifest.cpp parse_manifest, without the permissions' own rules: none is granted here.
+bool lower_host(std::string &name) {
+    name = lower(name);
+    return !name.empty() && name.size() <= 253 && name.front() != '.' && name.back() != '.' &&
+           name.find("..") == std::string::npos && name.find('.') != std::string::npos &&
+           std::all_of(name.begin(), name.end(), [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-'; });
+}
+
+// plugin_manifest.cpp parse_manifest: the same rules for api, entry, side, permissions and domains. "folders",
+// "content" and "effects" only need their permission: what they open is not in OrbiSkate.
 void read_manifest(Plugin &p, const std::string &text) {
     Json json;
     if (!JsonParser::parse(text, json) || json.type != Json::Obj) throw std::runtime_error("reskate-plugin.json is not a JSON object");
-    const Json *api = json.get("api"), *entry = json.get("entry"), *side = json.get("side"), *permissions = json.get("permissions");
+    const Json *api = json.get("api"), *entry = json.get("entry"), *side = json.get("side");
     if (!api || api->type != Json::Num || api->num != static_cast<double>(static_cast<long long>(api->num)) || api->num < 1)
         throw std::runtime_error("reskate-plugin.json needs \"api\": the API version it was written for (1)");
     if (api->num > kApi) throw std::runtime_error("written for plugin API " + std::to_string(static_cast<long long>(api->num)) + ", OrbiSkate has API 1");
@@ -145,9 +168,33 @@ void read_manifest(Plugin &p, const std::string &text) {
         if (name == "server") throw std::runtime_error("a server plugin: OrbiSkate is no session authority");
         if (name != "client" && name != "both") throw std::runtime_error("\"side\" must be \"client\", \"server\" or \"both\"");
     }
-    if (permissions && permissions->type == Json::Arr && !permissions->arr.empty())
-        say(p, "warn: ", "asks for " + std::to_string(permissions->arr.size()) +
-                         " permission(s): none is granted, the APIs they open are not in OrbiSkate yet");
+    if (const Json *list = json.get("permissions")) {
+        if (list->type != Json::Arr) throw std::runtime_error("\"permissions\" must be a list of names");
+        for (const auto &item : list->arr) {
+            if (item.type != Json::Str) throw std::runtime_error("\"permissions\" must be a list of names");
+            if (std::none_of(std::begin(kPermissions), std::end(kPermissions), [&](const char *k) { return item.str == k; }))
+                throw std::runtime_error("unknown permission \"" + item.str + "\": check the spelling, or update OrbiSkate");
+            p.permissions.insert(item.str);
+        }
+    }
+    for (const auto &[needs, also] : {std::pair{"events.physics.geometry", "events.physics"}, {"world.physics.reuse", "world.physics"},
+                                      {"effects.game", "effects"}})
+        if (p.permissions.contains(needs) && !p.permissions.contains(also))
+            throw std::runtime_error(std::string(needs) + " also needs the " + also + " permission");
+    if (const Json *list = json.get("domains")) {
+        if (list->type != Json::Arr || list->arr.size() > 16) throw std::runtime_error("\"domains\" must be a list of at most 16 host names");
+        for (const auto &item : list->arr) {
+            std::string name = item.type == Json::Str ? item.str : std::string{};
+            if (!lower_host(name))
+                throw std::runtime_error("\"" + item.str + "\" is not a host name for \"domains\" (such as api.example.com: no scheme, port, path or *)");
+            p.domains.push_back(name);
+        }
+        if (!p.domains.empty() && !p.permissions.contains("net.http"))
+            throw std::runtime_error("\"domains\" is for web requests: add the \"net.http\" permission too");
+    }
+    for (const auto &[field, permission] : {std::pair{"folders", "files.folders"}, {"content", "mods.read"}, {"effects", "effects"}})
+        if (const Json *list = json.get(field); list && !(list->type == Json::Arr && list->arr.empty()) && !p.permissions.contains(permission))
+            throw std::runtime_error(std::string("\"") + field + "\" needs the \"" + permission + "\" permission too");
     const auto slash = p.entry.rfind('/');
     p.code_root = slash == std::string::npos ? std::string{} : p.entry.substr(0, slash);
 }
@@ -204,12 +251,6 @@ void *read_packages(void *) {
 
 // --- the VM (game thread) -------------------------------------------------------------------------------------------
 
-Plugin &plugin_of(lua_State *L) {
-    auto &p = *static_cast<Plugin *>(lua_callbacks(L)->userdata);
-    if (p.halted) luaL_error(L, "the plugin was stopped");
-    return p;
-}
-
 // plugin_vm.cpp allocate, on the plugin's own heap (operator new, src/modmerge/heap.cpp).
 void *allocate(void *ud, void *ptr, std::size_t old_size, std::size_t new_size) {
     auto &p = *static_cast<Plugin *>(ud);
@@ -254,6 +295,60 @@ void stop(Plugin &p, const std::string &reason) {
     p.halted = true;
     say(p, "stopped: ", reason);
 }
+} // namespace
+
+Plugin &plugin_of(lua_State *L) {
+    auto &p = *static_cast<Plugin *>(lua_callbacks(L)->userdata);
+    if (p.halted) luaL_error(L, "the plugin was stopped");
+    return p;
+}
+
+void need(lua_State *L, Plugin &p, const char *permission, const char *what) {
+    if (!p.permissions.contains(permission)) luaL_error(L, "%s needs the \"%s\" permission in reskate-plugin.json", what, permission);
+}
+
+Plugin &permitted(lua_State *L, const char *permission, const char *what) {
+    auto &p = plugin_of(L);
+    need(L, p, permission, what);
+    return p;
+}
+
+int failed(lua_State *L, const std::string &why) {
+    lua_pushnil(L);
+    lua_pushlstring(L, why.data(), why.size());
+    return 2;
+}
+
+int result(lua_State *L, const std::string &why) {
+    lua_pushboolean(L, why.empty());
+    if (why.empty()) return 1;
+    lua_pushlstring(L, why.data(), why.size());
+    return 2;
+}
+
+int unavailable(lua_State *L, const char *what, const char *why) {
+    auto &p = plugin_of(L);
+    if (p.told.insert(what).second) say(p, "warn: ", std::string(what) + " is " + why + ": it returns nil");
+    return failed(L, std::string(what) + " is " + why);
+}
+
+std::string text_of(lua_State *L, int index) {
+    std::size_t length = 0;
+    const char *text = luaL_tolstring(L, index, &length);
+    std::string result(text, length);
+    lua_pop(L, 1);
+    return result;
+}
+
+void push_vector(lua_State *L, const float v[3]) { lua_pushvector(L, v[0], v[1], v[2]); }
+
+void position_of(lua_State *L, int index, const char *what, float out[3]) {
+    const float *v = luaL_checkvector(L, index);
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(v[i]) || std::fabs(v[i]) > 1e5f) luaL_error(L, "%s must be a finite position within 100 km", what);
+        out[i] = v[i];
+    }
+}
 
 // plugin_vm.cpp call: the function and its `count` arguments on top; a Lua error is reported, too many stop it.
 bool call(Plugin &p, int count, const std::string &what) {
@@ -291,18 +386,23 @@ bool call(Plugin &p, int count, const std::string &what) {
     return false;
 }
 
-void fire(Plugin &p, const char *event, double *number) {
-    const auto found = p.handlers.find(event);
-    if (found == p.handlers.end()) return;
-    const auto handlers = found->second; // a handler may add others
-    for (const int handler : handlers) {
-        if (!p.running) return;
-        lua_getref(p.L, handler);
-        if (number) lua_pushnumber(p.L, *number);
-        call(p, number ? 1 : 0, std::string("the ") + event + " handler");
-    }
+void fire(Plugin &p, const char *event, std::initializer_list<std::string> texts) {
+    fire_with(p, event, [&](lua_State *L) {
+        for (const auto &t : texts) lua_pushlstring(L, t.data(), t.size());
+        return static_cast<int>(texts.size());
+    });
 }
 
+void add_functions(lua_State *L, const char *field, Functions functions) {
+    const int opened = open_table(L, field);
+    for (const auto &[name, function] : functions) {
+        lua_pushcfunction(L, function, name);
+        lua_setfield(L, -2, name);
+    }
+    lua_pop(L, opened);
+}
+
+namespace {
 // The module on top, from the package's compiled chunks, loaded in the sandboxed script thread.
 bool load_chunk(Plugin &p, lua_State *L, const std::string &key) {
     const auto found = p.chunks.find(lower(key));
@@ -317,14 +417,6 @@ bool load_chunk(Plugin &p, lua_State *L, const std::string &key) {
     const int status = luau_load(thread, chunk.c_str(), found->second.bytecode.data(), found->second.bytecode.size(), 0);
     lua_xmove(thread, L, 1);
     return status == 0;
-}
-
-std::string text_of(lua_State *L, int index) {
-    std::size_t length = 0;
-    const char *text = luaL_tolstring(L, index, &length);
-    std::string result(text, length);
-    lua_pop(L, 1);
-    return result;
 }
 
 int api_log(lua_State *L) {
@@ -348,10 +440,11 @@ int api_on(lua_State *L) {
     auto &p = plugin_of(L);
     const std::string event = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
-    if (std::none_of(std::begin(kEvents), std::end(kEvents), [&](const char *e) { return event == e; }))
-        luaL_error(L, "there is no event \"%s\" in this ReSkate", event.c_str());
-    if (std::none_of(std::begin(kFired), std::end(kFired), [&](const char *e) { return event == e; }) &&
-        p.told_events.insert(event).second)
+    const auto known = std::find_if(std::begin(kEvents), std::end(kEvents), [&](const Event &e) { return event == e.name; });
+    if (known == std::end(kEvents)) luaL_error(L, "there is no event \"%s\" in this ReSkate", event.c_str());
+    if (*known->permission && !p.permissions.contains(known->permission))
+        luaL_error(L, "the %s event needs the \"%s\" permission in reskate-plugin.json", event.c_str(), known->permission);
+    if (!known->fired && p.told.insert("event " + event).second)
         say(p, "warn: ", "the " + event + " event is not in OrbiSkate yet: its handlers are never called");
     auto &list = p.handlers[event];
     if (list.size() >= kHandlers) luaL_error(L, "more than %d handlers for one event", static_cast<int>(kHandlers));
@@ -392,6 +485,20 @@ int api_cancel(lua_State *L) {
     return 0;
 }
 
+// plugin_api.cpp level: {name = ...} while a level is played, nil in menus.
+int api_level(lua_State *L) {
+    plugin_of(L);
+    const auto name = current_level();
+    if (name.empty()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 1);
+    lua_pushlstring(L, name.data(), name.size());
+    lua_setfield(L, -2, "name");
+    return 1;
+}
+
 // plugin_api.cpp require: a path in the package from the entry's folder, ".luau" then ".lua" when it has none; each
 // module runs once and its value is kept.
 int api_require(lua_State *L) {
@@ -430,45 +537,50 @@ int api_require(lua_State *L) {
     return 1;
 }
 
-void set_functions(lua_State *L, std::initializer_list<std::pair<const char *, lua_CFunction>> functions) {
-    for (const auto &[name, function] : functions) {
-        lua_pushcfunction(L, function, name);
-        lua_setfield(L, -2, name);
-    }
-}
-
-template <std::size_t N> void push_enum(lua_State *L, const char *name, const char *const (&words)[N]) {
-    lua_createtable(L, 0, static_cast<int>(N));
-    for (const char *w : words) {
-        lua_pushstring(L, w);
-        lua_setfield(L, -2, w);
+void push_words(lua_State *L, const char *name, const auto &words, auto word) {
+    lua_newtable(L);
+    for (const auto &w : words) {
+        lua_pushstring(L, word(w));
+        lua_setfield(L, -2, word(w));
     }
     lua_setreadonly(L, -1, true);
     lua_setfield(L, -2, name);
 }
 
-// plugin_api.cpp Api::install, the base set.
+// The table on top and every table in it read-only (reskate.throwdowns.flag is one level down).
+void lock(lua_State *L, int depth) {
+    lua_pushnil(L);
+    while (lua_next(L, -2)) {
+        if (lua_istable(L, -1) && depth > 0) lock(L, depth - 1);
+        lua_pop(L, 1);
+    }
+    lua_setreadonly(L, -1, true);
+}
+
+// plugin_api.cpp Api::install.
 void install(Plugin &p, lua_State *L) {
-    lua_createtable(L, 0, 8);
+    lua_createtable(L, 0, 64);
     lua_pushinteger(L, kApi);
     lua_setfield(L, -2, "api_version");
     lua_pushlstring(L, p.id.data(), p.id.size());
     lua_setfield(L, -2, "id");
     lua_pushstring(L, "client");
     lua_setfield(L, -2, "side");
-    static constexpr const char *sides[] = {"client", "server", "both"};
-    lua_createtable(L, 0, 3);
-    push_enum(L, "Side", sides);
-    push_enum(L, "Event", kEvents);
-    push_enum(L, "LogLevel", kLogLevels);
+    lua_createtable(L, 0, 16);
+    push_words(L, "Side", Words{"client", "server", "both"}, [](const char *w) { return w; });
+    push_words(L, "Event", kEvents, [](const Event &e) { return e.name; });
+    for (const auto &[name, words] : kEnums) push_words(L, name, words, [](const char *w) { return w; });
     lua_setreadonly(L, -1, true);
     lua_setfield(L, -2, "Enums");
-    set_functions(L, {{"log", api_log}, {"on", api_on}});
-    lua_createtable(L, 0, 4);
-    set_functions(L, {{"now", api_now}, {"after", api_after}, {"every", api_every}, {"cancel", api_cancel}});
-    lua_setreadonly(L, -1, true);
-    lua_setfield(L, -2, "time");
-    lua_setreadonly(L, -1, true);
+    install_stubs(L);
+    lua_pushcfunction(L, api_log, "log");
+    lua_setfield(L, -2, "log");
+    lua_pushcfunction(L, api_on, "on");
+    lua_setfield(L, -2, "on");
+    add_functions(L, "time", {{"now", api_now}, {"after", api_after}, {"every", api_every}, {"cancel", api_cancel}});
+    add_functions(L, "level", {{"current", api_level}});
+    install_game(p, L);
+    lock(L, 2);
     lua_setglobal(L, "reskate");
     lua_pushcfunction(L, api_print, "print");
     lua_setglobal(L, "print");
@@ -509,7 +621,7 @@ void start(Plugin &p) {
         return;
     }
     if (!call(p, 0, p.entry) && p.running) stop(p, p.entry + " raised an error as it ran");
-    fire(p, "load", nullptr);
+    fire(p, "load");
     if (p.running) say(p, "", "loaded (" + std::to_string(p.chunks.size()) + " source file(s))");
 }
 
@@ -531,7 +643,10 @@ void tick(Plugin &p, double dt_ms) {
         if (!repeat) lua_unref(p.L, function);
         call(p, 0, "a timer");
     }
-    if (p.running) fire(p, "tick", &dt_ms);
+    if (p.running) fire_with(p, "tick", [&](lua_State *L) {
+        lua_pushnumber(L, dt_ms);
+        return 1;
+    });
 }
 
 void close_stopped() {
@@ -560,12 +675,31 @@ void load_all() {
         return;
     }
     scePthreadJoin(thread, nullptr);
+    g_level = current_level();
     for (auto &p : g_plugins) start(*p);
     close_stopped();
 }
+
+// plugin_host.cpp set_level: level_unloading with the one left, then level_loaded with the new one.
+void level_tick() {
+    auto level = current_level();
+    if (level == g_level) return;
+    const auto previous = std::exchange(g_level, std::move(level));
+    for (auto &p : g_plugins) {
+        if (p->running && !previous.empty()) fire(*p, "level_unloading", {previous});
+        if (p->running && !g_level.empty()) fire(*p, "level_loaded", {g_level});
+    }
+}
+
+void stop_all() {
+    for (auto &p : g_plugins) p->running = false;
+    close_stopped();
+}
 } // namespace
+} // namespace plug
 
 extern "C" void plugins_tick(void) {
+    using namespace plug;
     static bool loaded;
     if (!cfg_enabled("plugins")) return;
     try {
@@ -578,16 +712,15 @@ extern "C" void plugins_tick(void) {
         }
         const double dt = now - g_last_tick;
         g_last_tick = now;
+        level_tick();
         for (auto &p : g_plugins)
             if (p->running) tick(*p, dt);
         close_stopped();
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: plugins: %.200s, plugins stopped", e.what());
-        for (auto &p : g_plugins) p->running = false;
-        close_stopped();
+        stop_all();
     } catch (...) {
         rs_log("OrbiSkate: plugins: an unknown error, plugins stopped");
-        for (auto &p : g_plugins) p->running = false;
-        close_stopped();
+        stop_all();
     }
 }

@@ -42,7 +42,9 @@ OBJS     += $(OBJDIR)/sqlite3.o
 MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmerge/vfs/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 # The readers of a mod's own files (music playlists, Luau plugins): C++ with the merge's runtime (MMFLAGS).
-FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music plugins/plugins)
+# plugins/: the host and the API modules the host test also builds (PLUGIN_HOST), then api_game (the game, console only).
+PLUGIN_HOST := plugins/plugins plugins/api_stubs
+FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music $(PLUGIN_HOST) plugins/api_game)
 OBJS     += $(FEAT_MM)
 # Luau (VM and compiler), built from the ReSkate submodule as SQLite is: the plugins' VM.
 LUAU     := reference/ReSkate/External/luau
@@ -104,7 +106,7 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
 
-$(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h Launcher/src/json.h
+$(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h src/features/plugins/host.h Launcher/src/json.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) $(LUAU_INC) -c $< -o $@
 
@@ -171,7 +173,7 @@ modmerge-merge-test: $(GNM_HOST)
 plugins-test:
 	@mkdir -p build/host
 	c++ -std=c++20 -O1 -g -Isrc $(LUAU_INC) -DRS_MODS_DIR='"/tmp/orbiskate-plugins-test"' src/features/plugins/test/plugins_test.cpp \
-	    src/features/plugins/plugins.cpp src/features/mods/enabled.cpp $(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp \
+	    $(patsubst %,src/features/%.cpp,$(PLUGIN_HOST)) src/features/mods/enabled.cpp $(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp \
 	    $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp) -lpthread -o build/host/plugins_test
 	build/host/plugins_test
 

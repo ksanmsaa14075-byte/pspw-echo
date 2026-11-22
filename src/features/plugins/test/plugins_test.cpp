@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host check of the plugin host (make plugins-test): a mods folder in /tmp with one plugin that requires a module, logs,
 // sets a timer and a tick handler, one that never returns, one that errors, one that is disabled; the log is checked.
+// The game is faked: the level is g_level, which the test changes between ticks.
+#include "features/plugins/host.h"
 #include "modmerge/vfs/io.h"
 #include <cassert>
 #include <cstdarg>
@@ -13,7 +15,10 @@
 #include <string>
 
 namespace fs = std::filesystem;
-static std::string g_log;
+static std::string g_log, g_level;
+
+std::string plug::current_level() { return g_level; }
+void plug::install_game(Plugin &, lua_State *) {}
 
 std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t, std::uint64_t) {
     std::ifstream in(path, std::ios::binary);
@@ -61,10 +66,10 @@ static void put(const std::string &path, const std::string &text) {
 int main() {
     const std::string m = RS_MODS_DIR;
     fs::remove_all(m);
-    put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false}]})");
-    put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console"]})");
+    put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"}]})");
+    put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay"]})");
     put(m + "/Good/plugin/util/greet.luau", "return { hello = function(n) return 'hello ' .. n end }");
-    put(m + "/Good/plugin/main.lua", R"(
+    put(m + "/Good/plugin/main.lua", R"lua(
 local greet = require("util/greet")
 assert(require("./util/greet") == greet)
 print(greet.hello(reskate.id), reskate.api_version, reskate.Enums.Event.tick)
@@ -75,13 +80,27 @@ reskate.time.after(0, function() fired = true; reskate.log("timer fired", "warn"
 reskate.on("tick", function(dt) ticks += 1; if ticks == 2 then reskate.log("two ticks, timer " .. tostring(fired)) end end)
 assert(not pcall(function() reskate.id = "x" end))
 assert(os == nil or os.execute == nil)
-)");
+assert(reskate.Enums.Key.Enter == "Enter" and reskate.Enums.Throwdown.spot_battle == "spot_battle")
+assert(not pcall(reskate.on, "chat", function() end)) -- chat.read is not granted
+local none, why = reskate.vehicles.take()
+assert(none == nil and why == "reskate.vehicles.take is not in OrbiSkate (PS4)")
+reskate.vehicles.take()
+assert(not pcall(function() reskate.vehicles.take = nil end))
+assert(reskate.level.current() == nil)
+reskate.on("level_loaded", function(name) reskate.log("in " .. name .. " " .. reskate.level.current().name) end)
+reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end)
+)lua");
     put(m + "/Hang/reskate-plugin.json", R"({"api":1,"entry":"main.luau"})");
     put(m + "/Hang/main.luau", "reskate.on('tick', function() while true do end end)");
     put(m + "/Bad/reskate-plugin.json", R"({"api":2,"entry":"main.lua"})");
     put(m + "/Off/reskate-plugin.json", R"({"api":1,"entry":"main.lua"})");
     put(m + "/Off/main.lua", "print('must not run')");
-    for (int i = 0; i < 4; i++) plugins_tick();
+    put(m + "/Typo/reskate-plugin.json", R"({"api":1,"entry":"main.lua","permissions":["consol"]})");
+    put(m + "/Typo/main.lua", "print('must not run')");
+    for (int i = 0; i < 4; i++) {
+        g_level = i == 2 ? "Levels/Park" : i == 3 ? "Levels/Other" : "";
+        plugins_tick();
+    }
     const auto has = [](const char *s) { return g_log.find(s) != std::string::npos; };
     assert(has("plugin Good: hello Good\t1\ttick"));
     assert(has("plugin Good: on load"));
@@ -92,6 +111,12 @@ assert(os == nil or os.execute == nil)
     assert(has("plugin Hang: stopped: the tick handler ran longer than 1000 ms"));
     assert(has("plugin Bad: not loaded: written for plugin API 2"));
     assert(!has("must not run"));
+    assert(has("plugin Typo: not loaded: unknown permission \"consol\""));
+    assert(has("plugin Good: warn: reskate.vehicles.take is not in OrbiSkate (PS4): it returns nil"));
+    assert(g_log.find("reskate.vehicles.take is not") == g_log.rfind("reskate.vehicles.take is not")); // once
+    assert(has("plugin Good: in Levels/Park Levels/Park"));
+    assert(has("plugin Good: leaving Levels/Park"));
+    assert(has("plugin Good: in Levels/Other Levels/Other"));
     fs::remove_all(m);
     std::puts("plugins_test: ok");
 }
