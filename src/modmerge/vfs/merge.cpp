@@ -476,6 +476,17 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         }
     }
 
+    // A mod texture that streams (its bundle chunk holds the mips from its first mip on, its TOC chunk all of them) is
+    // taken whole into its bundle, first mip 0: the PS4 game streamed none of the mods' mips and showed the bundle's
+    // small tail only (a cosmetic's shirt text blurred, 2026-11-22). Its TOC chunk is still written.
+    // ponytail: every streaming mod texture stays resident, stream them again once the game takes their records.
+    std::map<std::pair<std::size_t, fb::Guid>, fb::TocChunk> whole;
+    for (const auto &[rel, c] : toc_chunks)
+        for (const auto &[m, chunk] : c) {
+            const auto h = pc_textures.find({m, chunk.guid});
+            if (h != pc_textures.end() && h->second[0x1f] != std::byte{0}) whole.emplace(std::pair{m, chunk.guid}, chunk);
+        }
+
     // Base bundles, and what each mod changes or adds in them. The first copy of an asset (highest priority) wins,
     // except EBX edits, which merge, and the bundle-reference table, whose presets merge.
     struct Target {
@@ -720,6 +731,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 auto copy = p.asset;
                 if (type == tex::resourceType) {
                     bytes = tex::ps4_header(bytes);
+                    fb::Guid chunk;
+                    std::memcpy(chunk.bytes.data(), bytes.data() + 0x28, 16);
+                    if (whole.contains({p.mod, chunk})) bytes[0x1f] = bytes[0x20] = std::byte{0};
                     tex::set_meta_flags(copy.resourceMeta, bytes);
                     ++textures;
                 }
@@ -807,17 +821,25 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     std::size_t chunk_done = 0;
                     const auto take_chunk = [&](const Pick &p, std::size_t k) {
                         auto asset = p.asset;
-                        const auto &entry = entry_of(p);
-                        const auto bytes = ps4_chunk(p, fb::decode_cas(list[p.mod]->store.read(p.file)), p.asset.logicalOffset, &asset);
+                        auto entry = entry_of(p);
+                        Bytes bytes;
+                        if (const auto w = whole.find({p.mod, p.asset.guid}); w != whole.end()) {
+                            const fb::BundleFileInfo all{w->second.location, w->second.offset, w->second.size};
+                            bytes = ps4_chunk(p, fb::decode_cas(list[p.mod]->store.read(all)), 0, &asset);
+                            auto *m = entry.field("meta");
+                            if (auto *mip = m ? m->field("firstMip") : nullptr) mip->owned.assign(4, 0);
+                        } else {
+                            bytes = ps4_chunk(p, fb::decode_cas(list[p.mod]->store.read(p.file)), p.asset.logicalOffset, &asset);
+                        }
                         const auto file = store_copy(p, bytes, asset);
                         if (k < C.size()) {
                             C[k] = file;
                             t.manifest.chunks[k] = std::move(asset);
-                            meta.children[k] = entry;
+                            meta.children[k] = std::move(entry);
                         } else {
                             C.push_back(file);
                             t.manifest.chunks.push_back(std::move(asset));
-                            meta.children.push_back(entry);
+                            meta.children.push_back(std::move(entry));
                             ++new_chunks;
                         }
                         ++chunk_done;
