@@ -31,15 +31,21 @@ static void notify(const char *message) {
 
 int session_map_allows_travel(int index) {
     OnlineSession s;
-    if (!session_map_guest() || !online_current(&s) || index == destination_index(s.destination))
+    if (!online_current(&s))
+        return 1;
+    // A custom map is not playable on the PS4 yet (its load crashes): never in a session, the host's travel included.
+    const int custom = index >= travel_custom_first();
+    if (!custom && (!session_map_guest() || index == destination_index(s.destination)))
         return 1;
     static uint64_t s_told;
     uint64_t now = sceKernelGetProcessTime();
     if (now - s_told >= 3000000u) { // a ferry graph can ask several times in a row
         s_told = now;
-        rs_log("OrbiSkate: [+%lu ms] session_map: travel to '%s' refused, guest of a session (host on '%s')", elapsed_ms(),
-               travel_destination_id(index), s.destination[0] ? s.destination : "?");
-        notify("In a session, only the host changes maps.\nYou follow the host.");
+        rs_log("OrbiSkate: [+%lu ms] session_map: travel to '%s' refused, %s (host on '%s')", elapsed_ms(),
+               travel_destination_id(index), custom ? "a custom map in a session" : "guest of a session",
+               s.destination[0] ? s.destination : "?");
+        notify(custom ? "Custom maps are not available online.\nLeave the session to play them."
+                      : "In a session, only the host changes maps.\nYou follow the host.");
     }
     return 0;
 }

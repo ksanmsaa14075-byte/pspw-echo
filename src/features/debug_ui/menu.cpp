@@ -1073,12 +1073,15 @@ static void draw_host_card(int state) {
             open_keyboard(IME_FOR_PASSWORD, "Session password", "", 64);
     }
     end_card();
-    const bool ready = editable && s_host_name[0] && (!s_host_locked || s_host_pass[0]);
+    const bool custom = here >= travel_custom_first(); // not playable online yet (session_map_allows_travel)
+    const bool ready = editable && !custom && s_host_name[0] && (!s_host_locked || s_host_pass[0]);
     if (primary_button("CREATE SESSION", ready, "Host this session on OrbiSkateBackend.")) {
         online_request_create(s_host_name, s_host_capacity, map, s_host_locked ? s_host_pass : "");
         s_kick_armed = s_ban_armed = -1;
     }
-    if (s_host_locked && !s_host_pass[0])
+    if (custom)
+        note("Custom maps are not available online. Travel to a game map to host.");
+    else if (s_host_locked && !s_host_pass[0])
         note("Enter a password or turn off Require password.");
 }
 
