@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -42,6 +43,7 @@ extern "C" int scePthreadCreate(void **thread, void **attr, void *(*fn)(void *),
 extern "C" int scePthreadJoin(void *thread, void **ret);
 extern "C" int scePthreadAttrSetaffinity(void **attr, unsigned long mask);
 extern "C" int sceKernelUsleep(unsigned int us);
+extern "C" void scePthreadYield(void); // a waiting thread lets the lock's holder run: it may be on the same core
 
 namespace fs = std::filesystem;
 namespace fb = dingosdk::frostbite;
@@ -55,11 +57,62 @@ void mm::log(const char *fmt, ...) {
     rs_log("[%lu s] %s", sceKernelGetProcessTime() / 1000000, line); // the time since the game started: which step is slow
 }
 
+// Open files, kept between calls: a map reads and writes each archive a hundred thousand times, an open and a close
+// each. A file is closed when the last user lets it go after it left the list (forget(), close_files()).
+namespace {
+struct Open {
+    int fd;
+    ~Open() { sceKernelClose(fd); }
+};
+struct Kept {
+    std::string path;
+    int flags;
+    std::shared_ptr<Open> file;
+};
+std::vector<Kept> g_kept; // the latest last
+std::atomic_flag g_kept_lock = ATOMIC_FLAG_INIT;
+struct KeptLock {
+    KeptLock() { while (g_kept_lock.test_and_set(std::memory_order_acquire)) scePthreadYield(); }
+    ~KeptLock() { g_kept_lock.clear(std::memory_order_release); }
+};
+constexpr std::size_t kKept = 32; // ponytail: oldest out when full; fine for the few archives a merge works on at once
+
+// nullptr when it cannot be opened.
+std::shared_ptr<Open> open_kept(const std::string &path, int flags) {
+    KeptLock lock;
+    for (auto i = g_kept.begin(); i != g_kept.end(); ++i)
+        if (i->flags == flags && i->path == path) {
+            auto k = std::move(*i);
+            g_kept.erase(i);
+            g_kept.push_back(std::move(k));
+            return g_kept.back().file;
+        }
+    const int fd = sceKernelOpen(path.c_str(), flags, 0644);
+    if (fd < 0) return nullptr;
+    if (g_kept.size() == kKept) g_kept.erase(g_kept.begin());
+    g_kept.push_back({path, flags, std::make_shared<Open>(fd)});
+    return g_kept.back().file;
+}
+void forget(const std::string &path) {
+    KeptLock lock;
+    std::erase_if(g_kept, [&](const Kept &k) { return k.path == path || k.path.starts_with(path + "/"); });
+}
+} // namespace
+
+void mm::close_files() {
+    KeptLock lock;
+    g_kept.clear();
+}
+
 // Kernel calls, not std::ifstream: the ifstream build crashed the game in Sony's fclose under it after a few thousand
 // reads (2026-11-21, signal 10 in libc from ~basic_filebuf).
+// A part of a file (an archive's) keeps it open; a whole file (a TOC, the stamp) is closed after.
 std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offset, std::uint64_t size) {
-    const int fd = sceKernelOpen(path.c_str(), 0, 0);
-    if (fd < 0) throw std::runtime_error("cannot open " + path);
+    std::shared_ptr<Open> file;
+    if (size) file = open_kept(path, 0);
+    else if (const int fd = sceKernelOpen(path.c_str(), 0, 0); fd >= 0) file = std::make_shared<Open>(fd);
+    if (!file) throw std::runtime_error("cannot open " + path);
+    const int fd = file->fd;
     if (!size) {
         const long end = sceKernelLseek(fd, 0, 2 /* SEEK_END */);
         size = end > static_cast<long>(offset) ? static_cast<std::uint64_t>(end) - offset : 0;
@@ -71,7 +124,6 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
         if (n <= 0) break;
         done += static_cast<std::uint64_t>(n);
     }
-    sceKernelClose(fd);
     if (done != size) throw std::runtime_error("short read in " + path);
     return data;
 }
@@ -81,25 +133,29 @@ bool mm::file_exists(const std::string &path) {
     return fs::is_regular_file(path, ec);
 }
 
-static void write_with(const std::string &path, std::span<const std::byte> data, int flags) {
-    const int fd = sceKernelOpen(path.c_str(), flags, 0644);
-    if (fd < 0) throw std::runtime_error("cannot create " + path);
+static void write_all(int fd, const std::string &path, std::span<const std::byte> data) {
     std::size_t done = 0;
     while (done < data.size()) {
         const long n = sceKernelWrite(fd, data.data() + done, data.size() - done);
         if (n <= 0) break;
         done += static_cast<std::size_t>(n);
     }
-    sceKernelClose(fd);
     if (done != data.size()) throw std::runtime_error("short write in " + path);
 }
 
 void mm::write_file(const std::string &path, std::span<const std::byte> data) {
-    write_with(path, data, 0x1 | 0x200 | 0x400); // O_WRONLY | O_CREAT | O_TRUNC
+    forget(path); // a kept copy would read the old file
+    const int fd = sceKernelOpen(path.c_str(), 0x1 | 0x200 | 0x400, 0644); // O_WRONLY | O_CREAT | O_TRUNC
+    if (fd < 0) throw std::runtime_error("cannot create " + path);
+    Open close{fd};
+    write_all(fd, path, data);
 }
 
+// Only the merge thread appends (Archive::put).
 void mm::append_file(const std::string &path, std::span<const std::byte> data) {
-    write_with(path, data, 0x1 | 0x8 | 0x200); // O_WRONLY | O_APPEND | O_CREAT
+    const auto file = open_kept(path, 0x1 | 0x8 | 0x200); // O_WRONLY | O_APPEND | O_CREAT
+    if (!file) throw std::runtime_error("cannot create " + path);
+    write_all(file->fd, path, data);
 }
 
 namespace {
@@ -164,6 +220,7 @@ void set_status(const char *text) {
 
 // Kernel calls: fs::remove_all leaves directories behind on the console (an empty patch.new stayed, 2026-11-22).
 void mm::remove_tree(const std::string &path) {
+    forget(path);
     if (sceKernelUnlink(path.c_str()) == 0 || sceKernelRmdir(path.c_str()) == 0) return;
     std::error_code ec;
     std::vector<std::string> children;

@@ -885,6 +885,9 @@ std::string stamp(const std::string &mods, const char *version) {
 }
 
 bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live) {
+    struct Close {
+        ~Close() { mm::close_files(); }
+    } close; // the merge's files, open since its reads and writes
     Layout game = read_layout(data + "/layout.toc");
     const Layout mounted = live.empty() ? Layout{} : read_layout(live + "/layout.toc");
     const Store base{data + "/Gen4b", &game, nullptr};
@@ -1278,6 +1281,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     const auto make_ebx = [&](const Store &store, const fb::BundleFileInfo &file, Made &out) noexcept {
         try {
             auto bytes = fb::decode_cas(store.read(file));
+            try {
+                out.guid = fb::ebx::read_file_guid(bytes);
+            } catch (const std::exception &) {
+            }
             if (auto r = fb::ebx::repair_type_fixups(bytes)) out.repaired = r->removed, bytes = std::move(r->bytes);
             out.size = bytes.size();
             out.data = fb::encode_cas(bytes), out.sha1 = sha1(out.data);
@@ -1381,33 +1388,34 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 check_files(region, manifest);
                 const auto at = first_file(region);
                 const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
-                const auto patch = [&](std::size_t k) { return region.files[at + k].location.patch; };
+                for (std::size_t k = 0; k < ne; ++k) // the mod's own EBX: their file guids come with the copies below
+                    if (!region.files[at + k].location.patch) want_ebx.insert(std::hash<std::string>{}(lower(manifest.ebx[k].name)));
+                const auto header_of = [&](std::size_t k) {
+                    return region.files[at + ne + k].location.patch && manifest.resources[k].resourceType == tex::resourceType;
+                };
                 in_order(
-                    ne, [&](std::size_t k) { return patch(k) ? chunk_cost(region.files[at + k]) : 0; },
+                    nr, [&](std::size_t k) { return header_of(k) ? chunk_cost(region.files[at + ne + k]) : 0; },
                     [&](std::size_t k, Made &out) {
-                        if (patch(k)) try {
-                            out.guid = fb::ebx::read_file_guid(fb::decode_cas(mod.store.read(region.files[at + k])));
-                        } catch (const std::exception &) {
+                        if (header_of(k)) try {
+                            out.data = fb::decode_cas(mod.store.read(region.files[at + ne + k]));
+                            if (out.data.size() < tex::headerSize) throw std::runtime_error("texture header is truncated");
+                        } catch (const std::exception &e) {
+                            out.error = e.what();
                         }
                     },
                     [&](std::size_t k, Made &made) {
-                        if (!patch(k)) want_ebx.insert(std::hash<std::string>{}(lower(manifest.ebx[k].name)));
-                        else if (made.guid) own_guids.insert(*made.guid);
+                        const auto &asset = manifest.resources[k];
+                        if (!region.files[at + ne + k].location.patch) want_res.insert(std::hash<std::string>{}(lower(asset.name)));
+                        else if (!header_of(k)) return;
+                        else if (!made.error.empty())
+                            mm::log("OrbiSkate: modmerge: %s: texture %s unreadable: %.120s", mod.name.c_str(), asset.name.c_str(),
+                                    made.error.c_str());
+                        else {
+                            fb::Guid chunk;
+                            std::memcpy(chunk.bytes.data(), made.data.data() + 0x28, 16);
+                            pc_textures[{m, chunk}] = std::move(made.data);
+                        }
                     });
-                for (std::size_t k = 0; k < nr; ++k) {
-                    const auto &file = region.files[at + ne + k];
-                    const auto &asset = manifest.resources[k];
-                    if (!file.location.patch) want_res.insert(std::hash<std::string>{}(lower(asset.name)));
-                    else if (asset.resourceType == tex::resourceType) try {
-                        auto header = fb::decode_cas(mod.store.read(file));
-                        if (header.size() < tex::headerSize) throw std::runtime_error("texture header is truncated");
-                        fb::Guid chunk;
-                        std::memcpy(chunk.bytes.data(), header.data() + 0x28, 16);
-                        pc_textures[{m, chunk}] = std::move(header);
-                    } catch (const std::exception &e) {
-                        mm::log("OrbiSkate: modmerge: %s: texture %s unreadable: %.120s", mod.name.c_str(), asset.name.c_str(), e.what());
-                    }
-                }
                 for (std::size_t k = 0; k < manifest.chunks.size(); ++k)
                     if (!region.files[at + ne + nr + k].location.patch) want_chunks.insert(manifest.chunks[k].guid);
             }
@@ -1458,6 +1466,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     [&](std::size_t k, Made &made) {
                         const auto &file = region.files[at + k];
                         auto &asset = manifest.ebx[k];
+                        if (made.guid) own_guids.insert(*made.guid);
                         if (file.location.patch) {
                             try {
                                 if (!made.error.empty()) throw std::runtime_error(made.error);

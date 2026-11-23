@@ -18,6 +18,8 @@ bool file_exists(const std::string &path);
 void write_file(const std::string &path, std::span<const std::byte> data);
 // Adds `data` at the end of the file, created when missing. Throws on failure.
 void append_file(const std::string &path, std::span<const std::byte> data);
+// read_file and append_file keep their files open (write_file and remove_tree let go of theirs); this closes them all.
+void close_files();
 // Removes a file or a folder tree; logs what stays. Never throws.
 void remove_tree(const std::string &path);
 // The merge's step, for the plugin's toast (modmerge_status): "Merging <what>...". Any thread may read it.

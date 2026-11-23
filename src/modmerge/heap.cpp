@@ -17,6 +17,7 @@ void *sceLibcMspaceCreate(const char *name, void *base, size_t capacity, unsigne
 void *sceLibcMspaceMalloc(void *msp, size_t size);
 int sceLibcMspaceFree(void *msp, void *ptr);
 int sceLibcMspaceMallocStatsFast(void *msp, void *stats);
+void scePthreadYield(void); // a waiting thread lets the lock's holder run: it may be on the same core
 void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 }
 
@@ -38,7 +39,7 @@ Big g_big[kBigSlots];
 std::atomic_flag g_big_lock = ATOMIC_FLAG_INIT;
 
 struct BigLock {
-    BigLock() { while (g_big_lock.test_and_set(std::memory_order_acquire)) {} }
+    BigLock() { while (g_big_lock.test_and_set(std::memory_order_acquire)) scePthreadYield(); }
     ~BigLock() { g_big_lock.clear(std::memory_order_release); }
 };
 
@@ -46,7 +47,7 @@ struct BigLock {
 // it is taken under a lock of its own.
 std::atomic_flag g_msp_lock = ATOMIC_FLAG_INIT;
 struct MspLock {
-    MspLock() { while (g_msp_lock.test_and_set(std::memory_order_acquire)) {} }
+    MspLock() { while (g_msp_lock.test_and_set(std::memory_order_acquire)) scePthreadYield(); }
     ~MspLock() { g_msp_lock.clear(std::memory_order_release); }
 };
 void *msp_malloc(void *m, size_t n) {

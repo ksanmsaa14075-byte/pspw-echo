@@ -140,6 +140,7 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
     return {reinterpret_cast<std::byte *>(c.data()), reinterpret_cast<std::byte *>(c.data()) + c.size()};
 }
 
+void mm::close_files() {}
 bool mm::file_exists(const std::string &path) {
     if (fs::exists(path)) return true;
     const auto url = remote(path);
