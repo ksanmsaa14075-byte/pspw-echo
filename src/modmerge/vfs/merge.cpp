@@ -220,6 +220,7 @@ struct Archive {
     }
     // `decoded` as raw CAS blocks, encoded 1 MiB at a time: a whole encoded copy of a big texture does not fit in the
     // heap beside it (two SmokeyBundle textures of 13 and 27 MB hit std::bad_alloc, 2026-11-22).
+    static std::uint64_t cas_size(std::size_t decoded) { return decoded + (decoded / 0x10000 + 1) * 8; }
     fb::BundleFileInfo put_cas(std::span<const std::byte> decoded) {
         constexpr std::size_t piece = 16 * 0x10000;
         if (decoded.size() <= piece) return put(fb::encode_cas(decoded));
@@ -1135,16 +1136,27 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     }
 
     // Merge, and lay out the patch.
-    std::map<std::uint32_t, Archive> archives;
-    const auto archive_for = [&](std::uint32_t chunk) -> Archive & {
+    // A full archive gives way to the next one: the game's own cas files stop at 1 GiB, and the uncompressed blocks of
+    // a big map went past the 4 GiB a file offset holds (Skate3Improved, 6205 files left out, 2026-11-23).
+    constexpr std::uint64_t archiveCap = 1ull << 30;
+    std::map<std::uint32_t, Archive> archives; // the one each install chunk fills
+    std::vector<Archive> full;
+    // The archive that takes `need` more bytes for install chunk `chunk`.
+    const auto archive_for = [&](std::uint32_t chunk, std::uint64_t need) -> Archive & {
         auto found = archives.find(chunk);
-        if (found != archives.end()) return found->second;
+        if (found != archives.end()) {
+            if (!found->second.size || found->second.size + need <= archiveCap) return found->second;
+            full.push_back(std::move(found->second));
+            archives.erase(found);
+        }
         const auto dir = game.dirs.find(chunk);
         if (dir == game.dirs.end()) throw std::runtime_error("install chunk " + std::to_string(chunk) + " has no folder");
         std::set<std::uint16_t> taken; // every install chunk the folder holds shares its cas numbers
         for (const auto &[c, archives_of] : game.declared)
             if (game.dirs.contains(c) && game.dirs.at(c) == dir->second) taken.insert(archives_of.begin(), archives_of.end());
         for (const auto &[c, a] : archives)
+            if (a.dir == dir->second) taken.insert(a.id.archive);
+        for (const auto &a : full)
             if (a.dir == dir->second) taken.insert(a.id.archive);
         std::uint16_t index = 1;
         while (taken.contains(index) || file_exists(cas_path(data + "/Gen4b", dir->second, index)))
@@ -1186,7 +1198,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // The file a mod stores, as the patch stores it.
     const auto store_copy = [&](const Pick &p, const Bytes &bytes, fb::BundleAsset &asset) {
         const auto stored = fb::encode_cas(bytes);
-        const auto file = archive_for(p.file.location.installChunk).put(stored);
+        const auto file = archive_for(p.file.location.installChunk, stored.size()).put(stored);
         asset.sha1 = sha1(stored);
         asset.originalSize = bytes.size();
         return file;
@@ -1299,6 +1311,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     rel.c_str(), base_ebx.size(), want_ebx.size(), base_res.size(), want_res.size(),
                     base_chunks.size() + base_toc.size(), want_chunks.size(), taken.unread, secs());
             want_ebx.clear(), want_res.clear(), want_chunks.clear();
+            log_heap("after the game's files of the map", toc_bytes);
 
             // Its bundles, as the PS4 game reads them.
             Counts mine, theirs, lost;
@@ -1365,8 +1378,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     meta = read_meta(manifest.chunkMetadata);
                     if (meta.children.size() != manifest.chunks.size())
                         throw std::runtime_error("bundle " + b.name + ": chunkMetadata does not hold one entry per chunk");
+                    auto entries = std::move(meta.children); // out_meta copies the root, not its entries
                     out_meta = meta;
-                    out_meta.children.clear();
+                    meta.children = std::move(entries);
                 } else if (!manifest.chunks.empty())
                     throw std::runtime_error("bundle " + b.name + " has chunks and no chunkMetadata");
                 std::set<fb::Guid> have;
@@ -1377,7 +1391,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         try {
                             const Pick p{m, manifest.chunks[k], file, k, {}};
                             auto asset = p.asset;
-                            auto entry = meta.children[k];
+                            auto entry = std::move(meta.children[k]); // each entry is used once
                             Bytes bytes;
                             if (const auto w = whole.find({m, g}); w != whole.end()) {
                                 bytes = fb::decode_cas(mod.store.read({w->second.location, w->second.offset, w->second.size}));
@@ -1418,20 +1432,24 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 if (!out_manifest.chunks.empty()) {
                     if (!out_meta.type) throw std::runtime_error("bundle " + b.name + ": no chunkMetadata to give its chunks");
                     const auto written = ndb::write(out_meta);
+                    out_meta = {};
                     out_manifest.chunkMetadata.assign(reinterpret_cast<const std::byte *>(written.data()),
                                                       reinterpret_cast<const std::byte *>(written.data()) + written.size());
                 }
+                // Freed before the new manifest is written: the level's main bundle held them all at once, 25 MiB of the
+                // merge heap's 91 MiB peak (Skate3Improved, 2026-11-23).
+                meta = {}, manifest = {};
                 const auto bytes = fb::write_binary_bundle(out_manifest);
                 std::vector<fb::BundleFileInfo> files;
                 Bytes inline_manifest;
-                if (region.inlineManifest.empty()) files.push_back(archive_for(region.files[0].location.installChunk).put(bytes));
+                if (region.inlineManifest.empty()) files.push_back(archive_for(region.files[0].location.installChunk, bytes.size()).put(bytes));
                 else inline_manifest = bytes;
                 for (const auto *kind : {&E, &R, &C}) files.insert(files.end(), kind->begin(), kind->end());
-                const fb::BundleRegion written{files, inline_manifest};
-                check_files(written, fb::read_binary_bundle(bytes));
+                check_files({files, inline_manifest}, out_manifest);
                 bundles.push_back({ps4_bundle(b.name), fb::write_bundle_region(files, inline_manifest)});
                 ++mine.bundles;
             }
+            log_heap("after the map's bundles", toc_bytes);
             base_ebx.clear(), base_res.clear(), base_chunks.clear();
 
             // Its own chunks (a texture's whole data), and the game's it lists as the PS4 game has them.
@@ -1448,7 +1466,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     const Pick p{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
                     auto bytes = fb::decode_cas(mod.store.read(p.file)); // the read freed before the conversion
                     bytes = ps4_chunk(p, std::move(bytes), 0, nullptr);
-                    const auto file = archive_for(c.location.installChunk).put_cas(bytes);
+                    const auto file = archive_for(c.location.installChunk, Archive::cas_size(bytes.size())).put_cas(bytes);
                     chunks.push_back({c.guid, file.location, file.offset, file.size, false});
                     ++mine.toc_chunks;
                 } catch (const std::exception &e) {
@@ -1460,6 +1478,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 if (seen.insert(g).second) chunks.push_back(c), ++theirs.toc_chunks;
 
             // flags 0: the whole superbundle, the engine looks in no lower layer for it (0x7CB8A60, (flags & 3) == 0).
+            log_heap("after the map's TOC chunks", toc_bytes);
             auto bytes = fb::write_patch_toc(bundles, chunks, 0);
             const auto doc = fb::read_toc(bytes);
             fb::verify_toc(doc);
@@ -1542,7 +1561,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     }
                     const auto merged = repaired(fb::ebx::write_document(result), asset.name);
                     const auto stored = fb::encode_cas(merged);
-                    file = archive_for(file.location.installChunk).put(stored);
+                    file = archive_for(file.location.installChunk, stored.size()).put(stored);
                     asset.sha1 = sha1(stored);
                     asset.originalSize = merged.size();
                     ++done;
@@ -1730,7 +1749,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             const auto manifest = fb::write_binary_bundle(t.manifest);
             check_files(t.region, fb::read_binary_bundle(manifest));
             if (t.region.inlineManifest.empty())
-                t.region.files[0] = archive_for(t.region.files[0].location.installChunk).put(manifest);
+                t.region.files[0] = archive_for(t.region.files[0].location.installChunk, manifest.size()).put(manifest);
             else
                 t.region.inlineManifest = manifest;
             set_region(toc, t.index, fb::write_bundle_region(t.region.files, t.region.inlineManifest));
@@ -1751,7 +1770,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 const Pick p{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
                 auto bytes = fb::decode_cas(list[m]->store.read(p.file)); // the read freed before the conversion
                 bytes = ps4_chunk(p, std::move(bytes), 0, nullptr);
-                const auto file = archive_for(c.location.installChunk).put_cas(bytes);
+                const auto file = archive_for(c.location.installChunk, Archive::cas_size(bytes.size())).put_cas(bytes);
                 put.push_back({c.guid, file.location, file.offset, file.size, false});
             } catch (const std::exception &e) {
                 mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", list[m]->name.c_str(),
@@ -1788,7 +1807,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         write_file(path, bytes);
     }
     std::set<std::pair<std::uint32_t, std::uint16_t>> used;
-    for (auto &[chunk, a] : archives) {
+    for (auto &[chunk, a] : archives) full.push_back(std::move(a));
+    for (auto &a : full) {
+        const auto chunk = a.id.installChunk;
         a.pad(); // the game's cas files are whole 4 KiB pages
         used.emplace(chunk, a.id.archive);
         mm::log("OrbiSkate: modmerge: patch archive Gen4b/%s/cas_%02u.cas, %llu KiB", a.dir.c_str(),

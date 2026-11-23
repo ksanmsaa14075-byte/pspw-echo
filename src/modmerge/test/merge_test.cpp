@@ -24,14 +24,44 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
+#include <unistd.h>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
 namespace fb = dingosdk::frostbite;
 namespace ndb = dingosdk::native_db;
 
-// The merge's heap (src/modmerge/heap.cpp) is the console's; the host merge has none to report.
-extern "C" bool mm_heap_stats(unsigned long long[4]) { return false; }
+// The merge's heap (src/modmerge/heap.cpp) is the console's: on the host, operator new counts what is in use and its
+// peak, so the merge's heap lines read as on the console (blocks of 4 MiB or more are mapped apart there, not counted).
+#include <atomic>
+#include <malloc.h>
+#include <new>
+static std::atomic<unsigned long long> g_in_use{0}, g_peak{0};
+void *operator new(std::size_t n) {
+    void *p = std::malloc(n ? n : 1);
+    if (!p) throw std::bad_alloc();
+    const auto size = malloc_usable_size(p);
+    if (size < (4u << 20)) {
+        const auto now = g_in_use += size;
+        for (auto peak = g_peak.load(); now > peak && !g_peak.compare_exchange_weak(peak, now);) {
+        }
+    }
+    return p;
+}
+void *operator new[](std::size_t n) { return ::operator new(n); }
+void operator delete(void *p) noexcept {
+    if (!p) return;
+    if (const auto size = malloc_usable_size(p); size < (4u << 20)) g_in_use -= size;
+    std::free(p);
+}
+void operator delete[](void *p) noexcept { ::operator delete(p); }
+void operator delete(void *p, std::size_t) noexcept { ::operator delete(p); }
+void operator delete[](void *p, std::size_t) noexcept { ::operator delete(p); }
+extern "C" bool mm_heap_stats(unsigned long long out[4]) {
+    out[0] = out[1] = 0, out[2] = g_peak, out[3] = g_in_use;
+    return true;
+}
 
 static std::string g_mirror, g_ftp;
 
@@ -63,6 +93,30 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
     } else {
         const auto url = remote(path);
         if (url.empty()) throw std::runtime_error("cannot open " + path);
+        if (const char *helper = std::getenv("FTPREAD")) { // one FTP session for every read: a curl per read took hours
+            static FILE *to, *from;
+            static std::mutex lock;
+            const std::lock_guard hold(lock);
+            if (!to) {
+                int in[2], out[2];
+                if (pipe(in) || pipe(out)) throw std::runtime_error("pipe");
+                if (fork() == 0) {
+                    dup2(in[0], 0), dup2(out[1], 1), close(in[1]), close(out[0]);
+                    const auto host = g_ftp.substr(6, g_ftp.rfind(':') - 6);
+                    execlp("python3", "python3", "-I", helper, host.c_str(), nullptr);
+                    _exit(127);
+                }
+                close(in[0]), close(out[1]);
+                to = fdopen(in[1], "w"), from = fdopen(out[0], "r");
+            }
+            std::fprintf(to, "%llu %llu %s\n", (unsigned long long)offset, (unsigned long long)size, url.substr(g_ftp.size()).c_str());
+            std::fflush(to);
+            long long n = -1;
+            if (std::fscanf(from, "%lld", &n) != 1 || std::fgetc(from) != '\n' || n < 0) throw std::runtime_error("cannot read " + url);
+            c.resize(static_cast<std::size_t>(n));
+            if (n && std::fread(c.data(), 1, c.size(), from) != c.size()) throw std::runtime_error("cannot read " + url);
+            return {reinterpret_cast<std::byte *>(c.data()), reinterpret_cast<std::byte *>(c.data()) + c.size()};
+        }
         std::string cmd = "curl -sf ";
         if (size) cmd += "-r " + std::to_string(offset) + "-" + std::to_string(offset + size - 1) + " ";
         FILE *p = popen((cmd + "'" + url + "'").c_str(), "r");
@@ -83,6 +137,11 @@ void mm::write_file(const std::string &path, std::span<const std::byte> data) {
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
     if (!out) throw std::runtime_error("cannot write " + path);
+}
+
+void mm::remove_tree(const std::string &path) {
+    std::error_code ec;
+    fs::remove_all(path, ec);
 }
 
 void mm::append_file(const std::string &path, std::span<const std::byte> data) {
