@@ -4,6 +4,7 @@
 // patch.stamp says what it was made from: "patch\n<stamp>" (patch/ holds it) or "none\n<stamp>" (no mod changes
 // anything). A merge runs only when the stamp differs. A live merge (modmerge_live, ReSkate live_mods.cpp) writes
 // "live\n<stamp>": the boot after it merges again, so the archives lose what the live merges left behind.
+#include "features/mods/enabled.h"
 #include "modmerge/compat.h"
 #include "modmerge/modmerge.h"
 #include "modmerge/resource/cas_codec.h"
@@ -338,6 +339,10 @@ void run() {
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {
             rs_log("OrbiSkate: modmerge: mods unchanged since the last merge (%s), %s", stamp.c_str(),
                    last[0] == 'p' ? "patch kept" : "no patch");
+            char text[64];
+            const auto n = enabled_mods().size();
+            std::snprintf(text, sizeof text, "%zu mod%s loaded", n, n == 1 ? "" : "s");
+            notify(text);
             return;
         }
         rs_log("OrbiSkate: modmerge: merging (stamp %s, last '%.6s')", stamp.c_str(), last.c_str());
