@@ -4,7 +4,6 @@
 // patch.stamp says what it was made from: "patch\n<stamp>" (patch/ holds it) or "none\n<stamp>" (no mod changes
 // anything). A merge runs only when the stamp differs. A live merge (modmerge_live, ReSkate live_mods.cpp) writes
 // "live\n<stamp>": the boot after it merges again, so the archives lose what the live merges left behind.
-#include "core/version.h"
 #include "modmerge/compat.h"
 #include "modmerge/modmerge.h"
 #include "modmerge/resource/cas_codec.h"
@@ -105,9 +104,9 @@ void mm::append_file(const std::string &path, std::span<const std::byte> data) {
 
 namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
-// In the stamp: bump the date part when a change to the merge changes what it writes, so the patch is merged again. Was the build
-// time, which made every build merge again (775 s with 4 maps, 2026-11-22).
-constexpr const char *kStampVersion = RS_VERSION " merge 2026-11-23.1";
+// In the stamp: bump it when a change to the merge changes what it writes, so the patch is merged again. Neither the build time
+// (every build merged again, 775 s with 4 maps, 2026-11-22) nor RS_VERSION (every plugin update merged again).
+constexpr const char *kStampVersion = "merge 2026-11-23.1";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
