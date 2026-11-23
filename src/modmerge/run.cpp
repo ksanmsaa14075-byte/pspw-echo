@@ -99,6 +99,21 @@ void forget(const std::string &path) {
 }
 } // namespace
 
+namespace {
+std::atomic<std::uint64_t> g_read_bytes{0}, g_read_us{0}, g_write_bytes{0}, g_write_us{0};
+struct Timed {
+    std::atomic<std::uint64_t> &bytes, &us;
+    std::uint64_t n, t0 = sceKernelGetProcessTime();
+    ~Timed() {
+        bytes += n;
+        us += sceKernelGetProcessTime() - t0;
+    }
+};
+} // namespace
+
+std::uint64_t mm::micros() { return sceKernelGetProcessTime(); }
+mm::IoTimes mm::io_times() { return {g_read_bytes, g_read_us, g_write_bytes, g_write_us}; }
+
 void mm::close_files() {
     KeptLock lock;
     g_kept.clear();
@@ -118,6 +133,7 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
         size = end > static_cast<long>(offset) ? static_cast<std::uint64_t>(end) - offset : 0;
     }
     std::vector<std::byte> data(size);
+    Timed timed{g_read_bytes, g_read_us, size};
     std::uint64_t done = 0;
     while (done < size) {
         const auto n = static_cast<std::int64_t>(sceKernelPread(fd, data.data() + done, size - done, offset + done));
@@ -134,6 +150,7 @@ bool mm::file_exists(const std::string &path) {
 }
 
 static void write_all(int fd, const std::string &path, std::span<const std::byte> data) {
+    Timed timed{g_write_bytes, g_write_us, data.size()};
     std::size_t done = 0;
     while (done < data.size()) {
         const long n = sceKernelWrite(fd, data.data() + done, data.size() - done);

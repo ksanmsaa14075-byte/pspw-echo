@@ -275,6 +275,7 @@ struct Made {
 // window holds at most 16 MiB of cost(k) (a bigger item alone), 64 items of a non-zero cost: all of it is in memory at
 // once, and each item takes about three times its size while it is made (read, decoded, tiled).
 // ponytail: a window waits for its slowest item; a queue of results if the cores idle on big textures.
+std::uint64_t g_make_us = 0, g_use_us = 0; // in_order's time making (the window's wall time) and using, merge thread
 template <class Cost, class Make, class Use> void in_order(std::size_t n, Cost cost, Make make, Use use) {
     constexpr std::uint64_t budget = 16u << 20;
     constexpr std::size_t most = 64;
@@ -286,8 +287,11 @@ template <class Cost, class Make, class Use> void in_order(std::size_t n, Cost c
             sum += c, busy += c != 0, ++k1;
         }
         std::vector<Made> made(k1 - k0);
+        const auto t0 = mm::micros();
         if (busy) mm::parallel(made.size(), [&](std::size_t i) { make(k0 + i, made[i]); });
+        const auto t1 = mm::micros();
         for (std::size_t i = 0; i < made.size(); ++i) use(k0 + i, made[i]);
+        g_make_us += t1 - t0, g_use_us += mm::micros() - t1;
         k0 = k1;
     }
 }
@@ -326,14 +330,26 @@ Bytes repaired(Bytes ebx, const std::string &name) {
 
 extern "C" bool mm_heap_stats(unsigned long long out[4]);
 
+struct Last {
+    std::uint64_t t, make, use;
+    mm::IoTimes io;
+} g_last{}; // at the previous log_heap, or the merge's start
 // The merge heap in use at a phase, and its peak so far: where a merge that runs out of memory spends it.
 void log_heap(const char *phase, const std::map<std::string, Bytes> &tocs) {
     unsigned long long h[4] = {};
-    if (!mm_heap_stats(h)) return;
     std::size_t toc = 0;
     for (const auto &[rel, b] : tocs) toc += b.size();
-    mm::log("OrbiSkate: modmerge: heap %s: %llu KiB in use (peak %llu), %zu TOCs of %zu KiB", phase, h[3] >> 10,
+    if (mm_heap_stats(h)) mm::log("OrbiSkate: modmerge: heap %s: %llu KiB in use (peak %llu), %zu TOCs of %zu KiB", phase, h[3] >> 10,
             h[2] >> 10, tocs.size(), toc >> 10);
+    // Where the time since the last phase went: which of the reads, the making, the writes is slow.
+    const auto t = mm::micros();
+    const auto io = mm::io_times();
+    const auto s = [](std::uint64_t us) { return static_cast<double>(us) / 1e6; };
+    mm::log("OrbiSkate: modmerge: times %s: %.1f s; made %.1f s, used %.1f s; read %llu MiB in %.1f s, wrote %llu MiB in "
+            "%.1f s (summed over threads)", phase, s(t - g_last.t), s(g_make_us - g_last.make), s(g_use_us - g_last.use),
+            (unsigned long long)((io.read_bytes - g_last.io.read_bytes) >> 20), s(io.read_us - g_last.io.read_us),
+            (unsigned long long)((io.write_bytes - g_last.io.write_bytes) >> 20), s(io.write_us - g_last.io.write_us));
+    g_last = {t, g_make_us, g_use_us, io};
 }
 
 std::string ps4_bundle(const std::string &name) {
@@ -888,6 +904,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     struct Close {
         ~Close() { mm::close_files(); }
     } close; // the merge's files, open since its reads and writes
+    g_last = {mm::micros(), g_make_us, g_use_us, mm::io_times()};
     Layout game = read_layout(data + "/layout.toc");
     const Layout mounted = live.empty() ? Layout{} : read_layout(live + "/layout.toc");
     const Store base{data + "/Gen4b", &game, nullptr};

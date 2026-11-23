@@ -141,6 +141,10 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
 }
 
 void mm::close_files() {}
+std::uint64_t mm::micros() {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+mm::IoTimes mm::io_times() { return {}; }
 bool mm::file_exists(const std::string &path) {
     if (fs::exists(path)) return true;
     const auto url = remote(path);
