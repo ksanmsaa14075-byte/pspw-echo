@@ -710,16 +710,6 @@ using ui::BLUE; using ui::CARD; using ui::CARD_A; using ui::CARD_GREY; using ui:
 using ui::LINE; using ui::LINE_A; using ui::MUTED; using ui::S;
 const Color kChosen = {28, 38, 52}, kBody = {196, 201, 210};
 
-// "PC ONLY" for a package of PC code (Thunderstore categories, notes/re/mods_pc_ps4_compat.md), nullptr otherwise: the
-// plugin's merge converts every data mod, maps too.
-const char *compat(const Entry &e, Color &c) {
-    c = DANGER;
-    for (auto &k : e.cats)
-        if (k == "Plugins" || k == "Tools" || k == "Camera Mods")
-            return "PC ONLY";
-    return nullptr;
-}
-
 // browse_page() row: tick box and icon at the left, name and "by owner" over two lines of description and a caption,
 // one column at the right for what is done to it.
 void draw_row(const Entry &e, int x, int y, int w, int h, bool chosen) {
@@ -761,14 +751,10 @@ void draw_row(const Entry &e, int x, int y, int w, int h, bool chosen) {
     gfx::text_top(sf, tx + tw + S(8), y + S(8) + 3, "by " + e.owner, MUTED, limit - tx - tw - S(8));
     ui::wrapped_text(sf, tx, y + S(31) + gfx::ascent(sf), limit - tx, e.description, kBody, bg, sf.size + 2, 2);
 
-    Color cc;
-    const char *ps4 = compat(e, cc);
     std::string cap = "v" + v.number + (v.size ? "  /  " + util::human_size(v.size) : "") + "  /  " + count_text(e.downloads) +
                       " downloads  /  " + date10(e.date_updated);
-    const int cy = y + h - cf.size - S(10), cw = gfx::text_width(cf, cap);
+    const int cy = y + h - cf.size - S(10);
     gfx::text_top(cf, tx, cy, cap, MUTED, limit - tx);
-    if (ps4 && tx + cw + S(20) + gfx::text_width(cf, ps4) < limit)
-        gfx::text_top(cf, tx + cw + S(20), cy, ps4, cc);
 }
 
 // A box with the pad button that changes it: search, categories, sort.
@@ -949,9 +935,6 @@ void draw_overview() {
     for (auto &k : e->cats)
         cats += (cats.empty() ? "" : ", ") + k;
     fact("CATEGORIES", cats);
-    Color cc;
-    const char *ps4 = compat(*e, cc);
-    if (ps4) fact("ON PS4", ps4, cc);
     std::string needs;
     for (auto &d : v.deps) {
         std::string f = mods::dep_folder(d);
