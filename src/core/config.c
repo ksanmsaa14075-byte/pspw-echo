@@ -63,7 +63,7 @@ static struct {
     // signal 11 at the first client ticks); on again once that crash is read with the CI's ELF.
     {"plugins", 0},
     // Rotating parks (features/world/park_rotation.c): a random layout in each San Vansterdam lot once per boot. Untested on console.
-    {"park_randomize", 1},
+    {"park_randomize", 0},
     // World layers (features/world/time_of_day.c): Default / On / Off per layer of the level, MAP > LAYERS AND CROWDS. Untested on console.
     {"world_layers", 0},
     // Online sessions on the host's map (features/online/session_map.c): the host publishes it, guests follow, a guest's own
