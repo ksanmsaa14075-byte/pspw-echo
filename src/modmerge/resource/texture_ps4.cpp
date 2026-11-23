@@ -23,11 +23,12 @@ void put(std::span<std::byte> h, std::size_t at, std::uint32_t value, std::size_
     std::memcpy(h.data() + at, &value, size);
 }
 
-// Bytes per 4x4 block (Engine/Resource/texture.cpp ordinals, as src/features/assets/game_textures.c).
+// Bytes per 4x4 block (Engine/Resource/texture.cpp ordinals, as src/features/assets/game_textures.c). 63 is BC5_UNORM:
+// the 64th RenderFormat_ name in both eboot 1.29 and Skate.exe (notes/re/mods_pc_ps4_compat.md).
 std::uint32_t block_bytes(std::uint32_t format) {
     switch (format) {
     case 54: case 55: case 56: case 57: return 8;          // BC1
-    case 58: case 59: case 60: case 61: case 66: case 67: return 16; // BC2, BC3, BC7
+    case 58: case 59: case 60: case 61: case 63: case 66: case 67: return 16; // BC2, BC3, BC5, BC7
     }
     throw std::runtime_error("texture format " + std::to_string(format) + " has no PS4 conversion");
 }

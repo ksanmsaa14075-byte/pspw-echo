@@ -121,6 +121,13 @@ Same pattern for BC1 (format 54): PS4 mip sizes stop at 512 bytes and the chunk 
 512 bytes (BC1) and 1024 bytes (BC7) are one 8x8-block micro tile: every PS4 mip is padded to a GNM tile. Bit `0x800`
 in the flags (and in the resource meta) marks the PS4 layout.
 
+Format ordinals are the `RenderFormat_` enum, in the same order in eboot 1.29 (129 `RenderFormat_*` strings in IDA,
+index = ordinal) and in Skate.exe (`strings`): 54 BC1_UNORM, 62 BC4_UNORM, **63 BC5_UNORM**, 64 BC6U_FLOAT,
+67 BC7_SRGB. Custom maps hold BC5 textures (normal maps: Mirage 120, Nuke 221, Bo2_Grind 231, Skate3Improved 26,
+bedroom 1). Leaving them out crashed the level load at e+0x7b278aa, on the texture size of an unresolved texture
+handle. BC5 is 16 bytes a block and tiles like BC3: the merge converts it since 2026-11-23 (confidence: probable,
+not yet seen in game).
+
 The plugin already proves that the PS4 pixels are GPU-tiled: `src/features/assets/game_textures.c` reads loadscreen
 textures and keeps the `1d-thin/blocks` layout (klog: `[4] layout 1d-thin/blocks kept`, roughness 2083461 vs linear 4068015).
 
