@@ -54,7 +54,7 @@ static const struct {
 #define RS_CUSTOM_LEVELS "/data/OrbiSkate/mods/patch/levels.txt"
 #define RS_CUSTOM_MAX 32
 static struct {
-    char id[65], asset[256], name[97];
+    char id[65], asset[256], name[97], start[97];
 } g_custom[RS_CUSTOM_MAX];
 static volatile int g_custom_count;
 
@@ -84,6 +84,7 @@ static void read_custom_maps(void) {
                 *c += 'a' - 'A';
         snprintf(g_custom[count].asset, sizeof(g_custom[count].asset), "%s", line);
         snprintf(g_custom[count].name, sizeof(g_custom[count].name), "%s", name);
+        snprintf(g_custom[count].start, sizeof(g_custom[count].start), "%s", start + 1);
         rs_log("OrbiSkate: travel: custom map '%s' (%s)", g_custom[count].name, g_custom[count].asset);
         count++;
     }
@@ -381,7 +382,9 @@ void update_travel(uint64_t client) {
         return;
     int pending = g_travel_pending;
     if (pending && __sync_bool_compare_and_swap(&g_travel_pending, pending, 0)) {
-        request_level(client, destination_asset(pending - 1));
+        const int i = pending - 1;
+        // a custom map's start point (levels.txt, empty when its manifest names several): the registry has none for it
+        request_level(client, destination_asset(i), i >= (int)RS_MENU_DEST_COUNT ? g_custom[i - RS_MENU_DEST_COUNT].start : NULL);
         if (g_busy_held)
             g_busy_held = 2;
     }

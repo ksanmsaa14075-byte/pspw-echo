@@ -62,9 +62,11 @@ static uint64_t find_level(const char *asset, int log_all) {
     return found;
 }
 
-// Asks the game to load DingoLevel_Root + `lm_path` (NULL: Root alone), as ReSkate's submit_local(). Returns 1 if the
-// request was made.
-int request_level(uint64_t client, const char *lm_path) {
+// Asks the game to load DingoLevel_Root + `lm_path` (NULL: Root alone) at `lm_start` (NULL: the level's default), as
+// ReSkate's submit_local(). A custom map is not in the game's registry: as ReSkate (registered_request, manifest-only
+// lm_level), its name goes as the mod wrote it, and the root's OnDemandBundles (the merged description) finds its
+// bundle. Returns 1 if the request was made.
+int request_level(uint64_t client, const char *lm_path, const char *lm_start) {
     uint64_t slot = 0;
     if (!read_u64(*(const volatile uint64_t *)client + ADDR_CLIENT_VTABLE_LEVEL_REQUEST, &slot) ||
         slot != g_base + find_site("local_level_request")->offset) {
@@ -78,8 +80,12 @@ int request_level(uint64_t client, const char *lm_path) {
     int lm_none = !lm_path;
     uint64_t root = find_level(RS_ROOT_LEVEL, s_listed == 1), bam = lm_none ? 0 : find_level(lm_path, 0);
     uint64_t root_name = 0, bam_name = 0;
+    if (!lm_none && !bam && lm_start) {
+        bam_name = (uint64_t)lm_path; // a custom map: only its manifest knows it
+        rs_log("OrbiSkate: level_request: '%s' not in the registry, requested as a custom map at '%s'", lm_path, lm_start);
+    }
     if (!root || !read_u64(root + ADDR_LEVEL_META_NAME, &root_name) ||
-        (!lm_none && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
+        (!lm_none && !bam_name && (!bam || !read_u64(bam + ADDR_LEVEL_META_NAME, &bam_name)))) {
         rs_log("OrbiSkate: level_request: root 0x%lx / lm_level '%s' 0x%lx not registered, nothing requested",
                (unsigned long)root, lm_none ? "none" : lm_path, (unsigned long)bam);
         return 0;
@@ -92,6 +98,8 @@ int request_level(uint64_t client, const char *lm_path) {
     assign(&desc[2], (const char *)root_name, (uint32_t)strlen((const char *)root_name)); // +0x10 asset
     if (!lm_none)
         assign(&desc[4], (const char *)bam_name, (uint32_t)strlen((const char *)bam_name)); // +0x20 lm_level
+    if (!lm_none && lm_start && *lm_start)
+        assign(&desc[3], lm_start, (uint32_t)strlen(lm_start)); // +0x18 lm_start
     ((uint8_t *)desc)[0x2c] = flag;
     rs_log("OrbiSkate: [+%lu ms] level_request: %s + %s, flag %u, calling rs_local_level_request(0x%lx)", elapsed_ms(),
            (const char *)root_name, lm_none ? "(no lm_level)" : (const char *)bam_name, flag, (unsigned long)client);
@@ -105,7 +113,8 @@ int request_level(uint64_t client, const char *lm_path) {
 void request_menu_bam(uint64_t client) {
     request_level(client, strcmp(g_lm_level, "none") == 0  ? NULL
                           : strcmp(g_lm_level, "bam") == 0 ? RS_BAM_LEVEL
-                                                           : g_lm_level);
+                                                           : g_lm_level,
+                  NULL);
 }
 
 // Test B (request_baseline=1): after our level change the client sits in state 9, spawn phase 3, baseline byte 75 = 1,

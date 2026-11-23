@@ -138,11 +138,12 @@ static void on_client_tick(uint64_t client) {
         update_hub();
         update_travel(client);
         if (g_world_ready && mods_take_reload()) { // MODS page, APPLY + RELOAD: the same level again, over the new TOCs
-            char lm[160];
+            char lm[160], start[96];
             read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x20), lm, sizeof(lm));
+            read_cstr(*(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x18), start, sizeof(start));
             rs_log("OrbiSkate: mods: reloading '%s' after the live merge", lm);
             if (lm[0])
-                request_level(client, lm);
+                request_level(client, lm, start[0] ? start : NULL);
         }
         session_mods_tick(); // before session_map_tick: its worker holds the guest's travel
         session_map_tick(client);

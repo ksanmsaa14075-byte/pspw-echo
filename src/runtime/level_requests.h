@@ -7,7 +7,7 @@
 
 int ieq(const char *a, const char *b);
 void log_description(uint64_t d);
-int request_level(uint64_t client, const char *lm_path);
+int request_level(uint64_t client, const char *lm_path, const char *lm_start);
 void request_menu_bam(uint64_t client);
 void request_baseline(uint64_t client);
 void hook_local_level_request(void);
