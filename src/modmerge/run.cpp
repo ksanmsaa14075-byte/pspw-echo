@@ -41,6 +41,7 @@ extern "C" int scePthreadAttrSetstacksize(void **attr, unsigned long size);
 extern "C" int scePthreadAttrDestroy(void **attr);
 extern "C" int scePthreadCreate(void **thread, void **attr, void *(*fn)(void *), void *arg, const char *name);
 extern "C" int scePthreadJoin(void *thread, void **ret);
+extern "C" int scePthreadAttrSetaffinity(void **attr, unsigned long mask);
 extern "C" int sceKernelUsleep(unsigned int us);
 
 namespace fs = std::filesystem;
@@ -180,6 +181,38 @@ static std::string display_name(const std::string &folder) {
     auto name = dash == std::string::npos ? folder : folder.substr(dash + 1);
     std::replace(name.begin(), name.end(), '_', ' ');
     return dash == std::string::npos ? name : name + " (" + folder.substr(0, dash) + ")";
+}
+
+// The merge's workers: the game waits for the merge at boot, its six cores are free. One thread per core but the
+// calling one, made for each call (a few hundred per map, each a fraction of a millisecond beside the work it does).
+void mm::parallel(std::size_t n, const std::function<void(std::size_t)> &fn) {
+    struct Run {
+        const std::function<void(std::size_t)> *fn;
+        std::size_t n;
+        std::atomic<std::size_t> next{0};
+    } run{&fn, n};
+    const auto loop = +[](void *arg) -> void * {
+        auto &r = *static_cast<Run *>(arg);
+        for (std::size_t i; (i = r.next.fetch_add(1, std::memory_order_relaxed)) < r.n;) (*r.fn)(i);
+        return nullptr;
+    };
+    constexpr int kMore = 5;
+    static std::atomic<bool> told{false};
+    void *threads[kMore];
+    int started = 0;
+    while (started < kMore && static_cast<std::size_t>(started) + 1 < n) {
+        void *attr = nullptr;
+        scePthreadAttrInit(&attr);
+        scePthreadAttrSetstacksize(&attr, 1ul << 20);
+        const int aff = scePthreadAttrSetaffinity(&attr, 0x3F); // cores 0-5, the game's
+        const int rc = scePthreadCreate(&threads[started], &attr, loop, &run, "modmerge worker");
+        scePthreadAttrDestroy(&attr);
+        if (!told.exchange(true)) rs_log("OrbiSkate: modmerge: workers: affinity rc 0x%x, first create rc 0x%x", aff, rc);
+        if (rc != 0) break;
+        ++started;
+    }
+    loop(&run);
+    for (int i = 0; i < started; ++i) scePthreadJoin(threads[i], nullptr);
 }
 
 void mm::progress(const std::string &what, std::size_t index, std::size_t total) {

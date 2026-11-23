@@ -4,6 +4,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -21,4 +22,7 @@ void append_file(const std::string &path, std::span<const std::byte> data);
 void remove_tree(const std::string &path);
 // The merge's step, for the plugin's toast (modmerge_status): "Merging <what>...". Any thread may read it.
 void progress(const std::string &what, std::size_t index = 0, std::size_t total = 0); // index from 1, 0: unknown
+// fn(0) .. fn(n - 1), several at once: the calling thread and up to 5 more. Returns when all are done. fn must not throw,
+// nor log (mm::log is the merge thread's).
+void parallel(std::size_t n, const std::function<void(std::size_t)> &fn);
 } // namespace mm

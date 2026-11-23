@@ -27,8 +27,10 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 
@@ -254,6 +256,43 @@ struct Pick {
     std::size_t index;                        // in the mod's manifest
     std::shared_ptr<const Bytes> chunk_meta;  // the mod bundle's chunkMetadata, for a chunk
 };
+
+// A mod's chunk as the patch takes it, made on a worker thread (mm::parallel): read, decoded, tiled for the PS4 GPU,
+// and, for a bundle's chunk, encoded with its sha1. The archive writes stay on the merge thread, in the same order.
+struct Made {
+    Bytes data;         // raw CAS blocks for a bundle's chunk, the decoded bytes for a TOC chunk
+    fb::Sha1 sha1{};
+    std::size_t size{}; // decoded
+    fb::BundleAsset asset;
+    bool whole{};       // read from the texture's whole TOC chunk: its chunkMetadata's firstMip becomes 0
+    std::size_t repaired{};          // an EBX's type references removed (repaired(), logged by the merge thread)
+    std::optional<fb::Guid> guid;    // an EBX's file guid, when only that is wanted
+    bool texture{}, left{};          // a resource: a texture header, or a type the PS4 game cannot read
+    std::string error;
+};
+
+// make(k, made) for k in [0, n) on several threads, a window at a time, then use(k, made) in order on this thread. A
+// window holds at most 16 MiB of cost(k) (a bigger item alone), 64 items of a non-zero cost: all of it is in memory at
+// once, and each item takes about three times its size while it is made (read, decoded, tiled).
+// ponytail: a window waits for its slowest item; a queue of results if the cores idle on big textures.
+template <class Cost, class Make, class Use> void in_order(std::size_t n, Cost cost, Make make, Use use) {
+    constexpr std::uint64_t budget = 16u << 20;
+    constexpr std::size_t most = 64;
+    for (std::size_t k0 = 0; k0 < n;) {
+        std::size_t k1 = k0, busy = 0;
+        for (std::uint64_t sum = 0; k1 < n && busy < most;) {
+            const std::uint64_t c = cost(k1);
+            if (k1 > k0 && sum + c > budget) break;
+            sum += c, busy += c != 0, ++k1;
+        }
+        std::vector<Made> made(k1 - k0);
+        if (busy) mm::parallel(made.size(), [&](std::size_t i) { make(k0 + i, made[i]); });
+        for (std::size_t i = 0; i < made.size(); ++i) use(k0 + i, made[i]);
+        k0 = k1;
+    }
+}
+// What a window counts for a file: its stored size twice, about what Oodle gives back of a texture.
+std::uint64_t chunk_cost(const fb::BundleFileInfo &f) { return 2ull * f.size + 1; }
 
 // MeshSet: its vertex and index streams read alike on PC and PS4 (notes/re/mods_pc_ps4_compat.md), taken as it is.
 constexpr std::uint32_t meshSetType = 0x49B156D4;
@@ -781,31 +820,41 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
 } // namespace
 
 // --- SHA-1 (FIPS 180-4) ------------------------------------------------------------------------------------------
+// Every stored asset of the patch goes through it: full blocks are read in place, only the tail is copied and padded.
+namespace {
+inline std::uint32_t rol(std::uint32_t v, int n) { return (v << n) | (v >> (32 - n)); }
+void sha1_block(std::uint32_t h[5], const std::uint8_t *p) {
+    std::uint32_t w[80];
+    for (int i = 0; i < 16; ++i)
+        w[i] = (std::uint32_t{p[4 * i]} << 24) | (std::uint32_t{p[4 * i + 1]} << 16) | (std::uint32_t{p[4 * i + 2]} << 8) | p[4 * i + 3];
+    for (int i = 16; i < 80; ++i) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+#define MM_SHA1_ROUND(F, K)                                                                                                 \
+    {                                                                                                                       \
+        const std::uint32_t t = rol(a, 5) + (F) + e + (K) + w[i];                                                           \
+        e = d, d = c, c = rol(b, 30), b = a, a = t;                                                                         \
+    }
+    for (int i = 0; i < 20; ++i) MM_SHA1_ROUND(d ^ (b & (c ^ d)), 0x5A827999u)
+    for (int i = 20; i < 40; ++i) MM_SHA1_ROUND(b ^ c ^ d, 0x6ED9EBA1u)
+    for (int i = 40; i < 60; ++i) MM_SHA1_ROUND((b & c) | (d & (b | c)), 0x8F1BBCDCu)
+    for (int i = 60; i < 80; ++i) MM_SHA1_ROUND(b ^ c ^ d, 0xCA62C1D6u)
+#undef MM_SHA1_ROUND
+    h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e;
+}
+} // namespace
+
 fb::Sha1 sha1(std::span<const std::byte> bytes) {
     std::uint32_t h[5]{0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0};
-    const auto rol = [](std::uint32_t v, int n) { return (v << n) | (v >> (32 - n)); };
-    const std::uint64_t bits = static_cast<std::uint64_t>(bytes.size()) * 8;
-    const std::size_t total = (bytes.size() + 9 + 63) / 64 * 64;
-    std::uint8_t block[64];
-    for (std::size_t off = 0; off < total; off += 64) {
-        for (std::size_t i = 0; i < 64; ++i) {
-            const std::size_t at = off + i;
-            block[i] = at < bytes.size() ? static_cast<std::uint8_t>(bytes[at]) : at == bytes.size() ? 0x80 : 0;
-            if (at >= total - 8) block[i] = static_cast<std::uint8_t>(bits >> (8 * (total - 1 - at)));
-        }
-        std::uint32_t w[80];
-        for (int i = 0; i < 16; ++i)
-            w[i] = (std::uint32_t{block[4 * i]} << 24) | (block[4 * i + 1] << 16) | (block[4 * i + 2] << 8) | block[4 * i + 3];
-        for (int i = 16; i < 80; ++i) w[i] = rol(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
-        std::uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
-        for (int i = 0; i < 80; ++i) {
-            const std::uint32_t f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
-            const std::uint32_t k = i < 20 ? 0x5A827999 : i < 40 ? 0x6ED9EBA1 : i < 60 ? 0x8F1BBCDC : 0xCA62C1D6;
-            const std::uint32_t t = rol(a, 5) + f + e + k + w[i];
-            e = d, d = c, c = rol(b, 30), b = a, a = t;
-        }
-        h[0] += a, h[1] += b, h[2] += c, h[3] += d, h[4] += e;
-    }
+    const auto *p = reinterpret_cast<const std::uint8_t *>(bytes.data());
+    const std::size_t n = bytes.size(), whole = n / 64 * 64;
+    for (std::size_t off = 0; off < whole; off += 64) sha1_block(h, p + off);
+    std::uint8_t tail[128]{};
+    const std::size_t rest = n - whole, last = rest + 9 > 64 ? 128 : 64;
+    std::copy_n(p + whole, rest, tail);
+    tail[rest] = 0x80;
+    const std::uint64_t bits = static_cast<std::uint64_t>(n) * 8;
+    for (int i = 0; i < 8; ++i) tail[last - 1 - i] = static_cast<std::uint8_t>(bits >> (8 * i));
+    for (std::size_t off = 0; off < last; off += 64) sha1_block(h, tail + off);
     fb::Sha1 out;
     for (int i = 0; i < 20; ++i) out.bytes[i] = static_cast<std::byte>(h[i / 4] >> (24 - 8 * (i % 4)));
     return out;
@@ -1203,25 +1252,95 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         asset.originalSize = bytes.size();
         return file;
     };
-    const auto take_resource = [&](const Pick &p, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
+    // A mod's chunk, made off the merge thread (in_order): a bundle's (`toc` false) as store_copy stores it, or a TOC
+    // chunk decoded, which put_cas encodes piece by piece.
+    const auto make_chunk = [&](const Pick &p, bool toc, Made &out) noexcept {
+        try {
+            out.asset = p.asset;
+            Bytes bytes;
+            const auto w = toc ? whole.end() : whole.find({p.mod, p.asset.guid});
+            if (w != whole.end()) {
+                bytes = fb::decode_cas(list[p.mod]->store.read({w->second.location, w->second.offset, w->second.size}));
+                bytes = ps4_chunk(p, std::move(bytes), 0, &out.asset); // the read freed before the conversion
+                out.whole = true;
+            } else {
+                bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
+                bytes = toc ? ps4_chunk(p, std::move(bytes), 0, nullptr) : ps4_chunk(p, std::move(bytes), p.asset.logicalOffset, &out.asset);
+            }
+            out.size = bytes.size();
+            if (toc) out.data = std::move(bytes);
+            else out.data = fb::encode_cas(bytes), out.sha1 = sha1(out.data);
+        } catch (const std::exception &e) {
+            out.error = e.what();
+        }
+    };
+    // A mod's EBX as store_copy stores it, repaired (repaired()), made off the merge thread.
+    const auto make_ebx = [&](const Store &store, const fb::BundleFileInfo &file, Made &out) noexcept {
+        try {
+            auto bytes = fb::decode_cas(store.read(file));
+            if (auto r = fb::ebx::repair_type_fixups(bytes)) out.repaired = r->removed, bytes = std::move(r->bytes);
+            out.size = bytes.size();
+            out.data = fb::encode_cas(bytes), out.sha1 = sha1(out.data);
+        } catch (const std::exception &e) {
+            out.error = e.what();
+        }
+    };
+    // A mod's resource as take_resource stores it, made off the merge thread; `left` for a type the PS4 cannot read.
+    const auto make_resource = [&](const Pick &p, Made &out) noexcept {
         const auto type = p.asset.resourceType;
         if (type != tex::resourceType && type != meshSetType && type != luaScriptType) {
-            ++left_types[type];
+            out.left = true;
+            return;
+        }
+        try {
+            auto bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
+            out.asset = p.asset;
+            if (type == tex::resourceType) {
+                bytes = tex::ps4_header(bytes);
+                fb::Guid chunk;
+                std::memcpy(chunk.bytes.data(), bytes.data() + 0x28, 16);
+                if (whole.contains({p.mod, chunk})) bytes[0x1f] = bytes[0x20] = std::byte{0};
+                tex::set_meta_flags(out.asset.resourceMeta, bytes);
+                out.texture = true;
+            }
+            out.size = bytes.size();
+            out.data = fb::encode_cas(bytes), out.sha1 = sha1(out.data);
+        } catch (const std::exception &e) {
+            out.error = e.what();
+        }
+    };
+    // A made bundle chunk into its archive, as store_copy puts it. Throws what making it threw.
+    const auto put_made = [&](const Pick &p, Made &made, fb::BundleAsset &asset) {
+        if (!made.error.empty()) throw std::runtime_error(made.error);
+        const auto file = archive_for(p.file.location.installChunk, made.data.size()).put(made.data);
+        asset.sha1 = made.sha1;
+        asset.originalSize = made.size;
+        made.data = {};
+        return file;
+    };
+    // A made TOC chunk into its archive. Throws what making it threw.
+    const auto put_made_toc = [&](const fb::TocChunk &c, Made &made) {
+        if (!made.error.empty()) throw std::runtime_error(made.error);
+        const auto file = archive_for(c.location.installChunk, Archive::cas_size(made.data.size())).put_cas(made.data);
+        made.data = {};
+        return file;
+    };
+    // A made resource into its archive; false for a type the PS4 game cannot read. Throws what making it threw.
+    const auto put_resource = [&](const Pick &p, Made &made, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
+        if (made.left) {
+            ++left_types[p.asset.resourceType];
             return false;
         }
-        auto bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
-        auto copy = p.asset;
-        if (type == tex::resourceType) {
-            bytes = tex::ps4_header(bytes);
-            fb::Guid chunk;
-            std::memcpy(chunk.bytes.data(), bytes.data() + 0x28, 16);
-            if (whole.contains({p.mod, chunk})) bytes[0x1f] = bytes[0x20] = std::byte{0};
-            tex::set_meta_flags(copy.resourceMeta, bytes);
-            ++textures;
-        }
-        file = store_copy(p, bytes, copy);
+        auto copy = std::move(made.asset);
+        file = put_made(p, made, copy);
+        if (made.texture) ++textures;
         asset = std::move(copy);
         return true;
+    };
+    const auto take_resource = [&](const Pick &p, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
+        Made made;
+        make_resource(p, made);
+        return put_resource(p, made, asset, file);
     };
 
     // A mod's own superbundle (a map's level): written whole as a new TOC of the patch, which the PC merge keeps as the
@@ -1262,13 +1381,19 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 check_files(region, manifest);
                 const auto at = first_file(region);
                 const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
-                for (std::size_t k = 0; k < ne; ++k) {
-                    if (!region.files[at + k].location.patch) want_ebx.insert(std::hash<std::string>{}(lower(manifest.ebx[k].name)));
-                    else try {
-                        own_guids.insert(fb::ebx::read_file_guid(fb::decode_cas(mod.store.read(region.files[at + k]))));
-                    } catch (const std::exception &) {
-                    }
-                }
+                const auto patch = [&](std::size_t k) { return region.files[at + k].location.patch; };
+                in_order(
+                    ne, [&](std::size_t k) { return patch(k) ? chunk_cost(region.files[at + k]) : 0; },
+                    [&](std::size_t k, Made &out) {
+                        if (patch(k)) try {
+                            out.guid = fb::ebx::read_file_guid(fb::decode_cas(mod.store.read(region.files[at + k])));
+                        } catch (const std::exception &) {
+                        }
+                    },
+                    [&](std::size_t k, Made &made) {
+                        if (!patch(k)) want_ebx.insert(std::hash<std::string>{}(lower(manifest.ebx[k].name)));
+                        else if (made.guid) own_guids.insert(*made.guid);
+                    });
                 for (std::size_t k = 0; k < nr; ++k) {
                     const auto &file = region.files[at + ne + k];
                     const auto &asset = manifest.resources[k];
@@ -1324,54 +1449,70 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
                 fb::BinaryBundle out_manifest;
                 std::vector<fb::BundleFileInfo> E, R, C;
-                for (std::size_t k = 0; k < ne; ++k) {
-                    const auto &file = region.files[at + k];
-                    auto &asset = manifest.ebx[k];
-                    if (file.location.patch) {
-                        try {
-                            const auto bytes = repaired(fb::decode_cas(mod.store.read(file)), asset.name);
-                            fb::BundleAsset copy{fb::AssetKind::ebx, asset.name};
-                            E.push_back(store_copy({m, {}, file, k, {}}, bytes, copy));
+                const auto patch = [&](std::size_t k) { return region.files[at + k].location.patch; };
+                in_order(
+                    ne, [&](std::size_t k) { return patch(k) ? chunk_cost(region.files[at + k]) : 0; },
+                    [&](std::size_t k, Made &out) {
+                        if (patch(k)) make_ebx(mod.store, region.files[at + k], out);
+                    },
+                    [&](std::size_t k, Made &made) {
+                        const auto &file = region.files[at + k];
+                        auto &asset = manifest.ebx[k];
+                        if (file.location.patch) {
+                            try {
+                                if (!made.error.empty()) throw std::runtime_error(made.error);
+                                if (made.repaired)
+                                    mm::log("OrbiSkate: modmerge: %s: %zu type references on another fixup's slot removed",
+                                            asset.name.c_str(), made.repaired);
+                                fb::BundleAsset copy{fb::AssetKind::ebx, asset.name};
+                                E.push_back(put_made({m, {}, file, k, {}}, made, copy));
+                                out_manifest.ebx.push_back(std::move(copy));
+                                ++mine.ebx;
+                            } catch (const std::exception &e) {
+                                mm::log("OrbiSkate: modmerge: %s: EBX %s: %.160s, left out", mod.name.c_str(), asset.name.c_str(),
+                                        e.what());
+                            }
+                        } else if (const auto f = base_ebx.find(std::hash<std::string>{}(lower(asset.name))); f != base_ebx.end()) {
+                            auto copy = f->second.asset;
+                            copy.name = std::move(asset.name);
+                            E.push_back(f->second.file);
                             out_manifest.ebx.push_back(std::move(copy));
-                            ++mine.ebx;
-                        } catch (const std::exception &e) {
-                            mm::log("OrbiSkate: modmerge: %s: EBX %s: %.160s, left out", mod.name.c_str(), asset.name.c_str(), e.what());
-                        }
-                    } else if (const auto f = base_ebx.find(std::hash<std::string>{}(lower(asset.name))); f != base_ebx.end()) {
-                        auto copy = f->second.asset;
-                        copy.name = std::move(asset.name);
-                        E.push_back(f->second.file);
-                        out_manifest.ebx.push_back(std::move(copy));
-                        ++theirs.ebx;
-                    } else
-                        ++lost.ebx;
-                }
+                            ++theirs.ebx;
+                        } else
+                            ++lost.ebx;
+                    });
                 std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
-                for (std::size_t k = 0; k < nr; ++k) {
-                    const auto &file = region.files[at + ne + k];
-                    auto &asset = manifest.resources[k];
-                    if (file.location.patch) {
-                        try {
-                            fb::BundleAsset copy;
-                            fb::BundleFileInfo stored;
-                            if (!take_resource({m, asset, file, k, {}}, copy, stored)) continue;
-                            R.push_back(stored);
+                const auto res_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + k]; };
+                in_order(
+                    nr, [&](std::size_t k) { return res_file(k).location.patch ? chunk_cost(res_file(k)) : 0; },
+                    [&](std::size_t k, Made &out) {
+                        if (res_file(k).location.patch) make_resource({m, manifest.resources[k], res_file(k), k, {}}, out);
+                    },
+                    [&](std::size_t k, Made &made) {
+                        const auto &file = res_file(k);
+                        auto &asset = manifest.resources[k];
+                        if (file.location.patch) {
+                            try {
+                                fb::BundleAsset copy;
+                                fb::BundleFileInfo stored;
+                                if (!put_resource({m, asset, file, k, {}}, made, copy, stored)) return;
+                                R.push_back(stored);
+                                out_manifest.resources.push_back(std::move(copy));
+                                ++mine.resources;
+                            } catch (const std::exception &e) {
+                                mm::log("OrbiSkate: modmerge: %s: resource %s: %.160s, left out", mod.name.c_str(),
+                                        asset.name.c_str(), e.what());
+                            }
+                        } else if (const auto f = base_res.find(std::hash<std::string>{}(lower(asset.name))); f != base_res.end()) {
+                            auto copy = f->second.asset;
+                            copy.name = std::move(asset.name);
+                            R.push_back(f->second.file);
                             out_manifest.resources.push_back(std::move(copy));
-                            ++mine.resources;
-                        } catch (const std::exception &e) {
-                            mm::log("OrbiSkate: modmerge: %s: resource %s: %.160s, left out", mod.name.c_str(), asset.name.c_str(),
-                                    e.what());
-                        }
-                    } else if (const auto f = base_res.find(std::hash<std::string>{}(lower(asset.name))); f != base_res.end()) {
-                        auto copy = f->second.asset;
-                        copy.name = std::move(asset.name);
-                        R.push_back(f->second.file);
-                        out_manifest.resources.push_back(std::move(copy));
-                        if (f->second.texture) ps4_textures.push_back(f->second.chunk);
-                        ++theirs.resources;
-                    } else
-                        ++lost.resources;
-                }
+                            if (f->second.texture) ps4_textures.push_back(f->second.chunk);
+                            ++theirs.resources;
+                        } else
+                            ++lost.resources;
+                    });
                 // Chunks, and their chunkMetadata entries (one per chunk, in the same order).
                 ndb::Node meta, out_meta = meta_root;
                 if (!manifest.chunkMetadata.empty()) {
@@ -1384,44 +1525,44 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 } else if (!manifest.chunks.empty())
                     throw std::runtime_error("bundle " + b.name + " has chunks and no chunkMetadata");
                 std::set<fb::Guid> have;
-                for (std::size_t k = 0; k < manifest.chunks.size(); ++k) {
-                    const auto &file = region.files[at + ne + nr + k];
-                    const auto &g = manifest.chunks[k].guid;
-                    if (file.location.patch) {
-                        try {
-                            const Pick p{m, manifest.chunks[k], file, k, {}};
-                            auto asset = p.asset;
-                            auto entry = std::move(meta.children[k]); // each entry is used once
-                            Bytes bytes;
-                            if (const auto w = whole.find({m, g}); w != whole.end()) {
-                                bytes = fb::decode_cas(mod.store.read({w->second.location, w->second.offset, w->second.size}));
-                                bytes = ps4_chunk(p, std::move(bytes), 0, &asset);
-                                auto *e = entry.field("meta");
-                                if (auto *mip = e ? e->field("firstMip") : nullptr) mip->owned.assign(4, 0);
-                            } else {
-                                bytes = fb::decode_cas(mod.store.read(file));
-                                bytes = ps4_chunk(p, std::move(bytes), p.asset.logicalOffset, &asset);
+                const auto chunk_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + nr + k]; };
+                in_order(
+                    manifest.chunks.size(), [&](std::size_t k) { return chunk_file(k).location.patch ? chunk_cost(chunk_file(k)) : 0; },
+                    [&](std::size_t k, Made &out) {
+                        if (chunk_file(k).location.patch) make_chunk({m, manifest.chunks[k], chunk_file(k), k, {}}, false, out);
+                    },
+                    [&](std::size_t k, Made &made) {
+                        const auto &file = chunk_file(k);
+                        const auto &g = manifest.chunks[k].guid;
+                        if (file.location.patch) {
+                            try {
+                                const Pick p{m, manifest.chunks[k], file, k, {}};
+                                auto entry = std::move(meta.children[k]); // each entry is used once
+                                auto asset = std::move(made.asset);
+                                C.push_back(put_made(p, made, asset));
+                                if (made.whole) {
+                                    auto *e = entry.field("meta");
+                                    if (auto *mip = e ? e->field("firstMip") : nullptr) mip->owned.assign(4, 0);
+                                }
+                                out_manifest.chunks.push_back(std::move(asset));
+                                out_meta.children.push_back(std::move(entry));
+                                have.insert(g);
+                                ++mine.chunks;
+                            } catch (const std::exception &e) {
+                                mm::log("OrbiSkate: modmerge: %s: chunk %s: %.160s, left out", mod.name.c_str(), g.string().c_str(),
+                                        e.what());
                             }
-                            C.push_back(store_copy(p, bytes, asset));
-                            out_manifest.chunks.push_back(std::move(asset));
-                            out_meta.children.push_back(std::move(entry));
-                            have.insert(g);
-                            ++mine.chunks;
-                        } catch (const std::exception &e) {
-                            mm::log("OrbiSkate: modmerge: %s: chunk %s: %.160s, left out", mod.name.c_str(), g.string().c_str(),
-                                    e.what());
+                            return;
                         }
-                        continue;
-                    }
-                    if (const auto f = base_chunks.find(g); f != base_chunks.end()) {
-                        if (!have.insert(g).second) continue;
-                        C.push_back(f->second.file);
-                        out_manifest.chunks.push_back(f->second.asset);
-                        out_meta.children.push_back(f->second.entry);
-                        ++theirs.chunks;
-                    } else if (!base_toc.contains(g)) // a TOC chunk on PS4 only: the TOC gets it below
-                        ++lost.chunks;
-                }
+                        if (const auto f = base_chunks.find(g); f != base_chunks.end()) {
+                            if (!have.insert(g).second) return;
+                            C.push_back(f->second.file);
+                            out_manifest.chunks.push_back(f->second.asset);
+                            out_meta.children.push_back(f->second.entry);
+                            ++theirs.chunks;
+                        } else if (!base_toc.contains(g)) // a TOC chunk on PS4 only: the TOC gets it below
+                            ++lost.chunks;
+                    });
                 for (const auto &g : ps4_textures)
                     if (const auto f = base_chunks.find(g); f != base_chunks.end() && have.insert(g).second) {
                         C.push_back(f->second.file);
@@ -1455,25 +1596,32 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             // Its own chunks (a texture's whole data), and the game's it lists as the PS4 game has them.
             std::vector<fb::TocChunk> chunks;
             std::set<fb::Guid> seen;
-            for (const auto &c : toc.chunks) {
-                if (c.removed || !seen.insert(c.guid).second) continue;
-                if (!c.location.patch) {
-                    if (const auto f = base_toc.find(c.guid); f != base_toc.end()) chunks.push_back(f->second), ++theirs.toc_chunks;
-                    else ++lost.toc_chunks;
-                    continue;
-                }
-                try {
-                    const Pick p{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
-                    auto bytes = fb::decode_cas(mod.store.read(p.file)); // the read freed before the conversion
-                    bytes = ps4_chunk(p, std::move(bytes), 0, nullptr);
-                    const auto file = archive_for(c.location.installChunk, Archive::cas_size(bytes.size())).put_cas(bytes);
-                    chunks.push_back({c.guid, file.location, file.offset, file.size, false});
-                    ++mine.toc_chunks;
-                } catch (const std::exception &e) {
-                    mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", mod.name.c_str(), c.guid.string().c_str(),
-                            e.what());
-                }
-            }
+            const auto toc_pick = [&](const fb::TocChunk &c) {
+                return Pick{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
+            };
+            in_order(
+                toc.chunks.size(),
+                [&](std::size_t k) { return !toc.chunks[k].removed && toc.chunks[k].location.patch ? chunk_cost(toc_pick(toc.chunks[k]).file) : 0; },
+                [&](std::size_t k, Made &out) {
+                    if (!toc.chunks[k].removed && toc.chunks[k].location.patch) make_chunk(toc_pick(toc.chunks[k]), true, out);
+                },
+                [&](std::size_t k, Made &made) {
+                    const auto &c = toc.chunks[k];
+                    if (c.removed || !seen.insert(c.guid).second) return;
+                    if (!c.location.patch) {
+                        if (const auto f = base_toc.find(c.guid); f != base_toc.end()) chunks.push_back(f->second), ++theirs.toc_chunks;
+                        else ++lost.toc_chunks;
+                        return;
+                    }
+                    try {
+                        const auto file = put_made_toc(c, made);
+                        chunks.push_back({c.guid, file.location, file.offset, file.size, false});
+                        ++mine.toc_chunks;
+                    } catch (const std::exception &e) {
+                        mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", mod.name.c_str(), c.guid.string().c_str(),
+                                e.what());
+                    }
+                });
             for (const auto &[g, c] : base_toc) // the chunks of the PS4 textures taken
                 if (seen.insert(g).second) chunks.push_back(c), ++theirs.toc_chunks;
 
@@ -1689,21 +1837,14 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         return found->second.children[p.index];
                     };
                     std::size_t chunk_done = 0;
-                    const auto take_chunk = [&](const Pick &p, std::size_t k) {
-                        auto asset = p.asset;
+                    const auto take_chunk = [&](const Pick &p, std::size_t k, Made &made) {
                         auto entry = entry_of(p);
-                        Bytes bytes;
-                        if (const auto w = whole.find({p.mod, p.asset.guid}); w != whole.end()) {
-                            const fb::BundleFileInfo all{w->second.location, w->second.offset, w->second.size};
-                            bytes = fb::decode_cas(list[p.mod]->store.read(all)); // the read freed before the conversion
-                            bytes = ps4_chunk(p, std::move(bytes), 0, &asset);
+                        auto asset = std::move(made.asset);
+                        const auto file = put_made(p, made, asset);
+                        if (made.whole) {
                             auto *m = entry.field("meta");
                             if (auto *mip = m ? m->field("firstMip") : nullptr) mip->owned.assign(4, 0);
-                        } else {
-                            bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
-                            bytes = ps4_chunk(p, std::move(bytes), p.asset.logicalOffset, &asset);
                         }
-                        const auto file = store_copy(p, bytes, asset);
                         if (k < C.size()) {
                             C[k] = file;
                             t.manifest.chunks[k] = std::move(asset);
@@ -1716,22 +1857,24 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         }
                         ++chunk_done;
                     };
-                    for (const auto &[k, p] : t.chunks) {
-                        try {
-                            take_chunk(p, k);
-                        } catch (const std::exception &e) {
-                            mm::log("OrbiSkate: modmerge: %s: chunk %s: %.160s, left as the game has it",
-                                    list[p.mod]->name.c_str(), p.asset.guid.string().c_str(), e.what());
-                        }
-                    }
-                    for (const auto &p : t.added_chunks) {
-                        try {
-                            take_chunk(p, C.size());
-                        } catch (const std::exception &e) {
-                            mm::log("OrbiSkate: modmerge: %s: added chunk %s: %.160s, left out", list[p.mod]->name.c_str(),
-                                    p.asset.guid.string().c_str(), e.what());
-                        }
-                    }
+                    // The mods' chunks in place of the game's (base index), then the ones they add (no index).
+                    constexpr auto added = std::numeric_limits<std::size_t>::max();
+                    std::vector<std::pair<std::size_t, const Pick *>> jobs;
+                    for (const auto &[k, p] : t.chunks) jobs.emplace_back(k, &p);
+                    for (const auto &p : t.added_chunks) jobs.emplace_back(added, &p);
+                    in_order(
+                        jobs.size(), [&](std::size_t i) { return chunk_cost(jobs[i].second->file); },
+                        [&](std::size_t i, Made &out) { make_chunk(*jobs[i].second, false, out); },
+                        [&](std::size_t i, Made &made) {
+                            const auto &[k, p] = jobs[i];
+                            try {
+                                take_chunk(*p, k == added ? C.size() : k, made);
+                            } catch (const std::exception &e) {
+                                mm::log(k == added ? "OrbiSkate: modmerge: %s: added chunk %s: %.160s, left out"
+                                                   : "OrbiSkate: modmerge: %s: chunk %s: %.160s, left as the game has it",
+                                        list[p->mod]->name.c_str(), p->asset.guid.string().c_str(), e.what());
+                            }
+                        });
                     if (chunk_done) {
                         const auto written = ndb::write(meta);
                         t.manifest.chunkMetadata.assign(reinterpret_cast<const std::byte *>(written.data()),
@@ -1764,19 +1907,23 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     for (auto &[rel, chunks] : toc_chunks) {
         std::vector<fb::TocChunk> put;
         std::set<fb::Guid> seen;
-        for (const auto &[m, c] : chunks) {
-            if (!seen.insert(c.guid).second) continue;
-            try {
-                const Pick p{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
-                auto bytes = fb::decode_cas(list[m]->store.read(p.file)); // the read freed before the conversion
-                bytes = ps4_chunk(p, std::move(bytes), 0, nullptr);
-                const auto file = archive_for(c.location.installChunk, Archive::cas_size(bytes.size())).put_cas(bytes);
-                put.push_back({c.guid, file.location, file.offset, file.size, false});
-            } catch (const std::exception &e) {
-                mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", list[m]->name.c_str(),
-                        c.guid.string().c_str(), e.what());
-            }
-        }
+        const auto pick = [&](std::size_t k) {
+            const auto &[m, c] = chunks[k];
+            return Pick{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
+        };
+        in_order(
+            chunks.size(), [&](std::size_t k) { return chunk_cost(pick(k).file); }, [&](std::size_t k, Made &out) { make_chunk(pick(k), true, out); },
+            [&](std::size_t k, Made &made) {
+                const auto &[m, c] = chunks[k];
+                if (!seen.insert(c.guid).second) return;
+                try {
+                    const auto file = put_made_toc(c, made);
+                    put.push_back({c.guid, file.location, file.offset, file.size, false});
+                } catch (const std::exception &e) {
+                    mm::log("OrbiSkate: modmerge: %s: TOC chunk %s: %.160s, left out", list[m]->name.c_str(),
+                            c.guid.string().c_str(), e.what());
+                }
+            });
         if (put.empty()) continue;
         fb::set_toc_chunks(toc_bytes[rel], put);
         toc_added += put.size();

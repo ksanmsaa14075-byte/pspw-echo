@@ -29,7 +29,7 @@ std::atomic<char *> g_base{nullptr};
 
 // Big blocks (a texture's whole data) get a flexible mapping of their own, given back when freed: in the mspace they
 // failed beside 29 MiB in use (a 13.6 MB texture, std::bad_alloc with a 74 MiB peak in 96, 2026-11-22).
-constexpr size_t kBigBlock = 4u << 20, kPage = 16u << 10, kBigSlots = 32;
+constexpr size_t kBigBlock = 4u << 20, kPage = 16u << 10, kBigSlots = 96; // 6 merge threads, a few each
 struct Big {
     void *p;
     size_t len;
@@ -41,6 +41,22 @@ struct BigLock {
     BigLock() { while (g_big_lock.test_and_set(std::memory_order_acquire)) {} }
     ~BigLock() { g_big_lock.clear(std::memory_order_release); }
 };
+
+// The merge's workers (mm::parallel) allocate at once: the mspace is created with flag 0 and its locking is not known, so
+// it is taken under a lock of its own.
+std::atomic_flag g_msp_lock = ATOMIC_FLAG_INIT;
+struct MspLock {
+    MspLock() { while (g_msp_lock.test_and_set(std::memory_order_acquire)) {} }
+    ~MspLock() { g_msp_lock.clear(std::memory_order_release); }
+};
+void *msp_malloc(void *m, size_t n) {
+    MspLock lock;
+    return sceLibcMspaceMalloc(m, n);
+}
+void msp_free(void *m, void *p) {
+    MspLock lock;
+    sceLibcMspaceFree(m, p);
+}
 
 void *map_big(size_t n) {
     const size_t len = (n + kPage - 1) & ~(kPage - 1);
@@ -115,7 +131,7 @@ void *allocate(size_t n) {
     if (n >= kBigBlock && g_msp.load(std::memory_order_acquire))
         if (void *p = map_big(n)) return p;
     if (void *m = g_msp.load(std::memory_order_acquire)) {
-        if (void *p = sceLibcMspaceMalloc(m, n)) return p;
+        if (void *p = msp_malloc(m, n)) return p;
         if (void *p = extra_malloc(n)) return p;
     }
     return std::malloc(n);
@@ -125,7 +141,7 @@ void release(void *p) {
     if (!p) return;
     char *base = g_base.load(std::memory_order_acquire);
     if (base && static_cast<char *>(p) >= base && static_cast<char *>(p) < base + kHeapSize)
-        sceLibcMspaceFree(g_msp.load(std::memory_order_relaxed), p);
+        msp_free(g_msp.load(std::memory_order_relaxed), p);
     else if (!unmap_big(p) && !extra_free(p))
         std::free(p);
 }

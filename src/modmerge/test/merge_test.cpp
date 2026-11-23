@@ -24,7 +24,9 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <chrono>
 #include <mutex>
+#include <thread>
 #include <unistd.h>
 #include <stdexcept>
 
@@ -79,6 +81,17 @@ void mm::log(const char *fmt, ...) {
     std::vprintf(fmt, a);
     va_end(a);
     std::putchar('\n');
+}
+
+void mm::parallel(std::size_t n, const std::function<void(std::size_t)> &fn) {
+    std::atomic<std::size_t> next{0};
+    const auto loop = [&] {
+        for (std::size_t i; (i = next.fetch_add(1)) < n;) fn(i);
+    };
+    std::vector<std::thread> more;
+    for (std::size_t t = 0; t < 5 && t + 1 < n; ++t) more.emplace_back(loop);
+    loop();
+    for (auto &t : more) t.join();
 }
 
 std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offset, std::uint64_t size) {
@@ -253,6 +266,17 @@ int main(int argc, char **argv) {
     const unsigned char want[20]{0xa9, 0x99, 0x3e, 0x36, 0x47, 0x06, 0x81, 0x6a, 0xba, 0x3e,
                                  0x25, 0x71, 0x78, 0x50, 0xc2, 0x6c, 0x9c, 0xd0, 0xd8, 0x9d};
     if (std::memcmp(d.bytes.data(), want, 20)) return std::puts("sha1 wrong"), 1;
+    // Padding edges (one or two tail blocks): first 4 bytes of hashlib.sha1(bytes(i % 251 for i in range(n))).
+    const std::pair<std::size_t, std::uint32_t> edges[]{{55, 0x8ae2d467}, {56, 0x636e2ec6}, {63, 0x6d942da0}, {64, 0xc6138d51},
+                                                        {119, 0x41c89d06}, {120, 0xd3dbd653}, {1000, 0xc9c960a0}};
+    for (const auto &[n, top] : edges) {
+        std::vector<std::byte> v(n);
+        for (std::size_t i = 0; i < n; ++i) v[i] = static_cast<std::byte>(i % 251);
+        const auto h = mm::vfs::sha1(v);
+        std::uint32_t got = 0;
+        for (int i = 0; i < 4; ++i) got = got << 8 | std::to_integer<std::uint32_t>(h.bytes[i]);
+        if (got != top) return std::printf("sha1 wrong at %zu bytes\n", n), 1;
+    }
     g_mirror = fs::absolute(argv[1]).lexically_normal().string();
     if (!g_mirror.empty() && g_mirror.back() == '/') g_mirror.pop_back();
     g_ftp = std::string("ftp://") + argv[3] + ":2121";
@@ -261,7 +285,9 @@ int main(int argc, char **argv) {
     fb::set_oodle_decompress(ooz);
     try {
         std::printf("stamp %s\n", mm::vfs::stamp(g_mirror, "host").c_str());
+        const auto t0 = std::chrono::steady_clock::now();
         if (!mm::vfs::merge(argc > 4 ? argv[4] : "/app0/Data", g_mirror, argv[2])) return std::puts("nothing merged"), 0;
+        std::printf("merge in %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         return check(argv[2]) != 0;
     } catch (const std::exception &e) {
         std::printf("merge failed: %s\n", e.what());
