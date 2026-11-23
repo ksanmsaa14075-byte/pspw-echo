@@ -1466,6 +1466,11 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             // Its bundles, as the PS4 game reads them.
             Counts mine, theirs, lost;
             std::vector<fb::TocBundle> bundles;
+            // A bundle chunk made whole from its source (a streaming texture's TOC chunk, or a chunk from offset 0): the
+            // source and where it went. Its TOC chunk, the same bytes, points there instead of being made and written again
+            // (Skate3Improved: 39817 TOC chunks, 593 s on the console after its bundles, 2026-11-23).
+            std::map<fb::Guid, std::pair<fb::BundleFileInfo, fb::BundleFileInfo>> shared;
+            std::size_t reused = 0;
             for (const auto &b : toc.bundles) {
                 auto region = fb::read_bundle_region(b.region);
                 auto manifest = region_manifest(region, mod.store);
@@ -1567,6 +1572,11 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                 auto asset = std::move(made.asset);
                                 C.push_back(put_made(p, made, asset));
                                 if (made.whole) {
+                                    const auto &w = whole.at({m, g});
+                                    shared.emplace(g, std::pair{fb::BundleFileInfo{w.location, w.offset, w.size}, C.back()});
+                                } else if (p.asset.logicalOffset == 0)
+                                    shared.emplace(g, std::pair{file, C.back()});
+                                if (made.whole) {
                                     auto *e = entry.field("meta");
                                     if (auto *mip = e ? e->field("firstMip") : nullptr) mip->owned.assign(4, 0);
                                 }
@@ -1625,11 +1635,18 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             const auto toc_pick = [&](const fb::TocChunk &c) {
                 return Pick{m, {fb::AssetKind::chunk, {}, {}, c.guid}, {c.location, c.offset, c.size}, 0, {}};
             };
+            const auto shared_of = [&](const fb::TocChunk &c) -> const fb::BundleFileInfo * {
+                const auto s = shared.find(c.guid);
+                if (s == shared.end()) return nullptr;
+                const auto &[from, to] = s->second;
+                return from.location == c.location && from.offset == c.offset && from.size == c.size ? &to : nullptr;
+            };
+            const auto to_make = [&](const fb::TocChunk &c) { return !c.removed && c.location.patch && !shared_of(c); };
             in_order(
                 toc.chunks.size(),
-                [&](std::size_t k) { return !toc.chunks[k].removed && toc.chunks[k].location.patch ? chunk_cost(toc_pick(toc.chunks[k]).file) : 0; },
+                [&](std::size_t k) { return to_make(toc.chunks[k]) ? chunk_cost(toc_pick(toc.chunks[k]).file) : 0; },
                 [&](std::size_t k, Made &out) {
-                    if (!toc.chunks[k].removed && toc.chunks[k].location.patch) make_chunk(toc_pick(toc.chunks[k]), true, out);
+                    if (to_make(toc.chunks[k])) make_chunk(toc_pick(toc.chunks[k]), true, out);
                 },
                 [&](std::size_t k, Made &made) {
                     const auto &c = toc.chunks[k];
@@ -1637,6 +1654,11 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     if (!c.location.patch) {
                         if (const auto f = base_toc.find(c.guid); f != base_toc.end()) chunks.push_back(f->second), ++theirs.toc_chunks;
                         else ++lost.toc_chunks;
+                        return;
+                    }
+                    if (const auto *to = shared_of(c)) {
+                        chunks.push_back({c.guid, to->location, to->offset, to->size, false});
+                        ++mine.toc_chunks, ++reused;
                         return;
                     }
                     try {
@@ -1664,9 +1686,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             added.insert(own_guids.begin(), own_guids.end());
             registered.emplace_back(sb, install_chunk_of(mod.layout.root, stem));
             mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %zu bundles; its own %zu EBX, %zu resources, %zu chunks "
-                    "and %zu TOC chunks; the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
+                    "and %zu TOC chunks (%zu of them its bundle chunks'); the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
                     "PS4): %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; done at %.1f s", mod.name.c_str(), sb.c_str(),
-                    mine.bundles, mine.ebx, mine.resources, mine.chunks, mine.toc_chunks, theirs.ebx, theirs.resources,
+                    mine.bundles, mine.ebx, mine.resources, mine.chunks, mine.toc_chunks, reused, theirs.ebx, theirs.resources,
                     theirs.chunks, theirs.toc_chunks, lost.ebx, lost.resources, lost.chunks, lost.toc_chunks, secs());
         } catch (const NeedsRestart &) {
             throw;
