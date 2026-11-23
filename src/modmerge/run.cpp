@@ -334,6 +334,11 @@ void run() {
             }
             return;
         }
+        for (const auto &name : enabled_mods())
+            if (mm::vfs::music_mod(root + "/" + name)) {
+                notify("Music mod ignored\nMakes the game crash");
+                break;
+            }
         const auto stamp = mm::vfs::stamp(root, kStampVersion);
         const auto last = read_text(stamp_file);
         if (last == "none\n" + stamp || (last == "patch\n" + stamp && mm::file_exists(patch + "/layout.toc"))) {

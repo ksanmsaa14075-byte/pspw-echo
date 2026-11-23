@@ -835,6 +835,10 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
 } // namespace gix
 } // namespace
 
+bool music_mod(const std::string &dir) {
+    return file_exists(dir + "/reskate-music.json") && !package_dir(dir).empty();
+}
+
 // --- SHA-1 (FIPS 180-4) ------------------------------------------------------------------------------------------
 // Every stored asset of the patch goes through it: full blocks are read in place, only the tail is copied and padded.
 namespace {
@@ -918,6 +922,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     };
     std::vector<std::unique_ptr<Mod>> list;
     for (const auto &name : enabled_mods(read_text(mods + "/mods.json"))) {
+        if (music_mod(mods + "/" + name)) {
+            mm::log("OrbiSkate: modmerge: mod %s: a music mod, its PC sounds crash the game, left out", name.c_str());
+            continue;
+        }
         const auto pkg = package_dir(mods + "/" + name);
         std::string win32;
         std::error_code ec;
