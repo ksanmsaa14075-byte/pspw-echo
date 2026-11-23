@@ -710,19 +710,14 @@ using ui::BLUE; using ui::CARD; using ui::CARD_A; using ui::CARD_GREY; using ui:
 using ui::LINE; using ui::LINE_A; using ui::MUTED; using ui::S;
 const Color kChosen = {28, 38, 52}, kBody = {196, 201, 210};
 
-// Default PS4 status of a package from its Thunderstore categories (notes/re/mods_pc_ps4_compat.md). Every
-// package is built for the PC's Win32 data: nothing in it loads on PS4 before the plugin's merge converts it.
+// "PC ONLY" for a package of PC code (Thunderstore categories, notes/re/mods_pc_ps4_compat.md), nullptr otherwise: the
+// plugin's merge converts every data mod, maps too.
 const char *compat(const Entry &e, Color &c) {
     c = DANGER;
     for (auto &k : e.cats)
         if (k == "Plugins" || k == "Tools" || k == "Camera Mods")
             return "PC ONLY";
-    c = WARN;
-    for (auto &k : e.cats)
-        if (k == "Maps")
-            return "NOT ON PS4 YET";
-    c = MUTED;
-    return "NEEDS PS4 CONVERSION";
+    return nullptr;
 }
 
 // browse_page() row: tick box and icon at the left, name and "by owner" over two lines of description and a caption,
@@ -772,7 +767,7 @@ void draw_row(const Entry &e, int x, int y, int w, int h, bool chosen) {
                       " downloads  /  " + date10(e.date_updated);
     const int cy = y + h - cf.size - S(10), cw = gfx::text_width(cf, cap);
     gfx::text_top(cf, tx, cy, cap, MUTED, limit - tx);
-    if (tx + cw + S(20) + gfx::text_width(cf, ps4) < limit)
+    if (ps4 && tx + cw + S(20) + gfx::text_width(cf, ps4) < limit)
         gfx::text_top(cf, tx + cw + S(20), cy, ps4, cc);
 }
 
@@ -956,7 +951,7 @@ void draw_overview() {
     fact("CATEGORIES", cats);
     Color cc;
     const char *ps4 = compat(*e, cc);
-    fact("ON PS4", ps4, cc);
+    if (ps4) fact("ON PS4", ps4, cc);
     std::string needs;
     for (auto &d : v.deps) {
         std::string f = mods::dep_folder(d);
