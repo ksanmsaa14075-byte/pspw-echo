@@ -66,12 +66,58 @@ bool unmap_big(void *p) {
     return false;
 }
 
+// Overflow arenas, mapped when the heap is full and given back by mm_heap_trim once empty: a big custom map peaked past
+// the 96 MiB with what the other mods' merge left in use (Skate3Improved, std::bad_alloc, 2026-11-23), and the game
+// needs that flexible memory back in a level. Each counts its live blocks, so trim knows it is empty.
+constexpr size_t kExtraSize = 64u << 20, kExtraSlots = 2;
+struct Extra {
+    char *base;
+    void *msp;
+    size_t live;
+};
+Extra g_extra[kExtraSlots];
+
+void *extra_malloc(size_t n) {
+    BigLock lock;
+    for (auto &e : g_extra) {
+        if (!e.msp) {
+            void *base = nullptr;
+            if (sceKernelMapFlexibleMemory(&base, kExtraSize, 0x03 /* CPU read | write */, 0) != 0 || !base) return nullptr;
+            void *msp = sceLibcMspaceCreate("OrbiSkate merge+", base, kExtraSize, 0);
+            if (!msp) {
+                sceKernelMunmap(base, kExtraSize);
+                return nullptr;
+            }
+            e = {static_cast<char *>(base), msp, 0};
+            rs_log("OrbiSkate: modmerge: heap full, %zu MiB more at %p", kExtraSize >> 20, base);
+        }
+        if (void *p = sceLibcMspaceMalloc(e.msp, n)) {
+            ++e.live;
+            return p;
+        }
+    }
+    return nullptr;
+}
+
+bool extra_free(void *p) {
+    BigLock lock;
+    for (auto &e : g_extra)
+        if (e.msp && static_cast<char *>(p) >= e.base && static_cast<char *>(p) < e.base + kExtraSize) {
+            sceLibcMspaceFree(e.msp, p);
+            --e.live;
+            return true;
+        }
+    return false;
+}
+
 void *allocate(size_t n) {
     if (!n) n = 1;
     if (n >= kBigBlock && g_msp.load(std::memory_order_acquire))
         if (void *p = map_big(n)) return p;
-    if (void *m = g_msp.load(std::memory_order_acquire))
+    if (void *m = g_msp.load(std::memory_order_acquire)) {
         if (void *p = sceLibcMspaceMalloc(m, n)) return p;
+        if (void *p = extra_malloc(n)) return p;
+    }
     return std::malloc(n);
 }
 
@@ -80,7 +126,7 @@ void release(void *p) {
     char *base = g_base.load(std::memory_order_acquire);
     if (base && static_cast<char *>(p) >= base && static_cast<char *>(p) < base + kHeapSize)
         sceLibcMspaceFree(g_msp.load(std::memory_order_relaxed), p);
-    else if (!unmap_big(p))
+    else if (!unmap_big(p) && !extra_free(p))
         std::free(p);
 }
 } // namespace
@@ -104,6 +150,21 @@ extern "C" bool mm_heap_init(void) {
     g_msp.store(msp, std::memory_order_release);
     rs_log("OrbiSkate: modmerge: heap: %zu MiB at %p", kHeapSize >> 20, base);
     return true;
+}
+
+// Gives back the overflow arenas nothing uses any more. Called when the merge is done.
+extern "C" void mm_heap_trim(void) {
+    BigLock lock;
+    for (auto &e : g_extra) {
+        if (!e.msp) continue;
+        if (e.live) {
+            rs_log("OrbiSkate: modmerge: heap: %zu blocks still in the arena at %p, kept", e.live, e.base);
+            continue;
+        }
+        sceKernelMunmap(e.base, kExtraSize);
+        rs_log("OrbiSkate: modmerge: heap: arena at %p given back", e.base);
+        e = {};
+    }
 }
 
 // Same SceLibcMallocManagedSize as malloc_stats_fast: max/current system, max/current in use. False without a heap.

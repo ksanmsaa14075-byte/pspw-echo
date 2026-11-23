@@ -35,6 +35,7 @@ extern "C" int malloc_stats_fast(void *stats);
 extern "C" int sceKernelAvailableFlexibleMemorySize(unsigned long *size);
 extern "C" bool mm_heap_init(void);
 extern "C" bool mm_heap_stats(unsigned long long out[4]);
+extern "C" void mm_heap_trim(void);
 extern "C" int scePthreadAttrInit(void **attr);
 extern "C" int scePthreadAttrSetstacksize(void **attr, unsigned long size);
 extern "C" int scePthreadAttrDestroy(void **attr);
@@ -105,7 +106,7 @@ namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
 // In the stamp: bump the date part when a change to the merge changes what it writes, so the patch is merged again. Was the build
 // time, which made every build merge again (775 s with 4 maps, 2026-11-22).
-constexpr const char *kStampVersion = RS_VERSION " merge 2026-11-22.3";
+constexpr const char *kStampVersion = RS_VERSION " merge 2026-11-23.1";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -353,6 +354,7 @@ void *worker(void *arg) {
         run();
     g_merging.store(0, std::memory_order_release);
     g_notify = false;
+    mm_heap_trim();
     log_memory();
     job->done.store(true, std::memory_order_release);
     return nullptr;
