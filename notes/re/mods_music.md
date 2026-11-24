@@ -20,20 +20,28 @@ resources (2026-11-23, b2660d4 then skipped the mod).
 
 ## Stream codec
 
-Both chunks of a song carry the same EA audio header `3e 2e e0 10 15 6c 54 08 08 00`. The stream starts with an SPS
-header block `48 00 00 0e`. Read as an EAAC header word (`version:4 codec:4 ...`), codec `0xE` is multistream Opus.
+Both chunks of a song carry the same EA audio header word. The stream starts with an SPS header block `48 00 00 0e`.
 
-Eboot 1.29 strings (IDA): `NarDecoder_MultiStreamOpus` (0xa4e92f3), `NarDecoder_MultistreamOpusUncoupled`
-(0xa4e930e), `NarDecoder_Xas` (0xa4e935d), `NarDecoder_EaAtrac9` (0xa4ee856), `MultiStreamOpusDecBase mpMemory`
-(0xa4ca3fe), `EA::Audio::Core::EaLayer3Cores`. The PS4 game has the multistream Opus decoder.
+PS4 compared on 2026-11-24 (game running, FTP `app0/Data`): `audio/music/assets/hiphop_goldenera/..._ntp205_12_nwa`,
+resource in `initialinstallpackage/cas_45.cas`, its chunks `a5778d1d-3ea8-b550-b04c-9de431d61d54` (cas_43, stream)
+and `b754866f-34f0-fc93-9bb0-d59ee28f7220` (cas_44, small).
+
+- `SBle` resource: same size (1064 bytes) and the same layout, block for block (`TESD` at the same offsets). Only
+  values differ (101 bytes: id hash, sizes, chunk GUIDs, a few parameters).
+- Chunks: same container. Header word PS4 `3b 2e e0 10`, mod `3e 2e e0 10`; only the codec nibble differs.
+  EAAC codec ids (vgmstream numbering): `0xB` EA MP3 on PS4, `0xE` multistream Opus in the PC mod.
+- In both, the stream chunk = the small chunk + the stream size the `SBle` names (PS4 1636 + 4927162 = 4928798,
+  mod 8572 + 3311621 = 3320193). The mod lists its two GUIDs in the other order (small first): each size sits next to
+  its GUID, so it reads the same.
+
+Eboot 1.29 (IDA): the decoder name lookup at 0x14890e0 (hash -> name) knows `NarDecoder_EaMp3`,
+`NarDecoder_MultiStreamOpus`, `NarDecoder_MultistreamOpusUncoupled`, `NarDecoder_Pcm16Big/Little`, `NarDecoder_Xas`;
+0x14cf360 adds `NarDecoder_EaAtrac9`. `MultiStreamOpusDecBase mpMemory` (0xa4ca3fe) is the Opus decoder's
+allocation. The PS4 game has the multistream Opus decoder.
 
 ## Decision
 
 The merge takes `0xB2C465F6` resources as they are (`soundWaveType`, src/modmerge/vfs/merge.cpp), and the music mod
 is merged again.
 
-Confidence: **à vérifier**.
-- Not compared yet with a PS4 `SBle` of the same kind: the sandbox (`/mnt/sandbox/CUSA37423_000/app0/Data`) is only
-  mounted while the game runs.
-- The 25 `0xB2C465F6` of the cosmetics bundle differ between PC and PS4 (mods_pc_ps4_compat.md). If it is only the
-  codec (ATRAC9 on PS4), it is content. If the layout differs, the resource needs converting.
+Confidence: **probable** (same layout, decoder present). Not tested on the console yet.
