@@ -20,9 +20,12 @@ int music_service_probe_start(void);
 
 // Music mods (mod_music.cpp): the playlists the enabled mods declare in reskate-music.json, read once on the first call
 // (game thread). `songs` are "artist - title" ids in the mod's order. The strings live as long as the plugin.
+// Covers are "vfs:/sony_data/..." image links (notes/re/music_covers.md), 0 when the mod gives none.
 typedef struct {
     const char *id, *name; // id "mod:<mod folder>:<name>"
+    const char *art;
     const char *const *songs;
+    const char *const *song_art; // song_art[i]: songs[i]'s cover, or 0
     int song_count;
 } ModMusicPlaylist;
 int mod_music_playlists(const ModMusicPlaylist **out);

@@ -86,13 +86,15 @@ static void invoke_delegate(uint64_t value) {
 #define RS_MOST_PLACES 16384
 #define RS_SONG_PLAYLISTS 16
 #define RS_MUSIC_ART RS_ASSETS_URL "/music/" // covers mirrored from the game's CDN by pc/catalog/music.py
+// A cover is a file under RS_MUSIC_ART, or a whole link (a mod's vfs: cover, notes/re/music_covers.md).
+#define RS_ART_PREFIX(art) (strchr((art), ':') ? "" : RS_MUSIC_ART)
 #define RS_TEXT 256
 #define RS_LOCAL_PLAYLIST "OrbiSkate"
 #define RS_WAIT_TICKS 600 // the registry is waited for this many ticks, then the lists are published empty
 
 typedef struct {
     char id[RS_TEXT * 2 + 4], artist[RS_TEXT], title[RS_TEXT];
-    const char *art; // RS_MUSIC_CACHE_SONGS file, or 0
+    const char *art; // RS_MUSIC_CACHE_SONGS file, a mod's cover link, or 0
     uint16_t playlists[RS_SONG_PLAYLISTS];
     uint8_t playlist_count;
     int16_t track; // the local player's file index + 1, 0 for a game song
@@ -100,7 +102,7 @@ typedef struct {
 
 typedef struct {
     char id[RS_TEXT];
-    const char *name, *art; // RS_MUSIC_CACHE_PLAYLISTS display name and file, or 0
+    const char *name, *art; // display name and cover (RS_MUSIC_CACHE_PLAYLISTS file or a mod's link), or 0
     const char *const *order; // a mod playlist's songs in the mod's order (mod_music_playlists), or 0: sorted
     int order_count;
 } Playlist;
@@ -390,6 +392,8 @@ static void add_mod_catalog(Catalog *c) {
                 continue;
             }
             matched++;
+            if (!song->art && lists[k].song_art[s]) // the content cache's cover first, as ReSkate
+                song->art = lists[k].song_art[s];
             if (p == c->playlist_count) {
                 if (p == RS_MOST_PLAYLISTS || strlen(lists[k].id) >= RS_TEXT)
                     break;
@@ -406,6 +410,8 @@ static void add_mod_catalog(Catalog *c) {
         }
         if (p < c->playlist_count) {
             c->playlists[p].name = lists[k].name;
+            if (lists[k].art)
+                c->playlists[p].art = lists[k].art;
             c->playlists[p].order = lists[k].songs;
             c->playlists[p].order_count = lists[k].song_count;
         }
@@ -468,7 +474,7 @@ static size_t playlist_wire(Buf *out, const Catalog *c, int p) {
     uint8_t pres_data[RS_TEXT * 2 + 16];
     Buf pres = {pres_data, 0, sizeof(pres_data), 1};
     wire_string(&pres, 10, playlist->name ? playlist->name : playlist->id);
-    if (playlist->art && snprintf(url, sizeof(url), RS_MUSIC_ART "%s", playlist->art) < (int)sizeof(url))
+    if (playlist->art && snprintf(url, sizeof(url), "%s%s", RS_ART_PREFIX(playlist->art), playlist->art) < (int)sizeof(url))
         wire_string(&pres, 11, url);
     wire_number(&pres, 12, 0);
     wire_string(out, 1, c->playlists[p].id);
@@ -497,7 +503,7 @@ static size_t song_wire(Buf *out, const Song *song) {
     Buf pres = {pres_data, 0, sizeof(pres_data), 1};
     wire_string(&pres, 10, song->artist);
     wire_string(&pres, 11, song->title);
-    if (song->art && snprintf(url, sizeof(url), RS_MUSIC_ART "%s", song->art) < (int)sizeof(url))
+    if (song->art && snprintf(url, sizeof(url), "%s%s", RS_ART_PREFIX(song->art), song->art) < (int)sizeof(url))
         wire_string(&pres, 12, url);
     wire_string(out, 1, song->id);
     wire_bytes(out, 10, pres.p, pres.len);
