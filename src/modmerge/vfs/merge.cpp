@@ -317,7 +317,7 @@ constexpr std::uint32_t soundWaveType = 0xB2C465F6;
 // the PC bytecode of the game's VFX emitter graphs, which the PS4 game has not, while the emitter graphs come from the
 // PS4 game and name PS4 bytecode the map's bundles did not list: the game found no bytecode for an emitter shader and
 // faulted (bedroom and Mirage, 2026-11-24, notes/re/mods_custom_map_shaders.md).
-constexpr std::uint32_t shaderBytecodeType = 0x0E2B02F7;
+constexpr std::uint32_t shaderBytecodeType = 0x0E2B02F7, emitterGraphType = 0x78791C75;
 constexpr std::uint32_t imageSetType = 0x93AFACC3, physicsType = 0x41759364, enlightenType = 0x70C5CB3E,
                         shaderBlockDepotType = 0x73312045;
 bool taken_as_is(std::uint32_t type) {
@@ -1346,6 +1346,12 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             out.error = e.what();
         }
     };
+    // What a window counts for a bundle chunk make_chunk makes: a whole texture is decoded from its TOC chunk, all its
+    // mips (logicalOffset + logicalSize), not its bundle file's tail. Counted from that file, a window held dozens of whole
+    // textures at once and ran the merge heap out (bedroom: 3 chunks left out, std::bad_alloc, 2026-11-24).
+    const auto bundle_chunk_cost = [&](std::size_t mod, const fb::BundleAsset &a, const fb::BundleFileInfo &f) -> std::uint64_t {
+        return whole.contains({mod, a.guid}) ? std::uint64_t{a.logicalOffset} + a.logicalSize + 1 : chunk_cost(f);
+    };
     // A mod's EBX as store_copy stores it, repaired (repaired()), made off the merge thread.
     const auto make_ebx = [&](const Store &store, const fb::BundleFileInfo &file, Made &out) noexcept {
         try {
@@ -1520,6 +1526,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             auto &base_chunks = taken.chunks;
             const auto &base_toc = taken.toc;
             const auto &meta_root = taken.meta_root;
+            // The PS4 shader bytecode by the guid its name ends with (shaders/bytecode/<guid>).
+            std::map<std::string, const BaseFile *> bytecode_by_guid;
+            for (const auto &f : taken.bytecode)
+                if (const auto s = f.asset.name.rfind('/'); s != std::string::npos) bytecode_by_guid.emplace(lower(f.asset.name.substr(s + 1)), &f);
             // The PS4 copy of a game file a bundle lists: under its own name, else under its PS4 platform name, which then
             // names it in the bundle. Without it the map's terrain had no streaming tree (terrain.streamingtree_win32) and
             // the game crashed creating its terrain entity (bedroom, 2026-11-24, notes/re/mods_custom_map_terrain.md).
@@ -1601,8 +1611,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             ++lost.ebx;
                     });
                 std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
-                bool pc_bytecode = false;           // it lists shader bytecode the PS4 game has not
-                std::set<std::string> bytecode;     // the PS4 shader bytecode it takes, lower-case names
+                std::vector<fb::BundleFileInfo> graphs; // the PS4 emitter graphs it takes
+                std::set<std::string> bytecode;         // the PS4 shader bytecode it takes, lower-case names
                 const auto res_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + k]; };
                 in_order(
                     nr, [&](std::size_t k) { return res_file(k).location.patch ? chunk_cost(res_file(k)) : 0; },
@@ -1628,29 +1638,48 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
                             if (copy.resourceType == shaderBytecodeType) bytecode.insert(lower(copy.name));
+                            if (copy.resourceType == emitterGraphType) graphs.push_back(f->second.file);
                             R.push_back(f->second.file);
                             out_manifest.resources.push_back(std::move(copy));
                             if (f->second.texture) ps4_textures.push_back(f->second.chunk);
                             ++theirs.resources;
-                        } else {
-                            if (asset.resourceType == shaderBytecodeType) pc_bytecode = true;
+                        } else
                             ++lost.resources;
-                        }
                     });
-                // PC bytecode left out: the PS4 game's own, so that the PS4 emitter graphs it takes find theirs.
-                // ponytail: every PS4 bytecode (42 in BAM, a few KiB each, cas references only), not only the emitter
-                // graphs' own: read their guids from the emitter graph payloads if the bundles get too big.
-                if (pc_bytecode) {
-                    std::size_t added = 0;
-                    for (const auto &f : taken.bytecode)
-                        if (bytecode.insert(lower(f.asset.name)).second) {
-                            R.push_back(f.file);
-                            out_manifest.resources.push_back(f.asset);
-                            ++added, ++theirs.resources;
+                // The PS4 bytecode of the PS4 emitter graphs it takes, which its PC bundle names under PC guids. An emitter
+                // graph's payload holds its bytecode guids ({guid16, u32} entries, notes/re/mods_custom_map_shaders.md): it is
+                // scanned for any PS4 bytecode guid, in both byte orders. Every PS4 bytecode (15662) in each such bundle ran
+                // the merge heap out (bedroom, 2026-11-24).
+                std::size_t added = 0, blind = 0;
+                for (const auto &g : graphs) {
+                    std::size_t named = 0;
+                    try {
+                        const auto bytes = fb::decode_cas(base.read(g));
+                        for (std::size_t at = 0; at + 16 <= bytes.size(); ++at) {
+                            fb::Guid id;
+                            std::memcpy(id.bytes.data(), bytes.data() + at, 16);
+                            auto swapped = id; // the other order: string() swaps the first three fields
+                            std::reverse(swapped.bytes.begin(), swapped.bytes.begin() + 4);
+                            std::swap(swapped.bytes[4], swapped.bytes[5]), std::swap(swapped.bytes[6], swapped.bytes[7]);
+                            for (const auto *guid : {&id, &swapped}) {
+                                const auto f = bytecode_by_guid.find(guid->string());
+                                if (f == bytecode_by_guid.end()) continue;
+                                ++named;
+                                if (bytecode.insert(lower(f->second->asset.name)).second) {
+                                    R.push_back(f->second->file);
+                                    out_manifest.resources.push_back(f->second->asset);
+                                    ++added, ++theirs.resources;
+                                }
+                            }
                         }
-                    mm::log("OrbiSkate: modmerge: %s: bundle %s: its PC shader bytecode is not on PS4, %zu PS4 bytecode added",
-                            mod.name.c_str(), b.name.c_str(), added);
+                    } catch (const std::exception &e) {
+                        mm::log("OrbiSkate: modmerge: %s: bundle %s: a PS4 emitter graph: %.160s", mod.name.c_str(), b.name.c_str(), e.what());
+                    }
+                    blind += named == 0;
                 }
+                if (added || blind)
+                    mm::log("OrbiSkate: modmerge: %s: bundle %s: %zu PS4 emitter graphs, %zu PS4 bytecode added, %zu graphs naming none",
+                            mod.name.c_str(), b.name.c_str(), graphs.size(), added, blind);
                 // Chunks, and their chunkMetadata entries (one per chunk, in the same order).
                 ndb::Node meta, out_meta = meta_root;
                 if (!manifest.chunkMetadata.empty()) {
@@ -1665,7 +1694,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 std::set<fb::Guid> have;
                 const auto chunk_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + nr + k]; };
                 in_order(
-                    manifest.chunks.size(), [&](std::size_t k) { return chunk_file(k).location.patch ? chunk_cost(chunk_file(k)) : 0; },
+                    manifest.chunks.size(),
+                    [&](std::size_t k) { return chunk_file(k).location.patch ? bundle_chunk_cost(m, manifest.chunks[k], chunk_file(k)) : 0; },
                     [&](std::size_t k, Made &out) {
                         if (chunk_file(k).location.patch) make_chunk({m, manifest.chunks[k], chunk_file(k), k, {}}, false, out);
                     },
@@ -2018,7 +2048,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     for (const auto &[k, p] : t.chunks) jobs.emplace_back(k, &p);
                     for (const auto &p : t.added_chunks) jobs.emplace_back(added, &p);
                     in_order(
-                        jobs.size(), [&](std::size_t i) { return chunk_cost(jobs[i].second->file); },
+                        jobs.size(), [&](std::size_t i) { const auto &p = *jobs[i].second; return bundle_chunk_cost(p.mod, p.asset, p.file); },
                         [&](std::size_t i, Made &out) { make_chunk(*jobs[i].second, false, out); },
                         [&](std::size_t i, Made &made) {
                             const auto &[k, p] = jobs[i];

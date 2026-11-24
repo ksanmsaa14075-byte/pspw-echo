@@ -73,9 +73,66 @@ That the emitter data (`+32` of the ref) is the PS4 emitter graph resource, and 
 - A bundle of a new superbundle that lists PC bytecode the PS4 game has not gets every PS4 bytecode the index holds. Only cas references are added, nothing is copied. The BAM TOC has 42 unique bytecodes, 85 KB compressed.
 - The PS4 game itself lists the same bytecode in many bundles (306 entries for 42 bytecodes in BAM), so the same bytecode in several bundles is normal.
 
+Console result (log `t5`, stamp `.5`): the `e+0x768c9ca` crash is gone on bedroom (lu dans le log). But the whole game index holds **15662** PS4 bytecodes, not 42. Every bundle that lists PC bytecode got all 15662: vfx_global, bam_coregameassets, the map bundle, busstops, and every `effects_*` of Skate3Improved, for each map. Cost:
+- the merge heap took a 64 MiB overflow arena (`heap full`);
+- each map's TOCs grew by about 4 MiB;
+- the game loads every bytecode of the game with the map.
+
+## Narrowed (merge `2026-11-24.6`)
+
+A bundle now gets only the bytecode its PS4 emitter graphs (`0x78791C75`, taken from the PS4 game) name:
+- the merge decodes each graph's payload (150-200 bytes);
+- it scans every 16-byte window for the guid of a PS4 bytecode name (`shaders/bytecode/<guid>`), in both byte orders.
+
+This does not depend on the `{guid16, u32}` layout, which is still **déduit**. The PS4 dump shows each graph next to 1 or 2 bytecodes in its own bundle, but not always right after it.
+
+Log line: `bundle <name>: <n> PS4 emitter graphs, <k> PS4 bytecode added, <b> graphs naming none`.
+- `b` = number of graphs > 0 and the `e+0x768c9ca` crash back: the guids are not stored as-is in the payload.
+- `b` > 0 alone can be normal: a graph may have no bytecode.
+
+## Next crash: `e+0x9d224` (bedroom, log `t5`, 2.5 s after client state 13)
+
+```
+crash: signal 11 code 1 addr 0x0 rip e+0x9d224 rsi 0x0 rbx 0x3b | calls e+0x9cc4a e+0x9d5bb e+0x74641b4 ...
+```
+
+| IDA | Name | First 16 bytes | Confidence |
+|---|---|---|---|
+| `0x49CFF0` | `rs_rc2_copy_blocks` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` | probable |
+| `0x49C760` | `rs_rc2_frame_prepare` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 e4` | probable |
+
+- `rs_rc2_frame_prepare` walks the list at `[ctx+0xF8]` and calls `rs_rc2_copy_blocks` for each node (`0x49CC45`).
+- `rs_rc2_copy_blocks` walks the chunks `{ptrs, count, next}` at `obj+0x210`. It copies 32 bytes from each pointer into a linear GPU buffer (`vmovntdqa [rsi]`, `0x49D224`).
+- One pointer of a 0x3b-entry chunk is NULL. This is the per-frame render upload (`sub_78631F0`: graphicsRecorder, presentBackbuffer). It names no resource.
+
+Which object pushed the NULL block is not found: the writer of these chunks was not identified.
+
+Lead in the same log (lu dans le log):
+```
+brassy-bedroom: chunk dcf7fcad-42ed-4fc8-9d58-e47e8d072001: std::bad_alloc, left out
+brassy-bedroom: chunk 302f41b6-87c6-4635-b12b-29e26c5e4b2a: std::bad_alloc, left out
+brassy-bedroom: chunk 108db3bb-2527-41ed-adbb-a0d2ff7be5ff: std::bad_alloc, left out
+```
+- These 3 chunks are the map's own streaming textures (bedroom dump: bundle tails `logical 11010048+174776`, `0+3527188`, `2752512+43704`, with TOC chunks of 1.6 MB, 1.0 MB and 0.55 MB).
+- The merge takes them whole (`whole`, first mip 0).
+- Logs `t2` and `t3` already left out 1 or 2 of them (CS2_Nuke also left one out). The 15662 bytecodes made it worse.
+
+Cause (déduit, from the code): `in_order` sizes its window from `chunk_cost(bundle file)`, which is twice the stored tail (80 KB for `dcf7fcad`). A whole texture, however, is decoded from its TOC chunk: about 11 MB for `dcf7fcad`. One window (16 MiB of cost, 64 items) therefore held dozens of whole textures, decoded and encoded, all at once. The heap ran out.
+
+Fix: a whole texture counts `logicalOffset + logicalSize`, its decoded size (`bundle_chunk_cost`), so a big texture now has its window to itself. This applies to the bundles of a new superbundle and to the mod chunks merged into the game bundles.
+
+That the missing textures cause the `e+0x9d224` NULL is **déduit**, not shown.
+
+## To fetch next run (stamp `.6`)
+
+- Any `std::bad_alloc, left out` line: there should be none.
+- The `PS4 emitter graphs, ... PS4 bytecode added` lines: `k` small (tens), not 15662.
+- `heap full` and the peaks of the `heap after` lines.
+- The crash line, if bedroom still crashes at `e+0x9d224` with no chunk left out: then the NULL is something else, and the writer of `obj+0x210` must be found (only `0x46F890`, `0x4757D0` and `0x4BE150` write `+0x170`/`+0x210` in `0x440000`-`0x520000`).
+
 Log line: `bundle <name>: its PC shader bytecode is not on PS4, <n> PS4 bytecode added`.
 
-Confidence: **probable**, à tester sur la console.
+Confidence: **probable**. The `.5` fix was tested on the console: the crash is gone.
 
 ## To fetch next time the game runs
 
