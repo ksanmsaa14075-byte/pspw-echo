@@ -54,7 +54,7 @@ static const struct {
 #define RS_CUSTOM_LEVELS "/data/OrbiSkate/mods/patch/levels.txt"
 #define RS_CUSTOM_MAX 32
 static struct {
-    char id[65], asset[256], name[97], start[97];
+    char id[65], asset[256], name[97], start[97], mod[128]; // mod: its folder, empty in a levels.txt before 2026-11-24
 } g_custom[RS_CUSTOM_MAX];
 static volatile int g_custom_count;
 
@@ -76,6 +76,9 @@ static void read_custom_maps(void) {
             continue;
         *name++ = 0;
         *start = 0;
+        char *mod = strchr(start + 1, '\t');
+        if (mod)
+            *mod++ = 0;
         const char *leaf = strrchr(line, '/');
         // the id the session map publishes (64 characters at most): custom_<level folder>, lower case
         snprintf(g_custom[count].id, sizeof(g_custom[count].id), "custom_%s", leaf ? leaf + 1 : line);
@@ -85,6 +88,7 @@ static void read_custom_maps(void) {
         snprintf(g_custom[count].asset, sizeof(g_custom[count].asset), "%s", line);
         snprintf(g_custom[count].name, sizeof(g_custom[count].name), "%s", name);
         snprintf(g_custom[count].start, sizeof(g_custom[count].start), "%s", start + 1);
+        snprintf(g_custom[count].mod, sizeof(g_custom[count].mod), "%s", mod ? mod : "");
         rs_log("OrbiSkate: travel: custom map '%s' (%s)", g_custom[count].name, g_custom[count].asset);
         count++;
     }
@@ -502,6 +506,11 @@ const char *travel_destination_name(int index) {
     return g_custom[index - RS_MENU_DEST_COUNT].name;
 }
 
+const char *travel_destination_mod(int index) {
+    const int i = index - (int)RS_MENU_DEST_COUNT;
+    return i >= 0 && i < g_custom_count ? g_custom[i].mod : "";
+}
+
 const char *travel_destination_id(int index) {
     if (index < 0 || index >= travel_destination_count())
         return "";
@@ -538,6 +547,7 @@ int travel_destination_count(void) { return 0; }
 int travel_custom_first(void) { return 0; }
 const char *travel_destination_name(int index) { (void)index; return ""; }
 const char *travel_destination_id(int index) { (void)index; return ""; }
+const char *travel_destination_mod(int index) { (void)index; return ""; }
 int travel_queue_destination(int index) { (void)index; return 0; }
 int travel_level_index(const char *asset) { (void)asset; return -1; }
 #endif

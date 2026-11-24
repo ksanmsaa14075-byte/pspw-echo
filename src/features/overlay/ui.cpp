@@ -186,6 +186,7 @@ extern "C" int travel_destination_count(void);
 extern "C" int travel_custom_first(void);
 extern "C" const char *travel_destination_id(int index);
 extern "C" const char *travel_destination_name(int index);
+extern "C" const char *travel_destination_mod(int index);
 extern "C" int travel_queue_destination(int index);
 void overlay_menu_close(void);
 void overlay_pad_press_back(void);
@@ -398,6 +399,8 @@ static const char *const k_page_tabs1[] = {"MAPS", "WORLD", "PARKS", "PLAYER", "
 static int g_page_tab[3];
 static volatile int g_travel_dest = -1;
 static volatile uint64_t g_travel_due;
+static int g_custom_shown[5]; // the custom map tiles drawn this frame (travel destination indexes), for their pictures
+static int g_custom_shown_count;
 
 // Ui thread, every tick: the trip chosen in Mod Options > MAPS starts once the pause menu has had time to close.
 extern "C" void rs_ui_travel_tick(void) {
@@ -410,59 +413,94 @@ extern "C" void rs_ui_travel_tick(void) {
 // A map picture scaled to cover w x h (centre crop, bilinear), decoded once. R in the lowest byte, like g_page.
 #define RS_MAP_W 320
 #define RS_MAP_H 190
-// The pictures come from the game's own files (game_map_picture); else a PNG file /data/OrbiSkate/maps/<slug>.png. A custom map's mod
-// icon.png goes through the same decode, from its own path.
+// The pictures come from the game's own files (game_map_picture); else a PNG file /data/OrbiSkate/maps/<slug>.png. A custom map's
+// picture is its mod's icon.png (ReSkate Extension/Assets/map_icons.cpp), in one of 5 more slots: the custom row shows 5 at a time,
+// and slot 5 + index % 5 tells them apart.
 static const char *const k_map_slug[5] = {"isle_of_grom", "san_vansterdam", "stadium_1", "stadium_2", "super_ultra_mega_resort"};
-static void blit_map(int i, int x0, int y0) {
-    static uint32_t scaled[5][RS_MAP_W * RS_MAP_H];
-    static int state[5]; // 0 not loaded, 1 ready
-    static uint64_t tried[5];
-    static int from_game[5]; // the picture came from the game's own files (they win over a PNG file)
-    const uint64_t now = sceKernelGetProcessTime();
-    if (!from_game[i] && game_map_picture(i, scaled[i]))
-        from_game[i] = state[i] = 1;
-    if (state[i] == 0 && now - tried[i] > 2000000u) { // no picture from the game yet: a PNG file (a custom map's icon.png later)
-        tried[i] = now;
-        char path[96];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", k_map_slug[i]);
-        static unsigned char file[1 << 20];
-        FILE *f = fopen(path, "rb");
-        const size_t size = f ? fread(file, 1, sizeof(file), f) : 0;
-        if (f)
-            fclose(f);
-        int w, h, n;
-        unsigned char *rgba = size ? stbi_load_from_memory(file, (int)size, &w, &h, &n, 4) : nullptr;
-        if (rgba) {
-            const float k = fmaxf((float)RS_MAP_W / (float)w, (float)RS_MAP_H / (float)h); // cover
-            for (int y = 0; y < RS_MAP_H; y++)
-                for (int x = 0; x < RS_MAP_W; x++) {
-                    const float sx = ((float)x + .5f - RS_MAP_W * .5f) / k + (float)w * .5f - .5f;
-                    const float sy = ((float)y + .5f - RS_MAP_H * .5f) / k + (float)h * .5f - .5f;
-                    const int ix = clampi((int)floorf(sx), 0, w - 1), iy = clampi((int)floorf(sy), 0, h - 1);
-                    const int jx = clampi(ix + 1, 0, w - 1), jy = clampi(iy + 1, 0, h - 1);
-                    const float fx = fminf(fmaxf(sx - (float)ix, 0.f), 1.f), fy = fminf(fmaxf(sy - (float)iy, 0.f), 1.f);
-                    uint32_t out = 0xff000000u;
-                    for (int c = 0; c < 3; c++) {
-                        const float a = rgba[(iy * w + ix) * 4 + c] * (1 - fx) + rgba[(iy * w + jx) * 4 + c] * fx;
-                        const float b = rgba[(jy * w + ix) * 4 + c] * (1 - fx) + rgba[(jy * w + jx) * 4 + c] * fx;
-                        out |= (uint32_t)(a * (1 - fy) + b * fy + .5f) << (8 * c);
-                    }
-                    scaled[i][y * RS_MAP_W + x] = out;
-                }
-            state[i] = 1;
-            stbi_image_free(rgba);
+#define RS_MAP_SLOTS 10
+static uint32_t g_map_scaled[RS_MAP_SLOTS][RS_MAP_W * RS_MAP_H];
+static int g_map_state[RS_MAP_SLOTS]; // 0 not loaded, 1 ready
+static uint64_t g_map_tried[RS_MAP_SLOTS];
+
+// A PNG file scaled into a slot; false if it cannot be read (4 MiB at most, ReSkate's icon limit).
+static bool load_map_png(int slot, const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *file = size > 0 && size <= (4 << 20) ? (unsigned char *)malloc((size_t)size) : nullptr;
+    const bool read = file && fread(file, 1, (size_t)size, f) == (size_t)size;
+    fclose(f);
+    int w, h, n;
+    unsigned char *rgba = read ? stbi_load_from_memory(file, (int)size, &w, &h, &n, 4) : nullptr;
+    free(file);
+    if (!rgba)
+        return false;
+    const float k = fmaxf((float)RS_MAP_W / (float)w, (float)RS_MAP_H / (float)h); // cover
+    for (int y = 0; y < RS_MAP_H; y++)
+        for (int x = 0; x < RS_MAP_W; x++) {
+            const float sx = ((float)x + .5f - RS_MAP_W * .5f) / k + (float)w * .5f - .5f;
+            const float sy = ((float)y + .5f - RS_MAP_H * .5f) / k + (float)h * .5f - .5f;
+            const int ix = clampi((int)floorf(sx), 0, w - 1), iy = clampi((int)floorf(sy), 0, h - 1);
+            const int jx = clampi(ix + 1, 0, w - 1), jy = clampi(iy + 1, 0, h - 1);
+            const float fx = fminf(fmaxf(sx - (float)ix, 0.f), 1.f), fy = fminf(fmaxf(sy - (float)iy, 0.f), 1.f);
+            uint32_t out = 0xff000000u;
+            for (int c = 0; c < 3; c++) {
+                const float a = rgba[(iy * w + ix) * 4 + c] * (1 - fx) + rgba[(iy * w + jx) * 4 + c] * fx;
+                const float b = rgba[(jy * w + ix) * 4 + c] * (1 - fx) + rgba[(jy * w + jx) * 4 + c] * fx;
+                out |= (uint32_t)(a * (1 - fy) + b * fy + .5f) << (8 * c);
+            }
+            g_map_scaled[slot][y * RS_MAP_W + x] = out;
         }
-    }
-    if (state[i] != 1)
+    stbi_image_free(rgba);
+    return true;
+}
+
+// A slot's picture at x0, y0, its middle `rows` rows (a custom tile is shorter than an official one).
+static void blit_slot(int slot, int x0, int y0, int rows) {
+    if (g_map_state[slot] != 1)
         return;
-    for (int y = 0; y < RS_MAP_H; y++) {
+    const int skip = (RS_MAP_H - rows) / 2;
+    for (int y = 0; y < rows; y++) {
         const int py = y0 + y;
         if (py < 0 || py >= RS_PAGE_H)
             continue;
         for (int x = 0; x < RS_MAP_W; x++)
             if (x0 + x >= 0 && x0 + x < RS_PAGE_W)
-                g_page[py * RS_PAGE_W + x0 + x] = scaled[i][y * RS_MAP_W + x];
+                g_page[py * RS_PAGE_W + x0 + x] = g_map_scaled[slot][(skip + y) * RS_MAP_W + x];
     }
+}
+
+static void blit_map(int i, int x0, int y0) {
+    static int from_game[5]; // the picture came from the game's own files (they win over a PNG file)
+    const uint64_t now = sceKernelGetProcessTime();
+    if (!from_game[i] && game_map_picture(i, g_map_scaled[i]))
+        from_game[i] = g_map_state[i] = 1;
+    if (g_map_state[i] == 0 && now - g_map_tried[i] > 2000000u) { // no picture from the game yet: a PNG file
+        g_map_tried[i] = now;
+        char path[96];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", k_map_slug[i]);
+        if (load_map_png(i, path))
+            g_map_state[i] = 1;
+    }
+    blit_slot(i, x0, y0, RS_MAP_H);
+}
+
+// Custom map `dest` (a travel destination index): its mod's icon.png, read once per time it scrolls into view.
+static void blit_custom_map(int dest, int x0, int y0, int rows) {
+    static int key[5] = {-1, -1, -1, -1, -1};
+    const int slot = 5 + dest % 5;
+    if (key[slot - 5] != dest) {
+        key[slot - 5] = dest, g_map_state[slot] = 0;
+        const char *mod = travel_destination_mod(dest);
+        char path[192];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/mods/%s/icon.png", mod);
+        if (*mod && load_map_png(slot, path))
+            g_map_state[slot] = 1;
+    }
+    blit_slot(slot, x0, y0, rows);
 }
 
 // a + (b - a) * f / 256 per channel, opaque.
@@ -583,17 +621,20 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
         text(bold, 26.f, 40.f, 690.f, white, "CUSTOM MAPS");
         if (customs <= 0)
             text(body, 22.f, 40.f, 740.f, grey, "No custom maps found.");
-        // ponytail: name tiles only, five at a time; the mod's icon.png on the tile later (blit_map's PNG path)
+        // Five at a time, like the official row: the mod's icon.png (150 of its 190 rows, the page ends at 960) over a name band.
+        g_custom_shown_count = 0;
         for (int i = 0, first = custom_focus > 4 ? custom_focus - 4 : 0; i < 5 && first + i < customs; i++) {
             const float mx = 40.f + (float)i * 335.f;
             if (row == 1 && first + i == custom_focus) {
                 rect(mx - 6.f, 724.f, mx + 326.f, 730.f, white);
-                rect(mx - 6.f, 810.f, mx + 326.f, 816.f, white);
-                rect(mx - 6.f, 724.f, mx, 816.f, white);
-                rect(mx + 320.f, 724.f, mx + 326.f, 816.f, white);
+                rect(mx - 6.f, 920.f, mx + 326.f, 926.f, white);
+                rect(mx - 6.f, 724.f, mx, 926.f, white);
+                rect(mx + 320.f, 724.f, mx + 326.f, 926.f, white);
             }
-            rect(mx, 730.f, mx + 320.f, 810.f, dark);
-            text(bold, 22.f, mx + 12.f, 758.f, white, travel_destination_name(custom_first + first + i));
+            rect(mx, 730.f, mx + 320.f, 880.f, IM_COL32(48, 52, 58, 255));
+            rect(mx, 880.f, mx + 320.f, 920.f, dark);
+            text(bold, 22.f, mx + 12.f, 888.f, white, travel_destination_name(custom_first + first + i));
+            g_custom_shown[g_custom_shown_count++] = custom_first + first + i;
         }
     } else if (slot == 2) { // mod manager
         rect(40.f, 395.f, 495.f, 445.f, white);
@@ -631,9 +672,12 @@ extern "C" const uint32_t *rs_ui_page(int slot, int step, int online, uint32_t b
     render(ImGui::GetDrawData());
     memset(g_page + 690 * RS_PAGE_W, 0, sizeof(uint32_t) * RS_PAGE_W * (RS_PAGE_H - 690)); // nothing under the backdrop: the game's Back prompt
     g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
-    if (!native && slot == 1 && tab == 0) // the map pictures, over the grey tiles
+    if (!native && slot == 1 && tab == 0) { // the map pictures, over the grey tiles
         for (int i = 0; i < 5; i++)
             blit_map(i, 40 + i * 335, 410 - RS_PAGE_Y);
+        for (int i = 0; i < g_custom_shown_count; i++)
+            blit_custom_map(g_custom_shown[i], 40 + i * 335, 730 - RS_PAGE_Y, 150);
+    }
     return g_page;
 }
 

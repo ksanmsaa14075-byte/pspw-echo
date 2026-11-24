@@ -945,7 +945,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         const auto path = mods + "/" + mod->name + "/reskate-levels.json";
         if (!file_exists(path)) continue;
         std::string issue;
-        const auto more = parse_levels(read_text(path), issue);
+        auto more = parse_levels(read_text(path), issue);
+        for (auto &l : more) l.mod = mod->name;
         if (!issue.empty())
             mm::log("OrbiSkate: modmerge: mod %s: reskate-levels.json refused: %.160s", mod->name.c_str(), issue.c_str());
         for (const auto &l : more) mm::log("OrbiSkate: modmerge: mod %s: map '%s' (%s)", mod->name.c_str(), l.name.c_str(), l.asset.c_str());

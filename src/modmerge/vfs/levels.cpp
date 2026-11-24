@@ -247,7 +247,7 @@ void add_levels(std::vector<Level> &all, const std::vector<Level> &more) {
 
 std::string levels_text(const std::vector<Level> &all) {
     std::string s;
-    for (const auto &l : all) s += l.asset + "\t" + l.name + "\t" + l.start + "\n";
+    for (const auto &l : all) s += l.asset + "\t" + l.name + "\t" + l.start + "\t" + l.mod + "\n";
     return s;
 }
 
