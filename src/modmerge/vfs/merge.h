@@ -33,9 +33,4 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
 // time. Throws when mods.json cannot be read.
 [[nodiscard]] std::string stamp(const std::string &mods, const char *version);
 
-// A music mod (reskate-music.json beside game data): its sounds stay PC data the PS4 cannot read, and the game crashed
-// in BAM on their missing resources (2026-11-23). The merge leaves its game data out; the music player may still read it.
-// ponytail: told by the file, not by the sound resources; a mod with music and other game data loses both.
-[[nodiscard]] bool music_mod(const std::string &dir);
-
 } // namespace mm::vfs

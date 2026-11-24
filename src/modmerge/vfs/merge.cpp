@@ -303,6 +303,10 @@ constexpr std::uint32_t meshSetType = 0x49B156D4;
 // Lua script (ReSkate luaScriptResourceType): Lua source text, the same on PC and PS4. Cosmetic mods ship the
 // game's SkaterLoader.lua with ReSkate's material targets, which their costume parts need to draw.
 constexpr std::uint32_t luaScriptType = 0xEC383B87;
+// Sound wave ("SBle" sound bank header, the songs of a music mod): its streams are EA multistream Opus (codec 0xE),
+// which the PS4 eboot decodes too (NarDecoder_MultiStreamOpus string). Left out, the game crashed in BAM on the
+// music mod's missing resources (2026-11-23). Taken as it is (notes/re/mods_music.md, confidence: to check).
+constexpr std::uint32_t soundWaveType = 0xB2C465F6;
 
 // Asset k of kind `kind` in a region: the manifest comes first unless it is inline, then ebx, resources, chunks.
 std::size_t first_file(const fb::BundleRegion &r) { return r.inlineManifest.empty() ? 1 : 0; }
@@ -835,10 +839,6 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
 } // namespace gix
 } // namespace
 
-bool music_mod(const std::string &dir) {
-    return file_exists(dir + "/reskate-music.json") && !package_dir(dir).empty();
-}
-
 // --- SHA-1 (FIPS 180-4) ------------------------------------------------------------------------------------------
 // Every stored asset of the patch goes through it: full blocks are read in place, only the tail is copied and padded.
 namespace {
@@ -922,10 +922,6 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     };
     std::vector<std::unique_ptr<Mod>> list;
     for (const auto &name : enabled_mods(read_text(mods + "/mods.json"))) {
-        if (music_mod(mods + "/" + name)) {
-            mm::log("OrbiSkate: modmerge: mod %s: a music mod, its PC sounds crash the game, left out", name.c_str());
-            continue;
-        }
         const auto pkg = package_dir(mods + "/" + name);
         std::string win32;
         std::error_code ec;
@@ -1321,7 +1317,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // A mod's resource as take_resource stores it, made off the merge thread; `left` for a type the PS4 cannot read.
     const auto make_resource = [&](const Pick &p, Made &out) noexcept {
         const auto type = p.asset.resourceType;
-        if (type != tex::resourceType && type != meshSetType && type != luaScriptType) {
+        if (type != tex::resourceType && type != meshSetType && type != luaScriptType && type != soundWaveType) {
             out.left = true;
             return;
         }
