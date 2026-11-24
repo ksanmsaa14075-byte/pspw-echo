@@ -596,6 +596,27 @@ static void custom_pictures(void) {
         uint32_t unit;
         int block;
         uint8_t *rgba = NULL;
+        char path[128];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", id);
+        // Nuke (CS2) and Bo2_Grind ship the engine's magenta/black checkerboard as their picture: 2 distinct BC blocks in all.
+        // Such a picture is dropped (and an earlier copy removed) so the tile keeps the mod's icon.png.
+        if (format_info(format, &codec, &unit, &block) && block && size >= 3ul * unit) {
+            const uint8_t *a = s_chunk, *b = NULL;
+            int distinct = 1;
+            for (unsigned long at = unit; at + unit <= size && distinct < 3; at += unit) {
+                const uint8_t *p = s_chunk + at;
+                if (!memcmp(p, a, unit) || (b && !memcmp(p, b, unit)))
+                    continue;
+                if (!b)
+                    b = p;
+                distinct++;
+            }
+            if (distinct < 3) {
+                sceKernelUnlink(path);
+                rs_log("OrbiSkate: game textures: custom map %s: picture is a placeholder (%d distinct blocks), icon kept", id, distinct);
+                continue;
+            }
+        }
         if (format_info(format, &codec, &unit, &block) && block && width <= 1280 && height <= 720 &&
             layout_offsets(&k_layouts[0], width, height, unit, size, s_offs))
             rgba = decode_level0(s_chunk, s_offs, codec, width, height);
@@ -604,8 +625,6 @@ static void custom_pictures(void) {
             continue;
         }
         cover_scale(rgba, width / 2, height / 2, picture);
-        char path[128];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", id);
         const int wrote = stbi_write_png(path, RS_MAP_PICTURE_W, RS_MAP_PICTURE_H, 4, picture, RS_MAP_PICTURE_W * 4);
         written += wrote != 0;
         rs_log("OrbiSkate: game textures: custom map %s: format %u %ux%u, %s %s", id, format, width, height, path, wrote ? "written" : "NOT written");
