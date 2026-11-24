@@ -377,6 +377,13 @@ std::string ps4_bundle(const std::string &name) {
     return n;
 }
 
+// The PS4 name of a PC platform-named file (terrain.streamingtree_win32, meshvariationdb_win32, ..._win32_metricsasset):
+// the same name with `gen4b` (notes/re/mods_custom_map_terrain.md). A name without `win32` stays as it is.
+std::string gen4b_name(std::string name) {
+    if (const auto w = lower(name).rfind("win32"); w != std::string::npos) name.replace(w, 5, "gen4b");
+    return name;
+}
+
 // Appends `region` to the TOC and points bundle `index` at it (pc/pkg/texture_override.py, validé console).
 void set_region(Bytes &toc, std::size_t index, const Bytes &region) {
     const std::size_t env = ndb::envelope_size;
@@ -1434,6 +1441,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     if (!region.files[at + k].location.patch) {
                         const auto key = std::hash<std::string>{}(lower(manifest.ebx[k].name));
                         want_ebx.insert(key), ebx_names.emplace(key, manifest.ebx[k].name);
+                        want_ebx.insert(std::hash<std::string>{}(lower(gen4b_name(manifest.ebx[k].name))));
                     }
                 const auto header_of = [&](std::size_t k) {
                     return region.files[at + ne + k].location.patch && manifest.resources[k].resourceType == tex::resourceType;
@@ -1453,6 +1461,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         if (!region.files[at + ne + k].location.patch) {
                             const auto key = std::hash<std::string>{}(lower(asset.name));
                             want_res.insert(key), res_names.emplace(key, std::pair{asset.name, asset.resourceType});
+                            want_res.insert(std::hash<std::string>{}(lower(gen4b_name(asset.name))));
                         } else if (!header_of(k)) return;
                         else if (!made.error.empty())
                             mm::log("OrbiSkate: modmerge: %s: texture %s unreadable: %.120s", mod.name.c_str(), asset.name.c_str(),
@@ -1486,14 +1495,26 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             auto &base_chunks = taken.chunks;
             const auto &base_toc = taken.toc;
             const auto &meta_root = taken.meta_root;
+            // The PS4 copy of a game file a bundle lists: under its own name, else under its PS4 platform name, which then
+            // names it in the bundle. Without it the map's terrain had no streaming tree (terrain.streamingtree_win32) and
+            // the game crashed creating its terrain entity (bedroom, 2026-11-24, notes/re/mods_custom_map_terrain.md).
+            const auto base_of = [](auto &base, std::string &name) {
+                auto f = base.find(std::hash<std::string>{}(lower(name)));
+                if (f == base.end()) {
+                    auto ps4 = gen4b_name(name);
+                    if ((f = base.find(std::hash<std::string>{}(lower(ps4)))) != base.end()) name = std::move(ps4);
+                }
+                return f;
+            };
             mm::log("OrbiSkate: modmerge: mod %s: %s: the PS4 game has %zu of the %zu EBX, %zu of the %zu resources and %zu "
                     "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable), read in %.1f s", mod.name.c_str(),
-                    rel.c_str(), base_ebx.size(), want_ebx.size(), base_res.size(), want_res.size(),
+                    rel.c_str(), base_ebx.size(), ebx_names.size(), base_res.size(), res_names.size(),
                     base_chunks.size() + base_toc.size(), want_chunks.size(), taken.unread, secs());
-            for (const auto &[key, name] : ebx_names)
-                if (!base_ebx.contains(key)) mm::log("OrbiSkate: modmerge: %s: not on PS4: EBX %s", mod.name.c_str(), name.c_str());
-            for (const auto &[key, r] : res_names)
-                if (!base_res.contains(key))
+            for (auto [key, name] : ebx_names)
+                if (base_of(base_ebx, name) == base_ebx.end())
+                    mm::log("OrbiSkate: modmerge: %s: not on PS4: EBX %s", mod.name.c_str(), name.c_str());
+            for (auto [key, r] : res_names)
+                if (base_of(base_res, r.first) == base_res.end())
                     mm::log("OrbiSkate: modmerge: %s: not on PS4: resource %s (type %08X)", mod.name.c_str(), r.first.c_str(),
                             static_cast<unsigned>(r.second));
             // ponytail: chunk guids only (no name in a bundle), 200 per map at most; raise it if a map misses more.
@@ -1545,7 +1566,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                 mm::log("OrbiSkate: modmerge: %s: EBX %s: %.160s, left out", mod.name.c_str(), asset.name.c_str(),
                                         e.what());
                             }
-                        } else if (const auto f = base_ebx.find(std::hash<std::string>{}(lower(asset.name))); f != base_ebx.end()) {
+                        } else if (const auto f = base_of(base_ebx, asset.name); f != base_ebx.end()) {
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
                             E.push_back(f->second.file);
@@ -1576,7 +1597,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                 mm::log("OrbiSkate: modmerge: %s: resource %s: %.160s, left out", mod.name.c_str(),
                                         asset.name.c_str(), e.what());
                             }
-                        } else if (const auto f = base_res.find(std::hash<std::string>{}(lower(asset.name))); f != base_res.end()) {
+                        } else if (const auto f = base_of(base_res, asset.name); f != base_res.end()) {
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
                             R.push_back(f->second.file);
