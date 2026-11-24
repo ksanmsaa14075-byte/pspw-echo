@@ -517,3 +517,27 @@ extern "C" int modmerge_live(int mounted) {
     if (!on_merge_thread(job)) return -1;
     return mounted ? job.result : 1; // not mounted: run() wrote the patch the next boot mounts
 }
+
+extern "C" int modmerge_map_picture(const char *mod, const char *level, unsigned char *out, unsigned long cap,
+                                    unsigned long *size, unsigned *format, unsigned *width, unsigned *height) {
+    if (!g_oodle.load() || !mm_heap_init()) return 0; // the decoder is the eboot's, set by modmerge_run
+    try {
+        const auto p = mm::vfs::map_picture(std::string(kMods) + "/" + mod, level);
+        if (p.header.empty() || p.pixels.size() > cap) return 0;
+        std::uint32_t type{}, fmt{};
+        std::uint16_t w{}, h{};
+        std::memcpy(&type, p.header.data() + 0x08, 4); // offsets as texture_ps4.cpp's
+        std::memcpy(&fmt, p.header.data() + 0x0c, 4);
+        std::memcpy(&w, p.header.data() + 0x16, 2);
+        std::memcpy(&h, p.header.data() + 0x18, 2);
+        if (type != 0) return 0;
+        std::memcpy(out, p.pixels.data(), p.pixels.size());
+        *size = p.pixels.size(), *format = fmt, *width = w, *height = h;
+        return 1;
+    } catch (const std::exception &e) {
+        rs_log("OrbiSkate: map picture of %s: %.200s", mod, e.what());
+    } catch (...) {
+        rs_log("OrbiSkate: map picture of %s: unknown exception", mod);
+    }
+    return 0;
+}

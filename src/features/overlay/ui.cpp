@@ -182,6 +182,7 @@ extern "C" {
 void overlay_pad_state(uint32_t *buttons, int *lx, int *ly);
 void overlay_pad_right(int *rx, int *ry);
 int game_map_picture(int index, uint32_t *out); // features/assets/game_textures.c
+int game_custom_pictures_done(void);
 extern "C" int travel_destination_count(void);
 extern "C" int travel_custom_first(void);
 extern "C" const char *travel_destination_id(int index);
@@ -414,7 +415,7 @@ extern "C" void rs_ui_travel_tick(void) {
 #define RS_MAP_W 320
 #define RS_MAP_H 190
 // The pictures come from the game's own files (game_map_picture); else a PNG file /data/OrbiSkate/maps/<slug>.png. A custom map's
-// picture is its mod's icon.png (ReSkate Extension/Assets/map_icons.cpp), in one of 5 more slots: the custom row shows 5 at a time,
+// picture is its own loading screen, else its mod's icon.png (ReSkate Extension/Assets/map_icons.cpp), in one of 5 more slots: the custom row shows 5 at a time,
 // and slot 5 + index % 5 tells them apart.
 static const char *const k_map_slug[5] = {"isle_of_grom", "san_vansterdam", "stadium_1", "stadium_2", "super_ultra_mega_resort"};
 #define RS_MAP_SLOTS 10
@@ -488,16 +489,22 @@ static void blit_map(int i, int x0, int y0) {
     blit_slot(i, x0, y0, RS_MAP_H);
 }
 
-// Custom map `dest` (a travel destination index): its mod's icon.png, read once per time it scrolls into view.
+// Custom map `dest` (a travel destination index): its own loading-screen picture, which game_textures.c writes from the mod's
+// files, else its mod's icon.png; read once per time it scrolls into view, and again once the pictures are written.
 static void blit_custom_map(int dest, int x0, int y0, int rows) {
-    static int key[5] = {-1, -1, -1, -1, -1};
+    static int key[5] = {-1, -1, -1, -1, -1}, done;
     const int slot = 5 + dest % 5;
+    if (!done && game_custom_pictures_done())
+        done = 1, key[0] = key[1] = key[2] = key[3] = key[4] = -1;
     if (key[slot - 5] != dest) {
         key[slot - 5] = dest, g_map_state[slot] = 0;
         const char *mod = travel_destination_mod(dest);
         char path[192];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", travel_destination_id(dest));
+        if (load_map_png(slot, path))
+            g_map_state[slot] = 1;
         snprintf(path, sizeof(path), "/data/OrbiSkate/mods/%s/icon.png", mod);
-        if (*mod && load_map_png(slot, path))
+        if (!g_map_state[slot] && *mod && load_map_png(slot, path))
             g_map_state[slot] = 1;
     }
     blit_slot(slot, x0, y0, rows);

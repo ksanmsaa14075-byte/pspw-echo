@@ -33,4 +33,14 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
 // time. Throws when mods.json cannot be read.
 [[nodiscard]] std::string stamp(const std::string &mods, const char *version);
 
+// A custom map's loading-screen picture from its mod's own files (ReSkate Studio writes
+// ui/reskate/<level>/loadscreen/img_loadscreen_1280_720 into a loadscreen bundle of Win32/globals.toc): the PC texture
+// header (180 bytes) and its first mip, linear BC blocks. Both empty when the mod has none. `mod` is the mod's folder,
+// `level` the level folder name (the picture named after it wins over another one of the same mod). Throws on a file
+// it cannot read.
+struct MapPicture {
+    std::vector<std::byte> header, pixels;
+};
+[[nodiscard]] MapPicture map_picture(const std::string &mod, const std::string &level);
+
 } // namespace mm::vfs

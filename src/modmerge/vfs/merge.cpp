@@ -2079,4 +2079,49 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     return true;
 }
 
+// ponytail: only bundles named *loadscreen* of globals.toc are read (where ReSkate Studio puts the picture in the five
+// map mods at hand, 2026-11-24); look in the level's own TOCs too if a mod ships its picture there.
+MapPicture map_picture(const std::string &mod, const std::string &level) {
+    MapPicture out;
+    const auto pkg = package_dir(mod);
+    std::string win32;
+    std::error_code ec;
+    if (!pkg.empty())
+        for (const auto &e : fs::directory_iterator(pkg, ec))
+            if (e.is_directory(ec) && lower(e.path().filename().string()) == "win32") win32 = e.path().string();
+    if (win32.empty() || !mm::file_exists(win32 + "/globals.toc")) return out;
+    const Layout layout = read_layout(pkg + "/layout.toc");
+    const Store store{win32, &layout, nullptr};
+    const auto toc = fb::read_toc(read_file(win32 + "/globals.toc"));
+    const std::string suffix = "/loadscreen/img_loadscreen_1280_720", own = "ui/reskate/" + lower(level) + suffix;
+    for (const auto &b : toc.bundles) {
+        if (lower(b.name).find("loadscreen") == std::string::npos) continue;
+        const auto region = fb::read_bundle_region(b.region);
+        const auto m = region_manifest(region, store);
+        check_files(region, m);
+        const std::size_t first = first_file(region), chunks = first + m.ebx.size() + m.resources.size();
+        for (std::size_t k = 0; k < m.resources.size(); ++k) {
+            const auto name = lower(m.resources[k].name);
+            if (m.resources[k].resourceType != tex::resourceType || !name.starts_with("ui/reskate/") || !name.ends_with(suffix))
+                continue;
+            auto header = fb::decode_cas(store.read(region.files[first + m.ebx.size() + k]));
+            if (header.size() < tex::headerSize) throw std::runtime_error("texture header is truncated");
+            fb::Guid guid;
+            std::memcpy(guid.bytes.data(), header.data() + 0x28, 16);
+            std::uint32_t mip0;
+            std::memcpy(&mip0, header.data() + 0x38, 4);
+            Bytes pixels;
+            for (std::size_t c = 0; c < m.chunks.size() && pixels.empty(); ++c)
+                if (m.chunks[c].guid == guid && m.chunks[c].logicalOffset == 0) pixels = fb::decode_cas(store.read(region.files[chunks + c]));
+            for (const auto &c : toc.chunks)
+                if (pixels.empty() && !c.removed && c.guid == guid) pixels = fb::decode_cas(store.read({c.location, c.offset, c.size}));
+            if (pixels.size() < mip0) continue;
+            pixels.resize(mip0);
+            out = {std::move(header), std::move(pixels)};
+            if (name == own) return out;
+        }
+    }
+    return out;
+}
+
 } // namespace mm::vfs

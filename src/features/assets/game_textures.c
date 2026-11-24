@@ -13,6 +13,8 @@
 #include <stb/stb_image_write.h>
 
 #include "features/assets/game_textures.h"
+#include "features/progression/travel.h"
+#include "modmerge/modmerge.h"
 
 // The pictures of the official maps, read from the game's own files the way ReSkate PC does (Engine/Vfs/game_textures.cpp,
 // Extension/Assets/map_icons.cpp game_picture): TOC -> bundle -> manifest -> texture header (a CAS block, Oodle) -> pixel chunk
@@ -447,17 +449,18 @@ static void cover_scale(const uint8_t *rgba, uint32_t w, uint32_t h, uint32_t *o
         }
 }
 
+// The pixel chunk (raw and decoded) and the block offsets are static, not malloc: on a PS4 Pro at 4K the heap, in the world,
+// had no room for them after a while (Tatsuki's log of 2026-10-31: [2]..[4] "pixels not found or not decoded"). One worker
+// thread, one picture at a time. The maps' chunks: 942080 bytes decoded, under 900 KB raw.
+static uint8_t s_raw[1u << 20], s_chunk[(1u << 20) + 0x40000];
+static uint64_t s_offs[(1280 / 4) * (720 / 4)];
+
 // One texture of one bundle into g_pictures[index].
 static int load_picture(int index) {
     Bundle bu;
     if (!bundle_open(k_maps[index].bundle, &bu))
         return 0;
     int ok = 0;
-    // The pixel chunk (raw and decoded) and the block offsets are static, not malloc: on a PS4 Pro at 4K the heap, in the world,
-    // had no room for them after a while (Tatsuki's log of 2026-10-31: [2]..[4] "pixels not found or not decoded"). One worker
-    // thread, one picture at a time. The maps' chunks: 942080 bytes decoded, under 900 KB raw.
-    static uint8_t s_raw[1u << 20], s_chunk[(1u << 20) + 0x40000];
-    static uint64_t s_offs[(1280 / 4) * (720 / 4)];
     uint8_t *header_raw = NULL, *hdr = NULL, *chunk_raw = NULL, *chunk = NULL, *best_rgba = NULL;
     uint64_t *offs = NULL;
     const uint8_t *m = bu.manifest;
@@ -570,16 +573,58 @@ out:
     return ok;
 }
 
+// The custom maps' own loading-screen pictures, from their mods' PC files (modmerge_map_picture): linear BC blocks, no tiling to
+// find. Each is written as /data/OrbiSkate/maps/<destination id>.png for the MAPS tab (overlay/ui.cpp blit_custom_map).
+static volatile int g_custom_done;
+
+int game_custom_pictures_done(void) { return __atomic_load_n(&g_custom_done, __ATOMIC_ACQUIRE); }
+
+static void custom_pictures(void) {
+    static uint32_t picture[RS_MAP_PICTURE_W * RS_MAP_PICTURE_H];
+    int written = 0;
+    sceKernelMkdir("/data/OrbiSkate/maps", 0777);
+    for (int i = travel_custom_first(); i < travel_destination_count(); i++) {
+        const char *mod = travel_destination_mod(i), *id = travel_destination_id(i);
+        unsigned long size = 0;
+        unsigned format = 0, width = 0, height = 0;
+        // id: "custom_<level folder>" (travel.c), the level the picture is named after
+        if (!*mod || strncmp(id, "custom_", 7) || !modmerge_map_picture(mod, id + 7, s_chunk, sizeof(s_chunk), &size, &format, &width, &height)) {
+            rs_log("OrbiSkate: game textures: custom map %s: no loading-screen picture in its mod", id);
+            continue;
+        }
+        Codec codec;
+        uint32_t unit;
+        int block;
+        uint8_t *rgba = NULL;
+        if (format_info(format, &codec, &unit, &block) && block && width <= 1280 && height <= 720 &&
+            layout_offsets(&k_layouts[0], width, height, unit, size, s_offs))
+            rgba = decode_level0(s_chunk, s_offs, codec, width, height);
+        if (!rgba) {
+            rs_log("OrbiSkate: game textures: custom map %s: format %u %ux%u not handled", id, format, width, height);
+            continue;
+        }
+        cover_scale(rgba, width / 2, height / 2, picture);
+        char path[128];
+        snprintf(path, sizeof(path), "/data/OrbiSkate/maps/%s.png", id);
+        const int wrote = stbi_write_png(path, RS_MAP_PICTURE_W, RS_MAP_PICTURE_H, 4, picture, RS_MAP_PICTURE_W * 4);
+        written += wrote != 0;
+        rs_log("OrbiSkate: game textures: custom map %s: format %u %ux%u, %s %s", id, format, width, height, path, wrote ? "written" : "NOT written");
+    }
+    rs_log("OrbiSkate: game textures: %d custom map pictures written", written);
+    __atomic_store_n(&g_custom_done, 1, __ATOMIC_RELEASE);
+}
+
 static void *worker(void *arg) {
     (void)arg;
-    if (!toc_open())
-        return NULL;
-    for (int i = 0; i < RS_MAP_PICTURES; i++)
-        if (load_picture(i))
-            __atomic_store_n(&g_ready[i], 1, __ATOMIC_RELEASE);
-    rs_log("OrbiSkate: game textures: %d of %d map pictures read", g_ready[0] + g_ready[1] + g_ready[2] + g_ready[3] + g_ready[4], RS_MAP_PICTURES);
+    if (toc_open()) {
+        for (int i = 0; i < RS_MAP_PICTURES; i++)
+            if (load_picture(i))
+                __atomic_store_n(&g_ready[i], 1, __ATOMIC_RELEASE);
+        rs_log("OrbiSkate: game textures: %d of %d map pictures read", g_ready[0] + g_ready[1] + g_ready[2] + g_ready[3] + g_ready[4], RS_MAP_PICTURES);
+    }
     free(g_toc), free(g_huff.nodes);
     g_toc = NULL, g_huff.nodes = NULL;
+    custom_pictures();
     return NULL;
 }
 

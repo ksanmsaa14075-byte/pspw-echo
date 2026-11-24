@@ -17,6 +17,11 @@ void modmerge_run(void *oodle);
 int modmerge_live(int mounted);
 // 1 while a merge runs (boot or live), with its step in `out` ("Merging <mod>..."); 0 otherwise. Any thread.
 int modmerge_status(char *out, unsigned n);
+// A custom map's loading-screen picture from mods/<mod>/ (mm::vfs::map_picture), off the game thread, after
+// modmerge_run: its first mip's linear BC blocks into `out` (`cap` bytes), with the PC texture format ordinal and size.
+// 0 when the mod has none, it does not fit or it cannot be read (logged).
+int modmerge_map_picture(const char *mod, const char *level, unsigned char *out, unsigned long cap, unsigned long *size,
+                         unsigned *format, unsigned *width, unsigned *height);
 #ifdef __cplusplus
 }
 #endif
