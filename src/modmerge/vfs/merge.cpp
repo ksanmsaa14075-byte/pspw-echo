@@ -313,6 +313,11 @@ constexpr std::uint32_t soundWaveType = 0xB2C465F6;
 // - physics (0x41759364): the PS4 eboot reads the PC header and 72-byte part table (notes/re/mods_custom_map_load.md);
 // - Enlighten (0x70C5CB3E) and shader block depot (0x73312045): PS4 form not compared yet, taken as they are
 //   (confidence: to check).
+// Shader bytecode (shaders/bytecode/<guid>): PC and PS4 bytecode differ and so do their guids. A map's PC bundles list
+// the PC bytecode of the game's VFX emitter graphs, which the PS4 game has not, while the emitter graphs come from the
+// PS4 game and name PS4 bytecode the map's bundles did not list: the game found no bytecode for an emitter shader and
+// faulted (bedroom and Mirage, 2026-11-24, notes/re/mods_custom_map_shaders.md).
+constexpr std::uint32_t shaderBytecodeType = 0x0E2B02F7;
 constexpr std::uint32_t imageSetType = 0x93AFACC3, physicsType = 0x41759364, enlightenType = 0x70C5CB3E,
                         shaderBlockDepotType = 0x73312045;
 bool taken_as_is(std::uint32_t type) {
@@ -515,6 +520,7 @@ struct GameAssets {
     std::map<fb::Guid, BaseChunk> chunks;
     std::map<fb::Guid, fb::TocChunk> toc;
     std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
+    std::vector<BaseFile> bytecode; // every shader bytecode of the PS4 game, with its name
     ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
     std::size_t unread{};          // PS4 TOCs or bundles the index could not read
 };
@@ -529,7 +535,7 @@ const ndb::Options big_meta{.unique_fields = false, .max_entries = 1u << 20};
 // in its header: read only for the textures a map takes, then kept in <mods>/gameindex.tex.
 namespace gix {
 constexpr std::uint32_t magic = 0x5849474F; // "OGIX"
-constexpr std::uint32_t format = 1;         // bump when a record changes
+constexpr std::uint32_t format = 2;         // bump when a record changes (2: shader bytecode names)
 enum Tag : std::uint8_t { ebx = 1, res, chunk, toc, meta, end };
 constexpr std::size_t headerSize = 4 + 4 + 8 + 20, endSize = 1 + 4 + 4, texRecord = 8 + 1 + 16;
 
@@ -685,6 +691,8 @@ void build(const std::string &path, const Bytes &head, const ndb::Node &layout, 
                 for (std::size_t k = 0; k < nr; ++k) {
                     w.put<std::uint8_t>(res), w.put(static_cast<std::uint64_t>(name_key(manifest.resources[k].name)));
                     w.asset(manifest.resources[k]), w.file(region.files[at + ne + k]);
+                    if (const auto &n = manifest.resources[k].name; manifest.resources[k].resourceType == shaderBytecodeType)
+                        w.put(static_cast<std::uint32_t>(n.size())), w.raw(n.data(), n.size());
                 }
                 if (nc) {
                     const auto &raw = manifest.chunkMetadata;
@@ -735,6 +743,7 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
     const auto size = file_size(path);
     // EBX and resources.
     {
+        std::set<std::size_t> bytecode_names;
         Reader r{path, size, {}};
         r.skip(headerSize);
         for (bool done = false; !done;) {
@@ -746,6 +755,16 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
                 const auto key = static_cast<std::size_t>(r.get<std::uint64_t>());
                 auto asset = r.asset();
                 const auto file = r.file();
+                if (!is_ebx && asset.resourceType == shaderBytecodeType) { // its name follows
+                    std::string name(r.get<std::uint32_t>(), '\0');
+                    r.raw(name.data(), name.size());
+                    if (!bytecode_names.contains(key)) {
+                        bytecode_names.emplace(key);
+                        auto copy = asset;
+                        copy.name = std::move(name);
+                        g.bytecode.push_back({std::move(copy), file, {}, false});
+                    }
+                }
                 auto &to = is_ebx ? g.ebx : g.res;
                 if ((is_ebx ? want_ebx : want_res).contains(key) && !to.contains(key)) to.emplace(key, BaseFile{std::move(asset), file, {}, false});
                 break;
@@ -811,9 +830,15 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         Reader r{path, size, {}};
         r.skip(headerSize);
         for (bool done = false; !done;) {
-            switch (r.get<std::uint8_t>()) {
+            switch (const auto tag = r.get<std::uint8_t>()) {
             case ebx:
-            case res: r.skip(8), (void)r.asset(), (void)r.file(); break;
+            case res: {
+                r.skip(8);
+                const auto type = r.asset().resourceType;
+                (void)r.file();
+                if (tag == res && type == shaderBytecodeType) r.skip(r.get<std::uint32_t>());
+                break;
+            }
             case chunk: {
                 auto asset = r.asset();
                 const auto file = r.file();
@@ -1576,6 +1601,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             ++lost.ebx;
                     });
                 std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
+                bool pc_bytecode = false;           // it lists shader bytecode the PS4 game has not
+                std::set<std::string> bytecode;     // the PS4 shader bytecode it takes, lower-case names
                 const auto res_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + k]; };
                 in_order(
                     nr, [&](std::size_t k) { return res_file(k).location.patch ? chunk_cost(res_file(k)) : 0; },
@@ -1600,13 +1627,30 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         } else if (const auto f = base_of(base_res, asset.name); f != base_res.end()) {
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
+                            if (copy.resourceType == shaderBytecodeType) bytecode.insert(lower(copy.name));
                             R.push_back(f->second.file);
                             out_manifest.resources.push_back(std::move(copy));
                             if (f->second.texture) ps4_textures.push_back(f->second.chunk);
                             ++theirs.resources;
-                        } else
+                        } else {
+                            if (asset.resourceType == shaderBytecodeType) pc_bytecode = true;
                             ++lost.resources;
+                        }
                     });
+                // PC bytecode left out: the PS4 game's own, so that the PS4 emitter graphs it takes find theirs.
+                // ponytail: every PS4 bytecode (42 in BAM, a few KiB each, cas references only), not only the emitter
+                // graphs' own: read their guids from the emitter graph payloads if the bundles get too big.
+                if (pc_bytecode) {
+                    std::size_t added = 0;
+                    for (const auto &f : taken.bytecode)
+                        if (bytecode.insert(lower(f.asset.name)).second) {
+                            R.push_back(f.file);
+                            out_manifest.resources.push_back(f.asset);
+                            ++added, ++theirs.resources;
+                        }
+                    mm::log("OrbiSkate: modmerge: %s: bundle %s: its PC shader bytecode is not on PS4, %zu PS4 bytecode added",
+                            mod.name.c_str(), b.name.c_str(), added);
+                }
                 // Chunks, and their chunkMetadata entries (one per chunk, in the same order).
                 ndb::Node meta, out_meta = meta_root;
                 if (!manifest.chunkMetadata.empty()) {

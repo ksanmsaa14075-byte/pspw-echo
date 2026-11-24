@@ -60,6 +60,8 @@ PS4 layout (every PS4 level is named that way), not proven in IDA.
 2. **Shader block depot `0x73312045`** and **Enlighten `0x70C5CB3E`** (Mirage: 1 of each of its own): taken as-is since
    `2026-11-24.3`, PS4 form not compared (à vérifier).
 3. **Shader lookups** `programLookup 0xE2E6955B` / `textureLookup 0x2D254A89` of `dingolevel_root`: not rebuilt.
+   The game's PC shader bytecode (`0x0E2B02F7`) is not on PS4: since merge `2026-11-24.5` a bundle that lists it
+   gets the PS4 game's bytecode instead (VFX emitter crash, `mods_custom_map_shaders.md`).
 4. **The game's PC-only files**: names with `win32`, and the PC texture chunks (Mirage: 28285 of its 43754 base TOC
    chunks have no PS4 guid; the PS4 textures bring their own). An EBX that imports a file left out reads it as null.
 5. **Flags 0 and plain names on PS4**: the reader takes them (proof above), not yet seen on the console. The bundle
