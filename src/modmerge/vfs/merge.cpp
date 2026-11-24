@@ -1361,6 +1361,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     const auto put_resource = [&](const Pick &p, Made &made, fb::BundleAsset &asset, fb::BundleFileInfo &file) {
         if (made.left) {
             ++left_types[p.asset.resourceType];
+            mm::log("OrbiSkate: modmerge: %s: left out: resource %s (type %08X)", list[p.mod]->name.c_str(), p.asset.name.c_str(),
+                    static_cast<unsigned>(p.asset.resourceType));
             return false;
         }
         auto copy = std::move(made.asset);
@@ -1407,6 +1409,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             // What its bundles list of the game's, and the file guids of the EBX the mod stores.
             std::set<std::size_t> want_ebx, want_res;
             std::set<fb::Guid> want_chunks, own_guids;
+            // Their names, for the log of what the PS4 game has not (the map load crash reads a texture with no data).
+            std::map<std::size_t, std::string> ebx_names;
+            std::map<std::size_t, std::pair<std::string, std::uint32_t>> res_names;
             for (const auto &b : toc.bundles) {
                 const auto region = fb::read_bundle_region(b.region);
                 const auto manifest = region_manifest(region, mod.store);
@@ -1414,7 +1419,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 const auto at = first_file(region);
                 const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
                 for (std::size_t k = 0; k < ne; ++k) // the mod's own EBX: their file guids come with the copies below
-                    if (!region.files[at + k].location.patch) want_ebx.insert(std::hash<std::string>{}(lower(manifest.ebx[k].name)));
+                    if (!region.files[at + k].location.patch) {
+                        const auto key = std::hash<std::string>{}(lower(manifest.ebx[k].name));
+                        want_ebx.insert(key), ebx_names.emplace(key, manifest.ebx[k].name);
+                    }
                 const auto header_of = [&](std::size_t k) {
                     return region.files[at + ne + k].location.patch && manifest.resources[k].resourceType == tex::resourceType;
                 };
@@ -1430,8 +1438,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     },
                     [&](std::size_t k, Made &made) {
                         const auto &asset = manifest.resources[k];
-                        if (!region.files[at + ne + k].location.patch) want_res.insert(std::hash<std::string>{}(lower(asset.name)));
-                        else if (!header_of(k)) return;
+                        if (!region.files[at + ne + k].location.patch) {
+                            const auto key = std::hash<std::string>{}(lower(asset.name));
+                            want_res.insert(key), res_names.emplace(key, std::pair{asset.name, asset.resourceType});
+                        } else if (!header_of(k)) return;
                         else if (!made.error.empty())
                             mm::log("OrbiSkate: modmerge: %s: texture %s unreadable: %.120s", mod.name.c_str(), asset.name.c_str(),
                                     made.error.c_str());
@@ -1468,7 +1478,19 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable), read in %.1f s", mod.name.c_str(),
                     rel.c_str(), base_ebx.size(), want_ebx.size(), base_res.size(), want_res.size(),
                     base_chunks.size() + base_toc.size(), want_chunks.size(), taken.unread, secs());
+            for (const auto &[key, name] : ebx_names)
+                if (!base_ebx.contains(key)) mm::log("OrbiSkate: modmerge: %s: not on PS4: EBX %s", mod.name.c_str(), name.c_str());
+            for (const auto &[key, r] : res_names)
+                if (!base_res.contains(key))
+                    mm::log("OrbiSkate: modmerge: %s: not on PS4: resource %s (type %08X)", mod.name.c_str(), r.first.c_str(),
+                            static_cast<unsigned>(r.second));
+            // ponytail: chunk guids only (no name in a bundle), 200 per map at most; raise it if a map misses more.
+            std::size_t missing_chunks = 0;
+            for (const auto &g : want_chunks)
+                if (!base_chunks.contains(g) && !base_toc.contains(g) && missing_chunks++ < 200)
+                    mm::log("OrbiSkate: modmerge: %s: not on PS4: chunk %s", mod.name.c_str(), g.string().c_str());
             want_ebx.clear(), want_res.clear(), want_chunks.clear();
+            ebx_names.clear(), res_names.clear();
             log_heap("after the game's files of the map", toc_bytes);
 
             // Its bundles, as the PS4 game reads them.
