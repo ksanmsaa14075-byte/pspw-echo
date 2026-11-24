@@ -54,10 +54,11 @@ PS4 layout (every PS4 level is named that way), not proven in IDA.
 
 ## What blocks a map from loading whole (open, to test on the console)
 
-1. **Physics `0x41759364`**: the mod's collision (Mirage: 107 of its own). The PS4 form is unknown (PS4 manifests can
-   only be read while the game runs, `/app0` is not mounted otherwise). Left out: the map has no collision.
-2. **Shader block depot `0x73312045`** (Mirage: 1 of its own, `..._win32_shaderstate/shaderblockdepot_*`): PC shaders,
-   no PS4 form. Left out: the mod's own materials may draw nothing or with the game's defaults.
+1. **Physics `0x41759364`**: the mod's collision (Mirage: 107 of its own). Taken as-is since merge `2026-11-24.3`: the
+   PS4 eboot reads the PC layout (`mods_custom_map_load.md`, probable). A left-out resource that an EBX names is a
+   crash, not a missing feature: the reference keeps its raw resource id (Mirage's loading screen image set, same note).
+2. **Shader block depot `0x73312045`** and **Enlighten `0x70C5CB3E`** (Mirage: 1 of each of its own): taken as-is since
+   `2026-11-24.3`, PS4 form not compared (à vérifier).
 3. **Shader lookups** `programLookup 0xE2E6955B` / `textureLookup 0x2D254A89` of `dingolevel_root`: not rebuilt.
 4. **The game's PC-only files**: names with `win32`, and the PC texture chunks (Mirage: 28285 of its 43754 base TOC
    chunks have no PS4 guid; the PS4 textures bring their own). An EBX that imports a file left out reads it as null.

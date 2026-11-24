@@ -307,6 +307,21 @@ constexpr std::uint32_t luaScriptType = 0xEC383B87;
 // which the PS4 eboot decodes too (NarDecoder_MultiStreamOpus string). Left out, the game crashed in BAM on the
 // music mod's missing resources (2026-11-23). Taken as it is (notes/re/mods_music.md, confidence: to check).
 constexpr std::uint32_t soundWaveType = 0xB2C465F6;
+// A map's own resources: left out, the EBX that names one keeps its raw resource id where the game expects a pointer,
+// and the game faults on it (Mirage, 2026-11-24: the loading screen's image set, notes/re/mods_custom_map_load.md).
+// - image set (0x93AFACC3): 4 zero bytes, byte-identical between PC and the PS4 game's 55 shared ones;
+// - physics (0x41759364): the PS4 eboot reads the PC header and 72-byte part table (notes/re/mods_custom_map_load.md);
+// - Enlighten (0x70C5CB3E) and shader block depot (0x73312045): PS4 form not compared yet, taken as they are
+//   (confidence: to check).
+constexpr std::uint32_t imageSetType = 0x93AFACC3, physicsType = 0x41759364, enlightenType = 0x70C5CB3E,
+                        shaderBlockDepotType = 0x73312045;
+bool taken_as_is(std::uint32_t type) {
+    switch (type) {
+    case meshSetType: case luaScriptType: case soundWaveType: case imageSetType: case physicsType: case enlightenType:
+    case shaderBlockDepotType: return true;
+    default: return false;
+    }
+}
 
 // Asset k of kind `kind` in a region: the manifest comes first unless it is inline, then ebx, resources, chunks.
 std::size_t first_file(const fb::BundleRegion &r) { return r.inlineManifest.empty() ? 1 : 0; }
@@ -1317,7 +1332,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // A mod's resource as take_resource stores it, made off the merge thread; `left` for a type the PS4 cannot read.
     const auto make_resource = [&](const Pick &p, Made &out) noexcept {
         const auto type = p.asset.resourceType;
-        if (type != tex::resourceType && type != meshSetType && type != luaScriptType && type != soundWaveType) {
+        if (type != tex::resourceType && !taken_as_is(type)) {
             out.left = true;
             return;
         }
@@ -2049,8 +2064,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives and %zu new superbundles", used.size(),
             registered.size());
     // A map whose level lives in a superbundle the merge left out would only be refused by request_level.
-    // ponytail: a new superbundle comes without its physics (0x41759364) and shader block depots (0x73312045), and the
-    // shader lookups of dingolevel_root are not rebuilt: their PS4 forms are unknown (notes/re/mods_new_superbundle.md).
+    // ponytail: the shader lookups of dingolevel_root (0xE2E6955B, 0x2D254A89) are not rebuilt: the PC tables would
+    // replace the PS4 game's, so the base ones stay (notes/re/mods_new_superbundle.md).
     std::erase_if(levels, [&](const Level &l) {
         if (!missing_superbundles.contains(lower(l.asset))) return false;
         mm::log("OrbiSkate: modmerge: map '%s' left out: its superbundle %s could not be written", l.name.c_str(),
