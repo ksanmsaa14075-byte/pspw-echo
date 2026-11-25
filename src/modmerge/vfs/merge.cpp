@@ -878,7 +878,7 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
                 r.skip(8);
                 const auto type = r.asset().resourceType;
                 (void)r.file();
-                if ((tag == res && type == shaderBytecodeType) || tag == ant_def) r.skip(r.get<std::uint32_t>());
+                if ((tag == res && named_resource(type)) || tag == ant_def) r.skip(r.get<std::uint32_t>());
                 break;
             }
             case chunk: {
