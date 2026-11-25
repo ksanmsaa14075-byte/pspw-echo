@@ -318,6 +318,15 @@ constexpr std::uint32_t soundWaveType = 0xB2C465F6;
 // PS4 game and name PS4 bytecode the map's bundles did not list: the game found no bytecode for an emitter shader and
 // faulted (bedroom and Mirage, 2026-11-24, notes/re/mods_custom_map_shaders.md).
 constexpr std::uint32_t shaderBytecodeType = 0x0E2B02F7, emitterGraphType = 0x78791C75;
+// ANT definition partition (EBX "_af/<its guid's first 18 characters>/_def"): its guid changes with each cook, so the
+// PC game's (0.32.2) and the PS4 game's (1.29) share no name, while the other "_af/" partitions keep theirs. A map's
+// PC level-root bundle lists 1928 PC ones, none on PS4; the PS4 "_af/" partitions it takes by name then point to PS4
+// definitions it did not list, and the skater's animation graph read a NULL at spawn (IDA 0xB43522, bedroom,
+// 2026-11-25, notes/re/mods_custom_map_ant.md). The PS4 game has 1967, in its level root's bundles.
+bool ant_definition(const std::string &name) {
+    const auto n = lower(name);
+    return n.starts_with("_af/") && n.ends_with("/_def");
+}
 constexpr std::uint32_t imageSetType = 0x93AFACC3, physicsType = 0x41759364, enlightenType = 0x70C5CB3E,
                         shaderBlockDepotType = 0x73312045;
 bool taken_as_is(std::uint32_t type) {
@@ -521,6 +530,7 @@ struct GameAssets {
     std::map<fb::Guid, fb::TocChunk> toc;
     std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
     std::vector<BaseFile> bytecode; // every shader bytecode of the PS4 game, with its name
+    std::vector<BaseFile> ant_defs; // every ANT definition partition of the PS4 game, with its name
     ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
     std::size_t unread{};          // PS4 TOCs or bundles the index could not read
 };
@@ -535,8 +545,8 @@ const ndb::Options big_meta{.unique_fields = false, .max_entries = 1u << 20};
 // in its header: read only for the textures a map takes, then kept in <mods>/gameindex.tex.
 namespace gix {
 constexpr std::uint32_t magic = 0x5849474F; // "OGIX"
-constexpr std::uint32_t format = 2;         // bump when a record changes (2: shader bytecode names)
-enum Tag : std::uint8_t { ebx = 1, res, chunk, toc, meta, end };
+constexpr std::uint32_t format = 3;         // bump when a record changes (2: shader bytecode names, 3: ANT definitions)
+enum Tag : std::uint8_t { ebx = 1, res, chunk, toc, meta, end, ant_def }; // ant_def: an EBX record, its name after it
 constexpr std::size_t headerSize = 4 + 4 + 8 + 20, endSize = 1 + 4 + 4, texRecord = 8 + 1 + 16;
 
 struct Writer {
@@ -685,8 +695,11 @@ void build(const std::string &path, const Bytes &head, const ndb::Node &layout, 
                 const auto at = first_file(region);
                 const auto ne = manifest.ebx.size(), nr = manifest.resources.size(), nc = manifest.chunks.size();
                 for (std::size_t k = 0; k < ne; ++k) {
-                    w.put<std::uint8_t>(ebx), w.put(static_cast<std::uint64_t>(name_key(manifest.ebx[k].name)));
+                    const auto &n = manifest.ebx[k].name;
+                    const bool def = ant_definition(n);
+                    w.put<std::uint8_t>(def ? ant_def : ebx), w.put(static_cast<std::uint64_t>(name_key(n)));
                     w.asset(manifest.ebx[k]), w.file(region.files[at + k]);
+                    if (def) w.put(static_cast<std::uint32_t>(n.size())), w.raw(n.data(), n.size());
                 }
                 for (std::size_t k = 0; k < nr; ++k) {
                     w.put<std::uint8_t>(res), w.put(static_cast<std::uint64_t>(name_key(manifest.resources[k].name)));
@@ -743,18 +756,28 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
     const auto size = file_size(path);
     // EBX and resources.
     {
-        std::set<std::size_t> bytecode_names;
+        std::set<std::size_t> bytecode_names, ant_def_keys;
         Reader r{path, size, {}};
         r.skip(headerSize);
         for (bool done = false; !done;) {
             const auto tag = r.get<std::uint8_t>();
             switch (tag) {
             case ebx:
+            case ant_def:
             case res: {
-                const bool is_ebx = tag == ebx;
+                const bool is_ebx = tag != res;
                 const auto key = static_cast<std::size_t>(r.get<std::uint64_t>());
                 auto asset = r.asset();
                 const auto file = r.file();
+                if (tag == ant_def) { // its name follows
+                    std::string name(r.get<std::uint32_t>(), '\0');
+                    r.raw(name.data(), name.size());
+                    if (ant_def_keys.insert(key).second) {
+                        auto copy = asset;
+                        copy.name = std::move(name);
+                        g.ant_defs.push_back({std::move(copy), file, {}, false});
+                    }
+                }
                 if (!is_ebx && asset.resourceType == shaderBytecodeType) { // its name follows
                     std::string name(r.get<std::uint32_t>(), '\0');
                     r.raw(name.data(), name.size());
@@ -832,11 +855,12 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         for (bool done = false; !done;) {
             switch (const auto tag = r.get<std::uint8_t>()) {
             case ebx:
+            case ant_def:
             case res: {
                 r.skip(8);
                 const auto type = r.asset().resourceType;
                 (void)r.file();
-                if (tag == res && type == shaderBytecodeType) r.skip(r.get<std::uint32_t>());
+                if ((tag == res && type == shaderBytecodeType) || tag == ant_def) r.skip(r.get<std::uint32_t>());
                 break;
             }
             case chunk: {
@@ -1569,7 +1593,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             // (Skate3Improved: 39817 TOC chunks, 593 s on the console after its bundles, 2026-11-23).
             std::map<fb::Guid, std::pair<fb::BundleFileInfo, fb::BundleFileInfo>> shared;
             std::size_t reused = 0;
+            std::set<std::size_t> defs_out; // the ANT definitions its bundles list, by name key
             for (const auto &b : toc.bundles) {
+                std::size_t pc_defs = 0; // the PC ANT definitions this bundle lists that the PS4 game has not
                 auto region = fb::read_bundle_region(b.region);
                 auto manifest = region_manifest(region, mod.store);
                 check_files(region, manifest);
@@ -1602,14 +1628,27 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                         e.what());
                             }
                         } else if (const auto f = base_of(base_ebx, asset.name); f != base_ebx.end()) {
+                            if (ant_definition(asset.name)) defs_out.insert(gix::name_key(asset.name));
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
                             E.push_back(f->second.file);
                             out_manifest.ebx.push_back(std::move(copy));
                             ++theirs.ebx;
                         } else
-                            ++lost.ebx;
+                            ++lost.ebx, pc_defs += ant_definition(asset.name);
                     });
+                // In place of its PC ANT definitions, every PS4 one its map does not list yet (see ant_definition).
+                if (pc_defs) {
+                    std::size_t added = 0;
+                    for (const auto &d : taken.ant_defs)
+                        if (defs_out.insert(gix::name_key(d.asset.name)).second) {
+                            E.push_back(d.file);
+                            out_manifest.ebx.push_back(d.asset);
+                            ++theirs.ebx, ++added;
+                        }
+                    mm::log("OrbiSkate: modmerge: %s: bundle %s: %zu PS4 ANT definitions added in place of %zu PC ones (the PS4 "
+                            "game has %zu)", mod.name.c_str(), b.name.c_str(), added, pc_defs, taken.ant_defs.size());
+                }
                 std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
                 std::vector<fb::BundleFileInfo> graphs; // the PS4 emitter graphs it takes
                 std::set<std::string> bytecode;         // the PS4 shader bytecode it takes, lower-case names

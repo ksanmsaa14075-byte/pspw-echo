@@ -165,13 +165,19 @@ Différences between the two maps (lu dans le log, `t6`). Bedroom leaves out the
 
 BAM_LevelRoot alone renders without the crash. Which of these resources leaves a view without a descriptor is not known.
 
-### Guard (`rc2_null_guard`, untested)
+### Guard (`rc2_null_guard`, validé console 2026-11-25, log `t7`)
 
 `src/features/render/rc2_null_guard.c` hooks `rs_rc2_copy_blocks` (site `rc2_copy_blocks`, 32 bytes checked, 17 bytes displaced, no RIP use). Before the copy, it does the following:
 - It walks both lists of the command list.
 - It points every NULL entry at a zeroed, 64-byte aligned descriptor. On GCN, an all-zero T#/S# reads as zero.
 - It logs the first 16 such entries, then every 1024th: command list, node, entry, count, neighbours, caller.
 - On the AsyncCopy path (device byte `+0xb9` set), the GPU copies from these pointers. There it only logs, because plugin memory is not GPU memory.
+
+Log `t7` (stamp `.6`, patch kept): installed at `0x49cff0`; 4097+ NULL resource descriptors replaced, no sampler one,
+all from caller `e+0x9cc4a`, several per command list (entries 2/4/6/49/51/57/59/75/78/81…; neighbours mostly
+`1070000f40`, `107003e740`, `1070000800`). Bedroom got 13 s further (crash at 216.4 s instead of 203.6 s), still on the
+loading screen, then crashed in the ANT graph: see `mods_custom_map_ant.md`. Which resources the NULLs stand for is not
+known yet.
 
 ## To fetch next run (no new stamp: the merge output is unchanged)
 
