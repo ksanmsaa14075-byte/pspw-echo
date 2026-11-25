@@ -82,6 +82,9 @@ static struct {
     // Stretched resolution (features/render/stretch.c): the two view aspect writes go through a stub, at boot. The ratio is the
     // menu value stretch_aspect (0 the game's own). Untested on console.
     {"stretch_hooks", 1},
+    // RenderCore2 end-of-frame copy (features/render/rc2_null_guard.c): a NULL bindless descriptor gets a zeroed one instead
+    // of a crash at e+0x9d224 (bedroom custom map), logged. Untested on console.
+    {"rc2_null_guard", 1},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)

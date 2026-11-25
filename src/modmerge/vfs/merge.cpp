@@ -1722,8 +1722,12 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                 have.insert(g);
                                 ++mine.chunks;
                             } catch (const std::exception &e) {
-                                mm::log("OrbiSkate: modmerge: %s: chunk %s: %.160s, left out", mod.name.c_str(), g.string().c_str(),
-                                        e.what());
+                                // the sizes tell a texture too big for the flexible memory left from a window too full
+                                mm::log("OrbiSkate: modmerge: %s: chunk %s (stored %u, logical %u+%u%s): %.160s, left out",
+                                        mod.name.c_str(), g.string().c_str(), static_cast<unsigned>(file.size),
+                                        static_cast<unsigned>(manifest.chunks[k].logicalOffset),
+                                        static_cast<unsigned>(manifest.chunks[k].logicalSize),
+                                        whole.contains({m, g}) ? ", whole" : "", e.what());
                             }
                             return;
                         }

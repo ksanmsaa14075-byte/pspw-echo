@@ -123,12 +123,63 @@ Fix: a whole texture counts `logicalOffset + logicalSize`, its decoded size (`bu
 
 That the missing textures cause the `e+0x9d224` NULL is **déduit**, not shown.
 
-## To fetch next run (stamp `.6`)
+## Stamp `.6` on the console (log `t6`, 2026-11-25)
 
-- Any `std::bad_alloc, left out` line: there should be none.
-- The `PS4 emitter graphs, ... PS4 bytecode added` lines: `k` small (tens), not 15662.
-- `heap full` and the peaks of the `heap after` lines.
-- The crash line, if bedroom still crashes at `e+0x9d224` with no chunk left out: then the NULL is something else, and the writer of `obj+0x210` must be found (only `0x46F890`, `0x4757D0` and `0x4BE150` write `+0x170`/`+0x210` in `0x440000`-`0x520000`).
+Lu dans le log:
+- Bedroom has no `std::bad_alloc` left. Each bundle gets 2 to 9 PS4 bytecodes, and no graph names none.
+- Bedroom still crashes the same way, about 2 s after client state 13: `rip e+0x9d224`, `rsi 0`, `rbx 0x3b`, `rcx 0x188` (entry 49 of 59), the same stack.
+- The missing-texture lead is therefore **ruled out**.
+- CS2_Nuke still leaves out chunk `57451485-dcbb-42eb-baba-fe6c1df65615`, both as a bundle chunk and as a TOC chunk (`std::bad_alloc`).
+
+### What the NULL is (IDA, 2026-11-25)
+
+| IDA | Name | First 16 bytes | Confidence |
+|---|---|---|---|
+| `0x68FCF60` | `rs_rc2_bind_descriptor` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 50 48 8b` | probable |
+| `0x46F890` | `rs_rc2_command_list_alloc` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` | probable |
+| `0x49AE40` | `rs_rc2_frame_data_init` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec` | probable |
+
+- `rs_rc2_command_list_alloc` builds a 600-byte RenderCore2 command list. Its API object sits at `+8`.
+- Each command list keeps two chunk lists of pointers, each node laid out `{ptrs, count, next}`:
+  - `+0x210`: pointers to 32-byte resource descriptors (T#/V#), with the count at `+0x170`;
+  - `+0x218`: pointers to 16-byte sampler descriptors (S#), with the count at `+0x178`.
+- `rs_rc2_bind_descriptor(api, &resource)` adds one entry:
+  1. it reserves 8 bytes in the current node;
+  2. it sets the list head if it is still null;
+  3. it increments `+0x16C` and `+0x170`;
+  4. it stores `resource->vfunc[+0x30]()` between `vfunc[+0x18]` and `vfunc[+0x20]` (the calls around it, which look like acquire and release);
+  5. it writes a 16-byte bind command `{36, …, (index << 44) + … + 0x1000000}`.
+- Its callers are `sub_68FFF70`, which binds `obj[86]`, and `sub_6905290`. About twenty sibling binders exist (`0x68FD0D0`, `0x6904C20`, `0x7887ED0`, `0x78D9210`, …).
+- At the end of the frame, `rs_rc2_frame_prepare` calls `rs_rc2_copy_blocks` for each command list:
+  - the resource descriptors go to FrameDataPs4 `+4384` (`shaderVisibleBindings`);
+  - the sampler descriptors go to `+4408` (`shaderVisibleSamplers`);
+  - `rs_rc2_frame_data_init` builds this FrameDataPs4 object (4472 bytes).
+
+So the NULL entry is **not** a recorder block. It is a bound resource (a texture or buffer view) whose descriptor getter returned NULL when the draw was recorded. The pointer alone does not name the resource.
+
+Différences between the two maps (lu dans le log, `t6`). Bedroom leaves out these PC-only resources:
+- `t_fx_birdflap_feathers_spritesheet` (6BDE20BA), which every map leaves out, CS2_Mirage too;
+- 3 `shaderblockdepot_<hash>` of `bam_levelroot` (73312045), win32-only;
+- 16 PC-only bytecodes (0E2B02F7);
+- 3 audio resources.
+
+BAM_LevelRoot alone renders without the crash. Which of these resources leaves a view without a descriptor is not known.
+
+### Guard (`rc2_null_guard`, untested)
+
+`src/features/render/rc2_null_guard.c` hooks `rs_rc2_copy_blocks` (site `rc2_copy_blocks`, 32 bytes checked, 17 bytes displaced, no RIP use). Before the copy, it does the following:
+- It walks both lists of the command list.
+- It points every NULL entry at a zeroed, 64-byte aligned descriptor. On GCN, an all-zero T#/S# reads as zero.
+- It logs the first 16 such entries, then every 1024th: command list, node, entry, count, neighbours, caller.
+- On the AsyncCopy path (device byte `+0xb9` set), the GPU copies from these pointers. There it only logs, because plugin memory is not GPU memory.
+
+## To fetch next run (no new stamp: the merge output is unchanged)
+
+- The `rc2_null_guard installed` line, then the `rc2_null_guard: NULL resource|sampler descriptor` lines. Check whether bedroom gets past state 13.
+- If bedroom plays: look for a black or missing surface or effect, which shows the resource left without a descriptor.
+- CS2_Nuke: the `chunk 57451485…` line now carries its sizes (`stored`, `logical`, `whole`). It appears only when the merge runs again.
+  - The chunk is above the 4 MiB big-block size, so it had a flexible-memory mapping of its own, and the window cost already fits it alone. Its `std::bad_alloc` is therefore the flexible memory running out (déduit).
+  - If the logical size is tens of MiB, a texture that large needs converting mip by mip. That is not a cheap fix.
 
 Log line: `bundle <name>: its PC shader bytecode is not on PS4, <n> PS4 bytecode added`.
 
