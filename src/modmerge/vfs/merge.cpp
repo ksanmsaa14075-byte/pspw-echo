@@ -329,6 +329,18 @@ bool ant_definition(const std::string &name) {
 }
 constexpr std::uint32_t imageSetType = 0x93AFACC3, physicsType = 0x41759364, enlightenType = 0x70C5CB3E,
                         shaderBlockDepotType = 0x73312045;
+// A shader block depot's name ends with "shaderblockdepot_<n>", <n> different on PC and PS4 for the same depot
+// (bam_levelroot_win32_shaderstate/shaderblockdepot_6748045137296043854 on PC, ..._gen4b_.../_2935358401590985547 on
+// PS4): what comes before <n>, lower case. A map's PC bundles list the game's PC depots, none on PS4, while the PS4
+// shader state asset ids they take by name point to the PS4 depots: in the bedroom the skater drew untextured
+// (2026-11-25, notes/re/mods_custom_map_render.md).
+std::string depot_prefix(const std::string &name) {
+    auto n = lower(name);
+    if (const auto d = n.rfind("shaderblockdepot_"); d != std::string::npos) n.resize(d + 17);
+    return n;
+}
+// A resource the game index records with its name.
+bool named_resource(std::uint32_t type) { return type == shaderBytecodeType || type == shaderBlockDepotType; }
 bool taken_as_is(std::uint32_t type) {
     switch (type) {
     case meshSetType: case luaScriptType: case soundWaveType: case imageSetType: case physicsType: case enlightenType:
@@ -531,6 +543,7 @@ struct GameAssets {
     std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
     std::vector<BaseFile> bytecode; // every shader bytecode of the PS4 game, with its name
     std::vector<BaseFile> ant_defs; // every ANT definition partition of the PS4 game, with its name
+    std::map<std::string, BaseFile> depots; // every shader block depot of the PS4 game, by depot_prefix of its name
     ndb::Node meta_root;           // a PS4 chunkMetadata with no entries, for a bundle the mod gave none
     std::size_t unread{};          // PS4 TOCs or bundles the index could not read
 };
@@ -545,7 +558,7 @@ const ndb::Options big_meta{.unique_fields = false, .max_entries = 1u << 20};
 // in its header: read only for the textures a map takes, then kept in <mods>/gameindex.tex.
 namespace gix {
 constexpr std::uint32_t magic = 0x5849474F; // "OGIX"
-constexpr std::uint32_t format = 3;         // bump when a record changes (2: shader bytecode names, 3: ANT definitions)
+constexpr std::uint32_t format = 4; // bump when a record changes (2: bytecode names, 3: ANT definitions, 4: depot names)
 enum Tag : std::uint8_t { ebx = 1, res, chunk, toc, meta, end, ant_def }; // ant_def: an EBX record, its name after it
 constexpr std::size_t headerSize = 4 + 4 + 8 + 20, endSize = 1 + 4 + 4, texRecord = 8 + 1 + 16;
 
@@ -704,7 +717,7 @@ void build(const std::string &path, const Bytes &head, const ndb::Node &layout, 
                 for (std::size_t k = 0; k < nr; ++k) {
                     w.put<std::uint8_t>(res), w.put(static_cast<std::uint64_t>(name_key(manifest.resources[k].name)));
                     w.asset(manifest.resources[k]), w.file(region.files[at + ne + k]);
-                    if (const auto &n = manifest.resources[k].name; manifest.resources[k].resourceType == shaderBytecodeType)
+                    if (const auto &n = manifest.resources[k].name; named_resource(manifest.resources[k].resourceType))
                         w.put(static_cast<std::uint32_t>(n.size())), w.raw(n.data(), n.size());
                 }
                 if (nc) {
@@ -778,10 +791,15 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
                         g.ant_defs.push_back({std::move(copy), file, {}, false});
                     }
                 }
-                if (!is_ebx && asset.resourceType == shaderBytecodeType) { // its name follows
+                if (!is_ebx && named_resource(asset.resourceType)) { // its name follows
                     std::string name(r.get<std::uint32_t>(), '\0');
                     r.raw(name.data(), name.size());
-                    if (!bytecode_names.contains(key)) {
+                    if (asset.resourceType == shaderBlockDepotType) {
+                        auto copy = asset;
+                        const auto prefix = depot_prefix(name);
+                        copy.name = std::move(name);
+                        g.depots.try_emplace(prefix, BaseFile{std::move(copy), file, {}, false});
+                    } else if (!bytecode_names.contains(key)) {
                         bytecode_names.emplace(key);
                         auto copy = asset;
                         copy.name = std::move(name);
@@ -1652,6 +1670,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
                 std::vector<fb::BundleFileInfo> graphs; // the PS4 emitter graphs it takes
                 std::set<std::string> bytecode;         // the PS4 shader bytecode it takes, lower-case names
+                std::size_t pc_depots = 0, ps4_depots = 0; // the game's PC depots it lists that the PS4 game has not; their PS4 ones
                 const auto res_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + k]; };
                 in_order(
                     nr, [&](std::size_t k) { return res_file(k).location.patch ? chunk_cost(res_file(k)) : 0; },
@@ -1682,9 +1701,20 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             out_manifest.resources.push_back(std::move(copy));
                             if (f->second.texture) ps4_textures.push_back(f->second.chunk);
                             ++theirs.resources;
+                        } else if (const auto d = asset.resourceType == shaderBlockDepotType
+                                                      ? taken.depots.find(depot_prefix(gen4b_name(asset.name)))
+                                                      : taken.depots.end();
+                                   d != taken.depots.end()) {
+                            // The PS4 depot of the same shader states, under its PS4 name (see depot_prefix).
+                            R.push_back(d->second.file);
+                            out_manifest.resources.push_back(d->second.asset);
+                            ++theirs.resources, ++pc_depots, ++ps4_depots;
                         } else
-                            ++lost.resources;
+                            ++lost.resources, pc_depots += asset.resourceType == shaderBlockDepotType;
                     });
+                if (pc_depots)
+                    mm::log("OrbiSkate: modmerge: %s: bundle %s: %zu PS4 shader block depots added in place of %zu PC ones",
+                            mod.name.c_str(), b.name.c_str(), ps4_depots, pc_depots);
                 // The PS4 bytecode of the PS4 emitter graphs it takes, which its PC bundle names under PC guids. An emitter
                 // graph's payload holds its bytecode guids ({guid16, u32} entries, notes/re/mods_custom_map_shaders.md): it is
                 // scanned for any PS4 bytecode guid, in both byte orders. Every PS4 bytecode (15662) in each such bundle ran
