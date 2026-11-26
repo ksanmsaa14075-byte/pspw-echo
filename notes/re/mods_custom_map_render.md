@@ -108,6 +108,32 @@ Result (lu, user screenshots, stamp `.9`): the skin is still wrong in the bedroo
 black in Nuke. So (b) alone does not fix it. Déduit: probably the same missing states as (a), or missing lighting
 data. To check with `.10`.
 
+## (c) Custom skin untextured in a custom map: the mod's SkaterLoader stays in the game's levels
+
+Lu (log `t17`, stamp `.10`, 2026-11-26): the stock skater is textured in the bedroom, but the Genetics-SmokeyBundle skin
+is not, while it is fine in the stock maps. The mod changes one resource in each of the game's level TOCs
+(`bam_levelroot`, `dingolevel_ftue_island`, `isle_of_grom`, `mpr`, `sdm_int_001/002`). Host listing of its
+`bam_levelroot.toc`: the only file it stores is `characters/lua/skaterlualoaderasset`, a Lua script (type `EC383B87`,
+rid `b2060a740ecdbb95`, 32220 bytes decoded, `Source/Characters/Lua/SkaterLoader.lua`). The bedroom's main bundle
+lists the same script, same rid, as a game file (PC cas 45), so the merge gave it the PS4 game's stock copy.
+
+ReSkate PC does the same carry-over (`mod_merge_overrides.cpp`: "Maps carry stock SkaterLoader too. Replacing it only in
+the game's bundles loses custom cosmetic material targets on a map transition"; `mod_merge_combine.cpp`, `replace` on
+`overrides.scripts`).
+
+Fix (stamp `merge 2026-11-26.11`): the merge keeps the highest-priority mod's version of each game Lua script a mod
+stores in a game superbundle (`scripts`). A custom map's bundle that lists that script as a game file, with the same
+rid, gets the mod's version (log line `script … from <mod>`). Déduit: the costume parts then find their material
+targets in the map. **à vérifier** on the console.
+
+Not carried: a mod's change to a game EBX (ReSkate's `overrides.changed` also goes to the maps). In `t17`, SmokeyBundle
+changes no EBX of a level TOC; other mods do (Skate3_HUD 16 per level, mxtpasontop-soeuretwastingshit 279, the map mods'
+own `bam_levelroot` EBX). A custom map keeps the PS4 game's copy of those.
+
+Shader states of skin mods: BindyCot-Homer_Simpson adds its 17 states to
+`delmargameconfiguration_gen4b_shaderstate_db`, in `globals.toc`. Déduit: that superbundle stays loaded in every level,
+custom ones included, so those states need no copy in `dingolevel_root`'s DB. Not checked in IDA.
+
 ## IDA (1.29)
 
 | IDA | name | first 16 bytes | role | confidence |

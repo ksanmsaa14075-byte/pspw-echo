@@ -1050,6 +1050,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     };
     std::map<std::string, std::map<std::string, std::vector<Copy>>> changed;
     std::map<std::string, std::vector<std::pair<std::size_t, fb::TocChunk>>> toc_chunks; // sb -> the mods' TOC chunks
+    // The game's Lua scripts a mod changes in a game superbundle, by lower-case name, the highest-priority mod's. A custom
+    // map's level lists the game's stock SkaterLoader too: it gets the mod's, as ReSkate does (mod_merge_overrides.cpp,
+    // "Maps carry stock SkaterLoader too"), else a costume part loses its material targets on the map.
+    std::map<std::string, Pick> scripts;
     std::map<std::pair<std::size_t, fb::Guid>, Bytes> pc_textures; // (mod, chunk guid) -> the mod's PC texture header
     std::set<fb::Guid> dropped; // EBX the mods add to bundles the PS4 game has not: nothing may refer to them
     std::set<std::string> missing_superbundles; // the mods' superbundles the PS4 game has not, lower case, no .toc
@@ -1094,6 +1098,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         if (!file.location.patch) continue;
                         const auto &asset = manifest.resources[k];
                         c.resources.push_back({m, asset, file, k, {}});
+                        if (asset.resourceType == luaScriptType) scripts.try_emplace(lower(asset.name), c.resources.back());
                         if (asset.resourceType != tex::resourceType) continue;
                         try {
                             auto header = fb::decode_cas(mod.store.read(file));
@@ -1677,6 +1682,27 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 std::set<std::string> bytecode;         // the PS4 shader bytecode it takes, lower-case names
                 std::size_t pc_depots = 0, ps4_depots = 0; // the game's PC depots it lists that the PS4 game has not; their PS4 ones
                 const auto res_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + k]; };
+                // The game's script a mod changes, listed by this bundle: the mod's version (see scripts); false keeps the game's.
+                const auto carry_script = [&](fb::BundleAsset &asset) {
+                    const auto s = asset.resourceType == luaScriptType ? scripts.find(lower(asset.name)) : scripts.end();
+                    if (s == scripts.end() || s->second.asset.resourceId != asset.resourceId) return false;
+                    try {
+                        fb::BundleAsset copy;
+                        fb::BundleFileInfo stored;
+                        if (!take_resource(s->second, copy, stored)) return false;
+                        copy.name = std::move(asset.name);
+                        R.push_back(stored);
+                        out_manifest.resources.push_back(std::move(copy));
+                        ++theirs.resources;
+                        mm::log("OrbiSkate: modmerge: %s: bundle %s: script %s from %s", mod.name.c_str(), b.name.c_str(),
+                                s->first.c_str(), list[s->second.mod]->name.c_str());
+                        return true;
+                    } catch (const std::exception &e) {
+                        mm::log("OrbiSkate: modmerge: %s: script %s from %s: %.160s, the game's kept", mod.name.c_str(),
+                                s->first.c_str(), list[s->second.mod]->name.c_str(), e.what());
+                        return false;
+                    }
+                };
                 in_order(
                     nr, [&](std::size_t k) { return res_file(k).location.patch ? chunk_cost(res_file(k)) : 0; },
                     [&](std::size_t k, Made &out) {
@@ -1697,6 +1723,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                 mm::log("OrbiSkate: modmerge: %s: resource %s: %.160s, left out", mod.name.c_str(),
                                         asset.name.c_str(), e.what());
                             }
+                        } else if (carry_script(asset)) {
                         } else if (const auto f = base_of(base_res, asset.name); f != base_res.end()) {
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
