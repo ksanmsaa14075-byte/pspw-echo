@@ -518,6 +518,7 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_RIME_SETTINGS_TYPE 0xc9c95d0ull           // RimeSettings TypeInfo (IDA qword_CDC95D0), 0x50 (notes/re/skater_hide_hud.md)
 #define ADDR_SIMULATION_TIME_SETTINGS_TYPE 0xc604ce0ull // SimulationTimeSettings, 0x40 (notes/re/skater_api.md)
 #define ADDR_GAME_RENDER_SETTINGS_TYPE 0xc9650e0ull  // GameRenderSettings, 0x200 (notes/re/render_fps60.md)
+#define ADDR_RENDER_OBJECT 0xc9db5e8ull            // global: object (0x11660 bytes) built from GameRenderSettings (IDA qword_CDDB5E8, notes/re/render_object_watch.md)
 #define ADDR_THROWDOWN_SETTINGS_TYPE 0xc69c270ull     // DingoThrowdownSettings, 0x40 (notes/re/settings_throwdowns_timeouts.md)
 #define ADDR_ONLINE_SETTINGS_TYPE 0xc680dd0ull        // DingoOnlineSettings, 0x300
 #define ADDR_CLIENT_SETTINGS_TYPE 0xc80a458ull        // ClientSettings, 0x188

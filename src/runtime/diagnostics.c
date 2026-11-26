@@ -783,3 +783,32 @@ __attribute__((unused)) static void *watch_thread(void *arg) {
     return NULL;
 }
 
+
+#if defined(ADDR_RENDER_OBJECT)
+// The render object the game builds from GameRenderSettings (notes/re/render_object_watch.md). Two custom map crashes
+// (Bo2_Grind, then DingoLevel_MPR after Mirage) call through a non-canonical vtable: the object's memory was overwritten
+// while the game still holds it. Each tick, on the game thread: a vtable outside the main module is logged once per
+// object, with the bytes around it, so the log tells when it happens and what wrote over it.
+void render_object_watch(uint32_t client_state) {
+    static uint64_t object, vtable;
+    static int reported;
+    uint64_t o = *(const volatile uint64_t *)(g_base + ADDR_RENDER_OBJECT);
+    if (!o)
+        return;
+    uint64_t v = *(const volatile uint64_t *)o;
+    if (o != object) {
+        object = o;
+        vtable = v;
+        reported = 0;
+        rs_log("OrbiSkate: [+%lu ms] render object 0x%lx, vtable e+0x%lx", elapsed_ms(), (unsigned long)o,
+               (unsigned long)(v - g_base));
+    }
+    if (reported || (v >= g_base && v < g_seg_end))
+        return;
+    reported = 1;
+    rs_log("OrbiSkate: [+%lu ms] render object 0x%lx overwritten: vtable 0x%lx (was e+0x%lx), client state %u",
+           elapsed_ms(), (unsigned long)o, (unsigned long)v, (unsigned long)(vtable - g_base), client_state);
+    dump_bytes("render object -0x80", o - 0x80, 0x80);
+    dump_bytes("render object", o, 0x80);
+}
+#endif

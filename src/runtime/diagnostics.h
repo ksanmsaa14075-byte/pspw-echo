@@ -9,3 +9,4 @@ void read_sso(uint64_t s, char *out, size_t n);
 void probe_playgo(void);
 extern volatile int g_trace_on;
 void trace_expression(uint64_t vm, uint32_t pc);
+void render_object_watch(uint32_t client_state); // logs the render object's vtable once it leaves the main module

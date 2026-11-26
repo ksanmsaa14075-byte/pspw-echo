@@ -157,6 +157,9 @@ static void on_client_tick(uint64_t client) {
     }
     uint32_t state = *(const volatile uint32_t *)(client + ADDR_CLIENT_STATE);
     uint32_t type = *(const volatile uint32_t *)(client + ADDR_CLIENT_GAME_TYPE);
+#if defined(ADDR_RENDER_OBJECT)
+    render_object_watch(state);
+#endif
     uint64_t asset = *(const volatile uint64_t *)(client + ADDR_CLIENT_DESCRIPTION + 0x10);
     if (state != last_state || type != last_type || asset != last_asset) {
         char level[160], lm[160];
