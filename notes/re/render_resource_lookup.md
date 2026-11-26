@@ -38,5 +38,50 @@ inside `rs_render_build_effect` logs the missing name (capped at 32). Read-only:
 Goal: name the resource Skate3Improved looks up and lacks, to tell a substitutable EBX (like the emitter-graph
 hang fix) from raw GPU shader bytecode (`0E2B02F7`, see [[mods_custom_map_render]]) that cannot be cloned.
 
-**Open (needs console test):** boot Skate3Improved, read the `resource_lookup_probe: miss` lines. Then decide:
-substitute (merge-side, if EBX) or dead end (if the missing names map to the 15 PC-only shader bytecodes).
+## Validé console (2026-11-26, Skate3Improved, `033493b`, probe enabled)
+
+The probe installed (`installed at 0x780e0b0`) and fired. **One** miss before the crash:
+
+```
+resource_lookup_probe: miss #1 'world/props/common/trash/cmn_prp_trashscatter_01/cmn_prp_trashscatter_01_takeoutbox_d_mesh' caller e+0x7575215
+crash: signal 11 code 1 addr 0xc0 ... rip e+0x7575261 ... rax 0x0 ...
+```
+
+So the crash is **not** a missing shader — it is a missing **mesh** (a common trash-scatter prop, `_d` LOD). The name is
+not in the merge drop list (`merge_drops.log` names only dropped resources, mostly `0E2B02F7` shader bytecode; zero
+`mesh`), so the mesh **resource** header is present on PS4 (37955/38003). Its **chunk** (geometry) is almost certainly
+among the ~21495 dropped chunks (Skate3Improved lists 48038, PS4 has 26543), so the mesh never registers in the
+`a1+0x224` table and the lookup returns 0. bedroom works because it never places this prop, so never looks it up.
+
+### Decompile of the crash site (IDA, rs_render_build_effect)
+
+```c
+v37 = rs_render_resource_lookup(v36, name, v7);
+if ( v37 != nullptr ) { v38 = *v37; _RAX = *v37 & ~6; if (v38 & 4) _RAX = *_RAX; }
+LABEL_56: __asm { vmovss xmm0, [rax+0C0h] }   // null path reaches here with rax == 0 (xor eax,eax at loc_7975253)
+```
+
+The game's not-found branch (`jz loc_7975253` at `0x7975218`) is broken: it sets `eax = 0` then dereferences it. On
+PC the resource always exists, so that branch is dead. On PS4 the dropped-chunk mesh makes it live and it faults.
+
+### Fix chosen: root cause — pull each placed base mesh's own PS4 geometry chunk (merge)
+
+The merge already does this for textures: at index-build it reads each base texture's PS4 chunk GUID from the resource
+header (offset 0x28) into `gameindex.tex`, keeps that GUID in `tex_chunks`, and the chunk pass takes it even though no
+map lists it. Meshes got none of this, so a placed base MeshSet kept its resource but lost its geometry chunk, the mesh
+never registered, and the lookup returned 0.
+
+Generalised the same path to MeshSet resources (`meshSetType 0x49B156D4`) in `src/modmerge/vfs/merge.cpp`:
+- `mesh_lod_chunks()`: reads each LOD's geometry chunk GUID (LOD pointer table at 48, pointers count from byte 16,
+  geometry chunk GUID at +116 — ReSkate `Engine/Resource/mesh_set`, PC==PS4 layout).
+- At `take()`: a `gameindex.mesh` cache (keyed by the resource) like `gameindex.tex`, feeding `mesh_chunks` + a per-resource
+  `res_mesh_chunks`.
+- Chunk pass now keeps a chunk if `mesh_chunks` names it too; emit pushes a placed mesh's chunks per bundle like
+  `ps4_textures` (now `ps4_res_chunks`).
+- Decisive log: `base meshes name N geometry chunks, M present on PS4`. M>0 confirms the chunk is recoverable; M==0 for
+  this prop would mean the geometry itself is absent and we fall back to a substitute/skip.
+- `kStampVersion` bumped (`merge 2026-11-26.14`) to force one re-merge; first merge after the bump decodes every base
+  mesh (slow once), later boots read the cache.
+
+Rejected: substitute-at-lookup (renders the wrong mesh, may push the crash downstream) and inline eboot guard (deep,
+risky). Both left here only as fallbacks if the base game lacks the chunk.

@@ -542,6 +542,8 @@ struct GameAssets {
     std::map<fb::Guid, BaseChunk> chunks;
     std::map<fb::Guid, fb::TocChunk> toc;
     std::set<fb::Guid> tex_chunks; // the chunks of the PS4 textures taken
+    std::set<fb::Guid> mesh_chunks; // the geometry chunks of the PS4 meshes a map places (see mesh_lod_chunks)
+    std::map<std::size_t, std::vector<fb::Guid>> res_mesh_chunks; // a placed mesh's geometry chunks, by its name key
     std::vector<BaseFile> bytecode; // every shader bytecode of the PS4 game, with its name
     std::vector<BaseFile> ant_defs; // every ANT definition partition of the PS4 game, with its name
     std::map<std::string, BaseFile> depots; // every shader block depot of the PS4 game, by depot_prefix of its name
@@ -764,6 +766,30 @@ std::string ready(const std::string &mods, const std::string &data, const ndb::N
 }
 
 // What a map lists of the game's: its EBX and resources by name, its chunks by guid.
+// A MeshSet resource names its geometry chunk once per level of detail (ReSkate Engine/Resource/mesh_set.h: a LOD
+// pointer table at offset 48 whose pointers count from byte 16, each LOD's geometry chunk GUID at +116). PC and PS4
+// read alike (meshSetType above). Reads only the GUIDs; the geometry stays in the chunk. Any layout it does not know
+// is caught by the caller, and the GUIDs it returns matter only where they match a real PS4 chunk, so a stray read is
+// harmless.
+std::vector<fb::Guid> mesh_lod_chunks(std::span<const std::byte> r) {
+    std::vector<fb::Guid> out;
+    if (r.size() < 182) return out;
+    std::uint16_t lods = 0;
+    std::memcpy(&lods, r.data() + 180, 2);
+    for (std::uint16_t i = 0; i < lods && i < 64; ++i) {
+        const std::size_t ptr_at = 48 + static_cast<std::size_t>(i) * 8;
+        if (ptr_at + 8 > r.size()) break;
+        std::uint64_t ptr = 0;
+        std::memcpy(&ptr, r.data() + ptr_at, 8);
+        const std::size_t at = static_cast<std::size_t>(ptr) + 16 + 116;
+        if (!ptr || at + 16 > r.size()) continue;
+        fb::Guid g;
+        std::memcpy(g.bytes.data(), r.data() + at, 16);
+        if (g != fb::Guid{}) out.push_back(g);
+    }
+    return out;
+}
+
 GameAssets take(const std::string &path, const std::string &mods, const Store &base, const std::set<std::size_t> &want_ebx,
                 const std::set<std::size_t> &want_res, const std::set<fb::Guid> &want_chunks) {
     GameAssets g;
@@ -860,6 +886,44 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         ++it;
     }
     fresh.flush(true);
+    // The base meshes' geometry chunks. A placed base MeshSet names its own PS4 geometry chunk, but a map lists only
+    // the PC chunk GUIDs, so the PS4 one is never in want_chunks and would be dropped, leaving the mesh unregistered
+    // and its render lookup NULL (the Skate3Improved crash, notes/re/render_resource_lookup.md). Read each mesh's chunk
+    // GUIDs once into gameindex.mesh, keyed by the resource; the chunk pass below then keeps those chunks too.
+    const auto mesh_path = mods + "/gameindex.mesh";
+    std::map<std::size_t, std::vector<fb::Guid>> mesh_known;
+    try {
+        if (const auto n = file_size(mesh_path)) {
+            Reader r{mesh_path, n, {}};
+            while (r.offset() < n) {
+                const auto key = static_cast<std::size_t>(r.get<std::uint64_t>());
+                std::vector<fb::Guid> gs(r.get<std::uint8_t>());
+                for (auto &c : gs) r.raw(c.bytes.data(), c.bytes.size());
+                mesh_known.emplace(key, std::move(gs));
+            }
+        }
+    } catch (const std::exception &) { // a truncated tail: keep what was read, decode the rest afresh
+    }
+    Writer fresh_mesh{mesh_path};
+    for (auto &[key, f] : g.res) {
+        if (f.asset.resourceType != meshSetType) continue;
+        auto k = mesh_known.find(key);
+        if (k == mesh_known.end()) {
+            std::vector<fb::Guid> gs;
+            try {
+                gs = mesh_lod_chunks(fb::decode_cas(base.read(f.file)));
+            } catch (const std::exception &) {
+            }
+            if (gs.size() > 255) gs.resize(255);
+            fresh_mesh.put(static_cast<std::uint64_t>(key)), fresh_mesh.put<std::uint8_t>(static_cast<std::uint8_t>(gs.size()));
+            for (const auto &c : gs) fresh_mesh.raw(c.bytes.data(), c.bytes.size());
+            k = mesh_known.emplace(key, std::move(gs)).first;
+        }
+        if (k->second.empty()) continue;
+        for (const auto &c : k->second) g.mesh_chunks.insert(c);
+        g.res_mesh_chunks.emplace(key, k->second);
+    }
+    fresh_mesh.flush(true);
     // Chunks: the TOC's, and the bundles' with their chunkMetadata entries.
     struct Found {
         fb::BundleAsset asset;
@@ -888,7 +952,8 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
                 const auto meta_at = r.get<std::uint64_t>();
                 const auto meta_size = r.get<std::uint32_t>(), k = r.get<std::uint32_t>(), count = r.get<std::uint32_t>();
                 const auto guid = asset.guid;
-                if ((want_chunks.contains(guid) || g.tex_chunks.contains(guid)) && found.insert(guid).second) {
+                if ((want_chunks.contains(guid) || g.tex_chunks.contains(guid) || g.mesh_chunks.contains(guid)) &&
+                    found.insert(guid).second) {
                     auto &m = by_meta[meta_at];
                     m.first = meta_size;
                     m.second.push_back({std::move(asset), file, k, count});
@@ -899,7 +964,8 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
                 fb::Guid guid;
                 r.raw(guid.bytes.data(), guid.bytes.size());
                 const auto f = r.file();
-                if (want_chunks.contains(guid) || g.tex_chunks.contains(guid)) g.toc.emplace(guid, fb::TocChunk{guid, f.location, f.offset, f.size, false});
+                if (want_chunks.contains(guid) || g.tex_chunks.contains(guid) || g.mesh_chunks.contains(guid))
+                    g.toc.emplace(guid, fb::TocChunk{guid, f.location, f.offset, f.size, false});
                 break;
             }
             case meta: r.skip(r.get<std::uint32_t>()); break;
@@ -923,6 +989,11 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
             const auto guid = f.asset.guid;
             g.chunks.emplace(guid, BaseChunk{std::move(f.asset), f.file, std::move(entry)});
         }
+    }
+    if (!g.mesh_chunks.empty()) {
+        std::size_t present = 0;
+        for (const auto &c : g.mesh_chunks) present += g.chunks.contains(c) || g.toc.contains(c);
+        mm::log("OrbiSkate: modmerge: base meshes name %zu geometry chunks, %zu present on PS4", g.mesh_chunks.size(), present);
     }
     return g;
 }
@@ -1808,7 +1879,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     mm::log("OrbiSkate: modmerge: %s: bundle %s: %zu PS4 ANT definitions added in place of %zu PC ones (the PS4 "
                             "game has %zu)", mod.name.c_str(), b.name.c_str(), added, pc_defs, taken.ant_defs.size());
                 }
-                std::vector<fb::Guid> ps4_textures; // the chunks of the PS4 textures this bundle takes
+                std::vector<fb::Guid> ps4_res_chunks; // the geometry chunks of the PS4 textures and meshes this bundle takes
                 std::vector<fb::BundleFileInfo> graphs; // the PS4 emitter graphs it takes
                 std::set<std::string> bytecode;         // the PS4 shader bytecode it takes, lower-case names
                 std::size_t pc_depots = 0, ps4_depots = 0; // the game's PC depots it lists that the PS4 game has not; their PS4 ones
@@ -1862,7 +1933,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             if (copy.resourceType == emitterGraphType) graphs.push_back(f->second.file);
                             R.push_back(f->second.file);
                             out_manifest.resources.push_back(std::move(copy));
-                            if (f->second.texture) ps4_textures.push_back(f->second.chunk);
+                            if (f->second.texture) ps4_res_chunks.push_back(f->second.chunk);
+                            if (const auto mc = taken.res_mesh_chunks.find(f->first); mc != taken.res_mesh_chunks.end())
+                                ps4_res_chunks.insert(ps4_res_chunks.end(), mc->second.begin(), mc->second.end());
                             ++theirs.resources;
                         } else if (const auto d = asset.resourceType == shaderBlockDepotType
                                                       ? taken.depots.find(depot_prefix(gen4b_name(asset.name)))
@@ -1972,7 +2045,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         } else if (!base_toc.contains(g)) // a TOC chunk on PS4 only: the TOC gets it below
                             ++lost.chunks;
                     });
-                for (const auto &g : ps4_textures)
+                for (const auto &g : ps4_res_chunks)
                     if (const auto f = base_chunks.find(g); f != base_chunks.end() && have.insert(g).second) {
                         C.push_back(f->second.file);
                         out_manifest.chunks.push_back(f->second.asset);
