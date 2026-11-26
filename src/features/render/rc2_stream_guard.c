@@ -91,6 +91,16 @@ static void set_vertex_streams_hook(uint8_t *ctx, const Rc2StreamPacket *pkt) {
     memcpy(copy, pkt, sizeof(*pkt) + pkt->count * sizeof(Rc2Stream));
     for (uint32_t i = pkt->count; i < n; i++)
         copy->s[i] = (Rc2Stream){0, 0, 0, 4};
+    // A referenced slot beyond the packet is the mesh's data under the PC layout's slot number, not a missing input
+    // (Mirage: element usage 5 on slot 6; the mesh writes that attribute as its appended stream at slot 4). Point such a
+    // slot at the packet's last real stream so the attribute resolves instead of reading empty; unreferenced pad slots
+    // stay empty. Safe: an in-range packet stream with a matching stride. notes/re/render_rc2_vertex_streams.md
+    if (pkt->count)
+        for (uint32_t i = 0; i < el->count; i++) {
+            uint32_t idx = *(const uint32_t *)(el->elements + 20 * i + 4);
+            if (idx >= pkt->count && idx < n)
+                copy->s[idx] = pkt->s[pkt->count - 1];
+        }
     copy->size = (uint16_t)(sizeof(*copy) + n * sizeof(Rc2Stream));
     copy->count = n;
     uint16_t *ret = (uint16_t *)(buf + copy->size);

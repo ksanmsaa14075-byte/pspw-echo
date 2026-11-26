@@ -86,8 +86,39 @@ the element crc32, not a string.
 
 - Which merged shader state gives this program to a mesh with fewer streams. Chase it from the logged program
   `0x10f53df9c0` / vtable `e+0xb801b60`.
-- **Runtime data added (2026-11-26):** the guard now dumps once (first qualifying hit) every element
-  (`usage / stream / off / kind / fmt`) and every packet stream (`buf / off / size / stride`), reads only. This tells a
-  real required input the mesh lost at merge (a legit element on stream 6, meaning the merge dropped the 6th stream of a
-  mesh the shader expects) from a corrupt stream index (an isolated idx 6 among 0-4). Awaiting a console log on Mirage.
-- Guard **validé console** (Mirage). Root-cause fix in the merge still open.
+## Root cause (lu, console Mirage, 2026-11-26)
+
+The one-time dump of the offending program (`10f52786a0`, vtable `e+0xb801b60`, 5 elements):
+
+```
+element 0/5: usage 0x0 stream 0 fmt 0x0a
+element 1/5: usage 0x0 stream 1 fmt 0x0a
+element 2/5: usage 0x1 stream 2 fmt 0x0a
+element 3/5: usage 0x2 stream 3 fmt 0x22
+element 4/5: usage 0x5 stream 6 fmt 0x1e
+packet stream 0/5: buf 0x1069857580 off 0x8bd71c size 0x438c8 stride 8
+packet stream 1/5: buf 0x1069857580 off 0x900fe4 size 0x438c8 stride 8
+packet stream 2/5: buf 0x1069857580 off 0x9448ac size 0x438c8 stride 8
+packet stream 3/5: buf 0x1069857580 off 0x988174 size 0x21c64 stride 4
+packet stream 4/5: buf 0x1069857580 off 0x9a9dd8 size 0x21c64 stride 4
+```
+
+So the program's elements want stream slots **{0,1,2,3,6}**; the mesh packet provides slots **{0,1,2,3,4}** (one shared
+buffer, contiguous slots). Element 4 is **not** corrupt: a legit input (usage 5, fmt 0x1e, stride-4 data) bound to slot
+**6**, while the mesh writes that data at slot **4** (its appended stream: `rs_rc2_record_mesh_draws` appends one stream
+as entry `n-1`). Streams 3 and 4 are both stride 4, a matched pair. So this is a PC→PS4 vertex-stream-slot divergence:
+the PC-cooked shader layout puts the 5th attribute on slot 6, the PS4 mesh on slot 4; slots 4 and 5 are skipped by the
+layout. The current empty pad leaves usage-5 absent for geometry drawn with this program → it renders wrong.
+
+## Fix (2026-11-26): map a referenced out-of-range slot to the packet's last real stream
+
+Instead of padding the referenced high slot with an empty stream, the guard points it at the packet's last real stream
+(the appended stream), so element 4 reads the real data. Unreferenced pad slots (4, 5) stay empty. Safe: it reads an
+in-range packet stream with a matching stride; the no-crash guarantee is kept. Visual correctness is not verifiable
+off-console — to confirm on Mirage. The merge-side remap (rewrite the shader state's stream index) stays the deeper fix.
+
+## Open
+
+- Guard **validé console** (Mirage, no crash). The slot-remap fix awaits a visual check on Mirage.
+- The merge that pairs this PC shader layout (slot 6) with the PS4 mesh (slot 4) is the deeper lever; the program is
+  keyed by an element crc32, not a readable asset name, so tracing it to a specific merged shader state is still open.
