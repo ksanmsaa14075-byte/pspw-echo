@@ -49,3 +49,18 @@ Each client tick, it reads `qword_CDDB5E8`:
   at the object.
 
 It only reads: nothing is hooked or patched. Confidence of the address: **sûr** (IDA). Not tested on the console.
+
+## The overwriting value is a transform of Bo2's objects (lu, host tools, 2026-11-26)
+
+Host search of the 8 bytes `79 ff 7f 3f a3 92 84 3b` in Bo2_Grind's own CAS (`defaultinstallpackage/cas_01.cas`,
+every block decoded): 781 hits, all in the map's `levels/game/dingolevel_reskate_bo2_grind/default_NNN` EBX
+(`LayerData`, `ObjectReferenceObjectData` instances, one hit every 208 bytes). There they are `right.x = 0.999992` and
+`right.y = 0.0040458` of `BlueprintTransform`: most of the map's objects share this rotation.
+
+Déduit: something writes the transform of a Bo2 object (a 16-byte aligned `LinearTransform`, `right` first) where the
+render object starts. Either an array of transforms runs past its end into the render object, or the render object's
+block was reused while the game still points to it. The watch never saw it at a tick (no "overwritten" line), so it
+happens between the last tick and the crash.
+
+Diagnostic: on a fault, the crash handler now dumps 0x100 bytes before and after `rdi`. An overflow from below shows
+transforms before the object too; a reused block shows other data there.

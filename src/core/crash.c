@@ -62,6 +62,12 @@ static void crash_handler(int sig, siginfo_t *info, void *context) {
             r += snprintf(raw + r, sizeof(raw) - r, " %lx", (unsigned long)((const uint64_t *)context)[i]);
         rs_log("OrbiSkate: %s", raw);
         rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
+        // The memory around rdi (the object the faulting code works on), after the main line so that one is out first.
+        // Bo2_Grind (notes/re/render_object_watch.md): the object's first qword is a transform of the map; the bytes
+        // around it tell an overflow from below (the same data before it) from a reused block.
+        static const char *const labels[] = {"rdi -0x100", "rdi -0x80", "rdi", "rdi +0x80"};
+        for (int i = 0; i < 4 && mc[1] >= 0x100; i++)
+            dump_bytes(labels[i], mc[1] - 0x100 + 0x80 * i, 0x80);
     }
     // A second fault (a handler of the game that calls back into ours, or a fault in here): default action.
     struct sigaction fallback;
