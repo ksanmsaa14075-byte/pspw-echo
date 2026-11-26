@@ -40,3 +40,17 @@ id). It then logs the name of the matching table entry and its pthread. It only 
 
 Déduit, **à vérifier**: the suspect thread is the one whose heart stopped beating. The heart name (rdi) and the duration
 (esi) are no longer in registers at the trap.
+
+## Validé console (2026-11-26, Skate3Improved, `t_s3b`)
+
+The report fired as designed:
+```
+crash: signal 11 code 1 addr 0x0 ... rip e+0x1f15318 ... thread 0x880f4f6c0
+crash: hang watchdog, suspect thread 0x36325 'GameSimulationLoop' (pthread 0x880f559c0)
+```
+So Skate3Improved's CE-34878-0 is **not** the render crash (the stream guard fixed that, 79873 pads, no fault).
+The **`GameSimulationLoop` thread hangs** and the game's own watchdog traps at `e+0x1f15318` to force the dump.
+Throughout the session `pose sync: capture local 0`: the skater never spawns, so the sim loop blocks during the
+map's load, probably waiting on an asset that never arrives (Skate3Improved loses extra PC-only shader bytecodes and
+the EBX `eg_gesture_spookydance_smoke_flipbook` + two `78791C75`, see `mods_custom_map_render.md` (d)). Open:
+capture the suspect thread's RIP to confirm where it waits (needs another thread's context — hard on Orbis).

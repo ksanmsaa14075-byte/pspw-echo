@@ -47,6 +47,11 @@ whose `idx >= n`.
 
 The process faults at `e+0xa03b5f2` (`add rsi, [rax+0x158]`) on stream index 6: the entry is read past the packet.
 
+**Validé console (2026-11-26, Mirage).** With the guard on, Mirage loads and plays at 30 fps, no crash. One single
+program `0x10f53df9c0` (vtable `e+0xb801b60`, 5 elements) reads stream 6 against a 5-stream packet, continuously
+(34817+ hits in one session). It is the only offender; the pad keeps it from faulting. Root cause (which merged shader
+state binds this program to a 5-stream mesh) still to chase from this program pointer.
+
 ## Guard (`src/features/render/rc2_stream_guard.c`, option `rc2_stream_guard`)
 
 Hook at the entry, 17 bytes displaced (`push rbp` … `sub rsp,0x38`, no RIP use). The hook:
@@ -70,5 +75,6 @@ every 1024th.
 
 ## Open
 
-- Which merged shader state gives this program to a mesh with fewer streams. Chase it from the logged program.
-- Confidence stays **probable** until a console test.
+- Which merged shader state gives this program to a mesh with fewer streams. Chase it from the logged program
+  `0x10f53df9c0` / vtable `e+0xb801b60`.
+- Guard **validé console** (Mirage). Root-cause fix in the merge still open.
