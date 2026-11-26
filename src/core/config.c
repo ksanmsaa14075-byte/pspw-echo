@@ -88,6 +88,9 @@ static struct {
     // RenderCore2 replay op 30 (features/render/rc2_stream_guard.c): a program reading a vertex stream the packet lacks gets
     // empty streams instead of a crash at e+0xa03b5f2 (Mirage custom map), logged. Untested on console.
     {"rc2_stream_guard", 1},
+    // Named render-resource lookup probe (features/render/resource_lookup_probe.c): read-only, logs the resource
+    // Skate3Improved's render crash caller (rs_render_build_effect) cannot find. Diagnostic.
+    {"resource_lookup_probe", 1},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
