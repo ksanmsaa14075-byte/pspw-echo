@@ -410,10 +410,18 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     // RenderCore2 replay op 30, set vertex streams (IDA 0xa43b490, rs_rc2_cmd_set_vertex_streams, no ReSkate addr:: entry),
     // hooked by rc2_stream_guard; notes/re/render_rc2_vertex_streams.md; bytes read from the IDA database 2026-11-26.
     {"rc2_set_vertex_streams", 0xa03b490ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38, 0x4c, 0x8b, 0xaf, 0xe0, 0x0a, 0x00, 0x00, 0x4c, 0x8b, 0xa7, 0xe0, 0x09, 0x00, 0x00, 0x48}},
+    // Named render-resource lookup (IDA 0x780e0b0, sub_780E0B0: djb2 of the a2 name string in the a1+0x224 table, returns 0 when
+    // absent), the lookup whose unchecked NULL faults in sub_7974E20; probed read-only by resource_lookup_probe;
+    // notes/re/render_resource_lookup.md; bytes read from the IDA database 2026-11-26.
+    {"render_resource_lookup", 0x740e0b0ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x28, 0x0f, 0xb6, 0x16, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xfd, 0x84, 0xd2, 0x74, 0x42, 0xb9, 0x05}},
 };
 // RenderCore2 replay op 57 (IDA 0xa43c560, rs_rc2_cmd_return): an 8-byte packet that moves ctx+8 past itself and returns to
 // the replay loop instead of chaining (notes/re/render_rc2_vertex_streams.md).
 #define ADDR_RC2_OP_RETURN 57
+// The caller whose unchecked render_resource_lookup NULL faults at e+0x7575261 (IDA sub_7974E20, 0x7974e20..0x757593b); the probe
+// logs only misses returning into this range. notes/re/render_resource_lookup.md
+#define ADDR_RESLOOKUP_CALLER_LO 0x7574e20ull
+#define ADDR_RESLOOKUP_CALLER_HI 0x757593bull
 // Return addresses of the two calls of morph_heap_ctor in the DingoMorph initializer (IDA 0x38f0e50), the only callers.
 #define ADDR_MORPH_HEAP_RET_A 0x34f119aull
 #define ADDR_MORPH_HEAP_RET_B 0x34f11e2ull

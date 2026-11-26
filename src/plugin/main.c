@@ -30,6 +30,7 @@
 #include "features/music/music.h"
 #include "features/render/rc2_null_guard.h"
 #include "features/render/rc2_stream_guard.h"
+#include "features/render/resource_lookup_probe.h"
 #include "features/render/stretch.h"
 #include "plugin/logo.h"
 #include "plugin/notify.h"
@@ -155,6 +156,7 @@ static int32_t do_plugin_init(void) {
     hook_stretch();             // stretch_hooks: view aspect for the stretched resolution
     hook_rc2_null_guard();      // rc2_null_guard: a NULL bindless descriptor zeroed at the end-of-frame copy
     hook_rc2_stream_guard();    // rc2_stream_guard: vertex streams a program reads past its packet replayed empty
+    hook_resource_lookup_probe(); // observe-only: names the render resource Skate3Improved's crash caller cannot find
     hook_coop_net_probe();      // observe-only: rs_send_networked_event (coop_probe)
 
     uint64_t backend_services = 0;
