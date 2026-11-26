@@ -89,6 +89,19 @@ roll-sound failure on Mirage is **silent**: the engine prints nothing. So klog g
 confirms the failure is a silent non-resolution (fits "ground MaterialId not in the schematic's table → no
 MaterialSoundId → no sound, no error"), not an engine complaint. Next lead is the runtime probe / EAAC reverse.
 
+## Merge-drop diff confirms it is not a dropped resource (lu, forced re-merge, 2026-11-26)
+
+Forced a full re-merge and diffed the `not on PS4` named drops of each map against **bedroom** (roll sound works):
+
+- **Mirage** (no roll sound): drop list **identical** to bedroom — it drops no named EBX or resource bedroom keeps.
+- **Nuke** (impact only, no roll): the only extra drop is 3 shader bytecodes (`0E2B02F7`), i.e. render data, no audio.
+
+So the missing roll sound is **not** a resource the merge leaves out: Mirage carries the same named assets as bedroom
+yet stays silent. This confirms the senior call above — the difference is the **value** of the ground material in the
+map's own data (content), which the merge carries faithfully, not a dropped asset. The merge-drop method (which cracked
+Skate3's hang lead) finds nothing here. Reading that material value still needs the hashed EBX decode or a runtime probe
+(multi-session). Unchanged verdict: map-authoring limitation.
+
 ## Next step (blocked on data)
 
 Host-side comparison, same method that cracked the shader states:

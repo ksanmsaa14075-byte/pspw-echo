@@ -54,3 +54,21 @@ Throughout the session `pose sync: capture local 0`: the skater never spawns, so
 map's load, probably waiting on an asset that never arrives (Skate3Improved loses extra PC-only shader bytecodes and
 the EBX `eg_gesture_spookydance_smoke_flipbook` + two `78791C75`, see `mods_custom_map_render.md` (d)). Open:
 capture the suspect thread's RIP to confirm where it waits (needs another thread's context — hard on Orbis).
+
+## Merge-drop diff (lu, forced re-merge, 2026-11-26)
+
+Forced a full re-merge (deleted `patch.stamp`) and diffed each map's `not on PS4` named drops against **bedroom**
+(a custom map with no hang). The unique losses:
+
+- **bedroom** (works), **Bo2_Grind**, **Mirage**: drop lists identical — nothing a broken map drops that bedroom does not.
+- **Nuke**: +3 shader bytecodes (`0E2B02F7`) only. Nuke does **not** hang (it renders, missing roll sound).
+- **Skate3Improved**: +15 shader bytecodes (`0E2B02F7`) **and** the EBX `eg_gesture_spookydance_smoke_flipbook`
+  with its two `78791C75` resources (`_sim`, `_spawn`).
+
+**Déduit:** since Nuke drops shaders without hanging, missing shader bytecodes alone do not hang the sim loop. The one
+distinguishing loss on Skate3Improved is the emitter graph `eg_gesture_spookydance_smoke_flipbook` (a "spookydance smoke"
+gesture particle effect, absent on PS4). That is the strongest hang candidate: a map EBX imports it, the import dangles,
+and the sim loop blocks resolving it at spawn (`pose sync: capture local 0` the whole session). The merge already leaves
+out a mod-*added* EBX whose imports hit dropped files (`merge.cpp` ~2086), but this reference lives in the map's own
+carried EBX, not an added one — so it still ships dangling. Fix direction: in the merge, neutralise a carried EBX import
+that points at an asset absent on PS4 (null/stub it) so the sim does not block. To confirm before shipping.

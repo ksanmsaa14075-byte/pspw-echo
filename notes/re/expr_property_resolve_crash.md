@@ -46,6 +46,15 @@ reused block), consistent with the other custom-map crashes.
 - `rdx 0xfb1273d2` is a hash-shaped value (the segment hash being looked up). `rdi`/`rsi` are the VM
   (`0x103fbf67b8`, `0x103fbf6820`), not the faulting pointer.
 
+## Merge-drop diff: not a dropped named asset (lu, forced re-merge, 2026-11-26)
+
+Forced a full re-merge and diffed Bo2_Grind's `not on PS4` named drops against **bedroom** (a custom map that does not
+crash): the two lists are **identical** — Bo2_Grind drops no EBX or resource that bedroom keeps. So the dangling
+registry node is **not** a named asset the merge left out. It comes from content the merge carries (a property value or
+a chunk guid; chunks drop in bulk, ~26000 per map, and carry no name). The merge-drop method that gave Skate3 its hang
+lead finds nothing for Bo2. Confirms the fiche: the lever is content-level, needing host EBX analysis or r10 at the
+fault, not a drop list.
+
 ## Gap
 
 The faulting pointer is in `r10`, which the crash handler does not dump (it dumps rdi/rsi/rdx/rax/rbx/rsp). To name
