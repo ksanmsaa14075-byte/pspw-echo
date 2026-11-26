@@ -924,6 +924,23 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         g.res_mesh_chunks.emplace(key, k->second);
     }
     fresh_mesh.flush(true);
+    // Diagnostic (Skate3Improved: a 'world/lighting/.../_bplit_mesh' lookup faults; it is carried but its chunk is not).
+    // Log the resource type and what the MeshSet reader makes of it, for up to 8 such resources, to tell a MeshSet out
+    // of scope from a non-MeshSet type whose chunk needs its own extraction. ponytail: remove once the type is known.
+    for (int shown = 0; auto &[key, f] : g.res) {
+        const auto &n = f.asset.name;
+        if (shown >= 8 || n.find("world/lighting/") == std::string::npos || !n.ends_with("_mesh")) continue;
+        std::size_t lods = 0, sz = 0;
+        try {
+            const auto r = fb::decode_cas(base.read(f.file));
+            sz = r.size();
+            lods = mesh_lod_chunks(r).size();
+        } catch (const std::exception &) {
+        }
+        mm::log("OrbiSkate: modmerge: lighting mesh '%s' type %08X size %zu mesh_lod_chunks %zu", n.c_str(),
+                f.asset.resourceType, sz, lods);
+        ++shown;
+    }
     // Chunks: the TOC's, and the bundles' with their chunkMetadata entries.
     struct Found {
         fb::BundleAsset asset;
