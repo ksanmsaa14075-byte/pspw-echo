@@ -72,3 +72,23 @@ and the sim loop blocks resolving it at spawn (`pose sync: capture local 0` the 
 out a mod-*added* EBX whose imports hit dropped files (`merge.cpp` ~2086), but this reference lives in the map's own
 carried EBX, not an added one — so it still ships dangling. Fix direction: in the merge, neutralise a carried EBX import
 that points at an asset absent on PS4 (null/stub it) so the sim does not block. To confirm before shipping.
+
+## Candidate fix studied: inject a substitute emitter graph into the map (2026-11-26)
+
+The least-risk fix that could unblock the sim is to make the dangling import resolve: clone a present PS4 emitter graph,
+rewrite its `fileGuid` to the one the map imports, store it under the missing name, add it to the map's superbundle. The
+pieces exist in the merge: `BundleAsset.guid` is the importing map's wanted `fileGuid` (available in the "lost EBX"
+branch, `merge.cpp` ~1756); the EBX encoder `fb::ebx::write_document` ships console-proven; `store_copy` + an `E` /
+`out_manifest.ebx` push is the injection path (`merge.cpp` ~2091).
+
+**Blocker found:** the clone needs a present emitter graph to copy, and the only place a present one's bytes are
+reachable with its name is an emitter graph the **map itself carries** (base-EBX branch, `merge.cpp` ~1748). The game
+index (`gix`, `merge.cpp` ~714) stores only `name_key` (a hash), **not** names, so an arbitrary present emitter graph
+cannot be found by name prefix. If Skate3Improved carries no present emitter graph beside the missing one, there is no
+clone source and the fix cannot fire. Building it blind would also live in shared merge code (blast radius = every map),
+not Skate3 alone.
+
+**Gate before building (shipped):** two read-only log lines in the merge name, per map, each present emitter graph it
+carries (`possible clone source`) and each lost one (`import dangles, hang suspect`). One forced re-merge decides: a
+present emitter graph in Skate3's bundles ⇒ the clone is worth building; none ⇒ the clone is dead, stop. Nothing is
+patched; on any map with no lost emitter graph the log is silent.

@@ -1747,14 +1747,26 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             }
                         } else if (const auto f = base_of(base_ebx, asset.name); f != base_ebx.end()) {
                             if (ant_definition(asset.name)) defs_out.insert(gix::name_key(asset.name));
+                            // Gate for the Skate3 hang fix: a present emitter graph the map carries is the only possible
+                            // clone source (the game index is hash-keyed, so an arbitrary present one cannot be found by
+                            // name). notes/re/hang_watchdog.md
+                            if (lower(asset.name).find("emittergraph") != std::string::npos)
+                                mm::log("OrbiSkate: modmerge: %s: carries present emitter graph %s (possible clone source)",
+                                        mod.name.c_str(), asset.name.c_str());
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
                             const auto *carried = carry_ebx(copy, f->second.file);
                             E.push_back(carried ? *carried : f->second.file);
                             out_manifest.ebx.push_back(std::move(copy));
                             ++theirs.ebx;
-                        } else
+                        } else {
                             ++lost.ebx, pc_defs += ant_definition(asset.name);
+                            // The dangling import the Skate3 sim loop blocks on (hang_watchdog.md): name the lost emitter
+                            // graph so the next boot's log says whether a clone source exists before any fix is built.
+                            if (lower(asset.name).find("emittergraph") != std::string::npos)
+                                mm::log("OrbiSkate: modmerge: %s: lost emitter graph %s (import dangles, hang suspect)",
+                                        mod.name.c_str(), asset.name.c_str());
+                        }
                     });
                 // In place of its PC ANT definitions, every PS4 one its map does not list yet (see ant_definition).
                 if (pc_defs) {
