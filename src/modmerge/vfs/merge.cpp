@@ -1689,8 +1689,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             for (auto [key, name] : ebx_names)
                 if (base_of(base_ebx, name) == base_ebx.end())
                     mm::log("OrbiSkate: modmerge: %s: not on PS4: EBX %s", mod.name.c_str(), name.c_str());
-            for (auto [key, r] : res_names)
-                if (base_of(base_res, r.first) == base_res.end())
+            for (auto [key, r] : res_names) // a PC depot the map phase swaps for its PS4 one (depot_prefix) is not lost
+                if (base_of(base_res, r.first) == base_res.end() &&
+                    !(r.second == shaderBlockDepotType && taken.depots.contains(depot_prefix(gen4b_name(r.first)))))
                     mm::log("OrbiSkate: modmerge: %s: not on PS4: resource %s (type %08X)", mod.name.c_str(), r.first.c_str(),
                             static_cast<unsigned>(r.second));
             // ponytail: chunk guids only (no name in a bundle), 200 per map at most; raise it if a map misses more.

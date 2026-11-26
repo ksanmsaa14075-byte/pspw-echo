@@ -141,6 +141,25 @@ Shader states of skin mods: BindyCot-Homer_Simpson adds its 17 states to
 `delmargameconfiguration_gen4b_shaderstate_db`, in `globals.toc`. Déduit: that superbundle stays loaded in every level,
 custom ones included, so those states need no copy in `dingolevel_root`'s DB. Not checked in IDA.
 
+## (d) Nuke and Skate3Improved: state 13, then the process dies
+
+Lu:
+- `t15` (Skate3Improved, stamp `.9`): the loading screen stays up in state 13 and `rc2_null_guard` reaches #16385. The
+  process then dies with SIGSEGV at `e+0x1f15318`.
+- `t18` (Nuke, stamp `.10`): the same shape. The guard climbs steadily, then the process dies with no signal line.
+- The merge of `t17` (stamp `.10`) gives every PC depot of the five maps its PS4 depot: Nuke 3 for 3, Skate3Improved 13
+  for 13. The `not on PS4: resource … (type 73312045)` lines listed those depots anyway. From stamp `.12` the log
+  leaves out the depots it swaps.
+- Compared with Bo2 and the bedroom, which reach the game:
+  - Nuke loses 3 more shader bytecodes (`0E2B02F7`): `c716e5e7…`, `f548fc91…`, `fa0a3d77…`.
+  - Skate3Improved loses 15 more. They include `c716e5e7…` and `f548fc91…`.
+  - Skate3Improved also loses the EBX `effects/gestures/emittergraphs/eg_gesture_spookydance_smoke_flipbook` and its two
+    `78791C75` resources.
+  - Both lose the same 52 shader states as every map (see (a)).
+
+Déduit, not tested: the materials that name those PC-only bytecodes have no PS4 shader. That would fit the NULL
+descriptors climbing in the two maps that die, not in the others. **à vérifier**.
+
 ## IDA (1.29)
 
 | IDA | name | first 16 bytes | role | confidence |
