@@ -1,0 +1,42 @@
+# Hang watchdog: the game's hang report and its thread table
+
+## Crash (lu, `t24`, Skate3Improved, stamp `.12`, 2026-11-26)
+
+`signal 11 code 1 addr 0x0 rip e+0x1f15318`. The context's rbp is `0x7eec6be30` and rsp is `0x7eec6bcb0`. The
+difference, 0x180, is the frame of `sub_2313C00` (5 pushes and `sub rsp, 158h`). The PS4 shows CE-34878-0.
+
+## IDA (1.29)
+
+| IDA | name | first 16 bytes | role | confidence |
+|---|---|---|---|---|
+| `0x2313C00` | `rs_hang_report` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 81 ec` | hang report callback, stored as a function object by `sub_2315440` (`lea rdx, sub_2313C00` at `0x2315547`) | sûr |
+| `0x2315318` | (inside `sub_2313C00`) | `c7 04 25 00 00 00 00 11 74 d5 ba` (11 bytes) | `mov dword ptr ds:0, 0BAD57411h`: the deliberate fault at the end of the report | sûr |
+| `0xCAFC820` | `rs_thread_table` | (data) | game thread table: 128 entries of 0xc0 bytes | sûr |
+
+Lu in `sub_2313C00`:
+- arguments: rdi (kept in r12) is the value set for `"Hang.HeartId"` (`0x2313CC0`: `mov rdx, r12`, then
+  `sub_1B2DC90(ctx, "Hang.HeartId", rdx)`). r12 is reused from `0x2313CD2`.
+- esi (r15d) is formatted by `sub_16EFCE0` before `"Hang.Instance"`. r15 is reused after that.
+- rcx is saved at `[rbp-0x108]` (`0x2313C1B`) and only read afterwards (`0x2313C53`, `0x2313EAE`, `0x231450C`,
+  `0x2314D87`). At `0x2313EAE` it is formatted by `sub_16EFEC0` for the value set at `0x2313F5A`,
+  `"Hang.SuspectThreadId"`.
+- The entry search at `0x2313C4C`: the first qword of each entry of `qword_CAFC820` is compared with `[rbp-0x108]`.
+  On a match, `[entry+8]` goes to r14. `"Hang.SuspectSystemThreadId"` follows at `0x231403D`.
+
+Lu in the table's writers:
+- `sub_16F3310` at `0x16F3550`: entry `+0` = the thread object's `+0x18`, name copied with
+  `strncpy(entry+0x54, thread+0x21, 0x20)`, `entry+0x73 = 0`, then `scePthreadRename(entry+8, …)`. So `+8` is the
+  pthread and `+0x54` the name (32 bytes).
+- `sub_60CC10` at `0x60CD6C`: entries are searched by `+8` against `scePthreadSelf()`.
+
+No ReSkate `addr::` entry: ReSkate does not touch the watchdog.
+
+Offsets (`addr.h`, IDA − `0x400000`): `ADDR_HANG_WATCHDOG_TRAP` = `0x1F15318`, `ADDR_THREAD_NAME_TABLE` = `0xC6FC820`.
+
+## Diagnostic (`hang_suspect`, `src/core/crash.c`)
+
+When the fault's rip is the trap and its 11 bytes match, the crash handler reads `[rbp-0x108]` (the suspect thread
+id). It then logs the name of the matching table entry and its pthread. It only reads: nothing is hooked or patched.
+
+Déduit, **à vérifier**: the suspect thread is the one whose heart stopped beating. The heart name (rdi) and the duration
+(esi) are no longer in registers at the trap.

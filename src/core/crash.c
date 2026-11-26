@@ -60,6 +60,26 @@ static void transform_run(uintptr_t rdi) {
     dump_bytes("after the last record", hi + 0x60, 0x40);
 }
 
+#if defined(ADDR_HANG_WATCHDOG_TRAP) && defined(ADDR_THREAD_NAME_TABLE)
+// The game's hang report (notes/re/hang_watchdog.md) ends by writing 0xBAD57411 to address 0. Its frame keeps the
+// suspect thread id (fourth argument, "Hang.SuspectThreadId") at rbp-0x108; the game's thread table names that thread.
+static void hang_suspect(uint64_t rip, uint64_t rbp) {
+    static const uint8_t trap[11] = {0xc7, 0x04, 0x25, 0, 0, 0, 0, 0x11, 0x74, 0xd5, 0xba};
+    if (rip != g_base + ADDR_HANG_WATCHDOG_TRAP || memcmp((const void *)rip, trap, sizeof(trap)) ||
+        !readable(rbp - 0x108, 8, NULL, NULL))
+        return;
+    uint64_t id = *(const uint64_t *)(rbp - 0x108);
+    const uint8_t *t = (const uint8_t *)(g_base + ADDR_THREAD_NAME_TABLE);
+    for (int i = 0; i < 128; i++, t += 0xc0)
+        if (*(const uint64_t *)t == id) {
+            rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx '%.32s' (pthread 0x%lx)", (unsigned long)id,
+                   (const char *)t + 0x54, (unsigned long)*(const uint64_t *)(t + 8));
+            return;
+        }
+    rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx (not in the game's thread table)", (unsigned long)id);
+}
+#endif
+
 // Everything goes out in one rs_log line: run of 2026-10-23, only the first of several lines reached the file.
 static void crash_handler(int sig, siginfo_t *info, void *context) {
     static volatile int entered;
@@ -92,6 +112,9 @@ static void crash_handler(int sig, siginfo_t *info, void *context) {
             r += snprintf(raw + r, sizeof(raw) - r, " %lx", (unsigned long)((const uint64_t *)context)[i]);
         rs_log("OrbiSkate: %s", raw);
         rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
+#if defined(ADDR_HANG_WATCHDOG_TRAP) && defined(ADDR_THREAD_NAME_TABLE)
+        hang_suspect(rip, mc[9]);
+#endif
         // The memory around rdi (the object the faulting code works on), after the main line so that one is out first.
         // Bo2_Grind (notes/re/render_object_watch.md): the object's first qword is a transform of the map; the bytes
         // around it tell an overflow from below (the same data before it) from a reused block.

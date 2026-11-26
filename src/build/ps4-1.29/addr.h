@@ -519,6 +519,8 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_SIMULATION_TIME_SETTINGS_TYPE 0xc604ce0ull // SimulationTimeSettings, 0x40 (notes/re/skater_api.md)
 #define ADDR_GAME_RENDER_SETTINGS_TYPE 0xc9650e0ull  // GameRenderSettings, 0x200 (notes/re/render_fps60.md)
 #define ADDR_RENDER_OBJECT 0xc9db5e8ull            // global: object (0x11660 bytes) built from GameRenderSettings (IDA qword_CDDB5E8, notes/re/render_object_watch.md)
+#define ADDR_HANG_WATCHDOG_TRAP 0x1f15318ull       // mov dword [0], 0BAD57411h in the hang report callback (IDA 0x2315318, notes/re/hang_watchdog.md)
+#define ADDR_THREAD_NAME_TABLE 0xc6fc820ull        // 128 entries of 0xc0: +0 thread id, +8 pthread, +0x54 name[32] (IDA qword_CAFC820, notes/re/hang_watchdog.md)
 #define ADDR_THROWDOWN_SETTINGS_TYPE 0xc69c270ull     // DingoThrowdownSettings, 0x40 (notes/re/settings_throwdowns_timeouts.md)
 #define ADDR_ONLINE_SETTINGS_TYPE 0xc680dd0ull        // DingoOnlineSettings, 0x300
 #define ADDR_CLIENT_SETTINGS_TYPE 0xc80a458ull        // ClientSettings, 0x188
