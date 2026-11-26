@@ -62,6 +62,22 @@ static void set_vertex_streams_hook(uint8_t *ctx, const Rc2StreamPacket *pkt) {
     if (k < 16 || (k & 0x3ff) == 0)
         rs_log("OrbiSkate: rc2_stream_guard: #%u: program %p (vtable e+0x%lx, %u elements) reads stream %u, packet has %u",
                k + 1, program, (unsigned long)((uintptr_t)*(void **)program - g_base), el->count, max_idx, pkt->count);
+    // Root cause (notes/re/render_rc2_vertex_streams.md, Open): once, dump the program's element layout and the packet's
+    // streams, to tell a real required input the mesh lost at merge from a corrupt stream index. 20-byte element: u32 @0
+    // (usage), idx @4, u32 @8, u32 @12, byte @16, format @17 (crc32 fields in the ctor at IDA 0x468A50). Reads only.
+    static volatile int dumped;
+    if (!__atomic_fetch_or(&dumped, 1, __ATOMIC_RELAXED)) {
+        for (uint32_t i = 0; i < el->count; i++) {
+            const uint8_t *e = el->elements + 20 * i;
+            rs_log("OrbiSkate: rc2_stream_guard: element %u/%u: usage 0x%08x stream %u off 0x%x kind 0x%x fmt 0x%02x",
+                   i, el->count, *(const uint32_t *)e, *(const uint32_t *)(e + 4), *(const uint32_t *)(e + 8),
+                   *(const uint32_t *)(e + 12), e[17]);
+        }
+        for (uint32_t i = 0; i < pkt->count; i++)
+            rs_log("OrbiSkate: rc2_stream_guard: packet stream %u/%u: buf 0x%lx off 0x%lx size 0x%x stride %u",
+                   i, pkt->count, (unsigned long)pkt->s[i].buf, (unsigned long)pkt->s[i].off, pkt->s[i].size,
+                   pkt->s[i].stride);
+    }
     if (max_idx >= kMaxStreams) {
         if (__atomic_fetch_add(&g_too_many, 1, __ATOMIC_RELAXED) < 4)
             rs_log("OrbiSkate: rc2_stream_guard: stream %u beyond the %u-stream copy, left to the game", max_idx, kMaxStreams);

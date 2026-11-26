@@ -73,8 +73,21 @@ Déduit, not tested:
 Log: the program pointer, its vtable (`e+…`), its element count, the stream read and `n`, for the first 16 hits and then
 every 1024th.
 
+## Program object (IDA, 2026-11-26)
+
+Vtable `e+0xb801b60` = IDA `0xBC01B60`; its ctor is `sub_468A50` (`0x468A50`), which caches the program by a crc32 of
+its elements. The `vt+0x30` getter (`sub_467470`) is `return program + 600`: the elements pointer is at `program+0x258`
+and the count at `program+0x260`. The ctor's crc32 hashes each 20-byte element over dwords at `+0`, `+4` (the stream
+index), `+8`, `+12` and bytes `+16`, `+17` (the format), `+18`: so an element is `{u32 usage@0, u32 idx@4, u32 @8,
+u32 @12, u8 @16, u8 format@17, …}`, 20 bytes. No readable shader-state name reachable from the program; it is keyed by
+the element crc32, not a string.
+
 ## Open
 
 - Which merged shader state gives this program to a mesh with fewer streams. Chase it from the logged program
   `0x10f53df9c0` / vtable `e+0xb801b60`.
+- **Runtime data added (2026-11-26):** the guard now dumps once (first qualifying hit) every element
+  (`usage / stream / off / kind / fmt`) and every packet stream (`buf / off / size / stride`), reads only. This tells a
+  real required input the mesh lost at merge (a legit element on stream 6, meaning the merge dropped the 6th stream of a
+  mesh the shader expects) from a corrupt stream index (an isolated idx 6 among 0-4). Awaiting a console log on Mirage.
 - Guard **validé console** (Mirage). Root-cause fix in the merge still open.
