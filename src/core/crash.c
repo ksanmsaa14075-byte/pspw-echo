@@ -30,6 +30,36 @@ static int where(char *out, size_t n, uint64_t p) {
     return snprintf(out, n, " 0x%lx", (unsigned long)p);
 }
 
+// Bo2_Grind (t22, notes/re/render_object_watch.md): rdi sits in an array of 0x60-byte records, a LinearTransform (rows
+// right, up, forward with w 0, translation with w 1.0f) then a box (min, max, w 0). A record at p has that w pattern.
+static int transform_record(uintptr_t p) {
+    static const uint32_t w[6] = {0, 0, 0, 0x3f800000, 0, 0};
+    if (!readable(p, 0x60, NULL, NULL))
+        return 0;
+    for (int i = 0; i < 6; i++)
+        if (((const uint32_t *)p)[i * 4 + 3] != w[i])
+            return 0;
+    return 1;
+}
+
+// The run of such records through rdi (stride 0x60, at most 0x4000 each way): where it starts and ends tells an
+// overflow (the run starts below the object's block) from a block handed out twice, and the bytes before the run are
+// its block's allocator header.
+static void transform_run(uintptr_t rdi) {
+    uintptr_t lo = rdi, hi = rdi;
+    if (!transform_record(rdi))
+        return;
+    for (int i = 0; i < 0x4000 && lo >= 0x60 && transform_record(lo - 0x60); i++)
+        lo -= 0x60;
+    for (int i = 0; i < 0x4000 && transform_record(hi + 0x60); i++)
+        hi += 0x60;
+    rs_log("OrbiSkate: crash: 0x60-byte transform records from 0x%lx to 0x%lx: %lu, rdi is record %lu",
+           (unsigned long)lo, (unsigned long)(hi + 0x60), (unsigned long)((hi - lo) / 0x60 + 1),
+           (unsigned long)((rdi - lo) / 0x60));
+    dump_bytes("before the first record", lo - 0x40, 0x40);
+    dump_bytes("after the last record", hi + 0x60, 0x40);
+}
+
 // Everything goes out in one rs_log line: run of 2026-10-23, only the first of several lines reached the file.
 static void crash_handler(int sig, siginfo_t *info, void *context) {
     static volatile int entered;
@@ -68,6 +98,7 @@ static void crash_handler(int sig, siginfo_t *info, void *context) {
         static const char *const labels[] = {"rdi -0x100", "rdi -0x80", "rdi", "rdi +0x80"};
         for (int i = 0; i < 4 && mc[1] >= 0x100; i++)
             dump_bytes(labels[i], mc[1] - 0x100 + 0x80 * i, 0x80);
+        transform_run(mc[1]);
     }
     // A second fault (a handler of the game that calls back into ours, or a fault in here): default action.
     struct sigaction fallback;

@@ -64,3 +64,37 @@ happens between the last tick and the crash.
 
 Diagnostic: on a fault, the crash handler now dumps 0x100 bytes before and after `rdi`. An overflow from below shows
 transforms before the object too; a reused block shows other data there.
+
+## `t22` (Bo2_Grind, stamp `.12`): the dump around `rdi`
+
+Lu (crash line 14482+ of `t22`): same `rip e+0x80ec9c3`, same `rdi 0x103fbf9700`. From `rdi − 0x100` to `rdi + 0x100`,
+the memory is one array of 0x60-byte records, and `rdi` is the start of one of them (`rdi − 0xc0` and `rdi − 0x60` are
+the two before it):
+
+| offset | content |
+|---|---|
+| +0x00 | `right` (w 0), e.g. `1.0000 0.0040 -0.0000` or `-1.0000 -0.0040 0.0000` |
+| +0x10 | `up` (w 0), `-0.0040 1.0000 -0.0067` |
+| +0x20 | `forward` (w 0), `-0.0000 0.0067 1.0000` |
+| +0x30 | translation (w `1.0f`), e.g. `99.61 2.82 43.38`, `108.71 2.80 35.54` |
+| +0x40 | box min (w 0), `-3.4660 -0.0100 -3.3005` |
+| +0x50 | box max (w 0), `3.3973 5.1680 3.3547` |
+
+The five records before `rdi + 0xc0` share the box; the record at `rdi + 0xc0` has an identity rotation at
+`81.32 2.76 46.51`. The box min bytes (`dc d2 5d c0 0a d7 23 bc e0 3a 53 c0`) are not in Bo2's own CAS (host search
+of `defaultinstallpackage/cas_01.cas`, every block decoded), and they differ in the last bits from record to record
+(`dc`, `de`, `e4`, `e6`, `ef d2 5d c0`).
+
+Déduit, **à vérifier**:
+- a runtime array of {LinearTransform, local box} per instance of one Bo2 object (about 6.9 × 5.2 × 6.7 m), computed
+  by the game, not read as is from the map's data;
+- 781 records of 0x60 bytes would be 0x124e0 bytes, about the render object's 0x11660: an array of all the map's
+  instances of that object could cover the whole block.
+
+The writer is not found yet. IDA: 27 functions have an `add r64, 60h` and xmm stores at +0x30, +0x40 and +0x50 of
+one base; none is identified as the writer.
+
+Diagnostic (crash handler, `transform_run` in `src/core/crash.c`): when `rdi` is such a record, it walks the run of
+records down and up (stride 0x60, w pattern `0 0 0 1.0f 0 0`, at most 0x4000 each way) and logs its start, end and
+count, with 0x40 bytes before the first record (the block's allocator header) and after the last. A run that starts
+below the render object's block is an overflow; a run that starts at the block is a block handed out twice.
