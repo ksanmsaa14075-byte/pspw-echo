@@ -821,6 +821,7 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
                 if (!is_ebx && named_resource(asset.resourceType)) { // its name follows
                     std::string name(r.get<std::uint32_t>(), '\0');
                     r.raw(name.data(), name.size());
+                    asset.name = name; // keep it on the base resource (lookups and the lighting-mesh diagnostic need it)
                     if (asset.resourceType == shaderBlockDepotType) {
                         auto copy = asset;
                         const auto prefix = depot_prefix(name);
@@ -925,8 +926,15 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
     }
     fresh_mesh.flush(true);
     // Diagnostic (Skate3Improved: a 'world/lighting/.../_bplit_mesh' lookup faults; it is carried but its chunk is not).
-    // Log the resource type and what the MeshSet reader makes of it, for up to 8 such resources, to tell a MeshSet out
-    // of scope from a non-MeshSet type whose chunk needs its own extraction. ponytail: remove once the type is known.
+    // ponytail: remove once the lighting-mesh type is known. Two logs:
+    //   (a) a resourceType histogram of g.res — tells what types are carried even when a type has no name in the index;
+    //   (b) up to 8 'world/lighting/.../_mesh' resources with their type and what the MeshSet reader makes of them —
+    //       to tell a MeshSet out of scope from a non-MeshSet type whose chunk needs its own extraction.
+    {
+        std::map<std::uint32_t, std::size_t> hist;
+        for (const auto &[key, f] : g.res) ++hist[f.asset.resourceType];
+        for (const auto &[type, n] : hist) mm::log("OrbiSkate: modmerge: g.res type %08X: %zu", type, n);
+    }
     for (int shown = 0; auto &[key, f] : g.res) {
         const auto &n = f.asset.name;
         if (shown >= 8 || n.find("world/lighting/") == std::string::npos || !n.ends_with("_mesh")) continue;

@@ -180,7 +180,7 @@ namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
 // In the stamp: bump it when a change to the merge changes what it writes, so the patch is merged again. Neither the build time
 // (every build merged again, 775 s with 4 maps, 2026-11-22) nor RS_VERSION (every plugin update merged again).
-constexpr const char *kStampVersion = "merge 2026-11-26.15";
+constexpr const char *kStampVersion = "merge 2026-11-26.16";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
