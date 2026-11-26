@@ -126,9 +126,16 @@ stores in a game superbundle (`scripts`). A custom map's bundle that lists that 
 rid, gets the mod's version (log line `script … from <mod>`). Déduit: the costume parts then find their material
 targets in the map. **à vérifier** on the console.
 
-Not carried: a mod's change to a game EBX (ReSkate's `overrides.changed` also goes to the maps). In `t17`, SmokeyBundle
-changes no EBX of a level TOC; other mods do (Skate3_HUD 16 per level, mxtpasontop-soeuretwastingshit 279, the map mods'
-own `bam_levelroot` EBX). A custom map keeps the PS4 game's copy of those.
+Game EBX the mods change (ReSkate's `overrides.changed`, which also goes to the maps). Lu (`t17`): SmokeyBundle changes
+no EBX of a level TOC; other mods do (Skate3_HUD 16 per level, mxtpasontop-soeuretwastingshit 279, the map mods' own
+`bam_levelroot` EBX). Up to stamp `.11`, a custom map kept the PS4 game's copy of those.
+
+Fix (stamp `merge 2026-11-26.12`, `merge.cpp`, `game_edits` / `carry_ebx`): the merge records, per game EBX, each
+asset mod's first copy in priority order. Map mods (`reskate-levels.json`) are left out, as ReSkate leaves out
+`provides_levels` mods; their Lua scripts are no longer carried either. A map bundle that lists that EBX as a game file
+gets the mods' copies merged into the PS4 one, made once for all maps (log `… the mods' copy goes to the custom maps`,
+then a count line `custom maps: N of their bundles' game EBX are the mods' copies`). Its imports must be ones the PS4
+copy already has: what the mods add to the game's bundles is not loaded with a map. **à vérifier** on the console.
 
 Shader states of skin mods: BindyCot-Homer_Simpson adds its 17 states to
 `delmargameconfiguration_gen4b_shaderstate_db`, in `globals.toc`. Déduit: that superbundle stays loaded in every level,

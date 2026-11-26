@@ -1027,9 +1027,14 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     }
     // The maps the mods add to the level selection (reskate-levels.json, beside the mod's package).
     std::vector<Level> levels;
-    for (const auto &mod : list) {
+    // The mods that add maps. As in ReSkate (mod_merge_overrides.cpp, "A map's edits to the game's assets serve its own
+    // levels"), their changes to the game's EBX and scripts are not carried to the other maps.
+    std::set<std::size_t> map_mods;
+    for (std::size_t m = 0; m < list.size(); ++m) {
+        const auto &mod = list[m];
         const auto path = mods + "/" + mod->name + "/reskate-levels.json";
         if (!file_exists(path)) continue;
+        map_mods.insert(m);
         std::string issue;
         auto more = parse_levels(read_text(path), issue);
         for (auto &l : more) l.mod = mod->name;
@@ -1054,6 +1059,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // map's level lists the game's stock SkaterLoader too: it gets the mod's, as ReSkate does (mod_merge_overrides.cpp,
     // "Maps carry stock SkaterLoader too"), else a costume part loses its material targets on the map.
     std::map<std::string, Pick> scripts;
+    // The game's EBX the asset mods change, by lower-case PS4 name: each mod's first copy, in priority order. A custom
+    // map's bundle that lists one gets it as the mods change it (carry_ebx), as ReSkate carries `overrides.changed` to
+    // the maps' copies: else a HUD or tuning mod does nothing on a custom map.
+    std::map<std::string, std::vector<Edit>> game_edits;
     std::map<std::pair<std::size_t, fb::Guid>, Bytes> pc_textures; // (mod, chunk guid) -> the mod's PC texture header
     std::set<fb::Guid> dropped; // EBX the mods add to bundles the PS4 game has not: nothing may refer to them
     std::set<std::string> missing_superbundles; // the mods' superbundles the PS4 game has not, lower case, no .toc
@@ -1098,7 +1107,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                         if (!file.location.patch) continue;
                         const auto &asset = manifest.resources[k];
                         c.resources.push_back({m, asset, file, k, {}});
-                        if (asset.resourceType == luaScriptType) scripts.try_emplace(lower(asset.name), c.resources.back());
+                        if (asset.resourceType == luaScriptType && !map_mods.contains(m))
+                            scripts.try_emplace(lower(asset.name), c.resources.back());
                         if (asset.resourceType != tex::resourceType) continue;
                         try {
                             auto header = fb::decode_cas(mod.store.read(file));
@@ -1225,6 +1235,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     }
                     if (const auto known = ebx.find(key); known != ebx.end()) {
                         t.edits[known->second].push_back({c.mod, &store, file});
+                        if (!map_mods.contains(c.mod))
+                            if (auto &e = game_edits[key];
+                                std::none_of(e.begin(), e.end(), [&](const Edit &x) { return x.mod == c.mod; }))
+                                e.push_back({c.mod, &store, file});
                         continue;
                     }
                     if (!new_ebx.insert(key).second) continue;
@@ -1375,6 +1389,81 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         asset.sha1 = sha1(stored);
         asset.originalSize = bytes.size();
         return file;
+    };
+    // A game EBX as the mods change it: the PS4 copy `file` with the mods' copies `edits` (priority order) merged in,
+    // the last wins, then repaired. None when nothing comes across or the result names files the PS4 game has not. Its
+    // imports may be the base's or, with `extra`, those files (the EBX the mods add to the PS4 bundles).
+    const auto merge_edits = [&](const std::string &name, const fb::BundleFileInfo &file, const std::vector<Edit> &edits,
+                                 const std::set<fb::Guid> *extra) -> std::optional<Bytes> {
+        if (file.location.patch) throw std::runtime_error("base copy is in a patch archive");
+        const auto doc = fb::ebx::read_document(fb::decode_cas(base.read(file)));
+        std::vector<fb::ebx::Document> docs;
+        docs.reserve(edits.size());
+        for (auto e = edits.rbegin(); e != edits.rend(); ++e) { // lowest priority first: the last wins
+            docs.push_back(fb::ebx::read_document(fb::decode_cas(e->store->read(e->file))));
+            if (docs.back().fileGuid != doc.fileGuid) throw std::runtime_error("a mod's copy is another file");
+        }
+        std::vector<const fb::ebx::Document *> ptrs;
+        for (const auto &d : docs) ptrs.push_back(&d);
+        // ponytail: an entry a mod appends comes across only when it refers to a file the base already imports or one a
+        // mod adds to a PS4 bundle. The mods' new levels (never read) are not on PS4 and would load as null; a PS4 file
+        // the base does not import is turned down too. An index of the game's EBX file guids would let those through.
+        std::set<fb::Guid> imported;
+        for (const auto &i : doc.imports) imported.insert(i.fileGuid);
+        const auto known = [&](const fb::Guid &g) {
+            return (imported.contains(g) || (extra && extra->contains(g))) && !dropped.contains(g);
+        };
+        const fb::ebx::CarryImport carry = [&](const fb::ebx::ImportReference &r) { return known(r.fileGuid); };
+        fb::ebx::MergeSummary sum;
+        const auto result = fb::ebx::merge_documents(doc, ptrs, &sum, carry);
+        if (!sum.instances && !sum.arrayEntries && !sum.values) {
+            mm::log("OrbiSkate: modmerge: %s: nothing the PS4 game can take (%zu entries dropped), left as the game has it",
+                    name.c_str(), sum.dropped.size());
+            return std::nullopt;
+        }
+        // Instances a mod adds may import files of their own, which the PS4 game may not have either.
+        std::size_t foreign = 0;
+        for (const auto &i : result.imports) foreign += !known(i.fileGuid);
+        const auto missing = missing_refs(result, dropped, missing_superbundles);
+        if (foreign || missing) {
+            mm::log("OrbiSkate: modmerge: %s: the mods' copy imports %zu new files and names %zu files or superbundles the "
+                    "PS4 game does not have, left as the game has it", name.c_str(), foreign, missing);
+            return std::nullopt;
+        }
+        mm::log("OrbiSkate: modmerge: %s (%zu mods): %zu instances, %zu entries, %zu values (%zu contested), %zu dropped, %s",
+                name.c_str(), docs.size(), sum.instances, sum.arrayEntries, sum.values, sum.contested, sum.dropped.size(),
+                sum.exact() ? "exact" : "some changes did not come across");
+        return repaired(fb::ebx::write_document(result), name);
+    };
+    // A custom map's copy of a game EBX the asset mods change (game_edits), made once for every map: where it is stored
+    // and its manifest entry; none keeps the PS4 game's. Its imports must be the base's: what the mods add to the game's
+    // bundles is not loaded with a map.
+    // ponytail: an edit that imports a mod's added EBX stays out of the maps; carry the additions (ReSkate's
+    // AssetAddition into map copies) if a mod needs them there.
+    std::map<std::string, std::optional<std::pair<fb::BundleAsset, fb::BundleFileInfo>>> carried_ebx;
+    std::size_t carried_count = 0;
+    const auto carry_ebx = [&](fb::BundleAsset &asset, const fb::BundleFileInfo &file) -> const fb::BundleFileInfo * {
+        const auto key = lower(asset.name);
+        const auto e = game_edits.find(key);
+        if (e == game_edits.end()) return nullptr;
+        auto [c, fresh_copy] = carried_ebx.try_emplace(key);
+        if (fresh_copy) try {
+            if (const auto merged = merge_edits(asset.name, file, e->second, nullptr)) {
+                const auto stored = fb::encode_cas(*merged);
+                auto copy = asset;
+                copy.sha1 = sha1(stored);
+                copy.originalSize = merged->size();
+                c->second.emplace(std::move(copy), archive_for(file.location.installChunk, stored.size()).put(stored));
+                mm::log("OrbiSkate: modmerge: %s: the mods' copy goes to the custom maps", asset.name.c_str());
+            }
+        } catch (const std::exception &x) {
+            mm::log("OrbiSkate: modmerge: %s: %.160s, the custom maps keep the game's", asset.name.c_str(), x.what());
+        }
+        if (!c->second) return nullptr;
+        asset.sha1 = c->second->first.sha1;
+        asset.originalSize = c->second->first.originalSize;
+        ++carried_count;
+        return &c->second->second;
     };
     // A mod's chunk, made off the merge thread (in_order): a bundle's (`toc` false) as store_copy stores it, or a TOC
     // chunk decoded, which put_cas encodes piece by piece.
@@ -1659,7 +1748,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             if (ant_definition(asset.name)) defs_out.insert(gix::name_key(asset.name));
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
-                            E.push_back(f->second.file);
+                            const auto *carried = carry_ebx(copy, f->second.file);
+                            E.push_back(carried ? *carried : f->second.file);
                             out_manifest.ebx.push_back(std::move(copy));
                             ++theirs.ebx;
                         } else
@@ -1938,6 +2028,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %.160s, left out", mod.name.c_str(), rel.c_str(), e.what());
         }
     }
+    if (!game_edits.empty())
+        mm::log("OrbiSkate: modmerge: custom maps: %zu of their bundles' game EBX are the mods' copies (%zu EBX the mods change)",
+                carried_count, game_edits.size());
     fresh.clear();
 
     for (auto &[rel, bundles] : targets) {
@@ -1962,51 +2055,14 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 auto &asset = t.manifest.ebx[k];
                 try {
                     auto &file = t.region.files[at + k];
-                    if (file.location.patch) throw std::runtime_error("base copy is in a patch archive");
-                    const auto doc = fb::ebx::read_document(fb::decode_cas(base.read(file)));
-                    std::vector<fb::ebx::Document> docs;
-                    docs.reserve(list_of.size());
-                    for (auto e = list_of.rbegin(); e != list_of.rend(); ++e) { // lowest priority first: the last wins
-                        docs.push_back(fb::ebx::read_document(fb::decode_cas(e->store->read(e->file))));
-                        if (docs.back().fileGuid != doc.fileGuid) throw std::runtime_error("a mod's copy is another file");
-                    }
-                    std::vector<const fb::ebx::Document *> ptrs;
-                    for (const auto &d : docs) ptrs.push_back(&d);
-                    // ponytail: an entry a mod appends comes across only when it refers to a file the base already
-                    // imports or one a mod adds to a PS4 bundle. The mods' new levels (never read) are not on PS4 and
-                    // would load as null; a PS4 file the base does not import is turned down too. An index of the
-                    // game's EBX file guids would let those through.
-                    std::set<fb::Guid> imported;
-                    for (const auto &i : doc.imports) imported.insert(i.fileGuid);
-                    const auto known = [&](const fb::Guid &g) { return (imported.contains(g) || added.contains(g)) && !dropped.contains(g); };
-                    const fb::ebx::CarryImport carry = [&](const fb::ebx::ImportReference &r) { return known(r.fileGuid); };
-                    fb::ebx::MergeSummary sum;
-                    const auto result = fb::ebx::merge_documents(doc, ptrs, &sum, carry);
-                    if (!sum.instances && !sum.arrayEntries && !sum.values) {
-                        mm::log("OrbiSkate: modmerge: %s: nothing the PS4 game can take (%zu entries dropped), left as "
-                                "the game has it", asset.name.c_str(), sum.dropped.size());
-                        continue;
-                    }
-                    // Instances a mod adds may import files of their own, which the PS4 game may not have either.
-                    std::size_t foreign = 0;
-                    for (const auto &i : result.imports) foreign += !known(i.fileGuid);
-                    const auto missing = missing_refs(result, dropped, missing_superbundles);
-                    if (foreign || missing) {
-                        mm::log("OrbiSkate: modmerge: %s: the mods' copy imports %zu new files and names %zu files or "
-                                "superbundles the PS4 game does not have, left as the game has it", asset.name.c_str(),
-                                foreign, missing);
-                        continue;
-                    }
-                    const auto merged = repaired(fb::ebx::write_document(result), asset.name);
-                    const auto stored = fb::encode_cas(merged);
+                    const auto merged = merge_edits(asset.name, file, list_of, &added);
+                    if (!merged) continue;
+                    const auto stored = fb::encode_cas(*merged);
                     file = archive_for(file.location.installChunk, stored.size()).put(stored);
                     asset.sha1 = sha1(stored);
-                    asset.originalSize = merged.size();
+                    asset.originalSize = merged->size();
                     ++done;
                     ++merged_ebx;
-                    mm::log("OrbiSkate: modmerge: %s (%zu mods): %zu instances, %zu entries, %zu values (%zu contested), "
-                            "%zu dropped, %s", asset.name.c_str(), docs.size(), sum.instances, sum.arrayEntries, sum.values,
-                            sum.contested, sum.dropped.size(), sum.exact() ? "exact" : "some changes did not come across");
                 } catch (const std::exception &e) {
                     mm::log("OrbiSkate: modmerge: %s: %.160s, left as the game has it", asset.name.c_str(), e.what());
                 }
