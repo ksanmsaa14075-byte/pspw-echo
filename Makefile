@@ -72,7 +72,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-levels-test plugins-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-shader-state-test modmerge-levels-test plugins-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -170,6 +170,14 @@ modmerge-ebx-test: $(GNM_HOST)
 	@mkdir -p build/host
 	c++ -std=c++20 -O2 -Wall -Isrc src/modmerge/test/ebx_test.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -o build/host/ebx_test
 	build/host/ebx_test $(EBX)
+
+# Host check of the shader state database and lookup table (src/modmerge/test/shader_state_test.cpp) on decoded copies:
+# make modmerge-shader-state-test SS="<ps4 db> 0x122d20 0x17a5c <ps4 lookup> [<pc db> <payload> <relocations> <pc lookup>]..."
+modmerge-shader-state-test:
+	@mkdir -p build/host
+	c++ -std=c++20 -O1 -g -Wall -Isrc src/modmerge/test/shader_state_test.cpp src/modmerge/resource/shader_state.cpp \
+	    -o build/host/shader_state_test
+	build/host/shader_state_test $(SS)
 
 # Host check of the reskate-levels.json reader (src/modmerge/test/levels_test.cpp): make modmerge-levels-test
 modmerge-levels-test:

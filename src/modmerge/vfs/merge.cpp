@@ -11,6 +11,7 @@
 #include "modmerge/vfs/merge.h"
 #include "modmerge/resource/binary_bundle.h"
 #include "modmerge/resource/bundle_ref_table.h"
+#include "modmerge/resource/shader_state.h"
 #include "modmerge/resource/cas_codec.h"
 #include "modmerge/resource/ebx_document.h"
 #include "modmerge/resource/ebx_fixup_repair.h"
@@ -1153,6 +1154,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         std::map<std::size_t, Pick> resources, chunks;                    // base index -> the mod's copy
         std::vector<Pick> added_resources, added_chunks;
         std::map<std::size_t, std::vector<Pick>> tables;                  // base index -> the mods' tables
+        std::vector<Pick> shader_states; // the mods' PC shader state databases and lookup tables (shader_state.h)
         std::vector<std::size_t> borrow; // name hashes of game EBX the mods list in this bundle and the PS4 bundle has not
     };
     std::map<std::string, std::vector<std::string>> bundle_names; // the base TOCs' bundle order, to check the writes
@@ -1233,7 +1235,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 for (const auto &p : c.resources) {
                     const auto key = lower(p.asset.name);
                     const auto known = resources.find(key);
-                    if (known == resources.end()) {
+                    if (fb::shader_state::is_db(key) || fb::shader_state::is_lookup(key))
+                        t.shader_states.push_back(p);
+                    else if (known == resources.end()) {
                         if (new_resources.insert(key).second) t.added_resources.push_back(p);
                     } else if (fb::bundle_ref::is_table(p.asset.name))
                         t.tables[known->second].push_back(p);
@@ -1247,7 +1251,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 }
             }
             if (t.edits.empty() && t.added_ebx.empty() && t.resources.empty() && t.chunks.empty() &&
-                t.added_resources.empty() && t.added_chunks.empty() && t.tables.empty())
+                t.added_resources.empty() && t.added_chunks.empty() && t.tables.empty() &&
+                t.shader_states.empty())
                 continue;
             // A mod bundle also lists game files it does not store, such as the shader parameters its presets import
             // (param_base_c, param_graphic_c...): the PC merge keeps the mod's whole manifest, so they load with the
@@ -2061,6 +2066,76 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     mm::log("OrbiSkate: modmerge: %s: %.160s, left as the game has it", asset.name.c_str(), e.what());
                 }
             }
+            // The level's shader states: a custom map adds one per shader of its own, which the PS4 game lacks.
+            if (!t.shader_states.empty()) {
+                try {
+                    std::size_t db = R.size(), lookup = R.size();
+                    for (std::size_t k = 0; k < t.manifest.resources.size(); ++k) {
+                        const auto &n = t.manifest.resources[k].name;
+                        if (fb::shader_state::is_db(n)) db = k;
+                        else if (fb::shader_state::is_lookup(n)) lookup = k;
+                    }
+                    if (db == R.size() || lookup == R.size())
+                        throw std::runtime_error("the PS4 bundle has no shader state database and lookup table");
+                    std::map<std::size_t, std::pair<const Pick *, const Pick *>> by_mod;
+                    for (const auto &p : t.shader_states)
+                        (fb::shader_state::is_db(lower(p.asset.name)) ? by_mod[p.mod].first : by_mod[p.mod].second) = &p;
+                    auto &db_asset = t.manifest.resources[db];
+                    fb::shader_state::Merger merger({fb::decode_cas(base.read(R[db])), db_asset.resourceMeta,
+                                                     fb::decode_cas(base.read(R[lookup]))});
+                    const Pick *first = nullptr;
+                    for (const auto &[mod, pair] : by_mod) {
+                        const auto &who = list[mod]->name;
+                        if (!pair.first || !pair.second) {
+                            mm::log("OrbiSkate: modmerge: %s: shader state database or lookup table without the other, "
+                                    "left out", who.c_str());
+                            continue;
+                        }
+                        fb::shader_state::Added e;
+                        try {
+                            e = merger.add({fb::decode_cas(list[mod]->store.read(pair.first->file)),
+                                            pair.first->asset.resourceMeta,
+                                            fb::decode_cas(list[mod]->store.read(pair.second->file))});
+                        } catch (const std::exception &x) {
+                            mm::log("OrbiSkate: modmerge: %s: shader states: %.160s, left out", who.c_str(), x.what());
+                            continue;
+                        }
+                        if (e.added && !first) first = pair.first;
+                        std::size_t untranslated = 0;
+                        std::string lists;
+                        for (const auto &[items, n] : e.untranslated) {
+                            untranslated += n;
+                            if (lists.size() > 300) continue;
+                            lists += " " + std::to_string(n) + "x[";
+                            for (std::size_t j = 0; j < items.size(); ++j) lists += (j ? " " : "") + std::to_string(items[j]);
+                            lists += "]";
+                        }
+                        mm::log("OrbiSkate: modmerge: %s: shader states: %zu the PS4 game lacks, %zu added, %zu already "
+                                "added (%zu disagreed), left out %zu (item lists) + %zu (lookup values)",
+                                who.c_str(), e.own, e.added, e.already, e.conflicts, untranslated, e.no_lookup);
+                        if (!lists.empty())
+                            mm::log("OrbiSkate: modmerge: %s: shader states left out, by PC item list:%.320s", who.c_str(),
+                                    lists.c_str());
+                    }
+                    if (first) {
+                        Bytes db_bytes, db_meta, lookup_bytes;
+                        merger.write(db_bytes, db_meta, lookup_bytes);
+                        auto copy = db_asset;
+                        copy.resourceMeta = db_meta;
+                        R[db] = store_copy(*first, db_bytes, copy);
+                        db_asset = std::move(copy);
+                        auto &lookup_asset = t.manifest.resources[lookup];
+                        auto lookup_copy = lookup_asset;
+                        R[lookup] = store_copy(*first, lookup_bytes, lookup_copy);
+                        lookup_asset = std::move(lookup_copy);
+                        mm::log("OrbiSkate: modmerge: %s: %zu shader states added", db_asset.name.c_str(), merger.added());
+                        done += 2;
+                    }
+                } catch (const std::exception &e) {
+                    mm::log("OrbiSkate: modmerge: %s: shader states: %.160s, left as the game has them", name.c_str(),
+                            e.what());
+                }
+            }
 
             // Chunks, and their chunkMetadata entries (one per chunk, in the same order).
             if (!t.chunks.empty() || !t.added_chunks.empty()) {
@@ -2232,8 +2307,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     mm::log("OrbiSkate: modmerge: layout.toc declares %zu patch archives and %zu new superbundles", used.size(),
             registered.size());
     // A map whose level lives in a superbundle the merge left out would only be refused by request_level.
-    // ponytail: the shader lookups of dingolevel_root (0xE2E6955B, 0x2D254A89) are not rebuilt: the PC tables would
-    // replace the PS4 game's, so the base ones stay (notes/re/mods_new_superbundle.md).
+    // The shader lookups of dingolevel_root (0xE2E6955B, 0x2D254A89) are the PS4 game's plus each map's own states,
+    // translated (resource/shader_state.h, notes/re/mods_custom_map_render.md).
     std::erase_if(levels, [&](const Level &l) {
         if (!missing_superbundles.contains(lower(l.asset))) return false;
         mm::log("OrbiSkate: modmerge: map '%s' left out: its superbundle %s could not be written", l.name.c_str(),

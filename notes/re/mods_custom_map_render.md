@@ -36,8 +36,56 @@ game cannot read). Its own depot's 237 keys are all in that PC DB and none in th
 name shader states the PS4 game does not have, so nothing of the map draws. Physics is taken as it is
 (`mods_custom_map_load.md`), so the skater stands on the floor (0.0 ft).
 
-The merge cannot fix this: it needs the map's shader states compiled for PS4 (or a remap onto existing PS4 shader
-states, not studied). Confidence: **sûr** at the data level (host tools), not tested in IDA.
+Confidence: **sûr** at the data level (host tools), not tested in IDA. The remap below is the fix tried.
+
+### Shader state DB and lookup table formats (lu, host tools on decoded copies)
+
+- DB `<root>_<plat>_shaderstate_db` (`0xE2E6955B`): `[payload][relocations][tail]`. Resource meta =
+  `{u32 payload size, u32 relocation size, u32 tail size, 0}`. The payload starts with `u32` item count (PC `0xe23` = 3619,
+  PS4 `0x880` = 2176). Tail = `u32` state count, then states sorted by key: `{u64 key, u32 n, u32 item[n]}`, up to
+  the end of the file.
+  - PS4 `dingolevel_root_gen4b_shaderstate_db`: 2422912 bytes, meta `0x122d20 0x17a5c 0x115104`, 57902 states.
+  - PC (the 5 maps): meta `0x242810 0x27260 <tail>`, heads byte-identical between maps, so their item indices are the same.
+    Only the tail differs (bedroom 58200 states).
+  - The PS4 head holds the state count only at the start of the tail (no other `57902` u32 in the file).
+- Lookup table `<root>_<plat>_shaderstate_streamabletexturesetlookuptable` (`0x2D254A89`): `{u64 key, u64 value}`
+  sorted by key, no header, meta zero. PS4: 926432 bytes = 57902 records. The keys are exactly the DB keys.
+
+### Remap (lu, host check `make modmerge-shader-state-test`, 2026-11-26)
+
+On the 57902 states both platforms have:
+- each PC item list always stands for one PS4 item list (1996 distinct, none ambiguous; arities (4→2) 31658,
+  (5→2) 18326, (2→1) 3742, (1→1) 2852);
+- each PC lookup value stands for one PS4 value (172 distinct, 117 the same number).
+
+A map's own states are then the PS4 list and value of their PC list and value. Per map, merged in this order:
+
+| mod | states the PS4 DB lacks | added | already added by an earlier map | left out (PC item list never seen on a shared state) |
+|---|---|---|---|---|
+| brassy-bedroom | 298 | 217 | 0 | 81 (21 lists) |
+| anton-CS2_Mirage | 474 | 413 | 9 | 52 (20 lists) |
+| anton-CS2_Nuke | 688 | 627 | 9 | 52 (20 lists) |
+| relsmodding-Bo2_Grind | 1025 | 964 | 9 | 52 (20 lists) |
+| 333-Skate_3_Improved | 5760 | 5699 | 9 | 52 (20 lists) |
+
+No lookup value was left untranslated. Total: 7920 states added. The 9 states the later maps share with the bedroom
+were translated the same way.
+- The 52 left out in every map have the same 20 lists, so they are PC-only game states, not map ones.
+- The bedroom loses 29 more, all with the single PC item list `[1138]`: item 1138 is in no state the PS4 DB has.
+
+Déduit: everything in the maps that uses item 1138 still draws nothing on the bedroom. The other maps lose none of
+their own states.
+
+Stock round trip (lu): the PS4 DB and lookup read and written back without new states are byte-identical.
+
+Fix (stamp `merge 2026-11-24.10`, `resource/shader_state.cpp`): in the PS4 `dingolevel_root` bundle, the DB and lookup
+table become the PS4 ones plus the states the maps add. The head (payload and relocations) is the PS4 one unchanged,
+and only the tail and the meta tail size change. The mods' PC copies are no longer left out; they are read for the
+remap. Log per mod: `shader states: N the PS4 game lacks, A added, …, left out L`, then the left-out lists.
+
+Déduit, not tested: the PS4 items behind a translated state are the game's own shader items, so their compiled
+shaders exist. Whether the map then draws depends on its depot blocks, which are taken as is: the 448 keys of the
+PS4 `bam_levelroot` depot have the same hash and size on PC and PS4. **à vérifier** on the console.
 
 ## (b) Skater untextured: the game's PC depots, none on PS4
 
@@ -55,6 +103,10 @@ Fix (stamp `merge 2026-11-24.8`): the game index (format 4) records each PS4 dep
 game PC depot the PS4 game has not gets the PS4 depot whose name, up to `shaderblockdepot_`, is the PC one's PS4 name
 (`merge.cpp`, `depot_prefix`). The 13 distinct PC depots the 5 maps of `t9` lose all have a PS4 depot under that name
 (host check against the PS4 level root list).
+
+Result (lu, user screenshots, stamp `.9`): the skin is still wrong in the bedroom and Mirage, and the skater is pure
+black in Nuke. So (b) alone does not fix it. Déduit: probably the same missing states as (a), or missing lighting
+data. To check with `.10`.
 
 ## IDA (1.29)
 
