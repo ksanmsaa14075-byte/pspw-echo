@@ -85,6 +85,9 @@ static struct {
     // RenderCore2 end-of-frame copy (features/render/rc2_null_guard.c): a NULL bindless descriptor gets a zeroed one instead
     // of a crash at e+0x9d224 (bedroom custom map), logged. Untested on console.
     {"rc2_null_guard", 1},
+    // RenderCore2 replay op 30 (features/render/rc2_stream_guard.c): a program reading a vertex stream the packet lacks gets
+    // empty streams instead of a crash at e+0xa03b5f2 (Mirage custom map), logged. Untested on console.
+    {"rc2_stream_guard", 1},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)

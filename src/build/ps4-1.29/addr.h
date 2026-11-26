@@ -407,7 +407,13 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     // RenderCore2 end-of-frame copy of a command list's bindless descriptors (IDA 0x49cff0, rs_rc2_copy_blocks, no ReSkate
     // addr:: entry), hooked by rc2_null_guard; notes/re/mods_custom_map_shaders.md; bytes read from the IDA database 2026-11-25.
     {"rc2_copy_blocks", 0x9cff0ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x68, 0x48, 0x8b, 0x05, 0x28, 0x8a, 0xda, 0x0b, 0x49, 0x89, 0xf4, 0x48, 0x89, 0xfb, 0x48, 0x8b}},
+    // RenderCore2 replay op 30, set vertex streams (IDA 0xa43b490, rs_rc2_cmd_set_vertex_streams, no ReSkate addr:: entry),
+    // hooked by rc2_stream_guard; notes/re/render_rc2_vertex_streams.md; bytes read from the IDA database 2026-11-26.
+    {"rc2_set_vertex_streams", 0xa03b490ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x38, 0x4c, 0x8b, 0xaf, 0xe0, 0x0a, 0x00, 0x00, 0x4c, 0x8b, 0xa7, 0xe0, 0x09, 0x00, 0x00, 0x48}},
 };
+// RenderCore2 replay op 57 (IDA 0xa43c560, rs_rc2_cmd_return): an 8-byte packet that moves ctx+8 past itself and returns to
+// the replay loop instead of chaining (notes/re/render_rc2_vertex_streams.md).
+#define ADDR_RC2_OP_RETURN 57
 // Return addresses of the two calls of morph_heap_ctor in the DingoMorph initializer (IDA 0x38f0e50), the only callers.
 #define ADDR_MORPH_HEAP_RET_A 0x34f119aull
 #define ADDR_MORPH_HEAP_RET_B 0x34f11e2ull
