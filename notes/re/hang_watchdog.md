@@ -88,7 +88,25 @@ cannot be found by name prefix. If Skate3Improved carries no present emitter gra
 clone source and the fix cannot fire. Building it blind would also live in shared merge code (blast radius = every map),
 not Skate3 alone.
 
-**Gate before building (shipped):** two read-only log lines in the merge name, per map, each present emitter graph it
-carries (`possible clone source`) and each lost one (`import dangles, hang suspect`). One forced re-merge decides: a
-present emitter graph in Skate3's bundles ⇒ the clone is worth building; none ⇒ the clone is dead, stop. Nothing is
-patched; on any map with no lost emitter graph the log is silent.
+**Gate result (lu, forced re-merge, 2026-11-26):** Skate3Improved carries many present emitter graphs, and the lost one
+sits in a bundle that also carries present ones:
+
+```
+[362 s] 333-Skate_3_Improved: carries present emitter graph .../eg_control_pts_infinitelife_flapping_wildlife ...
+[362 s] 333-Skate_3_Improved: carries present emitter graph .../eg_flipbook_dualaxis_supersphere_a ...
+[362 s] 333-Skate_3_Improved: lost emitter graph effects/gestures/emittergraphs/eg_gesture_spookydance_smoke_flipbook
+        (bundle dingolevel_reskate_skate3improved/behaviors/effects_2)
+```
+
+Over the whole re-merge only two `lost emitter graph` lines fire, both Skate3Improved's `eg_gesture_spookydance_smoke_flipbook`;
+Mirage, Nuke, Bo2_Grind and bedroom log **zero** — so the fix below runs on Skate3's bundles alone.
+
+**Fix (implemented, `merge.cpp`, to test):** in the bundle loop, collect the first present emitter graph the bundle
+carries (`eg_clone_source`, its base `BundleFileInfo`) and each lost emitter graph (name + `BundleAsset.guid` + the map's
+own `BundleFileInfo`). After the commit callback, for each lost one: read the clone source
+(`fb::ebx::read_document(fb::decode_cas(base.read(*eg_clone_source)))`), set `doc.fileGuid` to the lost guid, re-encode
+with `fb::ebx::write_document`, `store_copy` it into the bundle's archive, and push a `{ebx, lost name, guid}` asset to
+`E` / `out_manifest.ebx`. The map's import now resolves to a valid emitter-graph partition (a different, present effect),
+so the sim loop does not block. Guarded: only runs when a bundle has a lost emitter graph, and any exception leaves it
+dangling as before. The substitute plays the wrong effect — acceptable; the goal is no hang. Needs a console test of
+Skate3Improved (boot past load, skater spawns, no CE-34878-0).

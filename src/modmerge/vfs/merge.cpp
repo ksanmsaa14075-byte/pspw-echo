@@ -1721,6 +1721,11 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 const auto ne = manifest.ebx.size(), nr = manifest.resources.size();
                 fb::BinaryBundle out_manifest;
                 std::vector<fb::BundleFileInfo> E, R, C;
+                // Skate3 hang fix: a present emitter graph this bundle carries (clone source) and the lost emitter graphs
+                // the map imports by guid. Collected in the commit callback, injected after it. notes/re/hang_watchdog.md
+                std::optional<fb::BundleFileInfo> eg_clone_source;
+                struct LostEg { std::string name; fb::Guid guid; fb::BundleFileInfo file; };
+                std::vector<LostEg> lost_egs;
                 const auto patch = [&](std::size_t k) { return region.files[at + k].location.patch; };
                 in_order(
                     ne, [&](std::size_t k) { return patch(k) ? chunk_cost(region.files[at + k]) : 0; },
@@ -1747,12 +1752,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             }
                         } else if (const auto f = base_of(base_ebx, asset.name); f != base_ebx.end()) {
                             if (ant_definition(asset.name)) defs_out.insert(gix::name_key(asset.name));
-                            // Gate for the Skate3 hang fix: a present emitter graph the map carries is the only possible
-                            // clone source (the game index is hash-keyed, so an arbitrary present one cannot be found by
-                            // name). notes/re/hang_watchdog.md
-                            if (lower(asset.name).find("emittergraph") != std::string::npos)
-                                mm::log("OrbiSkate: modmerge: %s: carries present emitter graph %s (possible clone source)",
-                                        mod.name.c_str(), asset.name.c_str());
+                            // A present emitter graph the map carries is the only reachable clone source (the game index
+                            // is hash-keyed, so an arbitrary present one cannot be found by name). notes/re/hang_watchdog.md
+                            if (!eg_clone_source && lower(asset.name).find("emittergraph") != std::string::npos)
+                                eg_clone_source = f->second.file;
                             auto copy = f->second.asset;
                             copy.name = std::move(asset.name);
                             const auto *carried = carry_ebx(copy, f->second.file);
@@ -1761,13 +1764,38 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                             ++theirs.ebx;
                         } else {
                             ++lost.ebx, pc_defs += ant_definition(asset.name);
-                            // The dangling import the Skate3 sim loop blocks on (hang_watchdog.md): name the lost emitter
-                            // graph so the next boot's log says whether a clone source exists before any fix is built.
+                            // The dangling import the Skate3 sim loop blocks on (hang_watchdog.md): a substitute is injected
+                            // after the commit callback so the import resolves to a valid partition.
                             if (lower(asset.name).find("emittergraph") != std::string::npos)
-                                mm::log("OrbiSkate: modmerge: %s: lost emitter graph %s (import dangles, hang suspect)",
-                                        mod.name.c_str(), asset.name.c_str());
+                                lost_egs.push_back({asset.name, asset.guid, file});
                         }
                     });
+                // Skate3 hang fix: make each lost emitter graph import resolve. Clone the present emitter graph this bundle
+                // carries, rewrite its fileGuid to the one the map imports, and inject it under the lost name. The game
+                // loads a valid (wrong) effect instead of blocking the sim loop. Only runs on a bundle with a lost emitter
+                // graph (Skate3 alone); any failure leaves it dangling, as before. notes/re/hang_watchdog.md
+                for (const auto &lost : lost_egs) {
+                    if (!eg_clone_source) {
+                        mm::log("OrbiSkate: modmerge: %s: no clone source for lost emitter graph %s, left dangling",
+                                mod.name.c_str(), lost.name.c_str());
+                        continue;
+                    }
+                    try {
+                        auto doc = fb::ebx::read_document(fb::decode_cas(base.read(*eg_clone_source)));
+                        doc.fileGuid = lost.guid;
+                        fb::BundleAsset asset{fb::AssetKind::ebx, lost.name};
+                        asset.guid = lost.guid;
+                        E.push_back(store_copy({m, {fb::AssetKind::ebx, lost.name}, lost.file, 0, {}},
+                                               fb::ebx::write_document(doc), asset));
+                        out_manifest.ebx.push_back(std::move(asset));
+                        ++theirs.ebx;
+                        mm::log("OrbiSkate: modmerge: %s: injected a substitute emitter graph for %s (hang fix)",
+                                mod.name.c_str(), lost.name.c_str());
+                    } catch (const std::exception &e) {
+                        mm::log("OrbiSkate: modmerge: %s: substitute for %s failed: %.160s, left dangling", mod.name.c_str(),
+                                lost.name.c_str(), e.what());
+                    }
+                }
                 // In place of its PC ANT definitions, every PS4 one its map does not list yet (see ant_definition).
                 if (pc_defs) {
                     std::size_t added = 0;
