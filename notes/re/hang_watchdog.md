@@ -110,3 +110,21 @@ with `fb::ebx::write_document`, `store_copy` it into the bundle's archive, and p
 so the sim loop does not block. Guarded: only runs when a bundle has a lost emitter graph, and any exception leaves it
 dangling as before. The substitute plays the wrong effect — acceptable; the goal is no hang. Needs a console test of
 Skate3Improved (boot past load, skater spawns, no CE-34878-0).
+
+## Validé console: the hang is fixed, a render crash now follows (2026-11-26, Skate3Improved, forced re-merge)
+
+The substitute injected twice (`injected a substitute emitter graph for .../eg_gesture_spookydance_smoke_flipbook`).
+The hang watchdog trap `e+0x1f15318` **no longer fires** — the sim loop passes the spawn-time dangling import. So the
+emitter-graph substitute fixes the hang as designed.
+
+The map now loads further and crashes in the **render** path instead:
+```
+rc2_null_guard: NULL resource descriptor #12..#16 ... caller e+0x9cc4a (rs_rc2_frame_prepare)
+crash: signal 11 code 1 addr 0xc0 ... rip e+0x7575261 | calls e+0x74c3de5 e+0x7553bd8 e+0x7553707 e+0x7906dd8 ...
+```
+`e+0x7575261` (IDA `0x7975261`, `sub_7974E20`) is `vmovss xmm0, dword ptr [rax+0C0h]` with `rax == 0`: a float read at
++0xC0 of a NULL render object. `rc2_null_guard` (in `rs_rc2_frame_prepare`) caught 16 NULL descriptors in the command
+list but this deref is a different, unguarded site. This is the separate missing-render-resources problem: Skate3Improved
+loses 15 PC-only shader bytecodes (`0E2B02F7`, see `mods_custom_map_render.md`), so a material/instance it needs is NULL.
+Next lead: see whether `sub_7974E20` can skip the effect when its object is NULL, or whether the missing shaders must be
+supplied. The hang fix itself (`merge.cpp`) stays.
