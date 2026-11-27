@@ -79,33 +79,55 @@ static void transform_run(uintptr_t rdi) {
 // parked suspect so this handler runs ON it and logs its live backtrace — the real hang site, for whichever thread hung
 // (GameSimulationLoop, Job0, …). Read-only: it only walks and logs. Runs from the crash path; the process dies next.
 #define RS_SIGUSR1 30 // FreeBSD (the toolchain header's bits/signal.h has the Linux 10); cf. RS_FAULT_SIGNALS
+static volatile const char *g_hang_name = "?"; // the name of the thread the next SIGUSR1 captures
+
 static void hang_probe_handler(int sig, siginfo_t *info, void *context) {
     (void)sig, (void)info;
     const uint64_t *mc = (const uint64_t *)((const uint8_t *)context + RS_UC_MC);
     static char line[480];
-    int n = snprintf(line, sizeof(line), "hang backtrace: thread 0x%lx rip", (unsigned long)scePthreadSelf());
+    int n = snprintf(line, sizeof(line), "hang backtrace: thread 0x%lx '%.32s' rip", (unsigned long)scePthreadSelf(),
+                     (const char *)g_hang_name);
     n += where(line + n, sizeof(line) - n, mc[20]);
     n += snprintf(line + n, sizeof(line) - n, " rsp 0x%lx | calls", (unsigned long)mc[23]);
     n = walk_frames(line, sizeof(line), n, mc[9]);
     rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
 }
 
-// Make the still-parked suspect thread dump its own backtrace. Called from the crash path with the suspect's pthread.
-static void hang_probe_capture(uint64_t pthread) {
-    if (!pthread || !cfg_enabled("hang_probe")) // read live: `set hang_probe 1` arms it without a reboot
+// Signal one parked thread to dump its own live backtrace. Serialised by the usleep, since g_hang_name and the handler's
+// static line buffer are reused: only one capture may run at a time.
+static void hang_probe_one(uint64_t pthread, const char *name) {
+    if (!pthread)
+        return;
+    g_hang_name = name && *name ? name : "?";
+    pthread_kill((pthread_t)(uintptr_t)pthread, RS_SIGUSR1);
+    sceKernelUsleep(150000); // let its handler log before the next signal and before the process dies
+}
+
+// Dump the still-parked suspect, then every other named game thread. The meshStream deadlock parks the suspect waiting
+// on the render lock; only the lock holder (a different thread) names the site that never releases it, so walk the
+// game's thread table and capture all of them. Called from the crash path with the suspect's pthread.
+static void hang_probe_capture(uint64_t suspect_pt) {
+    if (!cfg_enabled("hang_probe")) // read live: `set hang_probe 1` arms it without a reboot
         return;
     struct sigaction ours; // the trap already fired, so taking SIGUSR1 over now is harmless
     memset(&ours, 0, sizeof(ours));
     ours.__sa_handler.__sa_sigaction = hang_probe_handler;
     ours.sa_flags = RS_SA_SIGINFO;
     sigaction(RS_SIGUSR1, &ours, NULL);
-    pthread_kill((pthread_t)(uintptr_t)pthread, RS_SIGUSR1);
-    sceKernelUsleep(300000); // let the suspect's handler log before the process dies
+    hang_probe_one(suspect_pt, "(suspect)");
+    const uint64_t self = (uint64_t)scePthreadSelf();
+    const uint8_t *t = (const uint8_t *)(g_base + ADDR_THREAD_NAME_TABLE);
+    for (int i = 0; i < 128; i++, t += 0xc0) {
+        uint64_t id = *(const uint64_t *)t, pt = *(const uint64_t *)(t + 8);
+        if (!id || !pt || pt == suspect_pt || pt == self)
+            continue;
+        hang_probe_one(pt, (const char *)t + 0x54);
+    }
 }
 
 void hang_probe_start(void) {
     if (cfg_enabled("hang_probe"))
-        rs_log("OrbiSkate: hang_probe: armed (will dump the hung thread's backtrace at the watchdog trap)");
+        rs_log("OrbiSkate: hang_probe: armed (will dump every thread's backtrace at the watchdog trap)");
 }
 
 // The game's hang report (notes/re/hang_watchdog.md) ends by writing 0xBAD57411 to address 0. Its frame keeps the
