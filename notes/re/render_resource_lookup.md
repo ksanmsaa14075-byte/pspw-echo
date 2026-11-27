@@ -85,3 +85,28 @@ Generalised the same path to MeshSet resources (`meshSetType 0x49B156D4`) in `sr
 
 Rejected: substitute-at-lookup (renders the wrong mesh, may push the crash downstream) and inline eboot guard (deep,
 risky). Both left here only as fallbacks if the base game lacks the chunk.
+
+## Second crash (lu, Skate3Improved, mesh-chunk merge applied, 2026-11-27, fresh3.log)
+
+The merge mesh-chunk recovery worked: the trash-scatter prop miss is gone. One new miss remains before the same crash:
+
+```
+population: ... VehiclesAuthority 1 ... MaxVehicles 1000 ...
+resource_lookup_probe: miss #1 'world/vehicles/veh_sedan_2020_us_00/veh_sedan_2020_us_00_mesh' caller e+0x7575215
+crash: signal 11 code 1 addr 0xc0 ... rip e+0x7575261 ... rax 0x0 ...
+```
+
+This is a **traffic vehicle** mesh, spawned at runtime by the living world (`VehiclesAuthority`), **not placed in the
+map layout**. The merge's placed-base-mesh chunk recovery only covers meshes the layout references, so it cannot know a
+runtime-spawned vehicle needs its geometry chunk kept. The plugin's population suppression (`population=0`,
+`population_off_base=1`) did not stop it: the authority layer spawns independently of the manager switches the plugin NOPs.
+
+### Fix for this class: stand-in at lookup (`render_null_sub`, on by default)
+
+For runtime-spawned meshes the merge cannot recover from layout, `resource_lookup_probe.c` now returns a zeroed stand-in
+resource entry instead of 0 when the lookup misses for `rs_render_build_effect`. Unlike the rejected substitute above
+(a real *wrong* mesh, type mismatch, crash pushed downstream), the stand-in is a two-word entry pointing at a zeroed
+object: `rs_render_build_effect` reads zero scale (+0xB0/+0xC0) and a zero effect template (+0x40 → `v53 == 0`), so it
+takes its **no-effect** path (LABEL_81) and creates no effect instance. The vehicle renders degenerate/absent, no fault.
+Low downstream risk because nothing real is substituted. If a later crash shows it only moved the fault, escalate to
+keeping all base *vehicle* MeshSet chunks in the merge unconditionally (like base textures), not from layout.

@@ -88,9 +88,12 @@ static struct {
     // RenderCore2 replay op 30 (features/render/rc2_stream_guard.c): a program reading a vertex stream the packet lacks gets
     // empty streams instead of a crash at e+0xa03b5f2 (Mirage custom map), logged. Untested on console.
     {"rc2_stream_guard", 1},
-    // Named render-resource lookup probe (features/render/resource_lookup_probe.c): read-only, logs the resource
-    // Skate3Improved's render crash caller (rs_render_build_effect) cannot find. Diagnostic.
+    // Named render-resource lookup probe (features/render/resource_lookup_probe.c): logs the resource Skate3Improved's render
+    // crash caller (rs_render_build_effect) cannot find. Diagnostic.
     {"resource_lookup_probe", 1},
+    // render_null_sub (features/render/resource_lookup_probe.c): when that lookup misses for rs_render_build_effect, return a
+    // zeroed stand-in resource instead of NULL so the effect renders degenerate rather than faulting at e+0x7575261. Untested on console.
+    {"render_null_sub", 1},
     // Hang backtrace probe (src/core/crash.c): at the hang watchdog trap, signals the suspect thread so it logs its own
     // live backtrace (the real wait site). Diagnostic, off by default. Arm with `set hang_probe 1` in the dev console.
     {"hang_probe", 0},
