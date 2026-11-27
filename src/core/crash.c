@@ -79,7 +79,6 @@ static void transform_run(uintptr_t rdi) {
 // parked suspect so this handler runs ON it and logs its live backtrace — the real hang site, for whichever thread hung
 // (GameSimulationLoop, Job0, …). Read-only: it only walks and logs. Runs from the crash path; the process dies next.
 #define RS_SIGUSR1 30 // FreeBSD (the toolchain header's bits/signal.h has the Linux 10); cf. RS_FAULT_SIGNALS
-static int g_hang_probe;
 static void hang_probe_handler(int sig, siginfo_t *info, void *context) {
     (void)sig, (void)info;
     const uint64_t *mc = (const uint64_t *)((const uint8_t *)context + RS_UC_MC);
@@ -93,7 +92,7 @@ static void hang_probe_handler(int sig, siginfo_t *info, void *context) {
 
 // Make the still-parked suspect thread dump its own backtrace. Called from the crash path with the suspect's pthread.
 static void hang_probe_capture(uint64_t pthread) {
-    if (!g_hang_probe || !pthread)
+    if (!pthread || !cfg_enabled("hang_probe")) // read live: `set hang_probe 1` arms it without a reboot
         return;
     struct sigaction ours; // the trap already fired, so taking SIGUSR1 over now is harmless
     memset(&ours, 0, sizeof(ours));
@@ -105,8 +104,7 @@ static void hang_probe_capture(uint64_t pthread) {
 }
 
 void hang_probe_start(void) {
-    g_hang_probe = cfg_enabled("hang_probe");
-    if (g_hang_probe)
+    if (cfg_enabled("hang_probe"))
         rs_log("OrbiSkate: hang_probe: armed (will dump the hung thread's backtrace at the watchdog trap)");
 }
 

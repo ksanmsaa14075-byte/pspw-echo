@@ -91,6 +91,9 @@ static struct {
     // Named render-resource lookup probe (features/render/resource_lookup_probe.c): read-only, logs the resource
     // Skate3Improved's render crash caller (rs_render_build_effect) cannot find. Diagnostic.
     {"resource_lookup_probe", 1},
+    // Hang backtrace probe (src/core/crash.c): at the hang watchdog trap, signals the suspect thread so it logs its own
+    // live backtrace (the real wait site). Diagnostic, off by default. Arm with `set hang_probe 1` in the dev console.
+    {"hang_probe", 0},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
