@@ -97,9 +97,25 @@ crash: signal 11 code 1 addr 0xc0 ... rip e+0x7575261 ... rax 0x0 ...
 ```
 
 This is a **traffic vehicle** mesh, spawned at runtime by the living world (`VehiclesAuthority`), **not placed in the
-map layout**. The merge's placed-base-mesh chunk recovery only covers meshes the layout references, so it cannot know a
-runtime-spawned vehicle needs its geometry chunk kept. The plugin's population suppression (`population=0`,
-`population_off_base=1`) did not stop it: the authority layer spawns independently of the manager switches the plugin NOPs.
+map layout**. The plugin's population suppression (`population=0`, `population_off_base=1`) did not stop it: the authority
+layer spawns independently of the manager switches the plugin NOPs.
+
+## Render crash resolved; recovery claim corrected (lu, Skate3Improved, crash5.log, 2026-11-27)
+
+A name-hash miss probe in `merge.cpp` (keyed on the four exact missing resource names) **disproves** the claim above
+that "placed-base-mesh chunk recovery only covers meshes the layout references". All four — `veh_sedan` mesh + wheel_f,
+`cmn_prp_parkade_bollard_01_a_mesh`, `cmn_prp_rooftopvent_02_..._mesh` — are **carried in g.res**, type `49B156D4`
+(MeshSet), `mesh_lod_chunks 3`, and their geometry chunks are **present on PS4** (`base meshes name N geometry chunks,
+N present`, no drop). The recovery loop (`merge.cpp`, `for (… : g.res) if resourceType==meshSetType … mesh_chunks.insert`)
+has **no layout filter** — it already recovers every MeshSet in g.res. So the misses were never a missing chunk.
+
+crash5.log confirms: **zero** `resource_lookup_probe: miss`, **zero** stand-in fires. The render path is clean; the map
+loads to gameplay (client state 13). `render_null_sub` stays on as a safety net.
+
+**Remaining blocker is not render — it is a time-of-day stream hang.** The saved `time_of_day` choice (5) makes
+`time_of_day_tick` issue a layer-5 load on Skate3Improved (`time_of_day: load layer 5 … requested 0 loaded 0`); the
+game's `PerStateStream` (qword_CE17590) then spins forever in `sub_54D660` (`vtable+0x280 != 0`), called from
+`GameSimulationLoop` (sub_84EC6A0), and the hang watchdog trips. See [[hang_watchdog]] / [[world_time_of_day]].
 
 ### Fix for this class: stand-in at lookup (`render_null_sub`, on by default)
 

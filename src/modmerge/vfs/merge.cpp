@@ -946,6 +946,10 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         "world/vehicles/veh_sedan_2020_us_00/veh_sedan_2020_us_00_wheel_f_mesh",
         "world/props/common/parkade/cmn_prp_parkade_bollard_01/cmn_prp_parkade_bollard_01_a_mesh",
         "world/props/common/rooftop/cmn_prp_rooftopvent_02/cmn_prp_rooftopvent_02_medium_zigzagupdown_100cm_mesh",
+        // crash6.log: the sole runtime render miss with tod default; its stand-in correlates with a render-job (Job2)
+        // deadlock in sub_7961470. Carried + chunk present means the merge already keeps it (deadlock is elsewhere);
+        // 'not carried' means a base bundle ships it and its chunk is among the dropped ones (geometry gone -> must skip).
+        "world/props/common/trash/cmn_prp_trashscatter_01/cmn_prp_trashscatter_01_takeoutbox_d_mesh",
     };
     for (const char *name : miss_probe) {
         const auto it = g.res.find(std::hash<std::string>{}(lower(name)));
