@@ -144,22 +144,35 @@ shows the onset: a `time_of_day` layer change (`unload layer 2` then `load layer
 `#1025` → `#4097`), until the watchdog trips at `+1026` s. So the sim loop froze during a lighting-layer load mid-session.
 
 Unlike the load hang, this is not a static merge drop (every Skate3Improved unique drop is already accounted for), so the
-re-merge-diff method cannot locate it. It needs the sim thread's live backtrace at the freeze.
+re-merge-diff method cannot locate it. It needs the hung thread's live backtrace at the freeze.
 
-## hang_probe (cfg `hang_probe`, off by default): capture GameSimulationLoop's backtrace at the freeze
+## Validé console: the suspect is not always GameSimulationLoop (2026-11-27, several maps, build 89ec562)
 
-The game's watchdog traps on `GameSimulationLoop` itself, but by the time it dumps, the frame is `rs_hang_report`, not
-the real wait site. To see where the sim is actually stuck, `src/core/crash.c` adds an opt-in probe:
+A later run (still the Nov-26 build) traps on a **different** thread:
+```
+crash: signal 11 ... rip e+0x1f15318 ... thread 0x880f4f6c0 | calls e+0x1759b12 e+0x12f364e e+0x4ce3988
+slow tick: 2336 ms since the previous one (client state 13)
+crash: hang watchdog, suspect thread 0x23c7b 'Job0' (pthread 0x880f511c0)
+```
+Here the suspect is `Job0` (a Frostbite job-system worker), and the client tick hitched only **2336 ms** — the sim thread
+kept running while a job worker stalled. So the hung thread is not fixed (GameSimulationLoop one run, Job0 the next), and
+a monitor keyed on the client tick would **not** catch a Job0 hang: the sim keeps ticking.
 
-- A monitor thread (`hang_probe_thread`) watches `g_last_tick_us` (set each client tick, `client_tick.c`). The client
-  tick runs on the sim thread, so when it stops advancing for 10 s the sim is stuck.
-- It finds `GameSimulationLoop`'s pthread by name in the thread table (`entry+0x54` name, `entry+8` pthread), then
-  `pthread_kill(pt, 30)` (SIGUSR1 — FreeBSD value 30, **not** the toolchain header's Linux 10, cf. the fault signals).
-- `hang_probe_handler` runs **on the sim thread**, reads its own `ucontext` (rip, rsp, rbp) and walks the frame-pointer
+## hang_probe (cfg `hang_probe`, off by default): dump the hung thread at the watchdog trap
+
+So instead of guessing which thread to watch, capture the thread the game itself blames, at the moment it traps. By the
+time `rs_hang_report` runs, the suspect has been parked for the full watchdog threshold — exactly where it is stuck.
+`src/core/crash.c`:
+
+- `hang_suspect` (already on the crash path, run from the fault handler for the trap `e+0x1f15318`) finds the suspect's
+  table entry and reads its pthread (`entry+8`). If `hang_probe` is armed it calls `hang_probe_capture(pthread)`.
+- `hang_probe_capture` installs a SIGUSR1 (FreeBSD value **30**, not the toolchain header's Linux 10) handler, does
+  `pthread_kill(pthread, 30)`, then `sceKernelUsleep(300000)` so the suspect's handler logs before the process dies.
+- `hang_probe_handler` runs **on the suspect thread**, reads its own `ucontext` (rip, rsp, rbp) and walks the frame
   chain with the same `walk_frames`/`where` the crash dump uses, logging `hang backtrace: thread 0x… rip e+0x… | calls …`.
-  Read-only: it only walks and logs, then returns. One backtrace per stall.
+  Read-only: it only walks and logs. Works for whichever thread hung (GameSimulationLoop, Job0, …).
 
-Off unless `cfg_enabled("hang_probe")`. **To arm:** enable the `hang_probe` config flag for one test run of Skate3Improved,
-play until the watchdog would fire, and read the `hang backtrace:` line — that names the exact function the sim loop waits
-in, so the fix can target it without guessing. Risk acknowledged: signalling a frozen thread could wedge it differently;
-mitigated by the config gate (off by default), the 10 s threshold, and one shot per stall.
+Off unless `cfg_enabled("hang_probe")`. **To arm:** enable the `hang_probe` config flag, load the map, play until the
+watchdog fires, and read the `hang backtrace:` line — it names the function the hung thread waits in, so the fix can
+target it without guessing. Risk acknowledged: `pthread_kill` from the crash (signal) context onto a parked thread;
+mitigated by the config gate (off by default), the trap already having fired, and the one-shot capture.

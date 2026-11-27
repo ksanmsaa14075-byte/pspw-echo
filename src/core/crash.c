@@ -74,29 +74,12 @@ static void transform_run(uintptr_t rdi) {
 }
 
 #if defined(ADDR_HANG_WATCHDOG_TRAP) && defined(ADDR_THREAD_NAME_TABLE)
-// The game's hang report (notes/re/hang_watchdog.md) ends by writing 0xBAD57411 to address 0. Its frame keeps the
-// suspect thread id (fourth argument, "Hang.SuspectThreadId") at rbp-0x108; the game's thread table names that thread.
-static void hang_suspect(uint64_t rip, uint64_t rbp) {
-    static const uint8_t trap[11] = {0xc7, 0x04, 0x25, 0, 0, 0, 0, 0x11, 0x74, 0xd5, 0xba};
-    if (rip != g_base + ADDR_HANG_WATCHDOG_TRAP || memcmp((const void *)rip, trap, sizeof(trap)) ||
-        !readable(rbp - 0x108, 8, NULL, NULL))
-        return;
-    uint64_t id = *(const uint64_t *)(rbp - 0x108);
-    const uint8_t *t = (const uint8_t *)(g_base + ADDR_THREAD_NAME_TABLE);
-    for (int i = 0; i < 128; i++, t += 0xc0)
-        if (*(const uint64_t *)t == id) {
-            rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx '%.32s' (pthread 0x%lx)", (unsigned long)id,
-                   (const char *)t + 0x54, (unsigned long)*(const uint64_t *)(t + 8));
-            return;
-        }
-    rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx (not in the game's thread table)", (unsigned long)id);
-}
-
-// hang_probe (cfg hang_probe, off by default): the game's own hang watchdog traps on a different thread, so its dump
-// never shows where GameSimulationLoop is stuck (notes/re/hang_watchdog.md, open item). A monitor thread watches the
-// client tick (g_last_tick_us); when it stops for 10 s the sim thread is stuck, so the monitor signals it and this
-// handler runs ON it and logs its own backtrace — the actual hang site. Read-only; it only walks and logs.
+// hang_probe (cfg hang_probe, off by default). When the game's hang watchdog traps it has already picked the hung
+// thread, but its own dump shows rs_hang_report, not where that thread waits. If armed, hang_suspect signals the still
+// parked suspect so this handler runs ON it and logs its live backtrace — the real hang site, for whichever thread hung
+// (GameSimulationLoop, Job0, …). Read-only: it only walks and logs. Runs from the crash path; the process dies next.
 #define RS_SIGUSR1 30 // FreeBSD (the toolchain header's bits/signal.h has the Linux 10); cf. RS_FAULT_SIGNALS
+static int g_hang_probe;
 static void hang_probe_handler(int sig, siginfo_t *info, void *context) {
     (void)sig, (void)info;
     const uint64_t *mc = (const uint64_t *)((const uint8_t *)context + RS_UC_MC);
@@ -108,51 +91,43 @@ static void hang_probe_handler(int sig, siginfo_t *info, void *context) {
     rs_log("OrbiSkate: [+%lu ms] %s", elapsed_ms(), line);
 }
 
-// The pthread (entry+8) of the game thread named `name` in the game's thread table, or 0.
-static uint64_t thread_by_name(const char *name) {
-    const uint8_t *t = (const uint8_t *)(g_base + ADDR_THREAD_NAME_TABLE);
-    for (int i = 0; i < 128; i++, t += 0xc0)
-        if (readable((uintptr_t)t, 0xc0, NULL, NULL) && !strncmp((const char *)t + 0x54, name, 0x20))
-            return *(const uint64_t *)(t + 8);
-    return 0;
-}
-
-static void *hang_probe_thread(void *arg) {
-    (void)arg;
-    int signalled = 0;
-    for (;;) {
-        sceKernelUsleep(1000000); // 1 s
-        uint64_t last = g_last_tick_us;
-        if (!last)
-            continue; // the client tick has not run yet
-        uint64_t gap = sceKernelGetProcessTime() - last;
-        if (gap < 10000000ull) { // under 10 s: the sim is alive, re-arm
-            signalled = 0;
-            continue;
-        }
-        if (signalled)
-            continue; // one backtrace per stall
-        signalled = 1;
-        uint64_t pt = thread_by_name("GameSimulationLoop");
-        rs_log("OrbiSkate: hang_probe: no client tick for %lu ms, GameSimulationLoop pthread 0x%lx",
-               (unsigned long)(gap / 1000), (unsigned long)pt);
-        if (pt) {
-            struct sigaction ours; // (re)install in case the game took SIGUSR1 after us
-            memset(&ours, 0, sizeof(ours));
-            ours.__sa_handler.__sa_sigaction = hang_probe_handler;
-            ours.sa_flags = RS_SA_SIGINFO;
-            sigaction(RS_SIGUSR1, &ours, NULL);
-            pthread_kill((pthread_t)(uintptr_t)pt, RS_SIGUSR1);
-        }
-    }
-    return NULL;
+// Make the still-parked suspect thread dump its own backtrace. Called from the crash path with the suspect's pthread.
+static void hang_probe_capture(uint64_t pthread) {
+    if (!g_hang_probe || !pthread)
+        return;
+    struct sigaction ours; // the trap already fired, so taking SIGUSR1 over now is harmless
+    memset(&ours, 0, sizeof(ours));
+    ours.__sa_handler.__sa_sigaction = hang_probe_handler;
+    ours.sa_flags = RS_SA_SIGINFO;
+    sigaction(RS_SIGUSR1, &ours, NULL);
+    pthread_kill((pthread_t)(uintptr_t)pthread, RS_SIGUSR1);
+    sceKernelUsleep(300000); // let the suspect's handler log before the process dies
 }
 
 void hang_probe_start(void) {
-    if (!cfg_enabled("hang_probe"))
+    g_hang_probe = cfg_enabled("hang_probe");
+    if (g_hang_probe)
+        rs_log("OrbiSkate: hang_probe: armed (will dump the hung thread's backtrace at the watchdog trap)");
+}
+
+// The game's hang report (notes/re/hang_watchdog.md) ends by writing 0xBAD57411 to address 0. Its frame keeps the
+// suspect thread id (fourth argument, "Hang.SuspectThreadId") at rbp-0x108; the game's thread table names that thread.
+static void hang_suspect(uint64_t rip, uint64_t rbp) {
+    static const uint8_t trap[11] = {0xc7, 0x04, 0x25, 0, 0, 0, 0, 0x11, 0x74, 0xd5, 0xba};
+    if (rip != g_base + ADDR_HANG_WATCHDOG_TRAP || memcmp((const void *)rip, trap, sizeof(trap)) ||
+        !readable(rbp - 0x108, 8, NULL, NULL))
         return;
-    rs_log("OrbiSkate: hang_probe: armed (signals GameSimulationLoop after 10 s with no client tick)");
-    rs_thread_start(hang_probe_thread, NULL, 0x4000, "rs_hangprobe");
+    uint64_t id = *(const uint64_t *)(rbp - 0x108);
+    const uint8_t *t = (const uint8_t *)(g_base + ADDR_THREAD_NAME_TABLE);
+    for (int i = 0; i < 128; i++, t += 0xc0)
+        if (*(const uint64_t *)t == id) {
+            uint64_t pt = *(const uint64_t *)(t + 8);
+            rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx '%.32s' (pthread 0x%lx)", (unsigned long)id,
+                   (const char *)t + 0x54, (unsigned long)pt);
+            hang_probe_capture(pt);
+            return;
+        }
+    rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx (not in the game's thread table)", (unsigned long)id);
 }
 #else
 void hang_probe_start(void) {}

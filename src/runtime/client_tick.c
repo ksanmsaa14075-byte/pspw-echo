@@ -16,7 +16,6 @@
 #include "features/world/time_of_day.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
-volatile uint64_t g_last_tick_us; // process time of the last client tick; the hang probe watches it for a stuck sim
 volatile int g_world_ready;
 
 // --- Client tick (notes/re/runtime_client_tick.md). Everything below runs on the game thread, inside rs_client_update. ---
@@ -31,7 +30,6 @@ static volatile int g_update_hook_installed;
 static void log_tick_gap(uint64_t client) {
     static uint64_t last_us, last_log_us;
     uint64_t now = sceKernelGetProcessTime();
-    g_last_tick_us = now; // the hang probe reads this to tell a stuck sim thread from a live one
     uint64_t gap = last_us ? now - last_us : 0;
     last_us = now;
     if (gap >= RS_TICK_GAP_US && now - last_log_us >= 1000000u) {
