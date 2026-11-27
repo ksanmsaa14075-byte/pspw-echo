@@ -128,3 +128,38 @@ list but this deref is a different, unguarded site. This is the separate missing
 loses 15 PC-only shader bytecodes (`0E2B02F7`, see `mods_custom_map_render.md`), so a material/instance it needs is NULL.
 Next lead: see whether `sub_7974E20` can skip the effect when its object is NULL, or whether the missing shaders must be
 supplied. The hang fix itself (`merge.cpp`) stays.
+
+## Validé console: a second, in-gameplay hang (2026-11-27, Skate3Improved, build 89ec562)
+
+After the render crash was guarded (the map now renders — MeshSet grows 136 → 2734, 0 mesh dropped), Skate3Improved
+**plays for 1026 s** and then the hang watchdog fires again, same trap, same suspect:
+```
+crash: signal 11 code 1 addr 0x0 ... rip e+0x1f15318 ... thread 0x880f4f6c0
+crash: hang watchdog, suspect thread 0x1db20 'GameSimulationLoop' (pthread 0x880f55540)
+```
+This is a **different hang** from the load-time one the emitter-graph substitute fixed: the skater spawned
+(`pose sync: capture local 38/129/150/151`), the map ran for 17 min, so it is not a spawn-time dangling import. The log
+shows the onset: a `time_of_day` layer change (`unload layer 2` then `load layer 5`, the global lighting layer) at
+`+937` s, then ~70 s of silence on the sim side while the render thread keeps running (`rc2_null_guard` count climbs
+`#1025` → `#4097`), until the watchdog trips at `+1026` s. So the sim loop froze during a lighting-layer load mid-session.
+
+Unlike the load hang, this is not a static merge drop (every Skate3Improved unique drop is already accounted for), so the
+re-merge-diff method cannot locate it. It needs the sim thread's live backtrace at the freeze.
+
+## hang_probe (cfg `hang_probe`, off by default): capture GameSimulationLoop's backtrace at the freeze
+
+The game's watchdog traps on `GameSimulationLoop` itself, but by the time it dumps, the frame is `rs_hang_report`, not
+the real wait site. To see where the sim is actually stuck, `src/core/crash.c` adds an opt-in probe:
+
+- A monitor thread (`hang_probe_thread`) watches `g_last_tick_us` (set each client tick, `client_tick.c`). The client
+  tick runs on the sim thread, so when it stops advancing for 10 s the sim is stuck.
+- It finds `GameSimulationLoop`'s pthread by name in the thread table (`entry+0x54` name, `entry+8` pthread), then
+  `pthread_kill(pt, 30)` (SIGUSR1 — FreeBSD value 30, **not** the toolchain header's Linux 10, cf. the fault signals).
+- `hang_probe_handler` runs **on the sim thread**, reads its own `ucontext` (rip, rsp, rbp) and walks the frame-pointer
+  chain with the same `walk_frames`/`where` the crash dump uses, logging `hang backtrace: thread 0x… rip e+0x… | calls …`.
+  Read-only: it only walks and logs, then returns. One backtrace per stall.
+
+Off unless `cfg_enabled("hang_probe")`. **To arm:** enable the `hang_probe` config flag for one test run of Skate3Improved,
+play until the watchdog would fire, and read the `hang backtrace:` line — that names the exact function the sim loop waits
+in, so the fix can target it without guessing. Risk acknowledged: signalling a frozen thread could wedge it differently;
+mitigated by the config gate (off by default), the 10 s threshold, and one shot per stall.

@@ -136,6 +136,7 @@ static int32_t do_plugin_init(void) {
     hook_bus_stops();
     hook_challenge_requests();
     crash_watch();
+    hang_probe_start(); // cfg hang_probe (off): logs GameSimulationLoop's backtrace when the sim thread stalls
     hook_register_onboarding();
     hook_multiplayer_probe(); // observe-only, notes/re/multiplayer_00_plan.md S0
     hook_remote_board();      // remote boards' bones, notes/re/multiplayer_board_render_pose.md

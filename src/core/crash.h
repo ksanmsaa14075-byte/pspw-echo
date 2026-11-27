@@ -2,3 +2,4 @@
 #pragma once
 
 void crash_watch(void);
+void hang_probe_start(void);
