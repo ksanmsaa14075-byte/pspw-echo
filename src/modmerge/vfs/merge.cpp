@@ -935,19 +935,36 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         for (const auto &[key, f] : g.res) ++hist[f.asset.resourceType];
         for (const auto &[type, n] : hist) mm::log("OrbiSkate: modmerge: g.res type %08X: %zu", type, n);
     }
-    for (int shown = 0; auto &[key, f] : g.res) {
-        const auto &n = f.asset.name;
-        if (shown >= 8 || n.find("world/lighting/") == std::string::npos || !n.ends_with("_mesh")) continue;
+    // Probe the render-lookup misses (Skate3Improved, crash4.log): are these base meshes carried in g.res at all, and does
+    // mesh_lod_chunks find their geometry chunk? MeshSet resources carry no name in g.res, so the old 'world/lighting/' name
+    // filter never matched; g.res keys are std::hash<std::string>(lower(name)) (want_res, build()), so match by key instead.
+    // A 'not carried' line means the mesh comes from an untouched base bundle (CitySystems), not the merge; a non-empty
+    // mesh_lod_chunks with a chunk that a later 'not on PS4: chunk' line names means the geometry itself is gone.
+    // ponytail: remove once the misses are explained.
+    static const char *const miss_probe[] = {
+        "world/vehicles/veh_sedan_2020_us_00/veh_sedan_2020_us_00_mesh",
+        "world/vehicles/veh_sedan_2020_us_00/veh_sedan_2020_us_00_wheel_f_mesh",
+        "world/props/common/parkade/cmn_prp_parkade_bollard_01/cmn_prp_parkade_bollard_01_a_mesh",
+        "world/props/common/rooftop/cmn_prp_rooftopvent_02/cmn_prp_rooftopvent_02_medium_zigzagupdown_100cm_mesh",
+    };
+    for (const char *name : miss_probe) {
+        const auto it = g.res.find(std::hash<std::string>{}(lower(name)));
+        if (it == g.res.end()) {
+            mm::log("OrbiSkate: modmerge: miss probe '%s': not carried in g.res", name);
+            continue;
+        }
         std::size_t lods = 0, sz = 0;
+        fb::Guid first{};
         try {
-            const auto r = fb::decode_cas(base.read(f.file));
+            const auto r = fb::decode_cas(base.read(it->second.file));
             sz = r.size();
-            lods = mesh_lod_chunks(r).size();
+            const auto gs = mesh_lod_chunks(r);
+            lods = gs.size();
+            if (!gs.empty()) first = gs.front();
         } catch (const std::exception &) {
         }
-        mm::log("OrbiSkate: modmerge: lighting mesh '%s' type %08X size %zu mesh_lod_chunks %zu", n.c_str(),
-                f.asset.resourceType, sz, lods);
-        ++shown;
+        mm::log("OrbiSkate: modmerge: miss probe '%s': g.res type %08X size %zu mesh_lod_chunks %zu first %s", name,
+                it->second.asset.resourceType, sz, lods, first.string().c_str());
     }
     // Chunks: the TOC's, and the bundles' with their chunkMetadata entries.
     struct Found {
