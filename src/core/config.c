@@ -101,6 +101,11 @@ static struct {
     // (rs_stream_texture_node). At the hang watchdog trap, crash.c dumps the highest counts: a node reprocessed without end
     // (a resource that never becomes resident) is the stream livelock. Diagnostic, off by default. Arm with `set stream_probe 1`.
     {"stream_probe", 0},
+    // Chunk-GUID lookup guard (features/render/chunk_guid_guard.c): rs_chunk_guid_lookup's probe has no not-found exit, so a
+    // chunk GUID dropped from the PS4 build spins (hang) or faults on a garbage resolver result (segfault e+0x7cd4d59, both
+    // via the texture stream path). The guard bounds the probe and returns the empty sentinel (0) for an absent GUID, logging
+    // it. On by default: without it Skate3Improved crashes/hangs at state 13. Untested on console.
+    {"chunk_guid_guard", 1},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)

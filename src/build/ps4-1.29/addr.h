@@ -420,6 +420,13 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     // at the hang watchdog trap. Prologue ends at byte 20 (sub rsp,0x88); the 48 8b 05 that follows is RIP-relative.
     // notes/re/render_stream_texture_node.md; bytes read from the IDA database 2026-11-27.
     {"stream_texture_node", 0x74b5410ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x05, 0x06, 0x99, 0x04, 0x4c, 0x89, 0x85, 0x58, 0xff}},
+    // Chunk-GUID hash lookup in the stream manager (IDA 0x7cd4c70, rs_chunk_guid_lookup): a2 points at a 16-byte GUID
+    // (a2[0..3]); v5 = *(a1+32*HIWORD(a3)+984)&~3; it open-addresses a WORD index table at v5+4600, resolving each slot
+    // through the resolver vfunc at +0xC8 of *(v5+2248) and comparing the 4 dwords. The while(1) has no not-found exit, so
+    // an absent GUID spins (the crash8 hang) or faults on a garbage resolver result (segfault at e+0x7cd4d59, rax deref).
+    // Guarded by chunk_guid_guard. Prologue ends at byte 17 (sub rsp,0x18); the c1 ea 10 that follows is shr edx,0x10.
+    // notes/re/render_chunk_guid_lookup.md; bytes read from the IDA database 2026-11-27.
+    {"chunk_guid_lookup", 0x74d4c70ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x18, 0xc1, 0xea, 0x10, 0xc1, 0xe2, 0x05, 0x4c, 0x8b, 0xac, 0x17, 0xd8, 0x03, 0x00, 0x00, 0x49}},
 };
 // RenderCore2 replay op 57 (IDA 0xa43c560, rs_rc2_cmd_return): an 8-byte packet that moves ctx+8 past itself and returns to
 // the replay loop instead of chaining (notes/re/render_rc2_vertex_streams.md).
