@@ -97,6 +97,10 @@ static struct {
     // Hang backtrace probe (src/core/crash.c): at the hang watchdog trap, signals the suspect thread so it logs its own
     // live backtrace (the real wait site). Diagnostic, off by default. Arm with `set hang_probe 1` in the dev console.
     {"hang_probe", 0},
+    // Stream-node probe (features/render/stream_node_probe.c): counts how often each texture streaming node is reprocessed
+    // (rs_stream_texture_node). At the hang watchdog trap, crash.c dumps the highest counts: a node reprocessed without end
+    // (a resource that never becomes resident) is the stream livelock. Diagnostic, off by default. Arm with `set stream_probe 1`.
+    {"stream_probe", 0},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)
