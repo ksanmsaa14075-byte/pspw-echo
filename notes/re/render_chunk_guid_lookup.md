@@ -59,7 +59,16 @@ texture/MeshSet, voir [[render_resource_lookup]]).
 
 Octets vérifiés à l'install (sinon pas de patch). Site addr.h `chunk_guid_lookup`.
 
-## À valider sur console
+## Validé console (2026-11-28, Skate3Improved)
 
-Posé, `à vérifier`. Attendu au prochain test : plus de crash/hang au state 13, et une ou plusieurs lignes
-`chunk_guid_guard: miss #… GUID …`. Ces GUID sont les chunks à recouper avec `merge_drops.log` et à garder dans le merge.
+`validé console`. Avec le garde (offset addr.h corrigé à `0x78d4c70`), plus de crash ni de hang au state 13 : le niveau
+charge et la map est jouable. `orbiskate.log` : `site chunk_guid_lookup at 0x7cd4c70: bytes OK (32)`, garde installé, puis
+**un seul** miss :
+
+```
+chunk_guid_guard: miss #1 GUID 614dd771 8f6273b5 299700be db8f9fb2 (bytes 71d74d61b573628fbe009729b29f8fdb), returned not-found
+```
+
+Ce chunk absent se voit en jeu comme un bloc jaune (texture placeholder) sur le skater. Fix définitif restant : garder ce
+chunk (`71d74d61b573628fbe009729b29f8fdb`) dans le merge — il n'apparaît pas dans un `merge_drops.log` (absent de
+`/data/OrbiSkate/`), seulement dans ce miss. À recouper avec le merge modmerge (voir [[render_resource_lookup]]).
