@@ -20,7 +20,7 @@ Même sous-système de flux (`rs_stream_texture_node` → `sub_78B8750`), deux i
 
 | IDA | offset (addr.h) | nom | 16 premiers octets | confiance |
 |---|---|---|---|---|
-| `0x7CD4C70` | `0x74d4c70` | `rs_chunk_guid_lookup` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` | sûr (identité) |
+| `0x7CD4C70` | `0x78d4c70` | `rs_chunk_guid_lookup` | `55 48 89 e5 41 57 41 56 41 55 41 54 53 48 83 ec` | sûr (identité) |
 
 Décompilé (System V) :
 
