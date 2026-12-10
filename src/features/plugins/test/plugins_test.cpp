@@ -4,6 +4,7 @@
 // The game is faked: the level is g_level, which the test changes between ticks.
 #include "features/plugins/host.h"
 #include "modmerge/vfs/io.h"
+#include "modmerge/vfs/variants.h"
 #include <cassert>
 #include <cstdarg>
 #include <cstdio>
@@ -36,7 +37,18 @@ void mm::write_file(const std::string &path, std::span<const std::byte> data) {
     if (!out) throw std::runtime_error("cannot write " + path);
 }
 
+void mm::log(const char *fmt, ...) {
+    va_list a;
+    va_start(a, fmt);
+    std::vprintf(fmt, a);
+    va_end(a);
+    std::puts("");
+}
+
+static int g_applies;
 extern "C" {
+bool mods_busy(void) { return false; }
+void mods_request_apply(bool) { ++g_applies; }
 void rs_log(const char *fmt, ...) {
     char line[2048];
     va_list a;
@@ -73,7 +85,8 @@ int main() {
     const std::string m = RS_MODS_DIR;
     fs::remove_all(m);
     fs::remove_all(RS_PLUGIN_DATA);
-    put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"}]})");
+    fs::remove(RS_VARIANTS_FILE);
+    put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"},{"name":"Decks"},{"name":"Skins"}]})");
     put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay","storage","files"]})");
     put(m + "/Good/plugin/util/greet.luau", "return { hello = function(n) return 'hello ' .. n end }");
     put(m + "/Good/plugin/main.lua", R"lua(
@@ -125,6 +138,25 @@ reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end
     put(m + "/Off/main.lua", "print('must not run')");
     put(m + "/Typo/reskate-plugin.json", R"({"api":1,"entry":"main.lua","permissions":["consol"]})");
     put(m + "/Typo/main.lua", "print('must not run')");
+    // Variants (modmerge/vfs/variants.h): Decks is a plugin with two, Skins declares some and runs no code, Other's
+    // layout lists the bundle Decks' variants displace.
+    put(m + "/Decks/reskate-plugin.json", R"({"api":1,"entry":"main.lua","permissions":["variants"],
+        "variants":{"folder":"Decks","order":["wide"],"displaces":["Win32/Decks/Shared"]}})");
+    put(m + "/Decks/Decks/standard/layout.toc", "toc");
+    put(m + "/Decks/Decks/Wide/layout.toc", "toc");
+    put(m + "/Decks/Decks/notes/readme.txt", "no layout.toc: no variant");
+    put(m + "/Decks/main.lua", R"lua(
+local v = reskate.package.variants()
+assert(#v.list == 2 and v.list[1] == "wide" and v.list[2] == "standard" and v.chosen == nil and v.in_play == nil)
+local no, why = reskate.package.choose("narrow")
+assert(no == false and why == "its mod has no variant narrow")
+assert(reskate.package.choose("standard", {now = false}) == true and reskate.package.variants().chosen == "standard")
+assert(reskate.package.choose("Standard") == true)
+reskate.log("variants ok")
+)lua");
+    put(m + "/Skins/reskate-plugin.json", R"({"variants":{"folder":"skins"}})");
+    put(m + "/Other/Win32/levels.toc", "..win32/decks/shared..");
+    put(m + "/Plain/layout.toc", "toc");
     for (int i = 0; i < 4; i++) {
         g_level = i == 2 ? "Levels/Park" : i == 3 ? "Levels/Other" : "";
         plugins_tick();
@@ -145,9 +177,16 @@ reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end
     assert(has("plugin Good: in Levels/Park Levels/Park"));
     assert(has("plugin Good: leaving Levels/Park"));
     assert(has("plugin Good: in Levels/Other Levels/Other"));
+    assert(has("plugin Decks: variants ok") && !has("plugin Skins") && g_applies == 1);
+    const auto load = mm::vfs::with_variants(m, {"Good", "Decks", "Other", "Plain"});
+    assert((load == std::vector<std::string>{"Decks/Decks/standard", "Good", "Decks", "Plain"}));
+    assert(mm::vfs::variant_in_play("decks") == "standard");
+    mm::vfs::save_variant("Decks", "nope-gone");
+    assert(mm::vfs::with_variants(m, {"Decks"}).front() == "Decks/Decks/Wide"); // a choice not installed: "order" first
     std::ifstream stored(RS_PLUGIN_DATA "/Good/storage.json");
     assert(std::string((std::istreambuf_iterator<char>(stored)), {}) == R"({"best":{"score":12},"runs":3})");
     fs::remove_all(m);
     fs::remove_all(RS_PLUGIN_DATA);
+    fs::remove(RS_VARIANTS_FILE);
     std::puts("plugins_test: ok");
 }

@@ -8,7 +8,9 @@
 extern "C" {
 #include "core/sha256.h"
 }
+#include "features/mods/live.h"
 #include "modmerge/vfs/io.h"
+#include "modmerge/vfs/variants.h"
 #include "rapidjson/prettywriter.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -397,6 +399,54 @@ int api_package_list(lua_State *L) {
     return 1;
 }
 
+// variants(): the variants the plugin's own mod holds (its reskate-plugin.json "variants", modmerge/vfs/variants.h):
+// {list = {...}, chosen = name or nil, in_play = name or nil}, its "order" first; nil when it declares none.
+// ponytail: the folder is read on every call (ReSkate keeps it 2 s), cache it if a plugin asks every frame.
+int api_package_variants(lua_State *L) {
+    auto &p = plugin_of(L);
+    const auto declared = mm::vfs::declared_variants(p.directory);
+    if (!declared) {
+        lua_pushnil(L);
+        return 1;
+    }
+    std::vector<std::string> names;
+    for (auto &v : mm::vfs::variants_inside(p.directory, *declared)) names.push_back(std::move(v.first));
+    lua_createtable(L, 0, 3);
+    push_texts(L, names);
+    lua_setfield(L, -2, "list");
+    for (const auto &[field, value] : {std::pair{"chosen", mm::vfs::chosen_variant(p.id)}, {"in_play", mm::vfs::variant_in_play(p.id)}})
+        if (!value.empty()) {
+            lua_pushlstring(L, value.data(), value.size());
+            lua_setfield(L, -2, field);
+        }
+    return 1;
+}
+
+// choose(name[, {now = false}]): that variant of the plugin's own mod in the game: kept as the choice, the mods merged
+// again and the level loaded again with it. With now = false it is only kept, for the game's next launch. true, or
+// false and why not.
+int api_package_choose(lua_State *L) {
+    auto &p = plugin_of(L);
+    need(L, p, "variants", "reskate.package.choose");
+    const auto name = lower(luaL_checkstring(L, 1));
+    bool now = true;
+    if (!lua_isnoneornil(L, 2)) {
+        luaL_checktype(L, 2, LUA_TTABLE);
+        lua_getfield(L, 2, "now");
+        if (!lua_isnil(L, -1)) now = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+    }
+    const auto declared = mm::vfs::declared_variants(p.directory);
+    if (!declared) return result(L, "its mod declares no variants");
+    const auto inside = mm::vfs::variants_inside(p.directory, *declared);
+    if (std::none_of(inside.begin(), inside.end(), [&](const auto &v) { return v.first == name; }))
+        return result(L, "its mod has no variant " + name);
+    if (now && mods_busy()) return result(L, "the mods are being applied");
+    if (!mm::vfs::save_variant(p.id, name)) return result(L, "the choice could not be saved");
+    if (now && name != mm::vfs::variant_in_play(p.id)) mods_request_apply(true);
+    return result(L, "");
+}
+
 // --- files: the plugin's own data folder (files permission, 2000 calls a second) -------------------------------------
 Plugin &files_call(lua_State *L, const char *what) {
     auto &p = permitted(L, "files", what);
@@ -560,7 +610,8 @@ void install_data(lua_State *L) {
     add_functions(L, "json", {{"encode", api_encode}, {"decode", api_decode}});
     add_functions(L, "hash", {{"sha256", api_sha256}, {"crc32", api_crc32}});
     add_functions(L, "storage", {{"get", api_storage_get}, {"set", api_storage_set}, {"add", api_storage_add}, {"keys", api_storage_keys}});
-    add_functions(L, "package", {{"read", api_package_read}, {"read_json", api_package_read_json}, {"list", api_package_list}});
+    add_functions(L, "package", {{"read", api_package_read}, {"read_json", api_package_read_json}, {"list", api_package_list},
+                                 {"variants", api_package_variants}, {"choose", api_package_choose}});
     add_functions(L, "files", {{"list", api_files_list}, {"read", api_files_read}, {"write", api_files_write}, {"remove", api_files_remove},
                                {"info", api_files_info}, {"move", api_files_move}, {"copy", api_files_copy}, {"hash", api_files_hash}});
 }

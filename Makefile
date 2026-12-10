@@ -197,7 +197,8 @@ modmerge-merge-test: $(GNM_HOST)
 plugins-test:
 	@mkdir -p build/host
 	c++ -std=c++20 -O1 -g -Isrc $(LUAU_INC) -I$(RAPIDJSON) -DRS_MODS_DIR='"/tmp/orbiskate-plugins-test"' \
-	    -DRS_PLUGIN_DATA='"/tmp/orbiskate-plugins-test-data"' src/features/plugins/test/plugins_test.cpp \
+	    -DRS_PLUGIN_DATA='"/tmp/orbiskate-plugins-test-data"' -DRS_VARIANTS_FILE='"/tmp/orbiskate-plugins-test-variants.json"' \
+	    src/features/plugins/test/plugins_test.cpp src/modmerge/vfs/variants.cpp \
 	    -x c -DRS_HOST_TEST src/core/sha256.c -x none \
 	    $(patsubst %,src/features/%.cpp,$(PLUGIN_HOST)) src/features/mods/enabled.cpp $(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp \
 	    $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp) -lpthread -o build/host/plugins_test

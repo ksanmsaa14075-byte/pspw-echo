@@ -238,7 +238,10 @@ void *read_packages(void *) {
         p->id = mod;
         p->directory = directory;
         try {
-            read_manifest(*p, read_text(directory + "/reskate-plugin.json", kManifestBytes));
+            const auto text = read_text(directory + "/reskate-plugin.json", kManifestBytes);
+            // ReSkate provides_plugin: a file with no "entry" (only "variants" or "resident") serves the merge, no code.
+            if (Json j; JsonParser::parse(text, j) && j.type == Json::Obj && !j.get("entry")) continue;
+            read_manifest(*p, text);
             compile_sources(*p);
             if (!p->chunks.contains(lower(p->entry))) throw std::runtime_error(p->entry + " is not in the package");
             g_plugins.push_back(std::move(p));
