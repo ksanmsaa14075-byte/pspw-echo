@@ -7,6 +7,7 @@
 
 #include "core/common.h"
 #include "features/skater/score_hud.h"
+#include "features/skater/hud_corner.h"
 #include <ctype.h>
 #include <math.h>
 
@@ -484,6 +485,7 @@ static uint64_t model_write_hook(uint64_t mgr, uint64_t handle, uint64_t type, c
         (fixed = fix_trick_name(value)))
         value = fixed;
 #endif
+    value = rs_hud_corner_write(handle, value);
     return ((model_write_fn)g_write_detour.StubPtr)(mgr, handle, type, value, flag);
 }
 
