@@ -93,6 +93,9 @@ int open_table(lua_State *L, const std::string &table); // reskate[table] pushed
 void install_stubs(lua_State *L);
 void install_data(lua_State *L);            // api_data.cpp: json, hash, storage, package, files
 void install_game(Plugin &p, lua_State *L); // api_game.cpp: what needs the game (the host test has its own)
+void install_camera(lua_State *L);          // api_camera.cpp: reskate.camera, from install_game
+void camera_tick();                         // api_camera.cpp: from game_tick
+bool within(Plugin &p, const char *kind, std::size_t count, double window); // api_game.cpp: at most `count` calls in `window` ms
 
 // api_data.cpp: Lua values to JSON and back (plugin_api.cpp to_json / push_json_value), and the storage written out.
 // `a` owns what the value points to (a Document's allocator).

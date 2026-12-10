@@ -7,6 +7,10 @@
 extern "C" {
 #endif
 void plugins_tick(void); // client tick (game thread): loads the plugins on the first call, then their tick handlers
+// api_camera.cpp, for the camera height write (native_settings.c, any thread): a plugin's camera in the button's cycle,
+// 0 none, 1 in it and off, 2 in it and on; and the step the button asks of it.
+int rs_plugin_camera_cycle(void);
+void rs_plugin_camera_cycle_step(int enter);
 #ifdef __cplusplus
 }
 #endif

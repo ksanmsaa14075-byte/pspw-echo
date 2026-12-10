@@ -67,7 +67,7 @@ constexpr Event kEvents[] = {
     {"board_landed", "events.skater", false}, {"body_hit", "events.skater", false}, {"bail_end", "events.skater", false},
     {"physics_step", "events.physics", false}, {"launch", "events.skater", false}, {"trick_notes", "events.tricks", false},
     {"throwdown_ui", "throwdowns", false}, {"touch", "session.skaters", false}, {"touch_end", "session.skaters", false},
-    {"camera_cycle", "camera", false}, {"poll_answer", "server", false}, {"poll_closed", "server", false},
+    {"camera_cycle", "camera", true}, {"poll_answer", "server", false}, {"poll_closed", "server", false},
     {"favorites_changed", "menu", false}, {"menu_changed", "menu", false}};
 
 // plugin_manifest.cpp permissions: a manifest with any other name is refused.

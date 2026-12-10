@@ -8,7 +8,6 @@ extern "C" {
 #include "features/console/console.h"
 #include "features/online/chat.h"
 #include "features/online/online.h"
-#include "features/skater/freecam.h"
 #include "features/skater/score_hud.h"
 #include "features/skater/skater_api.h"
 #include "features/world/time_of_day.h"
@@ -29,6 +28,7 @@ struct Skater {
 } g_skater;
 
 constexpr double kTeleportedSpeed = 150; // m/s between two ticks: a teleport or a respawn, not a speed
+} // namespace (within is api_camera.cpp's too)
 
 // plugin_api_world.cpp within: at most `count` calls of `kind` in `window` ms.
 bool within(Plugin &p, const char *kind, std::size_t count, double window) {
@@ -39,6 +39,8 @@ bool within(Plugin &p, const char *kind, std::size_t count, double window) {
     times.push_back(now);
     return true;
 }
+
+namespace {
 
 // ReSkate checked_text: a string argument of at most `most` bytes.
 std::string text_arg(lua_State *L, int index, std::size_t most, const char *what) {
@@ -253,14 +255,6 @@ int api_chat_notice(lua_State *L) {
     return result(L, "");
 }
 
-// --- camera (plugin_api_services.cpp free_camera) ---------------------------------------------------------------------
-int api_camera_free(lua_State *L) {
-    need(L, plugin_of(L), "camera", "reskate.camera.free");
-    if (!cfg_enabled("freecam")) return result(L, "the free camera is off");
-    rs_freecam_request(lua_toboolean(L, 1));
-    return result(L, "");
-}
-
 // --- session (plugin_api_ui.cpp): OrbiSkate's online session; a player's id is its account id --------------------------
 void push_member(lua_State *L, const OnlineMember &m) {
     lua_createtable(L, 0, 5);
@@ -324,6 +318,7 @@ int api_session_host(lua_State *L) { return find_member(L, "reskate.session.host
 std::string current_level() { return rs_skater_map(); }
 
 void game_tick() {
+    camera_tick();
     float m[16];
     const double now = now_ms();
     if (!rs_skater_transform(m) || (m[12] == 0 && m[13] == 0 && m[14] == 0)) {
@@ -359,7 +354,7 @@ void install_game(Plugin &, lua_State *L) {
     add_functions(L, "ui", {{"toast", api_ui_toast}});
     add_functions(L, "console", {{"print", api_console_print}});
     add_functions(L, "chat", {{"send", api_chat_send}, {"notice", api_chat_notice}});
-    add_functions(L, "camera", {{"free", api_camera_free}});
+    install_camera(L);
     add_functions(L, "session", {{"active", api_session_active}, {"is_dedicated", api_session_dedicated}, {"players", api_session_players},
                                  {"me", api_session_me}, {"host", api_session_host}});
 }
