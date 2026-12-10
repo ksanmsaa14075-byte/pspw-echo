@@ -734,7 +734,7 @@ static void draw_chat(uint8_t *buf, int lift) {
 // ---- speed and air HUD (features/skater/speed_hud.c) and performance HUD (rs_perf, runtime/client_tick.c), menu closed ----
 // The nametags' renderer (rs_ui_labels, "value\tlabel" pills), its first RS_HUD_ROWS rows kept in two sheets of their own, written
 // at the top left.
-#define RS_HUD_ROWS 6
+#define RS_HUD_ROWS 8 // speed 3, perf 3, a plugin's score line 2 (reskate.hud.score_line)
 #define RS_HUD_TEXT 48
 typedef struct {
     uint32_t px[RS_UI_W * RS_HUD_ROWS * RS_LABEL_H_MAX];
@@ -752,7 +752,9 @@ static void hud_ui(void) {
     float speed, air, height;
     RsPerf perf;
     const int speed_on = rs_speed_hud(&speed, &air, &height), perf_on = rs_perf(&perf);
-    if (!speed_on && !perf_on) {
+    char score[2][RS_HUD_TEXT];
+    const int score_n = plugins_score_rows(score, 2);
+    if (!speed_on && !perf_on && !score_n) {
         __atomic_store_n(&g_hud_front, (hud_sheet *)NULL, __ATOMIC_RELEASE);
         return;
     }
@@ -774,6 +776,8 @@ static void hud_ui(void) {
         snprintf(text[n++], RS_HUD_TEXT, "%.2f ms, max %.1f\tORBISKATE", (double)perf.own_ms, (double)perf.own_max_ms);
         snprintf(text[n++], RS_HUD_TEXT, "%.0f/s, gap %.0f ms\tFRAMES", (double)g_flip_rate, (double)g_flip_gap_ms);
     }
+    for (int i = 0; i < score_n; i++)
+        memcpy(text[n++], score[i], RS_HUD_TEXT);
     if (g_hud_front && memcmp(shown, text, sizeof(shown)) == 0 && scale == rs_ui_text_scale())
         return;
     scale = rs_ui_text_scale();

@@ -11,6 +11,7 @@ void plugins_tick(void); // client tick (game thread): loads the plugins on the 
 // 0 none, 1 in it and off, 2 in it and on; and the step the button asks of it.
 int rs_plugin_camera_cycle(void);
 void rs_plugin_camera_cycle_step(int enter);
+int plugins_score_rows(char rows[][48], int most); // any thread: a plugin's score line as overlay pills (api_hud.cpp)
 #ifdef __cplusplus
 }
 #endif

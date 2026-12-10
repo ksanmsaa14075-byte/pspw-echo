@@ -319,6 +319,7 @@ std::string current_level() { return rs_skater_map(); }
 
 void game_tick() {
     camera_tick();
+    hud_tick();
     float m[16];
     const double now = now_ms();
     if (!rs_skater_transform(m) || (m[12] == 0 && m[13] == 0 && m[14] == 0)) {
@@ -349,6 +350,7 @@ void install_game(Plugin &, lua_State *L) {
                                 {"speed", api_skater_speed}, {"on_ground", api_skater_on_ground}, {"teleport", api_skater_teleport},
                                 {"noclip", api_skater_noclip}, {"boost", api_skater_boost}});
     add_functions(L, "hud", {{"hide", api_hud_hide}});
+    install_hud(L);
     add_functions(L, "time", {{"slow", api_time_slow}, {"speed", api_time_speed}});
     add_functions(L, "world", {{"time", api_world_time}, {"set_time", api_world_set_time}});
     add_functions(L, "ui", {{"toast", api_ui_toast}});
