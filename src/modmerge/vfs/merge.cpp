@@ -302,6 +302,7 @@ std::uint64_t chunk_cost(const fb::BundleFileInfo &f) { return 2ull * f.size + 1
 
 // MeshSet: its vertex and index streams read alike on PC and PS4 (notes/re/mods_pc_ps4_compat.md), taken as it is.
 constexpr std::uint32_t meshSetType = 0x49B156D4;
+constexpr std::uint32_t atlasTextureType = 0x957C32B1; // see the texture pass in take()
 // Lua script (ReSkate luaScriptResourceType): Lua source text, the same on PC and PS4. Cosmetic mods ship the
 // game's SkaterLoader.lua with ReSkate's material targets, which their costume parts need to draw.
 constexpr std::uint32_t luaScriptType = 0xEC383B87;
@@ -888,6 +889,20 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         ++it;
     }
     fresh.flush(true);
+    // Atlas texture (0x957C32B1, one in Skate3Improved's g.res, nameless): its PS4 chunk GUID at +0x10, which the
+    // chunk pass dropped, so chunk_guid_guard missed 614dd771 (the skater's yellow block). Found by the dropped-chunk
+    // owner scan (orbiskate.log 2026-12-10: 'miss #1 res '' type 957C32B1 size 92 guid at +0x10'). Kept as a texture's.
+    for (const auto &[key, f] : g.res) {
+        if (f.asset.resourceType != atlasTextureType) continue;
+        try {
+            const auto h = fb::decode_cas(base.read(f.file));
+            fb::Guid c;
+            if (h.size() < 0x20) continue;
+            std::memcpy(c.bytes.data(), h.data() + 0x10, 16);
+            g.tex_chunks.insert(c);
+        } catch (const std::exception &) {
+        }
+    }
     // The base meshes' geometry chunks. A placed base MeshSet names its own PS4 geometry chunk, but a map lists only
     // the PC chunk GUIDs, so the PS4 one is never in want_chunks and would be dropped, leaving the mesh unregistered
     // and its render lookup NULL (the Skate3Improved crash, notes/re/render_resource_lookup.md). Read each mesh's chunk
@@ -970,39 +985,6 @@ GameAssets take(const std::string &path, const std::string &mods, const Store &b
         }
         mm::log("OrbiSkate: modmerge: miss probe '%s': g.res type %08X size %zu mesh_lod_chunks %zu first %s", name,
                 it->second.asset.resourceType, sz, lods, first.string().c_str());
-    }
-    // Owner scan: name the carried resource whose payload embeds a chunk_guid_guard miss GUID, with its type and the GUID's
-    // offset, so the merge can keep that chunk (Skate3Improved morning-black / yellow-block, notes/re/render_chunk_guid_lookup.md).
-    // Decodes one resource at a time and stops each needle at its owner. ponytail: remove once the dropped chunks are extracted.
-    {
-        static const std::uint8_t needles[][16] = {
-            {0x71, 0xd7, 0x4d, 0x61, 0xb5, 0x73, 0x62, 0x8f, 0xbe, 0x00, 0x97, 0x29, 0xb2, 0x9f, 0x8f, 0xdb},
-            {0x3e, 0x5b, 0xe0, 0x2e, 0x77, 0x92, 0xfd, 0x4f, 0x90, 0x2b, 0x44, 0xdb, 0x76, 0xa5, 0x27, 0x9e},
-        };
-        bool found[2] = {false, false};
-        for (const auto &[key, f] : g.res) {
-            if (found[0] && found[1]) break;
-            if (f.asset.resourceType == meshSetType) continue; // its geometry chunk is already taken via mesh_lod_chunks
-            std::vector<std::byte> d;
-            try {
-                d = fb::decode_cas(base.read(f.file));
-            } catch (const std::exception &) {
-                continue;
-            }
-            for (int n = 0; n < 2; ++n) {
-                if (found[n]) continue;
-                for (std::size_t o = 0; o + 16 <= d.size(); ++o)
-                    if (std::memcmp(d.data() + o, needles[n], 16) == 0) {
-                        mm::log("OrbiSkate: modmerge: dropped-chunk owner: miss #%d res '%s' type %08X size %zu guid at +0x%zx",
-                                n + 1, f.asset.name.c_str(), static_cast<unsigned>(f.asset.resourceType), d.size(), o);
-                        found[n] = true;
-                        break;
-                    }
-            }
-        }
-        for (int n = 0; n < 2; ++n)
-            if (!found[n])
-                mm::log("OrbiSkate: modmerge: dropped-chunk owner: miss #%d not found in any carried resource", n + 1);
     }
     // Chunks: the TOC's, and the bundles' with their chunkMetadata entries.
     struct Found {

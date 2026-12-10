@@ -72,3 +72,13 @@ chunk_guid_guard: miss #1 GUID 614dd771 8f6273b5 299700be db8f9fb2 (bytes 71d74d
 Ce chunk absent se voit en jeu comme un bloc jaune (texture placeholder) sur le skater. Fix définitif restant : garder ce
 chunk (`71d74d61b573628fbe009729b29f8fdb`) dans le merge — il n'apparaît pas dans un `merge_drops.log` (absent de
 `/data/OrbiSkate/`), seulement dans ce miss. À recouper avec le merge modmerge (voir [[render_resource_lookup]]).
+
+## Propriétaire du chunk 614dd771 (2026-12-10)
+
+Scan `dropped-chunk owner` (commit `3eb5394`) sur le merge Skate3Improved :
+`miss #1 res '' type 957C32B1 size 92 guid at +0x10`. Une seule ressource de ce type dans le `g.res` de la map (aucune
+dans celui de Mirage), sans nom dans l'index. Type probablement AtlasTexture (FrostySdk), `probable`. Son GUID de chunk
+PS4 à `+0x10` n'était collecté par aucune passe (ni texture `0x6BDE20BA`, ni MeshSet) : le chunk était jeté.
+Fix : `merge.cpp` (passe texture de `take()`) lit `+0x10` des ressources `0x957C32B1` dans `tex_chunks`. À valider
+console : plus de miss #1, plus de bloc jaune ; vérifier aussi le ToD morning.
+Le 2ᵉ GUID cherché (`3e5be02e…`) n'est dans aucune ressource reprise ; non résolu.
