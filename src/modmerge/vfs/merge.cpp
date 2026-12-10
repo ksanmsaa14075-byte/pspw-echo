@@ -303,6 +303,10 @@ std::uint64_t chunk_cost(const fb::BundleFileInfo &f) { return 2ull * f.size + 1
 // MeshSet: its vertex and index streams read alike on PC and PS4 (notes/re/mods_pc_ps4_compat.md), taken as it is.
 constexpr std::uint32_t meshSetType = 0x49B156D4;
 constexpr std::uint32_t atlasTextureType = 0x957C32B1; // see the texture pass in take()
+// Emote mods (notes/emotes_plan.md): animation clips (EClipse, 0x4088BF7E) and music snapshots (0xAA8C66B5). Left out,
+// the clip EBX keep a raw resource id, as Mirage's image sets did. The PS4 game's 319 vanilla clips and its snapshot
+// are byte-identical to the PC game's (host compare, 2026-12-10). Taken as they are (confidence: probable).
+constexpr std::uint32_t eclipseType = 0x4088BF7E, musicSnapshotType = 0xAA8C66B5;
 // Lua script (ReSkate luaScriptResourceType): Lua source text, the same on PC and PS4. Cosmetic mods ship the
 // game's SkaterLoader.lua with ReSkate's material targets, which their costume parts need to draw.
 constexpr std::uint32_t luaScriptType = 0xEC383B87;
@@ -347,7 +351,7 @@ bool named_resource(std::uint32_t type) { return type == shaderBytecodeType || t
 bool taken_as_is(std::uint32_t type) {
     switch (type) {
     case meshSetType: case luaScriptType: case soundWaveType: case imageSetType: case physicsType: case enlightenType:
-    case shaderBlockDepotType: return true;
+    case shaderBlockDepotType: case eclipseType: case musicSnapshotType: return true;
     default: return false;
     }
 }
