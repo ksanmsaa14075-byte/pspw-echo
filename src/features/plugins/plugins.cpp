@@ -584,6 +584,7 @@ void install(Plugin &p, lua_State *L) {
     add_functions(L, "level", {{"current", api_level}});
     install_data(L);
     install_game(p, L);
+    install_audio(L);
     lock(L, 2);
     lua_setglobal(L, "reskate");
     lua_pushcfunction(L, api_print, "print");
@@ -724,6 +725,7 @@ extern "C" void plugins_tick(void) {
         if (save) next_save = now + 2000;
         level_tick();
         game_tick();
+        audio_tick();
         for (auto &p : g_plugins) {
             if (p->running) tick(*p, dt);
             if (save) save_storage(*p);

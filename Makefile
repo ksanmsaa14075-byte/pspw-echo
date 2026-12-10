@@ -44,8 +44,10 @@ OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 # The readers of a mod's own files (music playlists, Luau plugins): C++ with the merge's runtime (MMFLAGS).
 # plugins/: the host and the API modules the host test also builds (PLUGIN_HOST), then api_game (the game, console only).
 PLUGIN_HOST := plugins/plugins plugins/api_stubs plugins/api_data
-FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music $(PLUGIN_HOST) plugins/api_game plugins/api_camera plugins/api_hud)
+FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music $(PLUGIN_HOST) plugins/api_game plugins/api_camera plugins/api_hud plugins/api_audio)
 OBJS     += $(FEAT_MM)
+# reskate.audio's WAVE decoder, ReSkate's own (Extension/Plugins/plugin_wave.cpp), built from the submodule.
+OBJS     += $(OBJDIR)/plugin_wave.o
 # Luau (VM and compiler), built from the ReSkate submodule as SQLite is: the plugins' VM.
 LUAU     := reference/ReSkate/External/luau
 LUAU_OBJS := $(patsubst $(LUAU)/%.cpp,$(OBJDIR)/luau/%.o,$(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp))
@@ -114,6 +116,10 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 $(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h src/features/plugins/host.h Launcher/src/json.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) $(LUAU_INC) -I$(RAPIDJSON) -c $< -o $@
+
+$(OBJDIR)/plugin_wave.o: reference/ReSkate/Extension/Plugins/plugin_wave.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(MMFLAGS) -c $< -o $@
 
 $(LUAU_OBJS): $(OBJDIR)/luau/%.o: $(LUAU)/%.cpp
 	@mkdir -p $(dir $@)

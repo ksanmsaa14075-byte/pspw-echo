@@ -97,6 +97,8 @@ void install_camera(lua_State *L);          // api_camera.cpp: reskate.camera, f
 void camera_tick();                         // api_camera.cpp: from game_tick
 bool within(Plugin &p, const char *kind, std::size_t count, double window); // api_game.cpp: at most `count` calls in `window` ms
 void install_hud(lua_State *L);             // api_hud.cpp: hud.corner, hud.score_line (from install_game)
+void install_audio(lua_State *L);           // api_audio.cpp: audio, voice.set_volume (console only, as api_game)
+void audio_tick();                          // api_audio.cpp: each tick after game_tick, on the game thread
 
 // api_data.cpp: Lua values to JSON and back (plugin_api.cpp to_json / push_json_value), and the storage written out.
 // `a` owns what the value points to (a Document's allocator).
