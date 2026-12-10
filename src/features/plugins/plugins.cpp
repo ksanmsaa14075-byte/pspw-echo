@@ -82,9 +82,15 @@ constexpr const char *kPermissions[] = {
     "events.physics.geometry", "viewmodel", "strings", "outfit.stand_ins", "objects.physics", "marker.read", "ui.models",
     "hud.score", "effects.game", "screen.shader", "world.shader", "world.sets", "skater.copy", "files.folders"};
 
-// plugin_api.h's word lists (Enums.*); Enums.Key is key_names' names.
+// plugin_api.h's word lists (Enums.*); Enums.Key is key_names' names. An aggregate, not std::pair: only aggregate
+// initialization extends the life of each list's word array to the table's; through pair's constructor the arrays
+// died after the table was built and plugins_tick read freed words (SIGSEGV on the console).
 using Words = std::initializer_list<const char *>;
-const std::pair<const char *, Words> kEnums[] = {
+struct Enum {
+    const char *name;
+    Words words;
+};
+const Enum kEnums[] = {
     {"LogLevel", {"info", "warn", "error"}},
     {"Align", {"left", "centre", "center", "right"}},
     {"Launch", {"grind", "ollie", "no_comply", "boneless"}},
