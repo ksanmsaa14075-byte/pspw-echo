@@ -22,6 +22,7 @@
 #include "modmerge/vfs/io.h"
 #include "modmerge/vfs/levels.h"
 #include "modmerge/vfs/native_db.h"
+#include "modmerge/vfs/variants.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -1122,7 +1123,7 @@ fb::Sha1 sha1(std::span<const std::byte> bytes) {
 
 std::string stamp(const std::string &mods, const char *version) {
     std::string s = std::string(version) + "\n" + read_text(mods + "/mods.json") + "\n";
-    for (const auto &name : enabled_mods(read_text(mods + "/mods.json"))) {
+    for (const auto &name : with_variants(mods, enabled_mods(read_text(mods + "/mods.json")))) {
         std::error_code ec;
         std::vector<std::string> lines;
         for (fs::recursive_directory_iterator it(mods + "/" + name, ec), end; it != end && !ec; it.increment(ec)) {
@@ -1161,7 +1162,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         Store store;
     };
     std::vector<std::unique_ptr<Mod>> list;
-    for (const auto &name : enabled_mods(read_text(mods + "/mods.json"))) {
+    for (const auto &name : with_variants(mods, enabled_mods(read_text(mods + "/mods.json")))) {
         const auto pkg = package_dir(mods + "/" + name);
         std::string win32;
         std::error_code ec;
