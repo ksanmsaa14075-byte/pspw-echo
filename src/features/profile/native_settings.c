@@ -2,6 +2,7 @@
 
 #include "core/common.h"
 #include "features/overlay/overlay.h"
+#include "features/plugins/plugins.h"
 #include "features/skater/first_person.h"
 #include "features/skater/freecam.h"
 
@@ -119,28 +120,39 @@ static const NativeValue *native_get_hook(uint64_t group, const char *key) {
     return native_get(group, key); // the box may have been replaced
 }
 
-// "First person in the camera cycle" (ReSkate Engine/Game/Skater/first_person_cycle.h cycle_height_write, without the plugin camera):
-// R3 on the board goes high -> low -> first person -> high. The step into first person keeps the low camera behind it; the step out
-// always lands on the high camera. The press of the menu combo also writes UseHighCam (39 ms after `menu OPEN`, skater_low_camera.md):
-// a write within 300 ms of a menu open or close, or with the menu open, is left to the game. Returns 1 when it chose the height.
+// "First person in the camera cycle" (ReSkate Engine/Game/Skater/first_person_cycle.h cycle_height_write):
+// R3 on the board goes high -> low -> first person -> a plugin's camera (reskate.camera.cycle) -> high; without first person in
+// it (or where it cannot start), high -> low -> the plugin's camera -> high. The step into first person or the plugin's camera
+// keeps the low camera behind it; the step out of the last one always lands on the high camera. The press of the menu combo
+// also writes UseHighCam (39 ms after `menu OPEN`, skater_low_camera.md): a write within 300 ms of a menu open or close, or
+// with the menu open, is left to the game. Returns 1 when it chose the height.
 static int first_person_cycle(int game_high, uint8_t *out_high) {
     const uint64_t toggled = overlay_menu_toggled_ms();
-    if (!cfg_enabled("first_person_cycle") || overlay_menu_open() || (toggled && elapsed_ms() < toggled + 300))
+    if (overlay_menu_open() || (toggled && elapsed_ms() < toggled + 300))
         return 0;
-    if (rs_first_person()) {
-        rs_first_person_set(0);
-        *out_high = 1;
-    } else if (game_high && cfg_enabled("first_person") && !rs_freecam_active() &&
-               !(rs_first_person_on_foot() && rs_first_person_settings()->board_only)) {
-        // Off the board, R3 re-enters first person only when "Third person on foot" (board_only) is off; the single
-        // native cycle path handles R3 on and off the board (ReSkate first_person_cycle.h has no on-foot handler).
-        rs_first_person_set(1);
-        *out_high = 0;
-    } else {
+    const int enabled = cfg_enabled("first_person_cycle"), plugin = rs_plugin_camera_cycle(); // plugin: 0 out, 1 can enter, 2 on
+    // Off the board, R3 re-enters first person only when "Third person on foot" (board_only) is off; the single
+    // native cycle path handles R3 on and off the board (ReSkate first_person_cycle.h has no on-foot handler).
+    const int can_enter = enabled && cfg_enabled("first_person") && !rs_freecam_active() &&
+                          !(rs_first_person_on_foot() && rs_first_person_settings()->board_only);
+    int first_person = 0, plugin_step = 0; // +1 enter, -1 leave
+    if (plugin == 2)
+        *out_high = 1, plugin_step = -1;
+    else if (enabled && rs_first_person())
+        *out_high = plugin != 1, first_person = -1, plugin_step = plugin == 1;
+    else if (game_high && can_enter)
+        *out_high = 0, first_person = 1;
+    else if (game_high && plugin == 1)
+        *out_high = 0, plugin_step = 1;
+    else
         return 0;
-    }
-    rs_log("OrbiSkate: [+%lu ms] first person cycle: game wrote %s, first person %s", elapsed_ms(), game_high ? "high" : "low",
-           *out_high ? "off, high camera" : "on, low camera behind");
+    if (first_person)
+        rs_first_person_set(first_person > 0);
+    if (plugin_step)
+        rs_plugin_camera_cycle_step(plugin_step > 0);
+    rs_log("OrbiSkate: [+%lu ms] camera cycle: game wrote %s, first person %s, plugin camera %s, %s camera", elapsed_ms(),
+           game_high ? "high" : "low", first_person > 0 ? "on" : first_person < 0 ? "off" : "kept",
+           plugin_step > 0 ? "enter" : plugin_step < 0 ? "leave" : "kept", *out_high ? "high" : "low");
     return 1;
 }
 
