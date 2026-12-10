@@ -11,6 +11,7 @@
 #include "features/overlay/ui.h"
 #include "features/world/time_of_day.h"
 #include "features/render/fps60.h"
+#include "features/skater/first_person.h"
 #include "features/skater/freecam.h"
 #include "features/skater/noclip.h"
 #include "features/skater/skater_api.h"
@@ -185,6 +186,9 @@ static void cmd_nobail(int argc, char **argv) {
     switch_var("nobail", argc, argv, rs_skater_no_bail_ready(), rs_skater_no_bail, rs_skater_set_no_bail);
 }
 static void cmd_freecam(int argc, char **argv) { switch_var("freecam", argc, argv, 1, rs_freecam_requested, rs_freecam_request); }
+static void cmd_firstperson(int argc, char **argv) {
+    switch_var("firstperson", argc, argv, cfg_enabled("first_person"), rs_first_person, rs_first_person_set);
+}
 static int hud_shown(void) { return !rs_skater_hud_hidden(); }
 static void hud_show(int on) { rs_skater_set_hud_hidden(!on); }
 static void cmd_hud(int argc, char **argv) { switch_var("hud", argc, argv, rs_skater_hud_ready(), hud_shown, hud_show); }
@@ -409,6 +413,7 @@ static const Command k_commands[] = {
     {"noclip", "[0|1]", "Off-board flight through anything", cmd_noclip},
     {"nobail", "[0|1]", "Prevent new wipeouts", cmd_nobail},
     {"freecam", "[0|1]", "Detach the camera (close the menu to fly)", cmd_freecam},
+    {"firstperson", "[0|1]", "See through the skater's eyes", cmd_firstperson},
     {"flyspeed", "[m/s]", "Freecam and Noclip flight speed", cmd_flyspeed},
     {"gamespeed", "[0.1-1]", "Slow motion; never in an online session", cmd_gamespeed},
     {"hud", "[0|1]", "Show or hide the game's interface", cmd_hud},
