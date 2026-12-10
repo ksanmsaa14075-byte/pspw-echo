@@ -13,6 +13,11 @@ void freecam_tick(uint64_t client);
 
 void rs_freecam_request(int on);    // takes effect on the next tick
 int rs_freecam_requested(void);
+// A plugin's camera (rows right / up / backward / position, orthonormal), shown instead of the flight while the Freecam is on;
+// fov 0 keeps the camera's own. NULL stops it. 0 when the matrix is refused. Game thread.
+int rs_freecam_pose(const float *m, float fov);
+int rs_freecam_posed(void);
+void rs_freecam_set_bumpers(int on); // reskate.camera.pad_flight: R1 / L1 for the height instead of R2 / L2
 int rs_freecam_position(float out[3]); // where the freecam is (1), 0 when it is not ours
 int rs_freecam_active(void);        // the plugin owns the FreeCamera (mode 1)
 void rs_freecam_set_block_input(int on); // the game gets an idle pad while flying with the menu closed

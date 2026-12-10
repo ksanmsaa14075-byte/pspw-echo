@@ -26,6 +26,9 @@ static uint64_t g_controller, g_camera;
 static float g_matrix[16];
 static uint64_t g_last_us;
 static char g_status[96] = "off";
+static float g_pose[16], g_pose_fov; // a plugin's camera (reskate.camera.set / look), shown instead of the flight
+static int g_posed;
+static volatile int g_bumpers; // reskate.camera.pad_flight: R1 / L1 raise / lower, the triggers are left alone
 
 static void set_status(const char *msg) {
     if (strcmp(g_status, msg) != 0) {
@@ -174,6 +177,8 @@ static void fly(float seconds) {
     OverlayPadFlight pad;
     overlay_pad_flight(&pad);
     float right = axis(pad.lx), forward = -axis(pad.ly), up = trigger(pad.r2) - trigger(pad.l2);
+    if (g_bumpers)
+        up = (float)!!(pad.buttons & ORBIS_PAD_BUTTON_R1) - (float)!!(pad.buttons & ORBIS_PAD_BUTTON_L1);
     float look_x = axis(pad.rx), look_y = axis(pad.ry); // stick down = look down (PC: -XInput ry)
     float *m = g_matrix, saved[16];
     memcpy(saved, m, sizeof(saved));
@@ -240,7 +245,7 @@ void freecam_tick(uint64_t client) {
     float seconds = clampf((float)(now - g_last_us) / 1000000.0f, 0.0f, 0.05f);
     g_last_us = now;
     int menu = overlay_menu_open();
-    overlay_pad_capture(!menu && g_block);
+    overlay_pad_capture(!menu && g_block && !g_posed); // a plugin's camera leaves the pad to the skater
     float follow_fov = 0;
     if (spectate_slot() >= 0) { // spectating a session player: the follow camera, not the pad
         if (!spectate_frame(g_matrix, &follow_fov)) {
@@ -249,6 +254,9 @@ void freecam_tick(uint64_t client) {
             set_status("off (the spectated player left)");
             return;
         }
+    } else if (g_posed) {
+        memcpy(g_matrix, g_pose, sizeof(g_matrix));
+        follow_fov = g_pose_fov > 0 ? g_pose_fov : g_game_fov;
     } else if (!menu)
         fly(seconds);
     static uint64_t s_diag_us;
@@ -324,6 +332,16 @@ int rs_freecam_position(float out[3]) {
     return out[0] == out[0] && out[1] == out[1] && out[2] == out[2];
 }
 void rs_freecam_request(int on) { g_want = on ? 1 : 0; }
+int rs_freecam_pose(const float *m, float fov) {
+    if (m && !valid_matrix(m))
+        return 0;
+    if (m)
+        memcpy(g_pose, m, sizeof(g_pose));
+    g_pose_fov = fov, g_posed = m != NULL;
+    return 1;
+}
+int rs_freecam_posed(void) { return g_posed; }
+void rs_freecam_set_bumpers(int on) { g_bumpers = on != 0; }
 int rs_freecam_requested(void) { return g_want; }
 int rs_freecam_active(void) { return g_owned; }
 void rs_freecam_set_block_input(int on) { g_block = on ? 1 : 0; }
@@ -342,6 +360,9 @@ int rs_view_pose(uint64_t client, float *out) { return 0; }
 float rs_view_fov(uint64_t client) { return 0.0f; }
 int rs_freecam_position(float out[3]) { (void)out; return 0; }
 void rs_freecam_request(int on) {}
+int rs_freecam_pose(const float *m, float fov) { (void)m, (void)fov; return 0; }
+int rs_freecam_posed(void) { return 0; }
+void rs_freecam_set_bumpers(int on) { (void)on; }
 int rs_freecam_requested(void) { return 0; }
 int rs_freecam_active(void) { return 0; }
 void rs_freecam_set_block_input(int on) {}
