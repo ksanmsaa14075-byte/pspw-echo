@@ -136,7 +136,45 @@ core side has `rs_spc_impose_PlaySpUri(ctx, uri, a3, a4, a5)`.
   - `Internal`: JSON parsed with `sce::Json`, key `cmd`; `{"cmd":0}` gives `Internal_ok`, anything else
     `Internal_fail`. It is a ping with no side effect, the safe first test from the game.
   - `Webcore`: queued to the manager thread (message type 1); it carries the Spotify web UI requests (the UI is the
-    online TV web app, `eboot.bin` only launches it). Its JSON format is not reversed.
+    online TV web app, `eboot.bin` only launches it). The queued `{name,json}` object is `sub_4003B0` (vtable `0x6018D8`).
+
+### Webcore control protocol (eboot2, `sûr`, static)
+
+The sp core drives Spotify over the ESDK webcore with a `{"ns":"sonybgm","func":N,"args":[...]}` JSON wire format
+(builders send through the ESDK export `WfL+i2uDlfI`). The verbs, from the format strings:
+
+| func | args | builder | meaning |
+|---|---|---|---|
+| 1 | `{contextUri,trackIndex,startView,shuffleMode}` | `rs_spc_sonybgm_play_uri` 0x419B00 | play a context/playlist |
+| 2 | `[]` | `rs_spc_sonybgm_play` 0x415340 | resume |
+| 3 | `[]` | `rs_spc_sonybgm_pause` 0x415460 | pause |
+| 4 | `[]` | `rs_spc_sonybgm_next` 0x415580 | next track |
+| 5 | `[]` | `rs_spc_sonybgm_prev` 0x4156A0 | previous track |
+| 6 | `[%s]` | `rs_spc_sonybgm_func6` 0x415A10 | — |
+| 7 | `[%d]` | `rs_spc_sonybgm_func7` 0x415870 | — |
+| 8 | `[%d]` | `rs_spc_sonybgm_func8` 0x415E30 | — |
+| 9 | `[%d]` | `rs_spc_sonybgm_seek` 0x4156B0 | seek (ms) |
+| 10 | `[%s]` | `rs_spc_sonybgm_func10` 0x415FD0 | — |
+| 12 | `["%s"]` | `sub_419600` | raw webcore passthrough? |
+| 13 | `["%s"]` | `sub_419600`,`sub_41B810` | raw webcore passthrough? |
+
+These builders are a vtable (SpBridgeAdapter, vtable `0x601CD0`): +40 play, +48 pause, +56 next, +64 prev, then seek/vol…
+The system Impose callbacks (`rs_spc_mcs_Initialize` registers `sub_420440`..`sub_4206D0`) call the mediator wrapper
+`qword_800430` vtable +16/+24/+32/+40, which routes through the mediator state machine to these builders. So a system
+impose play/pause/next/prev becomes a `sonybgm` func 2/3/4/5.
+
+Inbound events from the Spotify backend are dispatched by `rs_spc_webcore_event_dispatch` 0x418440 on the `ns` field
+(`zc` → `Zeroconf_event`, else `sonybgm`/`pbctl` → `Webcore_event`) and pushed to the connected clients. So a JsEx client
+that registers a callback receives `Webcore_event` carrying the now-playing / playback-state JSON.
+
+### What this means for the game (`déduit`, to verify on console)
+
+- Control and now-playing both ride the `Webcore` event name between a client and the core; the game already has the
+  `libSceMusicCoreServerClientJsEx` client. The remaining unknown is whether the server forwards a client `Webcore` request
+  straight to the ESDK (letting the game send `sonybgm` func 2/3/4/5 directly) or only the shell UI may, and the exact
+  wrapping the client must use. The safe first probe stays the `Internal {"cmd":0}` ping.
+- `libSceCustomMusicCore` is the **core** side (register tables + `StartOperation2` + `SendSpMessage`/`SendEvent`/`PostEvent`);
+  a client does not use it to send controls.
 
 ## 3. What it means for OrbiSkate
 
