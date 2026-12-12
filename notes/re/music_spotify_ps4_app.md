@@ -258,3 +258,49 @@ Route C plan: from `on_client_tick` (game thread), once, gated by config, after 
 IDB: call `RegistEventCallback("OrbiSkate", dummy_cb, 0, 0, 0)` to initialise + register, then
 `TriggerEventSync("Internal", "{\"cmd\":0}")` (ping), then a `Webcore` sonybgm pause/resume. Full control + now-playing,
 in the game process, no `.sprx` dlload, no Spotify-process injection.
+
+### Run 3928cf0 (2026-12-12): route C works on the game thread — JsEx initialises, only the core name is wrong
+
+With `music_jsex_tick` on the game thread (commits 5006ea4, 404aa0e, f846e25, 3928cf0), console klog:
+
+- The game does **not** load JsEx on its own. `sceSysmoduleLoadModule(ORBIS_SYSMODULE_MUSIC_PLAYER_SERVICE, 0xDD) -> 0x0`
+  (no freeze, from the game thread) brings in both `libSceMusicPlayerService.sprx` (handle 490) **and**
+  `libSceMusicCoreServerClientJsEx.sprx` (handle 492). `sceKernelGetModuleList` returns 1 on console, so handles are found
+  by brute-forcing 0..511; JsEx sits at 492.
+- `RegistEventCallback("Internal", cb, 0, 0, "OrbiSkate") -> 0x0`, singleton set to `0x8803cfa20`. So on the game thread the
+  init + register **succeed** (the earlier `0x80FD0009` not-initialised was the monitor-thread violation, now confirmed).
+- `TriggerEventSync("Internal", "{\"cmd\":0}") -> 0x80FD0008`. **Not** not-initialised. The IPMI connect to
+  `"SceMusicCoreServer"` happened (else the precheck would return a connect error); the trigger failed because `"Internal"`
+  is not a valid core.
+
+Decompiled truth (JsEx IDB `c29f471b1270`, base 0x400000):
+
+- JsEx exports: `RegistEventCallback` 0x18c0, `UnregistEventCallback` 0x1920, `TriggerEvent` 0x1950, `TriggerEventSync`
+  0x1980, `CheckCoreStatus` 0x19f0, `TryLoadCore` 0x1a70, `UpdateSpWakeupAuthorityList` 0x1a80. **No** PlayControl/PlaySpUri
+  (those are the full client `libSceMusicCoreServerClient`, which is not loadable in-process — route A ENOEXEC — and is not
+  pulled in by MUSIC_PLAYER_SERVICE: only 490 + 492 load).
+- `RegistEventCallback(a1, …, a5)`: **a1 is the CORE name**, not an event type. `TriggerEventSync_impl` (sub_4021F0) calls
+  the precheck `sub_401E60`, which reads the registered core name (callback node at `*(singleton+96)`, field +16), calls
+  `sub_400860` (CheckCoreStatus) and, on `0x80FD0009` / `0x8001...`, `rs_jsex_lnc_ipmi_connect(singleton,
+  "SceMusicCoreServer")`, then retries. So the registered name must be the real core; `TriggerEvent`'s own first arg is the
+  **event** name (`"Webcore"` / `"Zeroconf"`), second arg the JSON.
+- `0x80FD0008` is `LABEL_14` in `TriggerEventSync_impl`: the IPMI send `sub_402380` returned a generic error (wrong/absent
+  core).
+
+sonybgm protocol, verbatim from the sp-core eboot2 (`rs_spc_webcore_event_dispatch`, strings at 0x42af1a…0x42b8d7), sent as
+the JSON of a `"Webcore"` event:
+
+| func | args | action |
+|------|------|--------|
+| 1 | `[{"contextUri":"%s","trackIndex":%d,"startView":…}]` | play context (playlist/uri) |
+| 2 | `[]` | resume |
+| 3 | `[]` | pause |
+| 4 | `[]` | next |
+| 5 | `[]` | previous |
+| 9 | `[%d]` | seek |
+| 6/7/8/10/12/13 | `[%s]`/`[%d]` | misc (repeat/shuffle/volume/context) |
+
+Next test (this commit): init under core name `"SceSpcPlayerCore"`, `CheckCoreStatus` for candidates
+{`SceSpcPlayerCore`, `NPXS20981`, `sonybgm`, `NPXS21007`} to find the name SceMusicCoreServer accepts, then
+`TriggerEventSync("Webcore", func 3 pause)`. Launch the Spotify app first so a core is running. `NPXS20981` =
+`SceSpcPlayerCore` (Spotify core), `NPXS21007` = Media Player.

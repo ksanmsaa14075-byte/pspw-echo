@@ -17,8 +17,12 @@
 // JsEx RegistEventCallback(a1=event_name, a2=callback, a3=int, a4=qword, a5=client_name). a1 && a2 must be non-null or it
 // returns 0x80FD0001 without registering; whenever the singleton is null it first runs the initialiser (operator new + ctor,
 // which only sets up a mutex/event flag and stores a3/a4/a5 — no IPMI connect, that happens on the first TriggerEvent).
+// RegistEventCallback(a1=core_name, a2=callback, a3=int, a4=qword, a5=client_name). a1 is the CORE name used by the precheck
+// (sub_401E60) to CheckCoreStatus + connect to "SceMusicCoreServer"; registering "Internal" earlier was wrong and TriggerEvent
+// returned 0x80fd0008. TriggerEvent(a1=event_name "Webcore"/"Zeroconf", a2=json). CheckCoreStatus(a1=core_name). TryLoadCore().
 typedef int32_t (*regist_cb_fn)(const char *name, void *cb, int32_t a3, uint64_t a4, const char *client);
 typedef int32_t (*trigger_fn)(const char *name, const char *json);
+typedef int32_t (*status_fn)(const char *core_name);
 
 // First 16 bytes of RegistEventCallback in the dumped .sprx (IDB c29f471b1270). Verified before any call (CLAUDE.md).
 static const uint8_t k_regist_expect[16] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
@@ -43,22 +47,6 @@ static int32_t find_jsex_handle(void) {
     return -1;
 }
 
-// Diagnostic: log every loaded module whose name mentions music/sp/esdk/bgm, to learn what the service load actually brought
-// in. One shot.
-static void dump_music_modules(void) {
-    int total = 0;
-    for (int h = 0; h < 512; h++) {
-        OrbisKernelModuleInfo info;
-        memset(&info, 0, sizeof(info));
-        info.size = sizeof(info);
-        if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) != 0)
-            continue;
-        total++;
-        rs_log("OrbiSkate: music jsex: module %d '%s'", h, info.name);
-    }
-    rs_log("OrbiSkate: music jsex: %d modules loaded", total);
-}
-
 static void run_once(int32_t jsex) {
     int32_t fd = sceKernelOpen(RS_MCS_MARKER, 0 /* O_RDONLY */, 0);
     if (fd >= 0) {
@@ -66,10 +54,11 @@ static void run_once(int32_t jsex) {
         rs_log("OrbiSkate: music jsex: %s exists, a previous call did not return: skipped", RS_MCS_MARKER);
         return;
     }
-    void *regist = NULL, *trig = NULL;
+    void *regist = NULL, *trig = NULL, *status = NULL;
     if (sceKernelDlsym(jsex, "sceMusicCoreServerRegistEventCallback", &regist) ||
-        sceKernelDlsym(jsex, "sceMusicCoreServerTriggerEventSync", &trig) || !regist || !trig) {
-        rs_log("OrbiSkate: music jsex: dlsym failed (regist %p trig %p)", regist, trig);
+        sceKernelDlsym(jsex, "sceMusicCoreServerTriggerEventSync", &trig) ||
+        sceKernelDlsym(jsex, "sceMusicCoreServerCheckCoreStatus", &status) || !regist || !trig || !status) {
+        rs_log("OrbiSkate: music jsex: dlsym failed (regist %p trig %p status %p)", regist, trig, status);
         return;
     }
     const uint8_t *code = (const uint8_t *)regist;
@@ -78,21 +67,24 @@ static void run_once(int32_t jsex) {
                "IDB, not calling", regist, code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7]);
         return;
     }
-    volatile uint64_t *singleton = (volatile uint64_t *)(code + RS_JSEX_SINGLETON_OFF);
 
     sceKernelMkdir("/data/OrbiSkate/probe", 0777);
     fd = sceKernelOpen(RS_MCS_MARKER, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
     if (fd >= 0)
         sceKernelClose(fd);
 
-    rs_log("OrbiSkate: music jsex: bytes match; singleton before = 0x%llx", (unsigned long long)*singleton);
-    int32_t rc = ((regist_cb_fn)regist)("Internal", (void *)rs_jsex_event_cb, 0, 0, "OrbiSkate");
-    rs_log("OrbiSkate: music jsex: RegistEventCallback(Internal) -> 0x%x, singleton = 0x%llx", (unsigned)rc,
-           (unsigned long long)*singleton);
+    // Init + register under the Spotify core name. The precheck routes the trigger to this core.
+    int32_t rc = ((regist_cb_fn)regist)("SceSpcPlayerCore", (void *)rs_jsex_event_cb, 0, 0, "OrbiSkate");
+    rs_log("OrbiSkate: music jsex: RegistEventCallback(SceSpcPlayerCore) -> 0x%x", (unsigned)rc);
 
-    rc = ((trigger_fn)trig)("Internal", "{\"cmd\":0}");
-    rs_log("OrbiSkate: music jsex: TriggerEventSync(Internal ping) -> 0x%x, singleton = 0x%llx", (unsigned)rc,
-           (unsigned long long)*singleton);
+    // Which core name does SceMusicCoreServer accept? (launch Spotify first so a core is running.)
+    static const char *const cand[] = {"SceSpcPlayerCore", "NPXS20981", "sonybgm", "NPXS21007"};
+    for (unsigned i = 0; i < sizeof(cand) / sizeof(cand[0]); i++)
+        rs_log("OrbiSkate: music jsex: CheckCoreStatus(%s) -> 0x%x", cand[i], (unsigned)((status_fn)status)(cand[i]));
+
+    // Control attempt: Webcore sonybgm func 3 = pause (notes/re/music_spotify_ps4_app.md §4).
+    rc = ((trigger_fn)trig)("Webcore", "{\"ns\":\"sonybgm\",\"func\":3,\"args\":[]}");
+    rs_log("OrbiSkate: music jsex: TriggerEventSync(Webcore sonybgm pause) -> 0x%x", (unsigned)rc);
 
     sceKernelUnlink(RS_MCS_MARKER);
     rs_log("OrbiSkate: music jsex: done");
@@ -137,8 +129,6 @@ void music_jsex_tick(void) {
         load_tried = 1;
         if (load_music_service() < 0)
             done = 1; // marker says a previous load hung; do not retry
-        else
-            dump_music_modules(); // what did the service load bring in?
         return;
     }
     if (ticks > 3600) {
