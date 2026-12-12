@@ -111,6 +111,25 @@ core side has `rs_spc_impose_PlaySpUri(ctx, uri, a3, a4, a5)`.
 `sceSystemStateMgrTickMusicPlayback`, `sceMbusSetProxy`: system calls a game process is not meant to make, which fits the
 `SYSTEM_INTERNAL_SERVICE_CALL_FATAL` seen when the game loaded it.
 
+## 2c. What the game process can reach (console, 2026-12-12)
+
+- `libSceMusicCoreServerClient.sprx` is **not** loadable by the game (`validé console`): the bare name and
+  `/system/common/lib/` give `0x80020002`, the sandbox path `/<sandbox word>/common/lib/` gives `0x80020008` (ENOEXEC).
+  `libSceSysmodule.sprx` (FW 11.50) has no entry for it: its music names are `libSceMusicPlayerService`,
+  `libSceMusicCoreServerClientJsEx`, `libSceCustomMusicCore`, `libSceCustomMusicService`. Route A through this client is closed.
+- `sceMusicPlayerServiceInitialize` returned `0x812f0003` and the whole game froze on the splash, twice (2026-11-11 and
+  2026-12-12): the probe no longer calls it.
+- `libSceMusicCoreServerClientJsEx` (loaded in the game with sysmodule `0xDD`, `sûr`, static) is a second IPMI client of
+  `SceMusicCoreServer` (thread `SceMcsIpmiClientJsEx`), errors in the same `0x80FDxxxx` range:
+  - connect: `sceLncUtilInitialize`, `IPMI::Client::create`, connect to `SceMusicCoreServer` (`0x80FD0004` mapped to
+    `0x80FD0003`), at image `0x380` (export not named) and in `rs_jsex_lnc_ipmi_connect` 0x400540 (IDB address);
+  - `sceMusicCoreServerRegistEventCallback(cb, arg, u32, ptr, const char *)` creates the client singleton (0xFD8 bytes);
+  - `sceMusicCoreServerTriggerEvent(const char *name /* 32 */, const char *json /* 3796 */)` queues to the client thread,
+    `TriggerEventSync` (same arguments) sends at once; `0x80FD0009` before the client exists.
+  - On the core side, `libSceCustomMusicCore` has `_custom_req_` / `_custom_evt_` and `MusicCoreTriggerEventHandler`; the
+    Spotify core registers an AppEx table of three callbacks (`sub_4208E0`, `sub_420990`, `sub_420A40(u32, string, string)`)
+    that end in its wrapper object (vtable +48, +56, +64). Which event name and JSON reach `sub_420A40` is `à vérifier`.
+
 ## 3. What it means for OrbiSkate
 
 Audio: the core plays itself through the system BGM path (`sceCustomMusicCoreBgm*`), in its own process. Nothing to decode,
