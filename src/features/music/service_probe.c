@@ -54,9 +54,7 @@ static void dump_music_modules(void) {
         if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) != 0)
             continue;
         total++;
-        if (strstr(info.name, "usic") || strstr(info.name, "Sp") || strstr(info.name, "Esdk") ||
-            strstr(info.name, "Bgm") || strstr(info.name, "bgm"))
-            rs_log("OrbiSkate: music jsex: module %d '%s'", h, info.name);
+        rs_log("OrbiSkate: music jsex: module %d '%s'", h, info.name);
     }
     rs_log("OrbiSkate: music jsex: %d modules loaded", total);
 }
