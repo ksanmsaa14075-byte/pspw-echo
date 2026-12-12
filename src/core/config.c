@@ -55,8 +55,8 @@ static struct {
     // Native music screen offline (features/music/music_ui.c): the init sends no request and its callback is invoked from
     // the client tick, so Back works. Untested on console.
     {"music_ui", 1},
-    // Read-only probe of the system music modules (features/music/service_probe.c): loads them, resolves names, then the
-    // read-only calls of the core server client (Spotify route A). On for the run of 2026-12-12, play Spotify before the game.
+    // Probe of the system music modules (features/music/service_probe.c): walks them, then uses the already-loaded JsEx client to
+    // send an Internal ping and a Webcore sonybgm pause to Spotify. On for the run of 2026-12-12, play Spotify before the game.
     {"music_service_probe", 1},
     // Luau plugins (features/plugins/): the enabled mods with a reskate-plugin.json, under ReSkate's manifest rules. Every
     // ReSkate function exists; one OrbiSkate lacks returns nil and says so once. Nothing runs without such a mod.
