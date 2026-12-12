@@ -304,3 +304,22 @@ Next test (this commit): init under core name `"SceSpcPlayerCore"`, `CheckCoreSt
 {`SceSpcPlayerCore`, `NPXS20981`, `sonybgm`, `NPXS21007`} to find the name SceMusicCoreServer accepts, then
 `TriggerEventSync("Webcore", func 3 pause)`. Launch the Spotify app first so a core is running. `NPXS20981` =
 `SceSpcPlayerCore` (Spotify core), `NPXS21007` = Media Player.
+
+### Runs ccedea2 / 71415e9 (2026-12-12): transitive JsEx load is unreliable — load JsEx by name instead
+
+With the Spotify app running, `sceSysmoduleLoadModule(0xDD) -> 0x0` but **no** music module maps into the game process
+(give-up dump found zero). Without Spotify, the same load maps `libSceMusicPlayerService.sprx` (handle 579, so handles do
+exceed 511) but **not** JsEx. At run 3928cf0 both 490 (PlayerService) and 492 (JsEx) were present. So whether JsEx comes in
+is timing/state dependent — not reliable.
+
+JsEx is a hard NEEDED dependency of PlayerService (SCE_DYNLIBDATA name table in IDB `93e540192638`:
+`libSceMusicCoreServerClientJsEx.prx\0libkernel.prx\0libSceLibcInternal.prx`). The game eboot (`d27238600d45`) has **no**
+reference to JsEx / PlayerService / MusicCoreServerClient — the game never names them, so it is not the game's own audio that
+loads JsEx.
+
+Fix: the game imports `sceKernelLoadStartModule` (eboot export `0xa441a40`), which returns the existing handle if a module is
+already mapped (overlay.c relies on the same). So load JsEx by name directly and hold the handle, instead of depending on the
+transitive load: `LoadStartModule("libSceMusicCoreServerClientJsEx.sprx" | "/system/common/lib/…" | "/system/priv/lib/…")`.
+The full client `libSceMusicCoreServerClient` failed route A with ENOEXEC 0x80020008; JsEx is a different, smaller sprx and is
+known to map into the game (it did at 3928cf0), so by-name load should succeed where the full client did not — the next test
+confirms which path and handle.
