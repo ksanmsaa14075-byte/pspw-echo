@@ -128,7 +128,15 @@ core side has `rs_spc_impose_PlaySpUri(ctx, uri, a3, a4, a5)`.
     `TriggerEventSync` (same arguments) sends at once; `0x80FD0009` before the client exists.
   - On the core side, `libSceCustomMusicCore` has `_custom_req_` / `_custom_evt_` and `MusicCoreTriggerEventHandler`; the
     Spotify core registers an AppEx table of three callbacks (`sub_4208E0`, `sub_420990`, `sub_420A40(u32, string, string)`)
-    that end in its wrapper object (vtable +48, +56, +64). Which event name and JSON reach `sub_420A40` is `à vérifier`.
+    that end in its wrapper object (vtable +48, +56, +64).
+- Spotify core receive side (eboot2, `sûr`, static): `sub_420A40` → wrapper `SceSpcSvrMgr`+0x40 (vtable `0x601758`, +64)
+  → `rs_spc_ReceiveRequest` 0x40CC20 (`spc_trigger_event_handler.cpp`). Only three event names are accepted:
+  `Internal`, `Webcore`, `Zeroconf`; others log `Invalid event name`. Replies go out through `rs_spc_SendResponse`
+  0x40D110 as `<name>_ok` / `_fail` / `_external_fail` / `_internal_fail` / `_event`.
+  - `Internal`: JSON parsed with `sce::Json`, key `cmd`; `{"cmd":0}` gives `Internal_ok`, anything else
+    `Internal_fail`. It is a ping with no side effect, the safe first test from the game.
+  - `Webcore`: queued to the manager thread (message type 1); it carries the Spotify web UI requests (the UI is the
+    online TV web app, `eboot.bin` only launches it). Its JSON format is not reversed.
 
 ## 3. What it means for OrbiSkate
 
