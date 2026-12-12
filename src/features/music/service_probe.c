@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Read-only probe (config key music_service_probe, off by default): can the game process load the system music modules and
-// resolve their exports? Nothing is CALLED (the stubs of the OpenOrbis toolchain give names only, no signatures), so the
-// music service is not touched. One thread, once, the result in the log. See notes/re/music_ps4_service.md.
+// Read-only probe (config key music_service_probe): can the game process load the system music modules, resolve their exports
+// and use the read-only calls whose signatures were read in IDA? Nothing that changes the playback is called. One thread, once,
+// the result in the log. See notes/re/music_ps4_service.md and notes/re/music_spotify_ps4_app.md.
 
 #include "core/common.h"
 #include "core/config.h"
@@ -95,6 +95,68 @@ static void call_player_service(int32_t handle) {
     }
 }
 
+static void log_hex(const char *what, const uint8_t *b, size_t n) {
+    for (size_t off = 0; off < n; off += 32) {
+        char line[3 * 32 + 1];
+        size_t len = 0;
+        for (size_t i = off; i < n && i < off + 32; i++)
+            len += (size_t)snprintf(line + len, sizeof(line) - len, "%02x ", b[i]);
+        line[len] = 0;
+        rs_log("OrbiSkate: music service: %s+%03zx: %s", what, off, line);
+    }
+}
+
+#define RS_MCS_MARKER "/data/OrbiSkate/probe/music_core_server.started"
+
+// Route A of notes/re/music_spotify_ps4_app.md: the system's client of the SceMusicCoreServer IPMI server, read-only calls only.
+// Sizes from libSceMusicCoreServerClient.sprx (FW 11.50, IDA): GetCoreInfo 72 bytes (method 0x110016), GetPlayStatus 112 (0x110005),
+// GetSpTrackInfo 386 = 3 x char[128] + 2 flag bytes (0x110017). Initialize calls sceLncUtilInitialize, a system service a game
+// process may not be allowed to use (same family as the CUSTOM_MUSIC_CORE kill): the marker is written before it and removed after,
+// so a run that dies there is not repeated at the next boot.
+static void call_core_server_client(void) {
+    int32_t fd = sceKernelOpen(RS_MCS_MARKER, 0 /* O_RDONLY */, 0);
+    if (fd >= 0) {
+        sceKernelClose(fd);
+        rs_log("OrbiSkate: music service: %s exists, the last Initialize did not return: core server client skipped", RS_MCS_MARKER);
+        return;
+    }
+    int32_t h = 0;
+    static const char *const paths[] = {"libSceMusicCoreServerClient.sprx", "/system/common/lib/libSceMusicCoreServerClient.sprx"};
+    for (size_t i = 0; i < 2 && h <= 0; i++) {
+        h = (int32_t)sceKernelLoadStartModule(paths[i], 0, NULL, 0, NULL, NULL);
+        rs_log("OrbiSkate: music service: LoadStartModule('%s') -> 0x%x", paths[i], (unsigned)h);
+    }
+    void *init = NULL, *core = NULL, *status = NULL, *track = NULL;
+    if (h <= 0 || sceKernelDlsym(h, "sceMusicCoreServerInitialize", &init) || sceKernelDlsym(h, "sceMusicCoreServerGetCoreInfo", &core) ||
+        sceKernelDlsym(h, "sceMusicCoreServerGetPlayStatus", &status) || sceKernelDlsym(h, "sceMusicCoreServerGetSpTrackInfo", &track))
+        return;
+
+    sceKernelMkdir("/data/OrbiSkate/probe", 0777);
+    fd = sceKernelOpen(RS_MCS_MARKER, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd >= 0)
+        sceKernelClose(fd);
+    rs_log("OrbiSkate: music service: calling sceMusicCoreServerInitialize()");
+    int32_t rc = ((int32_t (*)(void))init)();
+    sceKernelUnlink(RS_MCS_MARKER);
+    rs_log("OrbiSkate: music service: sceMusicCoreServerInitialize -> 0x%x", (unsigned)rc);
+    if (rc != 0)
+        return;
+
+    static uint8_t buf[512];
+    memset(buf, 0, sizeof(buf));
+    rc = ((int32_t (*)(void *))core)(buf);
+    rs_log("OrbiSkate: music service: GetCoreInfo -> 0x%x", (unsigned)rc);
+    log_hex("core", buf, 72);
+    memset(buf, 0, sizeof(buf));
+    rc = ((int32_t (*)(void *))status)(buf);
+    rs_log("OrbiSkate: music service: GetPlayStatus -> 0x%x", (unsigned)rc);
+    log_hex("status", buf, 112);
+    memset(buf, 0, sizeof(buf));
+    rc = ((int32_t (*)(void *))track)(buf);
+    rs_log("OrbiSkate: music service: GetSpTrackInfo -> 0x%x: '%.127s' '%.127s' '%.127s' flags %u %u", (unsigned)rc, (char *)buf,
+           (char *)buf + 128, (char *)buf + 256, buf[384], buf[385]);
+}
+
 static void *probe_thread(void *arg) {
     (void)arg;
     // Only MUSIC_PLAYER_SERVICE (0xDD): it loads fine and pulls in libSceMusicCoreServerClientJsEx. CUSTOM_MUSIC_CORE (0xE6) must NOT
@@ -120,6 +182,7 @@ static void *probe_thread(void *arg) {
             call_player_service(h);
     }
     rs_log("OrbiSkate: music service: %d modules found by handle", loaded);
+    call_core_server_client();
     rs_log("OrbiSkate: music service: probe done");
     return NULL;
 }
