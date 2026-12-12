@@ -30,3 +30,4 @@ tools/
 expr_*.bin
 # Game data: the optimized initfs is installed on the console through AFR, never committed
 initfs_*
+spotifyps4/
