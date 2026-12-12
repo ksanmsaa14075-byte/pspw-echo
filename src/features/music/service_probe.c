@@ -22,6 +22,7 @@
 typedef int32_t (*regist_cb_fn)(const char *name, void *cb, int32_t a3, uint64_t a4, const char *client);
 typedef int32_t (*trigger_fn)(const char *name, const char *json);
 typedef int32_t (*status_fn)(const char *core_name);
+typedef int64_t (*loadcore_fn)(void); // TryLoadCore(): runs the precheck (IPMI connect to SceMusicCoreServer) + loads the core
 
 // First 16 bytes of RegistEventCallback in the dumped .sprx (IDB c29f471b1270). Verified before any call (CLAUDE.md).
 static const uint8_t k_regist_expect[16] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
@@ -41,11 +42,13 @@ static void run_once(int32_t jsex) {
         rs_log("OrbiSkate: music jsex: %s exists, a previous call did not return: skipped", RS_MCS_MARKER);
         return;
     }
-    void *regist = NULL, *trig = NULL, *status = NULL;
+    void *regist = NULL, *trig = NULL, *status = NULL, *loadcore = NULL;
     if (sceKernelDlsym(jsex, "sceMusicCoreServerRegistEventCallback", &regist) ||
         sceKernelDlsym(jsex, "sceMusicCoreServerTriggerEventSync", &trig) ||
-        sceKernelDlsym(jsex, "sceMusicCoreServerCheckCoreStatus", &status) || !regist || !trig || !status) {
-        rs_log("OrbiSkate: music jsex: dlsym failed (regist %p trig %p status %p)", regist, trig, status);
+        sceKernelDlsym(jsex, "sceMusicCoreServerCheckCoreStatus", &status) ||
+        sceKernelDlsym(jsex, "sceMusicCoreServerTryLoadCore", &loadcore) || !regist || !trig || !status || !loadcore) {
+        rs_log("OrbiSkate: music jsex: dlsym failed (regist %p trig %p status %p loadcore %p)", regist, trig, status,
+               loadcore);
         return;
     }
     const uint8_t *code = (const uint8_t *)regist;
@@ -64,8 +67,14 @@ static void run_once(int32_t jsex) {
     int32_t rc = ((regist_cb_fn)regist)("SceSpcPlayerCore", (void *)rs_jsex_event_cb, 0, 0, "OrbiSkate");
     rs_log("OrbiSkate: music jsex: RegistEventCallback(SceSpcPlayerCore) -> 0x%x", (unsigned)rc);
 
-    // Which core name does SceMusicCoreServer accept? (launch Spotify first so a core is running.)
-    static const char *const cand[] = {"SceSpcPlayerCore", "NPXS20981", "sonybgm", "NPXS21007"};
+    // Force the IPMI connect to SceMusicCoreServer + load the registered core. Without this the standalone CheckCoreStatus
+    // below can only return 0x80fd0009 (singleton not connected); after it, CheckCoreStatus reflects the real core status, so
+    // it disambiguates a wrong core name (one returns 0x0) from a connect/authority wall (all still 0x80fd0009).
+    int64_t lc = ((loadcore_fn)loadcore)();
+    rs_log("OrbiSkate: music jsex: TryLoadCore() -> 0x%llx", (unsigned long long)lc);
+
+    static const char *const cand[] = {"SceSpcPlayerCore", "SceSpcPlayerCoreMain", "SceSpcMain",
+                                       "sonybgm",          "NPXS20981",            "NPXS21007"};
     for (unsigned i = 0; i < sizeof(cand) / sizeof(cand[0]); i++)
         rs_log("OrbiSkate: music jsex: CheckCoreStatus(%s) -> 0x%x", cand[i], (unsigned)((status_fn)status)(cand[i]));
 
