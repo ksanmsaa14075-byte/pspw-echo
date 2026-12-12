@@ -193,3 +193,22 @@ Next console checks: (1) the probe log, `sceMusicCoreServerInitialize` and the t
 the game, and whether `plugins.ini [CUSA01780]` loads into it (route B; a log-only plugin is enough).
 
 Out of scope: eSDK login/`web`/`ZC` namespaces, any use of the eSDK's audio delivery, loading `libSceSpEsdk.prx` into the game.
+
+## 4. Console test log
+
+### Run c86f928 (2026-12-12, Spotify playing before the game)
+
+`lu dans le log` (orbiskate.log, probe thread, 30 s after boot):
+- `module 'libSceMusicCoreServerClientJsEx.sprx' handle 156`, `JsEx handle 156`, no crash (signals 4/8/10/11 handlers idle).
+- `RegistEventCallback(NULL,NULL,0,0,"OrbiSkate") -> 0x80fd0001` (bad arg).
+- `TriggerEventSync(Internal ping) -> 0x80fd0009` (not initialised).
+- `TriggerEventSync(Webcore sonybgm pause) -> 0x80fd0009`.
+
+`déduit`: impossible against the IDB alone. `RegistEventCallback` (0x4018C0) runs the ctor `sub_401AB0` whenever the
+singleton `qword_40C068` is null, and the ctor (0x402C30) only does local init (mutex/event flag/arg copy, no IPMI connect,
+no throw), so after `RegistEventCallback` returns 0x80FD0001 the singleton must be non-null — yet the next
+`TriggerEventSync` reads it null (0x80FD0009). So the firmware 11.50 module differs from the dumped `.sprx`, or the
+singleton is cleared between the two calls. The return value 0x80FD0001 does match the IDB `a1==0` path, so the mismatch
+(if any) is narrow. Next run (diagnostic) reads `qword_40C068` (= RegistEventCallback + 0xA7A8) before/after the ctor call
+and after the ping, and dumps 16 bytes at RegistEventCallback to compare with the IDB
+`55 48 89 e5 41 57 41 56 53 50 4c 8d 3d 97 a7 00`.

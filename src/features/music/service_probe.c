@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Probe (config key music_service_probe): drive Spotify from the game through the already-loaded libSceMusicCoreServerClientJsEx.
-// It walks the loaded music modules, then on a dedicated thread sends an Internal {"cmd":0} ping and a Webcore sonybgm pause to the
-// SceMusicCoreServer IPMI server. One thread, once, the result in the log. See notes/re/music_ps4_service.md and
-// notes/re/music_spotify_ps4_app.md. First console test of the JsEx control path.
+// Probe (config key music_service_probe): reach Spotify from the game through the already-loaded libSceMusicCoreServerClientJsEx.
+// It walks the loaded music modules, then on a dedicated thread creates the JsEx client and reads its singleton to see why the
+// first run's TriggerEventSync said "not initialised" (see call_music_jsex). One thread, once, the result in the log. See
+// notes/re/music_ps4_service.md and notes/re/music_spotify_ps4_app.md.
 
 #include "core/common.h"
 #include "core/config.h"
@@ -62,15 +62,15 @@ __attribute__((unused)) static void dump_segments(const OrbisKernelModuleInfo *i
 
 #define RS_MCS_MARKER "/data/OrbiSkate/probe/music_jsex.started"
 
-// JsEx control test of notes/re/music_spotify_ps4_app.md. libSceMusicCoreServerClient is not loadable by the game (ENOEXEC), but
-// libSceMusicCoreServerClientJsEx is already loaded (sysmodule 0xDD) and is a second IPMI client of SceMusicCoreServer. Exports and
-// signatures from its IDB (spotifyps4/syslib/...JsEx.sprx.i64):
-//   RegistEventCallback(cb, cb_arg, u32 mode, qword, const char *client_name): creates the client singleton (cb/arg may be 0).
-//   TriggerEventSync(const char *name /* <=31 */, const char *json /* <=3795 */): connects on the calling thread, sends, returns rc.
-// The Spotify core (eboot2 rs_spc_ReceiveRequest) accepts only the event names Internal/Webcore/Zeroconf. Internal {"cmd":0} is a
-// ping with no side effect (-> Internal_ok, rc 0). Webcore carries the sonybgm control protocol: func 3 = pause.
-// The connect uses sceLncUtilInitialize; if it hangs it hangs THIS probe thread, not the game thread. The marker is written before
-// the first call and removed after, so a run that hangs there is not repeated at the next boot.
+// JsEx diagnostic for notes/re/music_spotify_ps4_app.md. First console run (c86f928) returned, from its IDB
+// (spotifyps4/syslib/...JsEx.sprx.i64): RegistEventCallback(NULL,NULL,0,0,"OrbiSkate") -> 0x80FD0001, then TriggerEventSync ->
+// 0x80FD0009 (not initialised). That is impossible against this IDB: RegistEventCallback runs the ctor (sub_401AB0) first, which
+// sets the singleton qword_40C068, so a later TriggerEventSync must NOT see it null. So either the firmware 11.50 module differs
+// from the IDB, or the singleton is per something we do not expect. This run measures it: it reads qword_40C068 (fixed IDB offset
+// 0x40C068-0x4018C0 = 0xA7A8 from RegistEventCallback) before and after the ctor call and after the ping, and dumps the first 16
+// bytes at RegistEventCallback to compare with the IDB (55 48 89 e5 41 57 41 56 53 50 4c 8d 3d 97 a7 00). No control sent yet.
+// The marker is written before the first call and removed after, so a run that hangs there is not repeated at the next boot.
+#define RS_JSEX_SINGLETON_OFF 0xA7A8 // qword_40C068 - RegistEventCallback, from the IDB
 static void call_music_jsex(int32_t jsex_handle) {
     if (jsex_handle <= 0) {
         rs_log("OrbiSkate: music service: no JsEx module handle, skip");
@@ -88,21 +88,25 @@ static void call_music_jsex(int32_t jsex_handle) {
         rs_log("OrbiSkate: music service: JsEx dlsym failed (regist %p trig %p)", regist, trig);
         return;
     }
+    const uint8_t *code = (const uint8_t *)regist;
+    rs_log("OrbiSkate: music service: RegistEventCallback %p bytes %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x "
+           "%02x %02x %02x", regist, code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7], code[8], code[9],
+           code[10], code[11], code[12], code[13], code[14], code[15]);
+    volatile uint64_t *singleton = (volatile uint64_t *)(code + RS_JSEX_SINGLETON_OFF);
+
     sceKernelMkdir("/data/OrbiSkate/probe", 0777);
     fd = sceKernelOpen(RS_MCS_MARKER, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
     if (fd >= 0)
         sceKernelClose(fd);
 
-    // Create the client singleton. cb=arg=0 returns bad-arg (0x80FD0001) but still creates the client (sub_401AB0 runs first);
-    // we only need the singleton for TriggerEvent. mode 0, qword 0, client name "OrbiSkate".
+    rs_log("OrbiSkate: music service: singleton before regist = 0x%llx", (unsigned long long)*singleton);
     int32_t rc = ((int32_t (*)(void *, void *, uint32_t, uint64_t, const char *))regist)(NULL, NULL, 0, 0, "OrbiSkate");
-    rs_log("OrbiSkate: music service: JsEx RegistEventCallback(create) -> 0x%x", (unsigned)rc);
+    rs_log("OrbiSkate: music service: RegistEventCallback(NULL,NULL,0,0,\"OrbiSkate\") -> 0x%x, singleton = 0x%llx", (unsigned)rc,
+           (unsigned long long)*singleton);
 
     rc = ((int32_t (*)(const char *, const char *))trig)("Internal", "{\"cmd\":0}");
-    rs_log("OrbiSkate: music service: JsEx TriggerEventSync(Internal ping) -> 0x%x (0 = Internal_ok, chain works)", (unsigned)rc);
-
-    rc = ((int32_t (*)(const char *, const char *))trig)("Webcore", "{\"ns\":\"sonybgm\",\"func\":3,\"args\":[]}");
-    rs_log("OrbiSkate: music service: JsEx TriggerEventSync(Webcore sonybgm pause) -> 0x%x", (unsigned)rc);
+    rs_log("OrbiSkate: music service: TriggerEventSync(Internal ping) -> 0x%x, singleton = 0x%llx", (unsigned)rc,
+           (unsigned long long)*singleton);
 
     sceKernelUnlink(RS_MCS_MARKER);
 }
