@@ -111,30 +111,34 @@ static void log_hex(const char *what, const uint8_t *b, size_t n) {
 // Route A of notes/re/music_spotify_ps4_app.md: the system's client of the SceMusicCoreServer IPMI server, read-only calls only.
 // Sizes from libSceMusicCoreServerClient.sprx (FW 11.50, IDA): GetCoreInfo 72 bytes (method 0x110016), GetPlayStatus 112 (0x110005),
 // GetSpTrackInfo 386 = 3 x char[128] + 2 flag bytes (0x110017). Initialize calls sceLncUtilInitialize, a system service a game
-// process may not be allowed to use (same family as the CUSTOM_MUSIC_CORE kill): the marker is written before it and removed after,
-// so a run that dies there is not repeated at the next boot.
+// process may not be allowed to use (same family as the CUSTOM_MUSIC_CORE kill): the marker is written before the load and removed
+// after Initialize, so a run that dies or hangs there is not repeated at the next boot.
 static void call_core_server_client(void) {
     int32_t fd = sceKernelOpen(RS_MCS_MARKER, 0 /* O_RDONLY */, 0);
     if (fd >= 0) {
         sceKernelClose(fd);
-        rs_log("OrbiSkate: music service: %s exists, the last Initialize did not return: core server client skipped", RS_MCS_MARKER);
+        rs_log("OrbiSkate: music service: %s exists, the last load or Initialize did not return: core server client skipped", RS_MCS_MARKER);
         return;
     }
-    int32_t h = 0;
-    static const char *const paths[] = {"libSceMusicCoreServerClient.sprx", "/system/common/lib/libSceMusicCoreServerClient.sprx"};
-    for (size_t i = 0; i < 2 && h <= 0; i++) {
-        h = (int32_t)sceKernelLoadStartModule(paths[i], 0, NULL, 0, NULL, NULL);
-        rs_log("OrbiSkate: music service: LoadStartModule('%s') -> 0x%x", paths[i], (unsigned)h);
-    }
-    void *init = NULL, *core = NULL, *status = NULL, *track = NULL;
-    if (h <= 0 || sceKernelDlsym(h, "sceMusicCoreServerInitialize", &init) || sceKernelDlsym(h, "sceMusicCoreServerGetCoreInfo", &core) ||
-        sceKernelDlsym(h, "sceMusicCoreServerGetPlayStatus", &status) || sceKernelDlsym(h, "sceMusicCoreServerGetSpTrackInfo", &track))
-        return;
-
     sceKernelMkdir("/data/OrbiSkate/probe", 0777);
     fd = sceKernelOpen(RS_MCS_MARKER, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
     if (fd >= 0)
         sceKernelClose(fd);
+    // The run of 2026-12-12 froze on the splash: "libSceMusicCoreServerClient.sprx" and "/system/common/lib/..." both gave
+    // 0x80020002 during the boot, then neither the probe nor the plugin init logged again. The game sees the system libs under its
+    // sandbox word (FTP: /mnt/sandbox/CUSA37423_000/x2P5F5lnP1/common/lib/libSceMusicCoreServerClient.sprx).
+    char path[128];
+    snprintf(path, sizeof(path), "/%s/common/lib/libSceMusicCoreServerClient.sprx", sceKernelGetFsSandboxRandomWord());
+    rs_log("OrbiSkate: music service: LoadStartModule('%s')", path);
+    int32_t h = (int32_t)sceKernelLoadStartModule(path, 0, NULL, 0, NULL, NULL);
+    rs_log("OrbiSkate: music service: LoadStartModule -> 0x%x", (unsigned)h);
+    void *init = NULL, *core = NULL, *status = NULL, *track = NULL;
+    if (h <= 0 || sceKernelDlsym(h, "sceMusicCoreServerInitialize", &init) || sceKernelDlsym(h, "sceMusicCoreServerGetCoreInfo", &core) ||
+        sceKernelDlsym(h, "sceMusicCoreServerGetPlayStatus", &status) || sceKernelDlsym(h, "sceMusicCoreServerGetSpTrackInfo", &track)) {
+        sceKernelUnlink(RS_MCS_MARKER);
+        return;
+    }
+
     rs_log("OrbiSkate: music service: calling sceMusicCoreServerInitialize()");
     int32_t rc = ((int32_t (*)(void))init)();
     sceKernelUnlink(RS_MCS_MARKER);
@@ -182,6 +186,7 @@ static void *probe_thread(void *arg) {
             call_player_service(h);
     }
     rs_log("OrbiSkate: music service: %d modules found by handle", loaded);
+    sceKernelUsleep(30 * 1000000); // the core server client after the boot, away from the game's own module loads
     call_core_server_client();
     rs_log("OrbiSkate: music service: probe done");
     return NULL;
