@@ -323,3 +323,29 @@ transitive load: `LoadStartModule("libSceMusicCoreServerClientJsEx.sprx" | "/sys
 The full client `libSceMusicCoreServerClient` failed route A with ENOEXEC 0x80020008; JsEx is a different, smaller sprx and is
 known to map into the game (it did at 3928cf0), so by-name load should succeed where the full client did not — the next test
 confirms which path and handle.
+
+### Run 7843582 (2026-12-12): route C is dead — the game process cannot open the IPMI client to SceMusicCoreServer
+
+By-name load of JsEx is deterministic (handle 25154/41535/488), `RegistEventCallback("SceSpcPlayerCore") -> 0x0`. But after
+calling `TryLoadCore()` (which runs the precheck: IPMI connect to SceMusicCoreServer + load the core), **all** CheckCoreStatus
+candidates still return `0x80fd0009` (SceSpcPlayerCore, SceSpcPlayerCoreMain, SceSpcMain, sonybgm, NPXS20981, NPXS21007), and
+`TriggerEventSync("Webcore", sonybgm pause) -> 0x80fd0008`. This holds whether or not the PS4 Spotify app is running, because
+the connect targets the server, not the core.
+
+Cause (decompile `c29f471b1270`): `rs_jsex_lnc_ipmi_connect` (0x400540) → `sub_403200` (0x403200) builds an `IPMI::Client`
+with config name `"SceMusicCoreServer"` via `IPMI::Client::create`. Opening an IPMI client to a system service is gated by
+the kernel on the process authid/capabilities; a sandboxed game title (CUSA37423) lacks it, so `IPMI::Client::create` /
+`sceLncUtilInitialize` never succeed and CheckCoreStatus stays at the not-connected code `0x80fd0009`. **Observed**: the
+connect never establishes. **Deduced**: IPMI ACL on the game process. No plugin-side code can grant that capability.
+
+Conclusion: the open question "can a non-VSH game process drive the Spotify core?" is answered **no**. Routes A (dlload full
+client, ENOEXEC), B (companion plugin inside Spotify), C (drive the core from the game via JsEx IPMI) are all dead.
+
+### Decision: route D — Spotify Web API, exactly like ReSkate PC
+
+ReSkate PC does Spotify through the **Spotify Web API** (`reference/ReSkate/Extension/Music/spotify_web.{h,cpp}`:
+`accounts.spotify.com/authorize`, `api.spotify.com/v1/me/player/...`), not any local core: a registered app client id, a
+one-time browser login that keeps a refresh token, then read playlists + queue (now-playing) and control playback on the
+account's **active device**. The user's PS4 Spotify app is a Spotify Connect device on his account (audio comes out of the
+PS4), so the Web API controls exactly the background Spotify he already runs — no PSN, no IPMI, no core driving. Needs Spotify
+Premium (Spotify's rule for playback control). Port target: Web API from the PS4 side (plugin direct, or via the Go backend).
