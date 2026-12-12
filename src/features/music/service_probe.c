@@ -11,6 +11,7 @@
 #include "features/music/music.h"
 #include "plugin/log.h"
 
+#include <orbis/Sysmodule.h>
 #include <string.h>
 
 // JsEx RegistEventCallback(a1=event_name, a2=callback, a3=int, a4=qword, a5=client_name). a1 && a2 must be non-null or it
@@ -24,6 +25,7 @@ static const uint8_t k_regist_expect[16] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 
                                             0x53, 0x50, 0x4c, 0x8d, 0x3d, 0x97, 0xa7, 0x00};
 #define RS_JSEX_SINGLETON_OFF 0xA7A8 // qword_40C068 - RegistEventCallback, from the IDB (diagnostic read only)
 #define RS_MCS_MARKER "/data/OrbiSkate/probe/music_jsex.started"
+#define RS_MCS_LOAD_MARKER "/data/OrbiSkate/probe/music_sysmod.load" // guards the one sysmodule load; a hang must not repeat
 
 static void rs_jsex_event_cb(void *a, void *b) {
     (void)a;
@@ -80,23 +82,49 @@ static void run_once(int32_t jsex) {
     rs_log("OrbiSkate: music jsex: done");
 }
 
-// Called every client tick on the game thread (client_tick.c). Fires once, ~10 s after the client is live, so the game has
-// started its own music module; keeps trying until JsEx is loaded, then gives up. The marker stops a hang repeating at boot.
+// Load the music player service once, on the game thread (CLAUDE.md: this is where modules that talk to the game belong; the
+// earlier monitor-thread load froze the splash). Marker-guarded so a hang never repeats at the next boot. Returns loading rc.
+static int32_t load_music_service(void) {
+    int32_t fd = sceKernelOpen(RS_MCS_LOAD_MARKER, 0 /* O_RDONLY */, 0);
+    if (fd >= 0) {
+        sceKernelClose(fd);
+        rs_log("OrbiSkate: music jsex: %s exists, a previous load did not return: not loading", RS_MCS_LOAD_MARKER);
+        return -1;
+    }
+    sceKernelMkdir("/data/OrbiSkate/probe", 0777);
+    fd = sceKernelOpen(RS_MCS_LOAD_MARKER, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
+    if (fd >= 0)
+        sceKernelClose(fd);
+    rs_log("OrbiSkate: music jsex: loading MUSIC_PLAYER_SERVICE (0xDD)");
+    int32_t rc = sceSysmoduleLoadModule(ORBIS_SYSMODULE_MUSIC_PLAYER_SERVICE);
+    sceKernelUnlink(RS_MCS_LOAD_MARKER); // the load returned: safe at the next boot
+    rs_log("OrbiSkate: music jsex: sceSysmoduleLoadModule(0xDD) -> 0x%x", (unsigned)rc);
+    return rc;
+}
+
+// Called every client tick on the game thread (client_tick.c). From ~20 s in: look for JsEx; if the game has not brought it
+// in, load the music player service once; keep looking until found (then run the one-shot), or give up at ~120 s.
 void music_jsex_tick(void) {
-    static int done;
+    static int done, load_tried;
     static unsigned ticks;
     if (done || !cfg_enabled("music_service_probe"))
         return;
     if (ticks++ < 600)
         return;
     int32_t jsex = find_jsex_handle();
-    if (jsex < 0) {
-        if (ticks > 3600) {
-            done = 1;
-            rs_log("OrbiSkate: music jsex: JsEx not loaded after ~60 s, giving up");
-        }
+    if (jsex >= 0) {
+        done = 1;
+        run_once(jsex);
         return;
     }
-    done = 1;
-    run_once(jsex);
+    if (!load_tried) {
+        load_tried = 1;
+        if (load_music_service() < 0)
+            done = 1; // marker says a previous load hung; do not retry
+        return;
+    }
+    if (ticks > 3600) {
+        done = 1;
+        rs_log("OrbiSkate: music jsex: JsEx not loaded after ~120 s, giving up");
+    }
 }
