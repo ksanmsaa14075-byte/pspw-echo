@@ -43,6 +43,24 @@ static int32_t find_jsex_handle(void) {
     return -1;
 }
 
+// Diagnostic: log every loaded module whose name mentions music/sp/esdk/bgm, to learn what the service load actually brought
+// in. One shot.
+static void dump_music_modules(void) {
+    int total = 0;
+    for (int h = 0; h < 512; h++) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) != 0)
+            continue;
+        total++;
+        if (strstr(info.name, "usic") || strstr(info.name, "Sp") || strstr(info.name, "Esdk") ||
+            strstr(info.name, "Bgm") || strstr(info.name, "bgm"))
+            rs_log("OrbiSkate: music jsex: module %d '%s'", h, info.name);
+    }
+    rs_log("OrbiSkate: music jsex: %d modules loaded", total);
+}
+
 static void run_once(int32_t jsex) {
     int32_t fd = sceKernelOpen(RS_MCS_MARKER, 0 /* O_RDONLY */, 0);
     if (fd >= 0) {
@@ -121,6 +139,8 @@ void music_jsex_tick(void) {
         load_tried = 1;
         if (load_music_service() < 0)
             done = 1; // marker says a previous load hung; do not retry
+        else
+            dump_music_modules(); // what did the service load bring in?
         return;
     }
     if (ticks > 3600) {
