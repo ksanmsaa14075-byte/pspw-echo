@@ -212,3 +212,49 @@ singleton is cleared between the two calls. The return value 0x80FD0001 does mat
 (if any) is narrow. Next run (diagnostic) reads `qword_40C068` (= RegistEventCallback + 0xA7A8) before/after the ctor call
 and after the ping, and dumps 16 bytes at RegistEventCallback to compare with the IDB
 `55 48 89 e5 41 57 41 56 53 50 4c 8d 3d 97 a7 00`.
+
+### Run 488d6e4 (2026-12-12, diagnostic): splash freeze
+
+Game froze on the boot splash. The truncated log stopped mid module-walk (handle 157, `libSceMusicPlayerService`
+symbols just resolved), BEFORE the 30 s sleep and `call_music_jsex`, so the singleton-read diagnostic never ran and the
+marker was never written. Disabling the probe (`music_service_probe` = 0, f4cf9fb) made the game boot again (confirmed on
+console), proving the probe thread caused the freeze.
+
+### Spotify-process probe (route B, 2026-12-12): route B dead
+
+A standalone log-only GoldHEN plugin (`src/spotify_probe/`) listed under `plugins.ini [CUSA01780]` and `[NPXS20981]`.
+
+`lu dans le log` (klog + `/data/OrbiSkate/sp_probe.eboot.bin.log`, two passes identical):
+- `[CUSA01780]` loads a plugin: `plugin_load, main module 'eboot.bin'`, no crash.
+- Its 19 modules: `eboot.bin, libSceLibcInternal, libSceSysmodule, libSceFios2, libc, libSceNet, libSceIpmi,
+  libSceMbus, libSceRegMgr, libSceRtc, libSceNetCtl, libSceHttp, libSceSsl2, libSceNpCommon, libSceNpManager,
+  libSceSystemService, libSceUserService, libSceSysUtil, game_patch.prx`.
+- `[NPXS20981]` produced no `plugin_load` and no log file.
+
+`déduit`:
+- `CUSA01780`'s `eboot.bin` is a thin net/http/NP launcher. It has NO ESDK / Sp / webcore module, so the webcore export
+  `WfL+i2uDlfI` and `rs_spc_*` are not in this process — they live in the separate core process (`NPXS20981`, see §1).
+- GoldHEN did not inject into `NPXS20981` (no load, no log): that process is likely already running before the plugin
+  list applies, or NPXS titles are not hooked. **Route B is blocked**: the process that owns the webcore is not
+  reachable through `plugins.ini`.
+
+### Decision: route C — drive the game's existing JsEx from `client_tick`
+
+The game loads `libSceMusicCoreServerClientJsEx` dynamically at runtime (handle 156); it imports no Music/Ipmi module
+statically (eboot 1.29 import table). JsEx exports only `RegistEventCallback` / `TriggerEvent` / `TriggerEventSync`, the
+event channel to `SceMusicCoreServer`, which forwards `Webcore` sonybgm controls to the core (§1). Decompiled signatures
+(JsEx `.sprx`, base 0x400000):
+
+- `RegistEventCallback(a1=event_name, a2=callback, a3, a4, a5)` → `0x80FD0001` unless `a1 != 0 && a2 != 0`. The earlier
+  call passed `a1=a2=NULL`, so it only ran the initialiser `sub_401AB0(a3,a4,a5)` (which `operator new(0xFD8)` +
+  `rs_jsex_Client_ctor` + sets `qword_40C068`, always returns 0) and returned bad-arg without registering.
+- `TriggerEvent(name, json)` / `TriggerEventSync(name, json)` → `0x80FD0009` while `qword_40C068 == 0`.
+
+Root-cause hypothesis for runs c86f928 / 488d6e4: `music_service_probe_start` runs `call_music_jsex` on the plugin
+monitor thread (`probe_thread`), which CLAUDE.md forbids — game/music calls must run on the game thread from the
+`client_tick` hook. Wrong-thread IPMI calls plausibly cause both the not-initialised reading and the splash freeze.
+
+Route C plan: from `on_client_tick` (game thread), once, gated by config, after verifying the live JsEx bytes match the
+IDB: call `RegistEventCallback("OrbiSkate", dummy_cb, 0, 0, 0)` to initialise + register, then
+`TriggerEventSync("Internal", "{\"cmd\":0}")` (ping), then a `Webcore` sonybgm pause/resume. Full control + now-playing,
+in the game process, no `.sprx` dlload, no Spotify-process injection.

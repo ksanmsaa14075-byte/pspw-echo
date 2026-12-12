@@ -55,10 +55,10 @@ static struct {
     // Native music screen offline (features/music/music_ui.c): the init sends no request and its callback is invoked from
     // the client tick, so Back works. Untested on console.
     {"music_ui", 1},
-    // Probe of the system music modules (features/music/service_probe.c): walks them, then creates the JsEx client and reads its
-    // singleton. Off: the run of 488d6e4 (2026-12-12) froze the game on the splash at module-walk time, log cut at the
-    // libSceMusicPlayerService symbol resolve, before call_music_jsex (not marker-guarded). On again once the hang is understood.
-    {"music_service_probe", 0},
+    // Route C (features/music/service_probe.c, music_jsex_tick): drive the game's JsEx client from the game thread. On: once,
+    // ~10 s after the client is live, it initialises JsEx and sends the Internal ping, logging the result. The earlier worker-
+    // thread version froze the splash (488d6e4); this one runs from client_tick (CLAUDE.md), byte-verified and marker-guarded.
+    {"music_service_probe", 1},
     // Luau plugins (features/plugins/): the enabled mods with a reskate-plugin.json, under ReSkate's manifest rules. Every
     // ReSkate function exists; one OrbiSkate lacks returns nil and says so once. Nothing runs without such a mod.
     // Untested on console. Off: the first boot with it on crashed in plugins_tick with no plugin installed (2026-11-22,

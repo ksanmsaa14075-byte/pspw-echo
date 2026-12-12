@@ -102,8 +102,6 @@ static int32_t do_plugin_init(void) {
     // Discord status (features/discord/): HTTP on its own thread, idle until the console is linked. No game call.
     if (!discord_start())
         rs_log("OrbiSkate: discord: scePthreadCreate failed");
-    if (!music_service_probe_start())
-        rs_log("OrbiSkate: music service probe: scePthreadCreate failed");
     mods_probe_start(); // file I/O only, own thread
     // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
     verify_sites();

@@ -1,97 +1,65 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Probe (config key music_service_probe): reach Spotify from the game through the already-loaded libSceMusicCoreServerClientJsEx.
-// It walks the loaded music modules, then on a dedicated thread creates the JsEx client and reads its singleton to see why the
-// first run's TriggerEventSync said "not initialised" (see call_music_jsex). One thread, once, the result in the log. See
-// notes/re/music_ps4_service.md and notes/re/music_spotify_ps4_app.md.
+// Route C (notes/re/music_spotify_ps4_app.md §4): drive the game's already-loaded libSceMusicCoreServerClientJsEx from the
+// game thread. JsEx is the event channel to SceMusicCoreServer, which forwards Webcore sonybgm controls to the Spotify core.
+// The earlier attempt ran on the plugin monitor thread (forbidden by CLAUDE.md) and both failed (not initialised) and froze
+// the splash; music_jsex_tick() runs from on_client_tick instead, once, a few seconds in, gated by config music_service_probe.
+// First test only: initialise + register, ping (Internal {"cmd":0}), log the results. No transport control yet.
 
 #include "core/common.h"
 #include "core/config.h"
 #include "features/music/music.h"
 #include "plugin/log.h"
 
-#include <orbis/Sysmodule.h>
 #include <string.h>
 
-// Names from the OpenOrbis 0.5.4 stubs (libSceMusicCoreServerClient.so, libSceMusicPlayerService.so, libSceCustomMusicCore.so).
-static const char *const k_names[] = {
-    "sceMusicCoreServerInitialize",
-    "sceMusicCoreServerGetPlayStatus",
-    "sceMusicCoreServerGetSpTrackInfo",
-    "sceMusicCoreServerGetEvent",
-    "sceMusicCoreServerPlayControl",
-    "sceMusicCoreServerPlaySpUri",
-    "sceMusicPlayerServiceInitialize",
-    "sceMusicPlayerServiceGetCurrentPlayStatus",
-    "sceMusicPlayerServiceGetTrackInfo",
-    "sceCustomMusicCoreGetBgmAuthorityStatus",
-    "sceCustomMusicCoreGetSystemAudioVolume",
-};
+// JsEx RegistEventCallback(a1=event_name, a2=callback, a3=int, a4=qword, a5=client_name). a1 && a2 must be non-null or it
+// returns 0x80FD0001 without registering; whenever the singleton is null it first runs the initialiser (operator new + ctor,
+// which only sets up a mutex/event flag and stores a3/a4/a5 — no IPMI connect, that happens on the first TriggerEvent).
+typedef int32_t (*regist_cb_fn)(const char *name, void *cb, int32_t a3, uint64_t a4, const char *client);
+typedef int32_t (*trigger_fn)(const char *name, const char *json);
 
-static void try_symbols(int32_t handle, const char *label) {
-    for (size_t i = 0; i < sizeof(k_names) / sizeof(k_names[0]); i++) {
-        void *at = NULL;
-        int32_t rc = sceKernelDlsym(handle, k_names[i], &at);
-        if (rc == 0 && at)
-            rs_log("OrbiSkate: music service: %s: %s -> %p", label, k_names[i], at);
-    }
-}
-
-// Writes each readable segment of the module to /data/OrbiSkate/modules/<name>.seg<i> (read-only on the game's memory), so the exports'
-// signatures can be worked out offline in IDA. The files are the system's own code: they stay on the console and out of git.
-__attribute__((unused)) static void dump_segments(const OrbisKernelModuleInfo *info) {
-    sceKernelMkdir("/data/OrbiSkate/modules", 0777);
-    for (uint32_t i = 0; i < info->segmentCount && i < 4; i++) {
-        const OrbisKernelModuleSegmentInfo *sg = &info->segmentInfo[i];
-        char path[320];
-        snprintf(path, sizeof(path), "/data/OrbiSkate/modules/%s.seg%u", info->name, (unsigned)i);
-        int32_t fd = sceKernelOpen(path, RS_O_WRONLY | RS_O_CREAT | RS_O_TRUNC, 0666);
-        size_t done = 0;
-        while (fd >= 0 && done < sg->size) {
-            int64_t w = sceKernelWrite(fd, (const uint8_t *)sg->address + done, sg->size - done > 65536u ? 65536u : sg->size - done);
-            if (w <= 0)
-                break;
-            done += (size_t)w;
-        }
-        if (fd >= 0)
-            sceKernelClose(fd);
-        rs_log("OrbiSkate: music service: dump %s base %p size 0x%x prot %d: %zu bytes (fd %d)", path, sg->address, (unsigned)sg->size,
-               (int)sg->prot, done, fd);
-    }
-}
-
+// First 16 bytes of RegistEventCallback in the dumped .sprx (IDB c29f471b1270). Verified before any call (CLAUDE.md).
+static const uint8_t k_regist_expect[16] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56,
+                                            0x53, 0x50, 0x4c, 0x8d, 0x3d, 0x97, 0xa7, 0x00};
+#define RS_JSEX_SINGLETON_OFF 0xA7A8 // qword_40C068 - RegistEventCallback, from the IDB (diagnostic read only)
 #define RS_MCS_MARKER "/data/OrbiSkate/probe/music_jsex.started"
 
-// JsEx diagnostic for notes/re/music_spotify_ps4_app.md. First console run (c86f928) returned, from its IDB
-// (spotifyps4/syslib/...JsEx.sprx.i64): RegistEventCallback(NULL,NULL,0,0,"OrbiSkate") -> 0x80FD0001, then TriggerEventSync ->
-// 0x80FD0009 (not initialised). That is impossible against this IDB: RegistEventCallback runs the ctor (sub_401AB0) first, which
-// sets the singleton qword_40C068, so a later TriggerEventSync must NOT see it null. So either the firmware 11.50 module differs
-// from the IDB, or the singleton is per something we do not expect. This run measures it: it reads qword_40C068 (fixed IDB offset
-// 0x40C068-0x4018C0 = 0xA7A8 from RegistEventCallback) before and after the ctor call and after the ping, and dumps the first 16
-// bytes at RegistEventCallback to compare with the IDB (55 48 89 e5 41 57 41 56 53 50 4c 8d 3d 97 a7 00). No control sent yet.
-// The marker is written before the first call and removed after, so a run that hangs there is not repeated at the next boot.
-#define RS_JSEX_SINGLETON_OFF 0xA7A8 // qword_40C068 - RegistEventCallback, from the IDB
-static void call_music_jsex(int32_t jsex_handle) {
-    if (jsex_handle <= 0) {
-        rs_log("OrbiSkate: music service: no JsEx module handle, skip");
-        return;
+static void rs_jsex_event_cb(void *a, void *b) {
+    (void)a;
+    (void)b; // never relied on; only needed so RegistEventCallback registers instead of returning bad-arg
+}
+
+static int32_t find_jsex_handle(void) {
+    for (int h = 0; h < 512; h++) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) == 0 && strstr(info.name, "MusicCoreServerClientJsEx"))
+            return h;
     }
+    return -1;
+}
+
+static void run_once(int32_t jsex) {
     int32_t fd = sceKernelOpen(RS_MCS_MARKER, 0 /* O_RDONLY */, 0);
     if (fd >= 0) {
         sceKernelClose(fd);
-        rs_log("OrbiSkate: music service: %s exists, a previous JsEx call did not return: skipped", RS_MCS_MARKER);
+        rs_log("OrbiSkate: music jsex: %s exists, a previous call did not return: skipped", RS_MCS_MARKER);
         return;
     }
     void *regist = NULL, *trig = NULL;
-    if (sceKernelDlsym(jsex_handle, "sceMusicCoreServerRegistEventCallback", &regist) ||
-        sceKernelDlsym(jsex_handle, "sceMusicCoreServerTriggerEventSync", &trig) || !regist || !trig) {
-        rs_log("OrbiSkate: music service: JsEx dlsym failed (regist %p trig %p)", regist, trig);
+    if (sceKernelDlsym(jsex, "sceMusicCoreServerRegistEventCallback", &regist) ||
+        sceKernelDlsym(jsex, "sceMusicCoreServerTriggerEventSync", &trig) || !regist || !trig) {
+        rs_log("OrbiSkate: music jsex: dlsym failed (regist %p trig %p)", regist, trig);
         return;
     }
     const uint8_t *code = (const uint8_t *)regist;
-    rs_log("OrbiSkate: music service: RegistEventCallback %p bytes %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x "
-           "%02x %02x %02x", regist, code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7], code[8], code[9],
-           code[10], code[11], code[12], code[13], code[14], code[15]);
+    if (memcmp(code, k_regist_expect, sizeof(k_regist_expect)) != 0) {
+        rs_log("OrbiSkate: music jsex: RegistEventCallback %p bytes %02x %02x %02x %02x %02x %02x %02x %02x do not match the "
+               "IDB, not calling", regist, code[0], code[1], code[2], code[3], code[4], code[5], code[6], code[7]);
+        return;
+    }
     volatile uint64_t *singleton = (volatile uint64_t *)(code + RS_JSEX_SINGLETON_OFF);
 
     sceKernelMkdir("/data/OrbiSkate/probe", 0777);
@@ -99,54 +67,36 @@ static void call_music_jsex(int32_t jsex_handle) {
     if (fd >= 0)
         sceKernelClose(fd);
 
-    rs_log("OrbiSkate: music service: singleton before regist = 0x%llx", (unsigned long long)*singleton);
-    int32_t rc = ((int32_t (*)(void *, void *, uint32_t, uint64_t, const char *))regist)(NULL, NULL, 0, 0, "OrbiSkate");
-    rs_log("OrbiSkate: music service: RegistEventCallback(NULL,NULL,0,0,\"OrbiSkate\") -> 0x%x, singleton = 0x%llx", (unsigned)rc,
+    rs_log("OrbiSkate: music jsex: bytes match; singleton before = 0x%llx", (unsigned long long)*singleton);
+    int32_t rc = ((regist_cb_fn)regist)("Internal", (void *)rs_jsex_event_cb, 0, 0, "OrbiSkate");
+    rs_log("OrbiSkate: music jsex: RegistEventCallback(Internal) -> 0x%x, singleton = 0x%llx", (unsigned)rc,
            (unsigned long long)*singleton);
 
-    rc = ((int32_t (*)(const char *, const char *))trig)("Internal", "{\"cmd\":0}");
-    rs_log("OrbiSkate: music service: TriggerEventSync(Internal ping) -> 0x%x, singleton = 0x%llx", (unsigned)rc,
+    rc = ((trigger_fn)trig)("Internal", "{\"cmd\":0}");
+    rs_log("OrbiSkate: music jsex: TriggerEventSync(Internal ping) -> 0x%x, singleton = 0x%llx", (unsigned)rc,
            (unsigned long long)*singleton);
 
     sceKernelUnlink(RS_MCS_MARKER);
+    rs_log("OrbiSkate: music jsex: done");
 }
 
-static void *probe_thread(void *arg) {
-    (void)arg;
-    // Only MUSIC_PLAYER_SERVICE (0xDD): it loads fine and pulls in libSceMusicCoreServerClientJsEx. CUSTOM_MUSIC_CORE (0xE6) must NOT
-    // be loaded: its init makes an IPMI call the game process may not do -> SYSTEM_INTERNAL_SERVICE_CALL_FATAL (console crash,
-    // klog 2026-11-11). Same for 0xF8 and the guessed LoadStartModule below, so both are gone.
-    rs_log("OrbiSkate: music service: sceSysmoduleLoadModule(MUSIC_PLAYER_SERVICE) -> 0x%x",
-           (unsigned)sceSysmoduleLoadModule(ORBIS_SYSMODULE_MUSIC_PLAYER_SERVICE));
-
-    // sceKernelGetModuleList reported 1 module on console (2026-11-11, klog2), so walk the handles instead: they are small ints.
-    int loaded = 0;
-    int32_t jsex_handle = -1;
-    for (int h = 0; h < 512; h++) {
-        OrbisKernelModuleInfo info;
-        memset(&info, 0, sizeof(info));
-        info.size = sizeof(info);
-        if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) != 0)
-            continue;
-        loaded++;
-        if (!strstr(info.name, "Music"))
-            continue;
-        rs_log("OrbiSkate: music service: module '%s' handle %d", info.name, h);
-        if (strstr(info.name, "JsEx"))
-            jsex_handle = h;
-        try_symbols(h, info.name);
-        // sceMusicPlayerServiceInitialize is not called: it returned 0x812f0003 and the game then froze on the splash, twice
-        // (6d0ec40 on 2026-11-11, 0bd9643 on 2026-12-12: neither the probe nor the plugin init logged again).
+// Called every client tick on the game thread (client_tick.c). Fires once, ~10 s after the client is live, so the game has
+// started its own music module; keeps trying until JsEx is loaded, then gives up. The marker stops a hang repeating at boot.
+void music_jsex_tick(void) {
+    static int done;
+    static unsigned ticks;
+    if (done || !cfg_enabled("music_service_probe"))
+        return;
+    if (ticks++ < 600)
+        return;
+    int32_t jsex = find_jsex_handle();
+    if (jsex < 0) {
+        if (ticks > 3600) {
+            done = 1;
+            rs_log("OrbiSkate: music jsex: JsEx not loaded after ~60 s, giving up");
+        }
+        return;
     }
-    rs_log("OrbiSkate: music service: %d modules found by handle, JsEx handle %d", loaded, jsex_handle);
-    sceKernelUsleep(30 * 1000000); // after the boot, away from the game's own module loads
-    call_music_jsex(jsex_handle);
-    rs_log("OrbiSkate: music service: probe done");
-    return NULL;
-}
-
-int music_service_probe_start(void) {
-    if (!cfg_enabled("music_service_probe"))
-        return 1;
-    return rs_thread_start(probe_thread, NULL, 64 * 1024, "rs_music_probe");
+    done = 1;
+    run_once(jsex);
 }

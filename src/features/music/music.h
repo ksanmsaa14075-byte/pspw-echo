@@ -13,8 +13,9 @@ extern "C" {
 void hook_music_ui(void);
 void music_ui_tick(void); // client tick: the deferred script callback
 
-// Read-only probe of the system music modules (service_probe.c, key music_service_probe, off). Returns 0 if the thread failed.
-int music_service_probe_start(void);
+// Route C: drive the game's JsEx client from the game thread (service_probe.c, key music_service_probe, off). Call every
+// client tick; it fires once a few seconds in. See notes/re/music_spotify_ps4_app.md §4.
+void music_jsex_tick(void);
 
 #define RS_MUSIC_DIR "/data/OrbiSkate/music"
 
