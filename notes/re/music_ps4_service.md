@@ -54,14 +54,27 @@ Evidence, 1.30 eboot (`1.30/eboot.bin`, `grep -a`, **not** the 1.29 eboot): the 
 `libSceMusicCoreServerClient*`, `libSceCustomMusic*` and no `sceMusic*` / `sceCustomMusic*` / `Spotify` string at all.
 So the game does not import the system music service by name. The native MUSIQUE screen ("licensed stations") is the
 game's own EA::Audio player (`SndPlayer1`, `audio_core`), fed by the game's data (see `music_ui.md`, ReSkate
-`music_inject.cpp`). 1.29 not checked (`à vérifier`, same expected: IDA import list). Note the game imports `libSceSystemService`
-(used by the plugin for `sceSystemServiceLoadExec` too) but that proves nothing about music calls.
+`music_inject.cpp`). Note the game imports `libSceSystemService` (used by the plugin for `sceSystemServiceLoadExec` too) but
+that proves nothing about music calls.
 
-What the game's audio does when a background app plays: `à vérifier`. Not determined (needs IDA: the `sceAudioOutOpen` callers
-and their port type; `ORBIS_AUDIO_OUT_PORT_TYPE_MAIN` vs `BGM` in the headers' `AudioOut.h`). The plugin's own `music.c` and
-`voice.c` open a MAIN port and work next to the game's audio (that side is console-proven for the voice chat only if the
-voice notes say so; not re-verified here). Mixing of a background music app with game audio is a system feature (BGM
-port, system volume `sceCustomMusicCoreGetSystemAudioVolume`), not something the game code has to do: `probable`.
+**1.29, checked in IDA (`eboot_129.i64`, import table, 2026-12-12): `sûr`.** No import from `libSceMusic*` or `libSceCustomMusic*`,
+no `sceSystemServiceDisableMusicPlayer` / `ReenableMusicPlayer`, no `Spotify` name. Audio imports: `libSceAudio3d` (12 functions,
+`sceAudio3dPortOpen`, `BedWrite`, `ObjectReserve`... = the main game mix) and `libSceAudioOut` (`sceAudioOutOpen`,
+`GetPortState`...). The three `sceAudioOutOpen` calls (System V: `rdi` user, `esi` type, `edx` index, `ecx` length,
+`r8d` rate, `r9d` param):
+
+| Call site (IDA) | Function | Type (`esi`) | Length / rate | Param |
+|---|---|---|---|---|
+| `0x14E4B82` | `sub_14E4640` | 3 or 4, from `[rbp-6Ch]` (set at `0x14E48C0` = 3 with format `0x202`, `0x14E4933` = 4 with `0x201`) | 0x200 / 48000 | float mono/stereo/8ch by format |
+| `0x14E4E6F` | `sub_14E4D00` | `[r15+8]`, same pooled-port struct as above | 0x200 / 48000 | same |
+| `0x44E0648` | `sub_44E0620` | 0 (MAIN) | 0x600 / 48000 | 0 (S16 mono) |
+
+Port type values outside MAIN are not in the OpenOrbis header (`audio_out.h` only has `MAIN = 0`); with the public SDK values
+(BGM 1, VOICE 2, PERSONAL 3, PADSPK 4: `probable`), 3/4 are the controller headset / controller speaker. **The game never opens
+a BGM port**: its music is part of the Audio3D mix. So the system does not swap the game's music for a background music app;
+both play together, and silencing the game's music while Spotify plays is the plugin's job (game music volume, or the
+`audio_core` hook of option 5 in `music_spotify_plan.md`). Console behaviour (does the Spotify app keep playing over the game at
+all) is still `à vérifier`.
 
 ## 4. Options, ranked
 
@@ -104,3 +117,25 @@ that is why it is off by default; the risk is a failed load or, at worst, a cras
    the Spotify app exists, find the callers of `sceMusicCoreServerPlaySpUri` / `GetSpTrackInfo` for the signatures.
 3. If the probe fails or the signatures cannot be had, the honest answer is: no token-free control of the Spotify app from a game
    exists in what is public; option D (Web API + PC sign-in once) stays the realistic route, as in `music_spotify_plan.md`.
+
+## 7. Reversing the Spotify PS4 app (2026-12-12, nothing dumped yet)
+
+Point 2 of section 6: the 1.29 imports and port types are done (section 3). What the app reverse needs, and why:
+
+- **Where the signatures are.** The callers of `sceMusicCoreServerPlaySpUri` / `GetSpTrackInfo` / `PlayControl` live in the
+  Spotify app and in the system modules, not in the game. `libSceMusicCoreServerClientJsEx` (`RegistEventCallback`,
+  `TriggerEvent`) is a JavaScript extension: the Spotify app is probably a JS app (Sony web app framework) that reaches the
+  music core through it, in which case its JS files in `app0` give call names and argument shapes in clear text (`probable`,
+  nothing seen yet). Native side: the client stub `libSceMusicCoreServerClient.sprx` gives the IPMI method ids and the
+  in/out buffer sizes of each export.
+- **Inputs to get from the console** (kept in `input/spotify-ps4/`, ignored by git, never committed, same rule as the game's files):
+  1. Title ID of the installed Spotify app, and its `app0` decrypted (`eboot.bin`, `sce_module/`, any `.js` / `.html` / `.json`).
+  2. Decrypted `libSceMusicCoreServerClient.sprx`, `libSceMusicCoreServerClientJsEx.sprx`, `libSceMusicPlayerService.sprx`
+     (from `/system/common/lib/`, or the probe's segment dumps in `/data/OrbiSkate/modules/` if they were written).
+  3. The `OrbiSkate: music service:` lines of the last probe run (`Initialize` return code and the IPMI client create rc).
+- **What decides the route** (the probe log, input 3): if the game process gets an IPMI client to the music core, the plugin
+  can call the reversed `sceMusicCoreServer*` exports itself from its own thread. If the create is refused (as for
+  `libSceCustomMusicCore`, which killed the game), the signatures are still useful but the calls have to come from a process the
+  music core accepts; whether the Spotify app process stays alive while the game runs is `à vérifier` on console.
+- Out of scope, unchanged: decrypting or capturing Spotify's audio (section 4, `music_spotify_plan.md` section 3). The target is
+  control + now playing in the game's music screen, audio staying in the system's own Spotify playback.
