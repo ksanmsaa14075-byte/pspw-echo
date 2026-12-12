@@ -36,8 +36,12 @@ static void rs_jsex_event_cb(void *a, void *b) {
     (void)b; // never relied on; only needed so RegistEventCallback registers instead of returning bad-arg
 }
 
+// sceKernelGetModuleList returns 1 on console, so brute-force the handles. They are not capped at 512: with the Spotify app
+// also running the game has more modules loaded and JsEx lands past 511, so scan wide.
+#define RS_MOD_SCAN_MAX 2048
+
 static int32_t find_jsex_handle(void) {
-    for (int h = 0; h < 512; h++) {
+    for (int h = 0; h < RS_MOD_SCAN_MAX; h++) {
         OrbisKernelModuleInfo info;
         memset(&info, 0, sizeof(info));
         info.size = sizeof(info);
@@ -45,6 +49,18 @@ static int32_t find_jsex_handle(void) {
             return h;
     }
     return -1;
+}
+
+// Diagnostic on give-up: log every loaded module whose name mentions music/sp, with its handle.
+static void dump_music_modules(void) {
+    for (int h = 0; h < RS_MOD_SCAN_MAX; h++) {
+        OrbisKernelModuleInfo info;
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (sceKernelGetModuleInfo((OrbisKernelModule)h, &info) == 0 &&
+            (strstr(info.name, "usic") || strstr(info.name, "Sp")))
+            rs_log("OrbiSkate: music jsex: module %d '%s'", h, info.name);
+    }
 }
 
 static void run_once(int32_t jsex) {
@@ -134,5 +150,6 @@ void music_jsex_tick(void) {
     if (ticks > 3600) {
         done = 1;
         rs_log("OrbiSkate: music jsex: JsEx not loaded after ~120 s, giving up");
+        dump_music_modules();
     }
 }
