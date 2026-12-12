@@ -71,12 +71,45 @@ Arg types are checked (`func '%s' parameter number %d type (%d) mismatch`). Even
 - `rs_spc_impose_PlaySpUri` 0x420770: `(ctx, const char *uri, uint32 a3, uint32 a4, uint32 a5)` -> wrapper slot +96 -> play_uri.
   This is what the system calls on the core for `sceMusicCoreServerPlaySpUri`; `a3/a4/a5` = trackIndex / startView /
   shuffleMode by the request's getters order (`probable`, the slot +96 body is not read yet).
-- Track info pushed to the system, `rs_spc_SetPlayerState` 0x40B730: `Ot1gEtXjGiY` = `sceCustomMusicCoreImposeSetPlayStatusInfo2`
-  (48-byte struct: flags at +120..+132 of the core object, position/duration in ms), then `MsrJYWfdHuM` =
-  `sceCustomMusicCoreImposeSetSpTrackInfo` with a **2072-byte** struct: `char[341]` at 0, 341, 682, a flag byte at 1023,
-  `char[1048]` at 1024. Fields by getter offset (state object +0x08 `track`, +0x30 `artist`, +0x58 `album`, +0x80 `cover_art`,
-  `probable`): **0 = title, 341 = album, 682 = artist, 1024 = cover URL**. This is very likely the out buffer of
-  `sceMusicCoreServerGetSpTrackInfo` on the client side (`à vérifier`).
+- Track info pushed to the system, `rs_spc_SetPlayerState` 0x40B730 (`sûr`, read in both the core and `libSceCustomMusicCore`):
+  - `Ot1gEtXjGiY` = `sceCustomMusicCoreImposeSetPlayStatusInfo2`: 48-byte struct (flags at +120..+132 of the core object,
+    position/duration in ms).
+  - `MsrJYWfdHuM` = `sceCustomMusicCoreImposeSetSpTrackInfo(info2072, info400)`:
+    - `info2072`: `char[341]` title at 0, album at 341, artist at 682, flag byte at 1023, `char[1048]` cover URL at 1024
+      (state object +0x08 `track`, +0x58 `album`, +0x30 `artist`, +0x80 `cover_art`, same order as the JSON keys). The library
+      checks nothing in it and forwards it with a 2088-byte header (`sub_409040`).
+    - `info400`: `u64 size = 400`, `char[128]` at 8 = taken from `track_uri` (`sub_401670`, the part around its last `:`),
+      `char[128]` at 136 = `track_uri` (+0xC0), `char[128]` at 264 = `context_uri` (+0xE8), `u32` at 392 and 396 = flag
+      (+0xB4), each `<= 1` (checked by the library, else `0x81380001`). The library keeps a copy (`a1+2336`).
+
+## 2b. The system client: `libSceMusicCoreServerClient.sprx` (FW 11.50, `sûr`, static)
+
+Pulled from the console with the GoldHEN FTP (it decrypts SELF by default; the `DECRYPT` command toggles that off), kept in
+`spotifyps4/syslib/` (ignored). IPMI client of the server `SceMusicCoreServer`. Every export takes the global mutex and returns
+`0x80FD0009` before `Initialize`, `0x80FD0001` on a bad argument. Method IDs and buffers:
+
+| Export | IPMI method | In | Out |
+|---|---|---|---|
+| `Initialize()` | connect | | `sceLncUtilInitialize()` first, then `IPMI::Client::create` + connect (`0x80FD0004` mapped to `0x80FD0003`, thread failure `0x80FD0008`) |
+| `PlayControl(u32 a, u32 op <= 3, void *p, u32 b)` | `0x110002` | `{a, op, p, b}` 24 bytes | |
+| `GetTrackInfo(u32 i, void *out)` | `0x110003` | `i` | 3136 bytes |
+| `GetPlayStatus(void *out)` | `0x110005` | | 112 bytes |
+| `GetTitleId(char *out, u32)` | `0x11000D` | | 10 bytes |
+| `PlaySpUri(const void *a, const char *b, u32 c, u32 d == 0, u32 e <= 1)` | `0x110013` | `{c, 0, e}` 12 bytes, `a` 1065 bytes (`char[41]` + `char[1024]`), `b` `char[128]` | |
+| `LaunchSpCore()` | `0x110015` | | 4 bytes (kept at client+80) |
+| `GetCoreInfo(void *out)` | `0x110016` | | 72 bytes |
+| `GetSpTrackInfo(void *out)` | `0x110017` | | 386 bytes = the three `char[128]` of `info400` + 2 flag bytes (`à vérifier`) |
+
+So `GetSpTrackInfo` gives the track and context URIs, **not** the title or the artist. Those come in the 2072-byte struct:
+which client call returns it (`GetTrackInfo`'s 3136 bytes, `GetPlayStatus`, an event) is decided by the server, not read
+(the server is in a system process, not dumped). The meaning of `PlayControl`'s and `PlaySpUri`'s fields is `à vérifier`: the
+core side has `rs_spc_impose_PlaySpUri(ctx, uri, a3, a4, a5)`.
+
+`libSceMusicCoreServerClientJsEx.sprx` (used by `libSceMusicPlayerService`) is a second client of the same server
+(`SceMcsIpmiClientJsEx`: `TryLoadCore`, `CheckCoreStatus`, `RegistEventCallback`, `TriggerEvent[Sync]`,
+`UpdateSpWakeupAuthorityList`). `libSceCustomMusicCore` (the core side) imports `sceLncUtilKillApp`, `sceAudioOutAttachToApplicationByPid`,
+`sceSystemStateMgrTickMusicPlayback`, `sceMbusSetProxy`: system calls a game process is not meant to make, which fits the
+`SYSTEM_INTERNAL_SERVICE_CALL_FATAL` seen when the game loaded it.
 
 ## 3. What it means for OrbiSkate
 
@@ -87,11 +120,11 @@ Two ways to drive it, both control + now playing only:
 
 | Route | How | Blocker |
 |---|---|---|
-| A. system client from the game process | `sceMusicCoreServerPlaySpUri(uri, ...)`, `PlayControl`, `GetSpTrackInfo(2072-byte buf)` through `libSceMusicCoreServerClient` | IPMI permission of the game process: the probe's `Initialize` / create rc (not reported yet); client-side signatures still to read in the client `.sprx` |
+| A. system client from the game process | `sceMusicCoreServerPlaySpUri`, `PlayControl`, `GetSpTrackInfo` through `libSceMusicCoreServerClient` (§2b) | `Initialize` calls `sceLncUtilInitialize` and connects to `SceMusicCoreServer`: allowed in the game process or not, the probe answers (`music_service_probe`); title/artist not in `GetSpTrackInfo` |
 | B. companion GoldHEN plugin inside the core process | calls `WfL+i2uDlfI` with the JSON above (all 18 functions, including `get_player_state`), serves OrbiSkate over `127.0.0.1` | does GoldHEN load a plugin for `CUSA01780` into `eboot2.bin`'s process; the reply buffer is global, so calls must be serialised with the core's own thread (hook the core's caller, or run on its loop) |
 
 Route B needs no IPMI right and gives everything (`play_uri` with any `spotify:playlist:`/`album:` URI, transport, state JSON).
-Next console checks: (1) the probe log (route A), (2) which processes run under `/mnt/sandbox/CUSA01780_000` while music plays over
+Next console checks: (1) the probe log, `sceMusicCoreServerInitialize` and the three read-only calls (route A), (2) which processes run under `/mnt/sandbox/CUSA01780_000` while music plays over
 the game, and whether `plugins.ini [CUSA01780]` loads into it (route B; a log-only plugin is enough).
 
 Out of scope: eSDK login/`web`/`ZC` namespaces, any use of the eSDK's audio delivery, loading `libSceSpEsdk.prx` into the game.
