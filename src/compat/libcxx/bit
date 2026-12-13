@@ -1,0 +1,14 @@
+// std::bit_cast for libc++ 11 (OpenOrbis), on clang's builtin.
+#pragma once
+#include_next <bit>
+#include <type_traits>
+#if !defined(__cpp_lib_bit_cast)
+
+namespace std {
+template <class To, class From>
+    requires(sizeof(To) == sizeof(From) && is_trivially_copyable_v<To> && is_trivially_copyable_v<From>)
+constexpr To bit_cast(const From &from) noexcept {
+    return __builtin_bit_cast(To, from);
+}
+} // namespace std
+#endif

@@ -1,0 +1,14 @@
+// std::input_iterator and friends for libc++ 11 (OpenOrbis), which predates C++20's iterator concepts.
+#pragma once
+#include_next <iterator>
+#include <concepts>
+#if !defined(__cpp_lib_ranges)
+
+namespace std {
+template <class I>
+concept input_or_output_iterator = requires(I i) { *i; { ++i } -> same_as<I &>; i++; };
+template <class I>
+concept input_iterator = input_or_output_iterator<I> && requires { typename iterator_traits<I>::value_type; };
+template <class S, class I> concept sentinel_for = requires(const S &s, const I &i) { { i == s } -> convertible_to<bool>; };
+} // namespace std
+#endif

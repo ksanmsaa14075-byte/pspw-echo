@@ -42,13 +42,29 @@ OBJS     += $(OBJDIR)/sqlite3.o
 # stay Sony's.
 MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmerge/vfs/*.cpp)
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
-# The readers of a mod's own files (music playlists, Luau plugins): C++ with the merge's runtime (MMFLAGS).
-# plugins/: the host and the API modules the host test also builds (PLUGIN_HOST), then api_game (the game, console only).
-PLUGIN_HOST := plugins/plugins plugins/api_stubs plugins/api_data plugins/api_menu
-FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music $(PLUGIN_HOST) plugins/api_game plugins/api_camera plugins/api_hud plugins/api_audio)
+# The readers of a mod's own files (music playlists): C++ with the merge's runtime (MMFLAGS).
+FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music)
 OBJS     += $(FEAT_MM)
+# ReSkate's plugin host on the console (features/plugins/): its Environment and Game, built with ReSkate's flags.
+PLUGIN_PS4 := $(patsubst %,$(OBJDIR)/features/plugins/%.o,host_ps4 game_ps4)
+OBJS     += $(PLUGIN_PS4)
 # reskate.audio's WAVE decoder, ReSkate's own (Extension/Plugins/plugin_wave.cpp), built from the submodule.
 OBJS     += $(OBJDIR)/plugin_wave.o
+# ReSkate's plugin host and its whole reskate.* API (Extension/Plugins and what it needs), built from the submodule as
+# Luau is. OrbiSkate gives it the game (features/plugins/). libc++ 11 lacks some C++20/23 it uses: src/compat/libcxx
+# fills it, and map / set get the heterogeneous contains() by a copy of the toolchain's own (LIBCXX_GEN).
+RS       := reference/ReSkate
+RS_SRC   := $(addprefix Extension/Plugins/,plugin_manifest plugin_approval plugin_listing plugin_server_scope plugin_vm \
+              plugin_api plugin_api_ui plugin_api_more plugin_api_world plugin_api_vehicles plugin_api_physics plugin_api_services \
+              plugin_api_throwdowns plugin_api_capture plugin_api_object_physics plugin_api_values plugin_ui_values_reservations \
+              plugin_content plugin_api_effects plugin_api_viewmodel plugin_api_files plugin_api_picture plugin_zip_file plugin_effects \
+              plugin_host) \
+            $(addprefix Extension/Throwdowns/,throwdown_kit custom_modes challenge_registry) Extension/AnimationStudio/anim_core \
+            $(addprefix Extension/Skater/,pose_offset pose_place pose_replay) \
+            $(addprefix Engine/Core/Console/,console_core command_registry console_activity) Engine/Core/Json/json
+RS_OBJS  := $(patsubst %,$(OBJDIR)/reskate/%.o,$(RS_SRC))
+OBJS     += $(RS_OBJS) $(OBJDIR)/features/plugins/launcher_sha256.o
+LIBCXX_GEN := $(OBJDIR)/libcxx/map $(OBJDIR)/libcxx/set
 # Luau (VM and compiler), built from the ReSkate submodule as SQLite is: the plugins' VM.
 LUAU     := reference/ReSkate/External/luau
 LUAU_OBJS := $(patsubst $(LUAU)/%.cpp,$(OBJDIR)/luau/%.o,$(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp))
@@ -75,7 +91,7 @@ LDFLAGS  := -m elf_x86_64 -pie --script $(OO_PS4_TOOLCHAIN)/link.x -e _init --eh
             -L$(OO_PS4_TOOLCHAIN)/lib $(OO_PS4_TOOLCHAIN)/lib/libc++.a \
             -lSceLibcInternal -lkernel -lSceUserService -lSceNet -lSceSsl -lSceHttp -lSceVideoOut -lSceImeDialog -lSceSysmodule -lSceSystemService -lSceAudioIn -lSceAudioOut
 
-.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-shader-state-test modmerge-levels-test plugins-test
+.PHONY: all clean deploy modmerge-test modmerge-ebx-test modmerge-merge-test modmerge-shader-state-test modmerge-levels-test
 all: $(BUILD)/$(NAME).prx
 
 $(BUILD)/$(NAME).prx: $(CRT) $(OBJS)
@@ -114,13 +130,37 @@ $(OBJDIR)/modmerge/%.o: src/modmerge/%.cpp $(wildcard src/modmerge/*.h src/modme
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
 
-$(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h src/features/plugins/host.h Launcher/src/json.h
+$(FEAT_MM): $(OBJDIR)/%.o: src/%.cpp src/features/mods/enabled.h src/features/music/music.h Launcher/src/json.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) $(LUAU_INC) -I$(RAPIDJSON) -c $< -o $@
 
 $(OBJDIR)/plugin_wave.o: reference/ReSkate/Extension/Plugins/plugin_wave.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(MMFLAGS) -c $< -o $@
+
+# thread_local (plugin_api_world.cpp, pose_replay.cpp) would put a TLS block in the PRX, which lands in the game's own
+# (notes/re/mods_toolchain_cpp.md): all of it runs on the game thread, so static does. miniz's options as miniz.o's: they
+# change mz_zip_archive_file_stat.
+RSFLAGS   = -I$(OBJDIR)/libcxx -Isrc/compat/libcxx $(MMFLAGS) -I$(RS) -I$(RAPIDJSON) -I$(MINIZ) -I$(RS)/External/rapidjson/include \
+            $(LUAU_INC) -Dthread_local=static -DMINIZ_NO_STDIO -DMINIZ_NO_TIME -DMINIZ_NO_ARCHIVE_WRITING_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES
+$(RS_OBJS): $(OBJDIR)/reskate/%.o: $(RS)/%.cpp $(LIBCXX_GEN) $(wildcard src/compat/libcxx/*)
+	@mkdir -p $(dir $@)
+	$(CXX) $(RSFLAGS) -w -c $< -o $@
+# The Luau VMs on OrbiSkate's heap (src/modmerge/heap.cpp mm_realloc), not the game's libc.
+$(OBJDIR)/reskate/Extension/Plugins/plugin_vm.o: RSFLAGS += -Drealloc=mm_realloc -Dfree=mm_free
+$(PLUGIN_PS4): $(OBJDIR)/%.o: src/%.cpp src/features/plugins/plugins.h $(LIBCXX_GEN) $(wildcard src/compat/libcxx/*)
+	@mkdir -p $(dir $@)
+	$(CXX) $(RSFLAGS) -c $< -o $@
+
+$(OBJDIR)/features/plugins/launcher_sha256.o: src/features/plugins/launcher_sha256.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(MMFLAGS) -c $< -o $@
+
+# Both copies must gain the two lines, or the build stops.
+$(LIBCXX_GEN): $(OBJDIR)/libcxx/%: $(OO_PS4_TOOLCHAIN)/include/c++/v1/%
+	@mkdir -p $(dir $@)
+	sed 's/^    bool contains(const key_type& __k) const {return find(__k) != end();}$$/&\n    template <class _K2, class = typename enable_if<__is_transparent<_Compare, _K2>::value>::type>\n    _LIBCPP_INLINE_VISIBILITY bool contains(const _K2\& __k) const {return find(__k) != end();}/' $< > $@.tmp
+	test $$(grep -c 'contains(const _K2' $@.tmp) = 2 && mv $@.tmp $@
 
 $(LUAU_OBJS): $(OBJDIR)/luau/%.o: $(LUAU)/%.cpp
 	@mkdir -p $(dir $@)
@@ -199,17 +239,6 @@ modmerge-merge-test: $(GNM_HOST)
 	c++ -std=c++20 -O1 -g -Isrc src/modmerge/test/merge_test.cpp src/modmerge/vfs/*.cpp src/modmerge/resource/*.cpp $(HOST_GNM) -ldl \
 	    -o build/host/merge_test
 	build/host/merge_test $(MIRROR) $(OUT) $(PS4_IP) $(DATA)
-
-# Host check of the Luau plugin host (src/features/plugins/test/plugins_test.cpp): make plugins-test
-plugins-test:
-	@mkdir -p build/host
-	c++ -std=c++20 -O1 -g -Isrc $(LUAU_INC) -I$(RAPIDJSON) -DRS_MODS_DIR='"/tmp/orbiskate-plugins-test"' \
-	    -DRS_PLUGIN_DATA='"/tmp/orbiskate-plugins-test-data"' -DRS_VARIANTS_FILE='"/tmp/orbiskate-plugins-test-variants.json"' \
-	    src/features/plugins/test/plugins_test.cpp src/modmerge/vfs/variants.cpp \
-	    -x c -DRS_HOST_TEST src/core/sha256.c -x none \
-	    $(patsubst %,src/features/%.cpp,$(PLUGIN_HOST)) src/features/mods/enabled.cpp $(wildcard $(LUAU)/Common/src/*.cpp $(LUAU)/Ast/src/*.cpp \
-	    $(LUAU)/Compiler/src/*.cpp $(LUAU)/Bytecode/src/*.cpp $(LUAU)/VM/src/*.cpp) -lpthread -o build/host/plugins_test
-	build/host/plugins_test
 
 # Upload the plugin by FTP (GoldHEN, port 2121) and register it in plugins.ini.
 # plugins.ini is backed up to plugins.ini.bak (first time only), and edited only if the section is missing.

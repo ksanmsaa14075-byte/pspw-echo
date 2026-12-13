@@ -1,0 +1,27 @@
+// std::cmp_less and friends (C++20), which libc++ 11 (OpenOrbis) leaves out.
+#pragma once
+#include_next <utility>
+#include <limits>
+#include <type_traits>
+#if !defined(__cpp_lib_integer_comparison_functions)
+
+namespace std {
+template <class T, class U> constexpr bool cmp_equal(T t, U u) noexcept {
+    if constexpr (is_signed_v<T> == is_signed_v<U>) return t == u;
+    else if constexpr (is_signed_v<T>) return t >= 0 && make_unsigned_t<T>(t) == u;
+    else return u >= 0 && make_unsigned_t<U>(u) == t;
+}
+template <class T, class U> constexpr bool cmp_not_equal(T t, U u) noexcept { return !cmp_equal(t, u); }
+template <class T, class U> constexpr bool cmp_less(T t, U u) noexcept {
+    if constexpr (is_signed_v<T> == is_signed_v<U>) return t < u;
+    else if constexpr (is_signed_v<T>) return t < 0 || make_unsigned_t<T>(t) < u;
+    else return u >= 0 && t < make_unsigned_t<U>(u);
+}
+template <class T, class U> constexpr bool cmp_greater(T t, U u) noexcept { return cmp_less(u, t); }
+template <class T, class U> constexpr bool cmp_less_equal(T t, U u) noexcept { return !cmp_greater(t, u); }
+template <class T, class U> constexpr bool cmp_greater_equal(T t, U u) noexcept { return !cmp_less(t, u); }
+template <class R, class T> constexpr bool in_range(T t) noexcept {
+    return cmp_greater_equal(t, numeric_limits<R>::min()) && cmp_less_equal(t, numeric_limits<R>::max());
+}
+} // namespace std
+#endif

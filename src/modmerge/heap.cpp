@@ -127,15 +127,32 @@ bool extra_free(void *p) {
     return false;
 }
 
+// From this heap only (null before mm_heap_init or when it is full).
+void *heap_only(size_t n) {
+    void *m = g_msp.load(std::memory_order_acquire);
+    if (!m) return nullptr;
+    if (n >= kBigBlock)
+        if (void *p = map_big(n)) return p;
+    if (void *p = msp_malloc(m, n)) return p;
+    return extra_malloc(n);
+}
+
 void *allocate(size_t n) {
     if (!n) n = 1;
-    if (n >= kBigBlock && g_msp.load(std::memory_order_acquire))
-        if (void *p = map_big(n)) return p;
-    if (void *m = g_msp.load(std::memory_order_acquire)) {
-        if (void *p = msp_malloc(m, n)) return p;
-        if (void *p = extra_malloc(n)) return p;
-    }
+    if (void *p = heap_only(n)) return p;
     return std::malloc(n);
+}
+
+// Whether p lies in this heap (mspace, an overflow arena or a big block), not libc's.
+bool in_heap(const void *p) {
+    const char *c = static_cast<const char *>(p), *base = g_base.load(std::memory_order_acquire);
+    if (base && c >= base && c < base + kHeapSize) return true;
+    BigLock lock;
+    for (const auto &e : g_extra)
+        if (e.msp && c >= e.base && c < e.base + kExtraSize) return true;
+    for (const auto &b : g_big)
+        if (b.p && c >= static_cast<const char *>(b.p) && c < static_cast<const char *>(b.p) + b.len) return true;
+    return false;
 }
 
 void release(void *p) {
@@ -147,6 +164,31 @@ void release(void *p) {
         std::free(p);
 }
 } // namespace
+
+// ReSkate's plugin_vm.cpp allocates the Luau VMs with std::realloc / std::free; it is built with -Drealloc=mm_realloc
+// -Dfree=mm_free so they live here and not in the game's libc heap. Each block carries its size ahead of it, for the copy
+// a move needs. Never libc: a full heap is the VM's out of memory, not the game's. A pointer outside this heap is
+// luau_compile's bytecode (libc malloc), given back to libc.
+constexpr size_t kHead = 16; // keeps the block 16-aligned
+extern "C" void *mm_realloc(void *p, size_t n) {
+    if (p && !in_heap(p)) return std::realloc(p, n);
+    char *q = static_cast<char *>(heap_only(n + kHead));
+    if (!q) return nullptr;
+    *reinterpret_cast<size_t *>(q) = n;
+    if (p) {
+        char *old = static_cast<char *>(p) - kHead;
+        const size_t had = *reinterpret_cast<size_t *>(old);
+        std::memcpy(q + kHead, p, had < n ? had : n);
+        release(old);
+    }
+    return q + kHead;
+}
+
+extern "C" void mm_free(void *p) {
+    if (!p) return;
+    if (in_heap(p)) release(static_cast<char *>(p) - kHead);
+    else std::free(p);
+}
 
 // Called once, on the game thread, before the merge starts its own thread.
 extern "C" bool mm_heap_init(void) {

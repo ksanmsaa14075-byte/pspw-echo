@@ -1,0 +1,20 @@
+// The few std::ranges pieces ReSkate's plugin host uses, for libc++ 11 (OpenOrbis), which has no <ranges>.
+#pragma once
+#if __has_include_next(<ranges>)
+#include_next <ranges>
+#else
+#include <algorithm>
+#include <concepts>
+#include <iterator>
+
+namespace std::ranges {
+template <class R> concept range = requires(R &r) { std::begin(r); std::end(r); };
+template <class R> concept input_range = range<R> && input_iterator<decltype(std::begin(declval<R &>()))>;
+inline constexpr struct {
+    template <range R, class T> auto operator()(R &&r, const T &value) const { return std::find(std::begin(r), std::end(r), value); }
+} find{};
+inline constexpr struct {
+    template <range R, class P> bool operator()(R &&r, P pred) const { return std::any_of(std::begin(r), std::end(r), pred); }
+} any_of{};
+} // namespace std::ranges
+#endif

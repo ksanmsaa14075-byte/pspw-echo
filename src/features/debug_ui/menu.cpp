@@ -2578,6 +2578,13 @@ static void draw_plugin_page(int plugin, const char *title) {
             if (primary_button(x.text))
                 plugins_page_act(x.id, 1);
             break;
+        case RS_PW_SLIDER: {
+            float v = x.value;
+            field(x.text, x.help[0] ? x.help : nullptr);
+            if (slider_float("##slider", &v, x.low, x.high, x.format, x.step))
+                plugins_page_set(x.id, v);
+            break;
+        }
         }
         ImGui::PopID();
     }

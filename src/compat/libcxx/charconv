@@ -1,0 +1,105 @@
+// std::to_chars and std::from_chars for float and double, which libc++ 11 (OpenOrbis) leaves out. to_chars gives
+// the shortest text that reads back to the same value, fixed or scientific, whichever is shorter, as the standard says.
+#pragma once
+#include_next <charconv>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+namespace std {
+namespace __compat_cc {
+inline to_chars_result put(char *first, char *last, const char *text, size_t n) {
+    if (size_t(last - first) < n) return {last, errc::value_too_large};
+    memcpy(first, text, n);
+    return {first + n, errc{}};
+}
+inline to_chars_result shortest(char *first, char *last, double v, int most) {
+    char out[64];
+    size_t n = 0;
+    if (isnan(v)) return signbit(v) ? put(first, last, "-nan", 4) : put(first, last, "nan", 3);
+    if (signbit(v)) out[n++] = '-', v = -v;
+    if (isinf(v)) { memcpy(out + n, "inf", 3); return put(first, last, out, n + 3); }
+    if (v == 0) { out[n++] = '0'; return put(first, last, out, n); }
+    char sci[40];
+    for (int p = 1; p <= most; p++) {  // the fewest digits that read back
+        snprintf(sci, sizeof sci, "%.*e", p - 1, v);
+        if (p == most || strtod(sci, nullptr) == v) break;
+    }
+    char digits[24];
+    size_t d = 0;
+    const char *s = sci;
+    for (; *s && *s != 'e'; s++)
+        if (*s != '.') digits[d++] = *s;
+    while (d > 1 && digits[d - 1] == '0') d--;
+    const int e = atoi(s + 1);
+    char fixed[400];
+    size_t f = 0;
+    if (e >= 0 && size_t(e) + 1 > d) {  // an integer longer than its digits: the standard prints it exactly
+        f = size_t(snprintf(fixed, sizeof fixed, "%.0f", v));
+    } else if (e >= 0) {
+        for (size_t i = 0; i < d || i <= size_t(e); i++) {
+            if (i == size_t(e) + 1) fixed[f++] = '.';
+            fixed[f++] = i < d ? digits[i] : '0';
+        }
+    } else {
+        fixed[f++] = '0', fixed[f++] = '.';
+        for (int i = 0; i < -e - 1; i++) fixed[f++] = '0';
+        for (size_t i = 0; i < d; i++) fixed[f++] = digits[i];
+    }
+    char exp[40];
+    size_t x = 0;
+    exp[x++] = digits[0];
+    if (d > 1) exp[x++] = '.';
+    for (size_t i = 1; i < d; i++) exp[x++] = digits[i];
+    x += snprintf(exp + x, sizeof exp - x, "e%c%02d", e < 0 ? '-' : '+', e < 0 ? -e : e);
+    if (f <= x) memcpy(out + n, fixed, f), n += f;
+    else memcpy(out + n, exp, x), n += x;
+    return put(first, last, out, n);
+}
+inline from_chars_result parse(const char *first, const char *last, double &value) {
+    const char *p = first;
+    if (p < last && *p == '-') p++;
+    if (p == last || !(isdigit((unsigned char)*p) || *p == '.' || *p == 'i' || *p == 'I' || *p == 'n' || *p == 'N'))
+        return {first, errc::invalid_argument};
+    size_t n = size_t(last - first);
+    if (last - p > 1 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) n = size_t(p + 1 - first);  // no hex here
+    string text(first, n);
+    char *end = nullptr;
+    errno = 0;
+    const double v = strtod(text.c_str(), &end);
+    if (end == text.c_str()) return {first, errc::invalid_argument};
+    if (errno == ERANGE && (v == HUGE_VAL || v == -HUGE_VAL || v == 0)) return {first + (end - text.c_str()), errc::result_out_of_range};
+    value = v;
+    return {first + (end - text.c_str()), errc{}};
+}
+inline to_chars_result shortest_float(char *first, char *last, float value) {
+    char out[64];
+    to_chars_result r{};
+    for (int p = 1; p <= 9; p++) {  // the fewest digits that read back as this float
+        r = shortest(out, out + sizeof out, double(value), p);
+        if (p == 9 || isnan(value) || float(strtod(string(out, r.ptr).c_str(), nullptr)) == value) break;
+    }
+    return put(first, last, out, size_t(r.ptr - out));
+}
+} // namespace __compat_cc
+
+#if !defined(__cpp_lib_to_chars)
+inline to_chars_result to_chars(char *first, char *last, double value) { return __compat_cc::shortest(first, last, value, 17); }
+inline to_chars_result to_chars(char *first, char *last, float value) { return __compat_cc::shortest_float(first, last, value); }
+inline from_chars_result from_chars(const char *first, const char *last, double &value) {
+    return __compat_cc::parse(first, last, value);
+}
+inline from_chars_result from_chars(const char *first, const char *last, float &value) {
+    double v = 0;
+    auto r = __compat_cc::parse(first, last, v);
+    if (r.ec == errc{}) {
+        if (isfinite(v) && fabs(v) > 3.4028234663852886e38) return {r.ptr, errc::result_out_of_range};
+        value = float(v);
+    }
+    return r;
+}
+#endif
+} // namespace std

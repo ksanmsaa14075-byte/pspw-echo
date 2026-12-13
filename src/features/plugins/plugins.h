@@ -1,31 +1,35 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// Luau plugins (plugins.cpp): the enabled mods with a reskate-plugin.json, port of the base of ReSkate's
-// Extension/Plugins (plugin_vm, plugin_manifest, plugin_api's base set). Config key `plugins`.
+// Luau plugins (host_ps4.cpp, game_ps4.cpp): ReSkate's plugin host (Extension/Plugins, built from the submodule) over
+// the enabled mods with a reskate-plugin.json. Config key `plugins`.
 #ifdef __cplusplus
 extern "C" {
 #endif
 void plugins_tick(void); // client tick (game thread): loads the plugins on the first call, then their tick handlers
-// api_camera.cpp, for the camera height write (native_settings.c, any thread): a plugin's camera in the button's cycle,
+// game_ps4.cpp, for the camera height write (native_settings.c, any thread): a plugin's camera in the button's cycle,
 // 0 none, 1 in it and off, 2 in it and on; and the step the button asks of it.
 int rs_plugin_camera_cycle(void);
 void rs_plugin_camera_cycle_step(int enter);
 int plugins_console(int argc, char **argv); // console_tick (game thread): runs a plugin's command, 0 if none matched
-// api_menu.cpp, the menu's MODS > PLUGINS tab (any thread). A page's widgets as its function last made them; those not
-// listed here are not shown (their function gives back the value it was given).
-enum { RS_PW_CARD, RS_PW_HEADING, RS_PW_LABEL, RS_PW_SEPARATOR, RS_PW_NOTE, RS_PW_WARN, RS_PW_INFO, RS_PW_TOGGLE, RS_PW_BUTTON };
-#define RS_PAGE_WIDGETS 64
+// host_ps4.cpp, the menu's MODS > PLUGINS tab (menu thread). A plugin's page and panels (plugin_ui.h) as the host last
+// built them, in the menu's widgets.
+enum { RS_PW_CARD, RS_PW_HEADING, RS_PW_LABEL, RS_PW_SEPARATOR, RS_PW_NOTE, RS_PW_WARN, RS_PW_INFO, RS_PW_TOGGLE, RS_PW_BUTTON,
+       RS_PW_SLIDER };
+#define RS_PAGE_WIDGETS 192 // a page's 160 (ReSkate's page_widgets) and some of its panels'
 typedef struct {
     int kind, on;      // on: a toggle's state
-    char id[33];       // toggle, button
+    char id[33];       // toggle, button, slider
     char text[304];    // the title, label or text
-    char help[304];    // a card's subtitle, an info line's value, a toggle's help
+    char help[304];    // a card's subtitle, an info line's value, a toggle's or slider's help
+    float value, low, high, step; // slider
+    char format[32];   // slider: printf of one float
 } RsPageWidget;
 int plugins_pages(int *plugin, char (*titles)[32], int most);   // the running plugins' pages: plugin number, title
 int plugins_page(int plugin, RsPageWidget *out, int most);      // that page, built from now while asked: -1 not yet
 void plugins_page_act(const char *id, int on);                  // a toggle switched (its new state) or a button pressed
-int plugins_score_rows(char rows[][48], int most); // any thread: a plugin's score line as overlay pills (api_hud.cpp)
+void plugins_page_set(const char *id, float value);             // a slider moved
+int plugins_score_rows(char rows[][48], int most); // any thread: a plugin's score line as overlay pills (game_ps4.cpp)
 #ifdef __cplusplus
 }
 #endif

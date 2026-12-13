@@ -1,0 +1,32 @@
+// The C++20 concepts libc++ 11 (OpenOrbis) leaves out: its <concepts> has only same_as. For ReSkate's plugin host.
+#pragma once
+#include_next <concepts>
+#include <type_traits>
+#include <utility>
+#if !defined(__cpp_lib_concepts)
+
+namespace std {
+template <class T> concept integral = is_integral_v<T>;
+template <class T> concept signed_integral = integral<T> && is_signed_v<T>;
+template <class T> concept unsigned_integral = integral<T> && !signed_integral<T>;
+template <class T> concept floating_point = is_floating_point_v<T>;
+template <class From, class To>
+concept convertible_to = is_convertible_v<From, To> && requires { static_cast<To>(declval<From>()); };
+template <class D, class B>
+concept derived_from = is_base_of_v<B, D> && is_convertible_v<const volatile D *, const volatile B *>;
+template <class T> concept destructible = is_nothrow_destructible_v<T>;
+template <class T, class... A> concept constructible_from = destructible<T> && is_constructible_v<T, A...>;
+template <class T> concept default_initializable = constructible_from<T> && requires { T{}; ::new T; };
+template <class T> concept move_constructible = constructible_from<T, T> && convertible_to<T, T>;
+template <class T>
+concept copy_constructible = move_constructible<T> && constructible_from<T, T &> && convertible_to<T &, T> &&
+                             constructible_from<T, const T &> && convertible_to<const T &, T>;
+template <class F, class... A> concept invocable = is_invocable_v<F, A...>;
+template <class F, class... A> concept regular_invocable = invocable<F, A...>;
+template <class F, class... A>
+concept predicate = regular_invocable<F, A...> && convertible_to<invoke_result_t<F, A...>, bool>;
+template <class T> concept equality_comparable = requires(const T &a, const T &b) { { a == b } -> convertible_to<bool>; };
+template <class T>
+concept totally_ordered = equality_comparable<T> && requires(const T &a, const T &b) { { a < b } -> convertible_to<bool>; };
+} // namespace std
+#endif

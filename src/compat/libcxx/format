@@ -1,0 +1,195 @@
+// std::format for libc++ 11 (OpenOrbis), which has no <format>: the part ReSkate's plugin host uses. Replacement
+// fields are {} or {:spec} with spec [[fill]align][sign][#][0][width][.precision][type], in order, no {n} or
+// nested {}. Numbers go through snprintf, except {} on a float, which is the shortest text (std::to_chars), as the
+// standard says.
+#pragma once
+#include <charconv>
+#include <cstdint>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <type_traits>
+
+#if __has_include_next(<format>)
+#include_next <format>
+#endif
+
+namespace std {
+namespace __compat_fmt {
+class format_error : public runtime_error {
+public:
+    using runtime_error::runtime_error;
+};
+template <class T> struct Same { using type = T; };
+struct Spec {
+    char fill = ' ', align = 0, sign = 0, type = 0;
+    bool alt = false, zero = false;
+    int width = -1, precision = -1;
+};
+inline Spec parse(string_view s) {
+    Spec spec;
+    size_t i = 0;
+    auto is_align = [](char c) { return c == '<' || c == '>' || c == '^'; };
+    if (s.size() > 1 && is_align(s[1])) spec.fill = s[0], spec.align = s[1], i = 2;
+    else if (!s.empty() && is_align(s[0])) spec.align = s[0], i = 1;
+    if (i < s.size() && (s[i] == '+' || s[i] == '-' || s[i] == ' ')) spec.sign = s[i++];
+    if (i < s.size() && s[i] == '#') spec.alt = true, i++;
+    if (i < s.size() && s[i] == '0') spec.zero = true, i++;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9'; i++) spec.width = (spec.width < 0 ? 0 : spec.width * 10) + (s[i] - '0');
+    if (i < s.size() && s[i] == '.') {
+        spec.precision = 0;
+        for (i++; i < s.size() && s[i] >= '0' && s[i] <= '9'; i++) spec.precision = spec.precision * 10 + (s[i] - '0');
+    }
+    if (i < s.size()) spec.type = s[i++];
+    if (i != s.size()) throw format_error("bad format spec");
+    return spec;
+}
+inline void pad(string &out, string_view text, const Spec &spec, char default_align) {
+    const size_t width = spec.width < 0 ? 0 : size_t(spec.width);
+    if (text.size() >= width) return void(out.append(text));
+    const size_t fill = width - text.size();
+    const char align = spec.align ? spec.align : default_align;
+    const size_t before = align == '>' ? fill : align == '^' ? fill / 2 : 0;
+    out.append(before, spec.fill).append(text).append(fill - before, spec.fill);
+}
+inline void put(string &out, string_view v, const Spec &spec) {
+    if (spec.precision >= 0 && size_t(spec.precision) < v.size()) v = v.substr(0, size_t(spec.precision));
+    pad(out, v, spec, '<');
+}
+inline void put(string &out, const char *v, const Spec &spec) { put(out, string_view(v), spec); }
+inline void put(string &out, const string &v, const Spec &spec) { put(out, string_view(v), spec); }
+inline void put(string &out, char *v, const Spec &spec) { put(out, string_view(v), spec); }
+inline void put(string &out, bool v, const Spec &spec) { put(out, v ? "true" : "false", spec); }
+inline void put(string &out, char v, const Spec &spec) { put(out, string_view(&v, 1), spec); }
+inline void put(string &out, const void *v, const Spec &spec) {
+    char b[32];
+    pad(out, string_view(b, size_t(snprintf(b, sizeof b, "0x%llx", (unsigned long long)(uintptr_t)v))), spec, '>');
+}
+inline void put(string &out, nullptr_t, const Spec &spec) { put(out, static_cast<const void *>(nullptr), spec); }
+// Numbers: printf's own flags do the sign, the zero fill and the width, unless a fill or an alignment is asked for.
+inline string printf_spec(const Spec &spec, bool own_width, const char *length, char conv) {
+    string f = "%";
+    if (spec.sign == '+' || spec.sign == ' ') f += spec.sign;
+    if (spec.alt) f += '#';
+    if (own_width && spec.zero) f += '0';
+    if (own_width && spec.width >= 0) f += to_string(spec.width);
+    if (spec.precision >= 0) f += '.' + to_string(spec.precision);
+    return f + length + conv;
+}
+template <class T> void put_number(string &out, T v, const Spec &spec) {
+    const bool own_width = !spec.align;
+    char b[512];
+    int n;
+    if constexpr (is_floating_point_v<T>) {
+        if (!spec.type && spec.precision < 0) {
+            auto r = is_same_v<T, float> ? __compat_cc::shortest_float(b + 1, b + sizeof b, float(v))
+                                         : __compat_cc::shortest(b + 1, b + sizeof b, double(v), 17);
+            const char *start = b + 1;
+            if ((spec.sign == '+' || spec.sign == ' ') && b[1] != '-') b[0] = spec.sign, start = b;
+            string_view text(start, size_t(r.ptr - start));
+            if (own_width && spec.zero && spec.width >= 0 && text.size() < size_t(spec.width)) {
+                const size_t sign = text[0] == '-' || text[0] == '+' || text[0] == ' ';
+                out.append(text.substr(0, sign)).append(size_t(spec.width) - text.size(), '0').append(text.substr(sign));
+                return;
+            }
+            return pad(out, text, spec, '>');
+        }
+        const char conv = spec.type ? spec.type : 'g';
+        n = snprintf(b, sizeof b, printf_spec(spec, own_width, "", conv).c_str(), double(v));
+    } else {
+        const char conv = !spec.type || spec.type == 'd' ? (is_signed_v<T> ? 'd' : 'u')
+                          : spec.type == 'c' ? 'c' : spec.type;
+        if (conv == 'c') return put(out, char(v), spec);
+        if (conv == 'b' || conv == 'B') {
+            string bits;
+            for (unsigned long long u = (unsigned long long)v; u; u >>= 1) bits.insert(bits.begin(), char('0' + (u & 1)));
+            if (bits.empty()) bits = "0";
+            if (spec.alt) bits.insert(0, conv == 'b' ? "0b" : "0B");
+            Spec s = spec;
+            if (own_width && spec.zero) s.fill = '0';
+            return pad(out, bits, s, '>');
+        }
+        if (is_signed_v<T>) n = snprintf(b, sizeof b, printf_spec(spec, own_width, "ll", conv).c_str(), (long long)v);
+        else n = snprintf(b, sizeof b, printf_spec(spec, own_width, "ll", conv).c_str(), (unsigned long long)v);
+    }
+    if (n < 0) throw format_error("bad number format");
+    pad(out, string_view(b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1), spec, '>');
+}
+template <class T>
+    requires(is_arithmetic_v<remove_cvref_t<T>> && !is_same_v<remove_cvref_t<T>, bool> && !is_same_v<remove_cvref_t<T>, char>)
+void put(string &out, const T &v, const Spec &spec) {
+    put_number(out, v, spec);
+}
+template <class T>
+    requires(is_enum_v<T>)
+void put(string &out, const T &v, const Spec &spec) {
+    put_number(out, underlying_type_t<T>(v), spec);
+}
+template <class T>
+    requires(is_convertible_v<const T &, string_view> && !is_same_v<T, string> && !is_same_v<T, string_view>)
+void put(string &out, const T &v, const Spec &spec) {
+    put(out, string_view(v), spec);
+}
+
+inline void vformat(string &out, string_view text, void (*const *put_arg)(string &, const void *, const Spec &),
+                    const void *const *args, size_t count) {
+    size_t next = 0;
+    for (size_t i = 0; i < text.size(); i++) {
+        const char c = text[i];
+        if (c == '}') {
+            if (i + 1 < text.size() && text[i + 1] == '}') i++;
+            out += '}';
+            continue;
+        }
+        if (c != '{') {
+            out += c;
+            continue;
+        }
+        if (i + 1 < text.size() && text[i + 1] == '{') {
+            out += '{', i++;
+            continue;
+        }
+        const size_t close = text.find('}', i);
+        if (close == string_view::npos) throw format_error("unmatched {");
+        string_view field = text.substr(i + 1, close - i - 1);
+        const size_t colon = field.find(':');
+        string_view index = field.substr(0, colon);
+        size_t arg = next++;
+        if (!index.empty()) {
+            arg = 0;
+            for (char d : index) arg = arg * 10 + size_t(d - '0');
+        }
+        if (arg >= count) throw format_error("missing argument");
+        put_arg[arg](out, args[arg], parse(colon == string_view::npos ? string_view() : field.substr(colon + 1)));
+        i = close;
+    }
+}
+template <class T> void put_erased(string &out, const void *v, const Spec &spec) { put(out, *static_cast<const T *>(v), spec); }
+
+template <class... Args> struct basic_format_string {
+    string_view text;
+    template <class S>
+        requires is_convertible_v<const S &, string_view>
+    consteval basic_format_string(const S &s) : text(s) {}
+    constexpr string_view get() const { return text; }
+};
+template <class... Args> using format_string = basic_format_string<typename Same<Args>::type...>;
+
+template <class... Args> string format(format_string<Args...> text, Args &&...args) {
+    string out;
+    using Put = void (*)(string &, const void *, const Spec &);
+    const Put puts[] = {&put_erased<remove_cvref_t<Args>>..., nullptr};
+    const void *values[] = {static_cast<const void *>(&args)..., nullptr};
+    vformat(out, text.text, puts, values, sizeof...(Args));
+    return out;
+}
+} // namespace __compat_fmt
+
+#if !__has_include_next(<format>)
+using __compat_fmt::basic_format_string;
+using __compat_fmt::format;
+using __compat_fmt::format_error;
+using __compat_fmt::format_string;
+#endif
+} // namespace std
