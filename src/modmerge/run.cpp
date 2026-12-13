@@ -12,6 +12,7 @@
 #include "modmerge/vfs/merge.h"
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -45,6 +46,9 @@ extern "C" int scePthreadJoin(void *thread, void **ret);
 extern "C" int scePthreadAttrSetaffinity(void **attr, unsigned long mask);
 extern "C" int sceKernelUsleep(unsigned int us);
 extern "C" void scePthreadYield(void); // a waiting thread lets the lock's holder run: it may be on the same core
+extern "C" int orbis_syscall(int num, ...); // GoldHEN SDK Syscall.c: syscall 0, the number first
+extern "C" int sys_sdk_jailbreak(void *backup);
+extern "C" int sys_sdk_unjailbreak(void *backup);
 
 namespace fs = std::filesystem;
 namespace fb = dingosdk::frostbite;
@@ -322,9 +326,44 @@ extern "C" int modmerge_status(char *out, unsigned n) {
 }
 
 namespace {
+// Can the patch hold a mod's own CAS file under a second name (a hard link) instead of a copy? link(2) is FreeBSD
+// syscall 9; the game's libkernel does not export it (OpenOrbis stubs: only libkernel_sys does), so it goes through
+// the SDK's indirect syscall, then once more under GoldHEN's jailbreak if refused. Logs whether the link is made and
+// whether both names are one file (a byte written through one is read through the other).
+// ponytail: a probe, removed once the console has answered.
+void link_probe(const std::string &root) {
+    const auto a = root + "/link_probe.a", b = root + "/link_probe.b";
+    sceKernelUnlink(a.c_str()), sceKernelUnlink(b.c_str());
+    try {
+        write_text(a, "orbiskate link probe\n");
+        int rc = orbis_syscall(9, a.c_str(), b.c_str()), err = rc ? errno : 0, jb_rc = 0, rc2 = 0, err2 = 0;
+        if (rc) {
+            alignas(8) unsigned char backup[128] = {}; // struct jailbreak_backup (GoldHEN.h), 72 bytes
+            jb_rc = sys_sdk_jailbreak(backup);
+            if (jb_rc == 0) {
+                rc2 = orbis_syscall(9, a.c_str(), b.c_str()), err2 = rc2 ? errno : 0;
+                sys_sdk_unjailbreak(backup);
+            }
+        }
+        bool same = false;
+        if (!rc || (!jb_rc && !rc2)) {
+            const int fd = sceKernelOpen(a.c_str(), 1 /* O_WRONLY */, 0);
+            if (fd >= 0) sceKernelWrite(fd, "X", 1), sceKernelClose(fd);
+            const auto back = mm::read_file(b);
+            same = !back.empty() && back[0] == std::byte{'X'};
+        }
+        rs_log("OrbiSkate: modmerge: link probe: link %d (errno %d); jailbroken: %s, link %d (errno %d); same file: %s", rc, err,
+               rc ? (jb_rc ? "refused" : "yes") : "not tried", rc2, err2, same ? "yes" : "no");
+    } catch (const std::exception &e) {
+        rs_log("OrbiSkate: modmerge: link probe: %.160s", e.what());
+    }
+    sceKernelUnlink(a.c_str()), sceKernelUnlink(b.c_str());
+}
+
 void run() {
     const std::string root = kMods, patch = root + "/patch", fresh = root + "/patch.new", stamp_file = root + "/patch.stamp";
     std::error_code ec;
+    link_probe(root);
     try {
         if (!mm::file_exists(root + "/mods.json")) {
             if (fs::exists(patch, ec) || fs::exists(stamp_file, ec)) {

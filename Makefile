@@ -23,8 +23,9 @@ BUILD    := build/$(GAME_VER)
 OBJDIR   := $(BUILD)/obj
 SOURCES  := $(wildcard src/plugin/*.c src/core/*.c src/runtime/*.c src/features/*/*.c)
 OBJS     := $(patsubst src/%.c,$(OBJDIR)/%.o,$(SOURCES))
-# GoldHEN SDK sources used by the plugin: Detour (hooks) and its instruction-length decoder.
-SDK_SRC  := Detour HDE64
+# GoldHEN SDK sources used by the plugin: Detour (hooks) and its instruction-length decoder; Syscall and GoldHEN for
+# the modmerge link probe (run.cpp: link(2) and the SDK's jailbreak).
+SDK_SRC  := Detour HDE64 Syscall GoldHEN
 OBJS     += $(patsubst %,$(OBJDIR)/sdk/%.o,$(SDK_SRC))
 # opengnm surface/tiling code (MIT, tools/opengnm, pinned by scripts/ci/setup-toolchain.sh): where a pixel lives in a tiled display buffer.
 GNM_SRC  := gpuaddr/decompress gpuaddr/error gpuaddr/surface gpuaddr/surfgen gpuaddr/tilemodes gpuaddr/tiler dataformat error
