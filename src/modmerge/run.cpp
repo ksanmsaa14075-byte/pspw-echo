@@ -539,6 +539,43 @@ extern "C" int modmerge_live(int mounted) {
     return mounted ? job.result : 1; // not mounted: run() wrote the patch the next boot mounts
 }
 
+namespace {
+struct UiImage {
+    const unsigned char *alpha;
+    int w, h;
+};
+UiImage g_ui[mm::vfs::ui_image_count];
+std::atomic<bool> g_ui_read{false};
+} // namespace
+
+extern "C" int modmerge_ui_images(void) {
+    if (!g_oodle.load() || !mm_heap_init()) return 0;
+    alignas(16) static unsigned char pool[192 * 1024]; // the 13 at vfs/ui_images.cpp's sides: 172 KiB
+    std::size_t used = 0;
+    int read = 0;
+    try {
+        mm::vfs::ui_images("/app0/Data", [&](std::size_t i, std::span<const std::uint8_t> a, std::uint32_t w, std::uint32_t h) {
+            if (used + a.size() > sizeof(pool)) return rs_log("OrbiSkate: game images: no room for picture %zu", i);
+            std::memcpy(pool + used, a.data(), a.size());
+            g_ui[i] = {pool + used, static_cast<int>(w), static_cast<int>(h)};
+            used += a.size(), ++read;
+        });
+    } catch (const std::exception &e) {
+        rs_log("OrbiSkate: game images: %.200s", e.what());
+    } catch (...) {
+        rs_log("OrbiSkate: game images: unknown exception");
+    }
+    g_ui_read.store(true, std::memory_order_release);
+    rs_log("OrbiSkate: game images: %d of %zu read, %zu KiB", read, mm::vfs::ui_image_count, used >> 10);
+    return read;
+}
+
+extern "C" const unsigned char *modmerge_ui_image(int index, int *w, int *h) {
+    if (!g_ui_read.load(std::memory_order_acquire) || index < 0 || index >= static_cast<int>(mm::vfs::ui_image_count)) return nullptr;
+    *w = g_ui[index].w, *h = g_ui[index].h;
+    return g_ui[index].alpha;
+}
+
 extern "C" int modmerge_map_picture(const char *mod, const char *level, unsigned char *out, unsigned long cap,
                                     unsigned long *size, unsigned *format, unsigned *width, unsigned *height) {
     if (!g_oodle.load() || !mm_heap_init()) return 0; // the decoder is the eboot's, set by modmerge_run

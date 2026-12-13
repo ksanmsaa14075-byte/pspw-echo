@@ -644,6 +644,7 @@ static void *worker(void *arg) {
     free(g_toc), free(g_huff.nodes);
     g_toc = NULL, g_huff.nodes = NULL;
     custom_pictures();
+    modmerge_ui_images();
     return NULL;
 }
 

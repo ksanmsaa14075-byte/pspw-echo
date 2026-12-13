@@ -10,12 +10,14 @@
 #include "Extension/Plugins/plugin_host.h"
 #include "Extension/Plugins/plugin_manifest.h"
 #include "Extension/Plugins/plugin_ui.h"
+#include "Engine/Game/Build/20260929/ui_textures.h"
 #include "features/mods/enabled.h"
 extern "C" {
 #include "core/config.h"
 #include "features/console/console.h"
 #include "features/online/online.h"
 #include "features/plugins/plugins.h"
+#include "modmerge/modmerge.h"
 #include "features/skater/score_hud.h"
 #include "features/skater/skater_api.h"
 #include "plugin/notify.h"
@@ -23,6 +25,7 @@ void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 uint64_t sceKernelGetProcessTime(void);
 bool mm_heap_init(void);
 }
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -442,10 +445,27 @@ static void act(const char *id, int on, float value) {
 extern "C" void plugins_page_act(const char *id, int on) { act(id, on, 0); }
 extern "C" void plugins_page_set(const char *id, float value) { act(id, 0, value); }
 
-// The game's pictures (draw_game_image on PC) are not read on the console yet: the bars and tiles become their colour's rectangle,
-// the stat icons a dot, the THRASHER logo its name; the rest is left out.
-// ponytail: stand-ins, the real pictures once the game's UI textures are found (features/assets/game_textures.c reads the map ones).
+// The game's pictures (draw_game_image on PC), read by modmerge_ui_images: drawn as game_images.cpp draws them, the
+// loading board and an icon of the customization menu always contained.
+static bool game_image(const ui::Shape &s, RsShape &o) {
+    namespace tx = dingosdk::game::build::v20260929::ui_textures;
+    const auto &p = s.points;
+    if (p.size() < 2) return false;
+    const auto at = std::find(ui::game_images.begin(), ui::game_images.end(), s.text) - ui::game_images.begin();
+    int w = 0, h = 0;
+    if (!modmerge_ui_image(static_cast<int>(at), &w, &h)) return false;
+    o.kind = RS_SH_IMAGE, o.image = static_cast<int>(at), o.fit = at >= 13 ? 0 : s.fit, o.edge = s.edge;
+    o.x0 = p[0][0], o.y0 = p[0][1], o.x1 = p[1][0], o.y1 = p[1][1];
+    const tx::Texture *t = s.text == "brush_bar" ? &tx::brush_bar : s.text == "streak" ? &tx::streak : s.text == "rough_tile" ? &tx::rough_tile : nullptr;
+    const tx::Region body = t ? t->body : tx::Region{};
+    o.body[0] = body.left, o.body[1] = body.top, o.body[2] = body.right, o.body[3] = body.bottom, o.slice = t ? t->slice : 0.f;
+    return true;
+}
+
+// Until then (or a picture the console cannot read): the bars and tiles become their colour's rectangle, the stat icons a dot,
+// the THRASHER logo its name; the rest is left out.
 static bool game_image_stand_in(const ui::Shape &s, RsShape &o) {
+    if (game_image(s, o)) return true;
     const auto &p = s.points;
     if (p.size() < 2) return false;
     o.x0 = p[0][0], o.y0 = p[0][1], o.x1 = p[1][0], o.y1 = p[1][1];

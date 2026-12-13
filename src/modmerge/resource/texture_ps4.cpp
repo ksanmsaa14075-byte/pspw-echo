@@ -8,6 +8,11 @@
 
 extern "C" {
 #include "gpuaddr.h"
+// opengnm's gpuaddr/decompress.c builds bcdec (tools/opengnm/src/deps/bcdec.h) with these left global.
+void bcdec_bc1(const void *block, void *rgba, int pitch);
+void bcdec_bc2(const void *block, void *rgba, int pitch);
+void bcdec_bc3(const void *block, void *rgba, int pitch);
+void bcdec_bc7(const void *block, void *rgba, int pitch);
 }
 
 namespace dingosdk::frostbite::texture {
@@ -155,6 +160,57 @@ Ps4Data to_ps4(std::span<const std::byte> header, std::span<const std::byte> dat
                     }
             }
     }
+    return out;
+}
+
+Rgba from_ps4(std::span<const std::byte> header, std::span<const std::byte> data, std::uint64_t offset, std::uint32_t side) {
+    const auto l = layout(header); // pcSize / pcOffset: the header's own sizes, here the PS4 ones
+    const auto format = get(header, 0x0c, 4), width = get(header, 0x16, 2), height = get(header, 0x18, 2);
+    void (*decode)(const void *, void *, int) = format <= 57 ? bcdec_bc1 : format <= 59 ? bcdec_bc2 : format <= 61 ? bcdec_bc3
+                                                : format >= 66 ? bcdec_bc7 : nullptr;
+    if (!decode) throw std::runtime_error("texture format " + std::to_string(format) + " is not decoded");
+    const auto held = [&](std::size_t m) {
+        return l.mips[m].pcOffset >= offset && l.mips[m].pcOffset + l.mips[m].pcSize <= offset + data.size() &&
+               l.mips[m].pcSize >= l.mips[m].ps4Size;
+    };
+    std::size_t want = 0;
+    while (want + 1 < l.mips.size() && std::max(width >> (want + 1), height >> (want + 1)) >= side) ++want;
+    std::size_t m = want;
+    while (m > 0 && !held(m)) --m;
+    if (!held(m))
+        for (m = want + 1; m < l.mips.size() && !held(m); ++m) {
+        }
+    if (m >= l.mips.size()) throw std::runtime_error("no texture mip is held whole");
+    const auto &mip = l.mips[m];
+    const auto tp = tiling(mip, l.unit);
+    GpaSurfaceContext ctx;
+    if (sceGpaInitSurfaceContext(&ctx, mip.ps4Size, &tp) != GPA_ERR_OK) throw std::runtime_error("GNM surface context failed");
+    const auto coord = [&](std::uint32_t x, std::uint32_t y) {
+        uint64_t at = 0, bits = 0;
+        if (sceGpaComputeSurfaceCoord(&at, &bits, &ctx, x, y, 0, 0) != GPA_ERR_OK) throw std::runtime_error("GNM surface coord failed");
+        return at;
+    };
+    std::uint64_t in_tile[64]; // as to_ps4
+    for (std::uint32_t y = 0; y < 8; ++y)
+        for (std::uint32_t x = 0; x < 8; ++x) in_tile[y * 8 + x] = coord(x, y) - coord(0, 0);
+    const std::uint32_t pw = mip.blocksWide * 4, ph = mip.blocksHigh * 4; // whole blocks, cropped below
+    std::vector<std::uint8_t> padded(std::size_t{pw} * ph * 4);
+    const auto *src = data.data() + (mip.pcOffset - offset);
+    for (std::uint32_t ty = 0; ty < mip.blocksHigh; ty += 8)
+        for (std::uint32_t tx = 0; tx < mip.blocksWide; tx += 8) {
+            const auto base = coord(tx, ty);
+            for (std::uint32_t by = ty; by < std::min(ty + 8, mip.blocksHigh); ++by)
+                for (std::uint32_t bx = tx; bx < std::min(tx + 8, mip.blocksWide); ++bx) {
+                    const auto at = base + in_tile[(by - ty) * 8 + (bx - tx)];
+                    if (at + l.unit > mip.ps4Size) throw std::runtime_error("GNM surface coord failed");
+                    decode(src + at, padded.data() + (std::size_t{by} * 4 * pw + bx * 4) * 4, static_cast<int>(pw * 4));
+                }
+        }
+    Rgba out;
+    out.width = std::max(1u, width >> m), out.height = std::max(1u, height >> m);
+    out.pixels.resize(std::size_t{out.width} * out.height * 4);
+    for (std::uint32_t y = 0; y < out.height; ++y)
+        std::memcpy(out.pixels.data() + std::size_t{y} * out.width * 4, padded.data() + std::size_t{y} * pw * 4, std::size_t{out.width} * 4);
     return out;
 }
 

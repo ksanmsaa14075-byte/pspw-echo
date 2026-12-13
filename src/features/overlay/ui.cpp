@@ -12,6 +12,7 @@ extern "C" {
 #include "features/debug_ui/menu.h"
 #include "features/debug_ui/skate_theme.h" // Ex's skate. colours, header-only
 #include "features/plugins/plugins.h"         // RsShape
+#include "modmerge/modmerge.h"                 // modmerge_ui_image
 #include "imgui.h"
 
 #include <math.h>
@@ -38,11 +39,21 @@ static uint32_t *g_dst = g_stage; // what the rasterizer draws into, g_dst_w wid
 static int g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
 static bool g_ready;
 static uint32_t g_serial;
+// A sheet is copied onto the game's frame without blending (overlay.c write_sheet): a game picture's texel on nothing drawn yet
+// is kept whole from half alpha up and left out below, not darkened against the sheet's black (draw_image's textures).
+static bool g_cut;
+static char g_cut_tag;
 
 static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static inline void blend(uint32_t *dst, uint32_t r, uint32_t g, uint32_t b, uint32_t a) {
-    uint32_t d = *dst, ia = 255 - a;
+    uint32_t d = *dst;
+    if (g_cut && !(d >> 24)) {
+        if (a < 128)
+            return;
+        a = 255;
+    }
+    uint32_t ia = 255 - a;
     uint32_t dr = d & 0xff, dg = (d >> 8) & 0xff, db = (d >> 16) & 0xff;
     *dst = 0xff000000u | (((b * a + db * ia) / 255) << 16) | (((g * a + dg * ia) / 255) << 8) | ((r * a + dr * ia) / 255);
 }
@@ -170,12 +181,14 @@ static void render(ImDrawData *dd) {
             if (cx1 <= cx0 || cy1 <= cy0)
                 continue;
             const ImTextureData *tex = (const ImTextureData *)(uintptr_t)cmd->GetTexID();
+            g_cut = tex && tex->BackendUserData == &g_cut_tag;
             for (unsigned t = 0; t + 2 < cmd->ElemCount; t += 3) {
                 const ImDrawIdx *ix = idx + cmd->IdxOffset + t;
                 raster_triangle(vtx[cmd->VtxOffset + ix[0]], vtx[cmd->VtxOffset + ix[1]], vtx[cmd->VtxOffset + ix[2]], tex, cx0, cy0, cx1, cy1);
             }
         }
     }
+    g_cut = false;
 }
 
 // C side (overlay/pad.c).
@@ -392,6 +405,43 @@ extern "C" const uint32_t *rs_ui_toast(const char *text, int *w, int *h) {
     return g_toast;
 }
 
+// A game_image shape, as ReSkate's game_images.cpp draws it: picture e.image (alpha, its own ImTextureData made once and
+// kept) tinted by e.colour into the box a-b.
+static void draw_image(ImDrawList *dl, const RsShape &e, ImVec2 min, ImVec2 max) {
+    static ImTextureData *tex[32];
+    int w = 0, h = 0;
+    const unsigned char *alpha = e.image >= 0 && e.image < 32 ? modmerge_ui_image(e.image, &w, &h) : nullptr;
+    if (!alpha || w <= 0 || h <= 0 || max.x <= min.x || max.y <= min.y)
+        return;
+    if (!tex[e.image]) {
+        ImTextureData *t = IM_NEW(ImTextureData)();
+        t->Format = ImTextureFormat_Alpha8, t->Width = w, t->Height = h, t->BytesPerPixel = 1;
+        t->Pixels = const_cast<unsigned char *>(alpha);
+        t->SetTexID((ImTextureID)(uintptr_t)t), t->SetStatus(ImTextureStatus_OK);
+        t->BackendUserData = &g_cut_tag;
+        tex[e.image] = t;
+    }
+    const ImTextureRef ref((ImTextureID)(uintptr_t)tex[e.image]);
+    if (e.fit == 1) { // its body stretched on the box, the rest around it
+        const float bw = (max.x - min.x) / (e.body[2] - e.body[0]), bh = (max.y - min.y) / (e.body[3] - e.body[1]);
+        const ImVec2 at(min.x - e.body[0] * bw, min.y - e.body[1] * bh);
+        dl->AddImage(ref, at, ImVec2(at.x + bw, at.y + bh), ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), e.colour);
+    } else if (e.fit == 2) { // nine-sliced: the corners e.edge pixels, the edges stretched one way, the middle both
+        const float ex = e.edge < 0.f ? 0.f : e.edge < (max.x - min.x) * 0.5f ? e.edge : (max.x - min.x) * 0.5f;
+        const float ey = e.edge < 0.f ? 0.f : e.edge < (max.y - min.y) * 0.5f ? e.edge : (max.y - min.y) * 0.5f;
+        const float xs[4] = {min.x, min.x + ex, max.x - ex, max.x}, ys[4] = {min.y, min.y + ey, max.y - ey, max.y};
+        const float us[4] = {0.f, e.slice, 1.f - e.slice, 1.f};
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                dl->AddImage(ref, ImVec2(xs[c], ys[r]), ImVec2(xs[c + 1], ys[r + 1]), ImVec2(us[c], us[r]), ImVec2(us[c + 1], us[r + 1]),
+                             e.colour);
+    } else { // contained, centred
+        const float k = (max.x - min.x) / (float)w < (max.y - min.y) / (float)h ? (max.x - min.x) / (float)w : (max.y - min.y) / (float)h;
+        const ImVec2 size((float)w * k, (float)h * k), at(min.x + (max.x - min.x - size.x) * 0.5f, min.y + (max.y - min.y - size.y) * 0.5f);
+        dl->AddImage(ref, at, ImVec2(at.x + size.x, at.y + size.y), ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), e.colour);
+    }
+}
+
 // ReSkate's plugin_overlay.cpp draw_plugins, for the shapes the overlay can show, at k = 1 (the plugins draw at 1080 lines).
 extern "C" int rs_ui_shapes(const RsShape *s, int n, uint32_t *dst, int *x, int *y, int *w, int *h) {
     ensure_ready();
@@ -421,6 +471,11 @@ extern "C" int rs_ui_shapes(const RsShape *s, int n, uint32_t *dst, int *x, int 
         if (e.kind == RS_SH_GRADIENT) {
             if (solid(e.colours[0]) && solid(e.colours[1]) && solid(e.colours[2]) && solid(e.colours[3]))
                 dl->AddRectFilledMultiColor(a, b, e.colours[0], e.colours[1], e.colours[2], e.colours[3]);
+            continue;
+        }
+        if (e.kind == RS_SH_IMAGE) { // translucent ones too: the scratches are drawn at half
+            if (e.colour >> 24)
+                draw_image(dl, e, a, b);
             continue;
         }
         if (!solid(e.colour))

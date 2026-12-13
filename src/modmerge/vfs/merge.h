@@ -6,6 +6,7 @@
 // layout.toc, the changed and new superbundle TOCs and one new archive per install chunk, in raw CAS blocks.
 #pragma once
 #include "modmerge/resource/binary_io.h"
+#include <functional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -47,5 +48,26 @@ struct MapPicture {
     std::vector<std::byte> header, pixels;
 };
 [[nodiscard]] MapPicture map_picture(const std::string &mod, const std::string &level);
+
+// The game's own textures (ReSkate Engine/Vfs/game_textures.cpp GameTextures::read), each of `wanted` handed to `use` in
+// turn: its header (180 bytes) and its pixel chunk, the TOC's whole one, else its bundle's part, which starts `offset`
+// bytes into the whole (a streamed texture's bundle keeps only its small mips); or what was missing. `toc` is the
+// superbundle's file under data/Gen4b ("globals.toc"), `bundle` and `name` lower case, `bundle` with gen4b.
+struct GameTextureWanted {
+    std::string toc, bundle, name;
+};
+struct GameTexture {
+    std::vector<std::byte> header, pixels;
+    std::uint64_t offset{};
+};
+void game_textures(const std::string &data, std::span<const GameTextureWanted> wanted,
+                   const std::function<void(std::size_t, const GameTexture *, const char *error)> &use);
+
+// The game's pictures the plugins' game_image shapes name (ReSkate Extension/UI/Overlay/game_images.cpp), up to the
+// loading board, in plugin_ui.h game_images' order: each one read handed to `use`, white, as its alpha only, `width`
+// x `height`. One that cannot be read is logged and left out (vfs/ui_images.cpp).
+inline constexpr std::size_t ui_image_count = 13;
+using UiImageUse = std::function<void(std::size_t, std::span<const std::uint8_t> alpha, std::uint32_t width, std::uint32_t height)>;
+void ui_images(const std::string &data, const UiImageUse &use);
 
 } // namespace mm::vfs

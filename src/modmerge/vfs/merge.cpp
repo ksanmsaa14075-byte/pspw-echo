@@ -2985,4 +2985,41 @@ MapPicture map_picture(const std::string &mod, const std::string &level) {
     return out;
 }
 
+void game_textures(const std::string &data, std::span<const GameTextureWanted> wanted,
+                   const std::function<void(std::size_t, const GameTexture *, const char *)> &use) {
+    const Layout layout = read_layout(data + "/layout.toc");
+    const Store store{data + "/Gen4b", &layout, nullptr};
+    std::map<std::string, fb::TocDocument> tocs;
+    for (std::size_t i = 0; i < wanted.size(); ++i) {
+        const auto &w = wanted[i];
+        try {
+            auto t = tocs.find(w.toc);
+            if (t == tocs.end()) t = tocs.emplace(w.toc, fb::read_toc(read_file(data + "/Gen4b/" + w.toc))).first;
+            const auto &toc = t->second;
+            const auto b = std::find_if(toc.bundles.begin(), toc.bundles.end(), [&](const fb::TocBundle &x) { return lower(x.name) == w.bundle; });
+            if (b == toc.bundles.end()) throw std::runtime_error("no bundle " + w.bundle);
+            const auto region = fb::read_bundle_region(b->region);
+            const auto m = region_manifest(region, store);
+            check_files(region, m);
+            std::size_t k = 0;
+            while (k < m.resources.size() && lower(m.resources[k].name) != w.name) ++k;
+            if (k == m.resources.size() || m.resources[k].resourceType != tex::resourceType) throw std::runtime_error("no texture there");
+            const std::size_t first = first_file(region), chunks = first + m.ebx.size() + m.resources.size();
+            GameTexture g;
+            g.header = fb::decode_cas(store.read(region.files[first + m.ebx.size() + k]));
+            if (g.header.size() < tex::headerSize) throw std::runtime_error("texture header is truncated");
+            fb::Guid guid;
+            std::memcpy(guid.bytes.data(), g.header.data() + 0x28, 16);
+            for (const auto &c : toc.chunks)
+                if (g.pixels.empty() && !c.removed && c.guid == guid) g.pixels = fb::decode_cas(store.read({c.location, c.offset, c.size}));
+            for (std::size_t c = 0; c < m.chunks.size() && g.pixels.empty(); ++c)
+                if (m.chunks[c].guid == guid) g.pixels = fb::decode_cas(store.read(region.files[chunks + c])), g.offset = m.chunks[c].logicalOffset;
+            if (g.pixels.empty()) throw std::runtime_error("no pixel chunk");
+            use(i, &g, nullptr);
+        } catch (const std::exception &e) {
+            use(i, nullptr, e.what());
+        }
+    }
+}
+
 } // namespace mm::vfs

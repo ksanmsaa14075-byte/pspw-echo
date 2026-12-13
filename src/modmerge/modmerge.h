@@ -22,6 +22,11 @@ int modmerge_status(char *out, unsigned n);
 // 0 when the mod has none, it does not fit or it cannot be read (logged).
 int modmerge_map_picture(const char *mod, const char *level, unsigned char *out, unsigned long cap, unsigned long *size,
                          unsigned *format, unsigned *width, unsigned *height);
+// The game's pictures for the plugins' game_image shapes (mm::vfs::ui_images), read once off the game thread after
+// modmerge_run. Returns how many were read (logged).
+int modmerge_ui_images(void);
+// Any thread: picture `index` (plugin_ui.h game_images' order) as alpha, `*w` x `*h`; NULL until read or if missing.
+const unsigned char *modmerge_ui_image(int index, int *w, int *h);
 #ifdef __cplusplus
 }
 #endif

@@ -301,6 +301,14 @@ int main(int argc, char **argv) {
     void *lib = dlopen("tools/ooz/libooz.so", RTLD_NOW);
     if (!lib || !(g_ooz = reinterpret_cast<Ooz>(dlsym(lib, "Ooz_Decompress")))) return std::puts("no libooz"), 1;
     fb::set_oodle_decompress(ooz);
+    if (const char *dir = std::getenv("UI_IMAGES")) { // the overlay's game pictures (vfs/ui_images.cpp), as PGM files to look at
+        mm::vfs::ui_images(argc > 4 ? argv[4] : "/app0/Data", [&](std::size_t i, std::span<const std::uint8_t> a, std::uint32_t w, std::uint32_t h) {
+            std::ofstream out(std::string(dir) + "/" + std::to_string(i) + ".pgm", std::ios::binary);
+            out << "P5\n" << w << " " << h << "\n255\n";
+            out.write(reinterpret_cast<const char *>(a.data()), static_cast<std::streamsize>(a.size()));
+        });
+        return 0;
+    }
     try {
         std::printf("stamp %s\n", mm::vfs::stamp(g_mirror, "host").c_str());
         const auto t0 = std::chrono::steady_clock::now();
