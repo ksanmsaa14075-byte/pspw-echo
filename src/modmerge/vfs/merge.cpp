@@ -201,13 +201,14 @@ struct Store {
     std::string root;
     const Layout *layout;
     const Layout *fallback; // a mod whose layout does not name an install chunk reads the game's names
-    Bytes read(const fb::BundleFileInfo &f) const {
+    std::string path(const fb::BundleFileInfo &f) const {
         const std::string *dir = nullptr;
         for (const Layout *l : {layout, fallback})
             if (!dir && l && l->dirs.contains(f.location.installChunk)) dir = &l->dirs.at(f.location.installChunk);
         if (!dir) throw std::runtime_error("install chunk " + std::to_string(f.location.installChunk) + " has no folder");
-        return read_file(cas_path(root, *dir, f.location.archive), f.offset, f.size);
+        return cas_path(root, *dir, f.location.archive);
     }
+    Bytes read(const fb::BundleFileInfo &f) const { return read_file(path(f), f.offset, f.size); }
 };
 
 // The patch's own archive in one install chunk, written as it fills: the textures do not fit in the merge's heap.
@@ -270,6 +271,11 @@ struct Made {
     std::size_t repaired{};          // an EBX's type references removed (repaired(), logged by the merge thread)
     std::optional<fb::Guid> guid;    // an EBX's file guid, when only that is wanted
     bool texture{}, left{};          // a resource: a texture header, or a type the PS4 game cannot read
+    // Taken as the mod stores it: the PS4 game decodes its blocks too (notes/re/mods_cas_codecs.md). `data` holds them
+    // only in a live merge; a boot merge gives the patch the mod's file itself (link_of).
+    bool as_is{};
+    std::size_t mod{};
+    fb::BundleFileInfo from{};
     std::string error;
 };
 
@@ -1465,6 +1471,35 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     constexpr std::uint64_t archiveCap = 1ull << 30;
     std::map<std::uint32_t, Archive> archives; // the one each install chunk fills
     std::vector<Archive> full;
+    // A mod's cas file the patch holds under a second name (link_of): the mod's path -> the patch archive, none when the
+    // link was refused.
+    struct Linked {
+        fb::CasIdentifier id;
+        std::string dir;
+    };
+    std::map<std::string, std::optional<Linked>> linked;
+    // The lowest archive number of package folder `dir` that neither Data nor the patch uses.
+    const auto free_index = [&](const std::string &dir) {
+        std::set<std::uint16_t> taken; // every install chunk the folder holds shares its cas numbers
+        for (const auto &[c, archives_of] : game.declared)
+            if (game.dirs.contains(c) && game.dirs.at(c) == dir) taken.insert(archives_of.begin(), archives_of.end());
+        for (const auto &[c, a] : archives)
+            if (a.dir == dir) taken.insert(a.id.archive);
+        for (const auto &a : full)
+            if (a.dir == dir) taken.insert(a.id.archive);
+        for (const auto &[from, l] : linked)
+            if (l && l->dir == dir) taken.insert(l->id.archive);
+        // A live merge appends to the mounted patch's archives, never to a mod's file the boot merge linked there.
+        const auto mod_file = [&](std::uint16_t index) {
+            std::error_code ec;
+            const auto n = fs::hard_link_count(cas_path(live + "/Gen4b", dir, index), ec);
+            return !ec && n > 1;
+        };
+        std::uint16_t index = 1;
+        while (taken.contains(index) || file_exists(cas_path(data + "/Gen4b", dir, index)) || (!live.empty() && mod_file(index)))
+            if (++index == 0) throw std::runtime_error("no free archive in " + dir);
+        return index;
+    };
     // The archive that takes `need` more bytes for install chunk `chunk`.
     const auto archive_for = [&](std::uint32_t chunk, std::uint64_t need) -> Archive & {
         auto found = archives.find(chunk);
@@ -1475,16 +1510,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         }
         const auto dir = game.dirs.find(chunk);
         if (dir == game.dirs.end()) throw std::runtime_error("install chunk " + std::to_string(chunk) + " has no folder");
-        std::set<std::uint16_t> taken; // every install chunk the folder holds shares its cas numbers
-        for (const auto &[c, archives_of] : game.declared)
-            if (game.dirs.contains(c) && game.dirs.at(c) == dir->second) taken.insert(archives_of.begin(), archives_of.end());
-        for (const auto &[c, a] : archives)
-            if (a.dir == dir->second) taken.insert(a.id.archive);
-        for (const auto &a : full)
-            if (a.dir == dir->second) taken.insert(a.id.archive);
-        std::uint16_t index = 1;
-        while (taken.contains(index) || file_exists(cas_path(data + "/Gen4b", dir->second, index)))
-            if (++index == 0) throw std::runtime_error("no free archive in " + dir->second);
+        const auto index = free_index(dir->second);
         const auto &root = live.empty() ? out : live;
         std::uint64_t size = 0;
         if (!live.empty()) {
@@ -1499,12 +1525,35 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         const auto path = cas_path(root + "/Gen4b", dir->second, index);
         return archives.emplace(chunk, Archive{{true, chunk, index}, dir->second, path, size}).first->second;
     };
+    // A mod's file as it stores it, a boot merge's patch archive being the mod's cas file under a second name (one
+    // file on disk for both); none when the link is refused or in a live merge, which must not lift the sandbox while
+    // the game runs (mm::hard_link). The game opens it like the patch's own (notes/re/mods_patch_hard_link.md).
+    // ponytail: not padded to 4 KiB pages as the patch's own archives are (never proven needed).
+    const auto link_of = [&](const Made &made) -> std::optional<fb::BundleFileInfo> {
+        if (!live.empty()) return std::nullopt;
+        const auto from = list[made.mod]->store.path(made.from);
+        auto [l, fresh] = linked.try_emplace(from);
+        if (fresh) {
+            const auto chunk = made.from.location.installChunk;
+            const auto dir = game.dirs.find(chunk);
+            if (dir == game.dirs.end()) throw std::runtime_error("install chunk " + std::to_string(chunk) + " has no folder");
+            const auto index = free_index(dir->second);
+            make_dirs(out + "/Gen4b/" + dir->second);
+            if (mm::hard_link(from, cas_path(out + "/Gen4b", dir->second, index)))
+                l->second = Linked{{true, chunk, index}, dir->second};
+            else
+                mm::log("OrbiSkate: modmerge: %s: %s could not be linked into the patch, its files are copied",
+                        list[made.mod]->name.c_str(), from.c_str());
+        }
+        if (!l->second) return std::nullopt;
+        return fb::BundleFileInfo{l->second->id, made.from.offset, made.from.size};
+    };
+    // A morph chunk goes in one DingoMorph render heap: a 27 MB SmokeyBundle chunk crashed the game's 16 MiB heap at its
+    // base + 16 MiB (lu dans le log, 2026-11-22). morph_pool (src/features/assets/morph_pool.c) raises the heaps to
+    // 64 MiB; a bigger chunk would still overflow, so it is left out. ponytail: same cap for every chunk kind.
+    constexpr std::size_t game_chunk_max = 64u << 20;
     // A file of the mod's, as the PS4 game reads it: texture headers and their chunks are tiled for the GPU.
     const auto ps4_chunk = [&](const Pick &p, Bytes bytes, std::uint64_t pc_offset, fb::BundleAsset *asset) {
-        // A morph chunk goes in one DingoMorph render heap: a 27 MB SmokeyBundle chunk crashed the game's 16 MiB heap at
-        // its base + 16 MiB (lu dans le log, 2026-11-22). morph_pool (src/features/assets/morph_pool.c) raises the heaps
-        // to 64 MiB; a bigger chunk would still overflow, so it is left out. ponytail: same cap for every chunk kind.
-        constexpr std::size_t game_chunk_max = 64u << 20;
         if (bytes.size() > game_chunk_max)
             throw std::runtime_error(std::to_string(bytes.size()) + " bytes, more than the 64 MiB morph heap");
         const auto header = pc_textures.find({p.mod, p.asset.guid});
@@ -1602,6 +1651,12 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         ++carried_count;
         return &c->second->second;
     };
+    // A mod's file taken as it stores it (Made::as_is), off the merge thread: read only in a live merge (link_of).
+    const auto take_as_is = [&](const Pick &p, Made &out) {
+        out.as_is = true, out.mod = p.mod, out.from = p.file;
+        out.asset = p.asset, out.sha1 = p.asset.sha1, out.size = p.asset.originalSize;
+        if (!live.empty()) out.data = list[p.mod]->store.read(p.file);
+    };
     // A mod's chunk, made off the merge thread (in_order): a bundle's (`toc` false) as store_copy stores it, or a TOC
     // chunk decoded, which put_cas encodes piece by piece.
     const auto make_chunk = [&](const Pick &p, bool toc, Made &out) noexcept {
@@ -1609,6 +1664,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             out.asset = p.asset;
             Bytes bytes;
             const auto w = toc ? whole.end() : whole.find({p.mod, p.asset.guid});
+            // ponytail: a TOC chunk's decoded size is not known unread; its stored size stands in for the morph heap cap.
+            if (w == whole.end() && !pc_textures.contains({p.mod, p.asset.guid}) &&
+                (toc ? p.file.size : p.asset.originalSize) <= game_chunk_max)
+                return take_as_is(p, out);
             if (w != whole.end()) {
                 bytes = fb::decode_cas(list[p.mod]->store.read({w->second.location, w->second.offset, w->second.size}));
                 bytes = ps4_chunk(p, std::move(bytes), 0, &out.asset); // the read freed before the conversion
@@ -1653,6 +1712,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             return;
         }
         try {
+            if (type != tex::resourceType) return take_as_is(p, out);
             auto bytes = fb::decode_cas(list[p.mod]->store.read(p.file));
             out.asset = p.asset;
             if (type == tex::resourceType) {
@@ -1670,9 +1730,16 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         }
     };
     // A made bundle chunk into its archive, as store_copy puts it. Throws what making it threw.
+    const auto put_as_is = [&](Made &made) {
+        if (const auto file = link_of(made)) return *file;
+        if (made.data.empty()) made.data = list[made.mod]->store.read(made.from); // the link was refused
+        const auto file = archive_for(made.from.location.installChunk, made.data.size()).put(made.data);
+        made.data = {};
+        return file;
+    };
     const auto put_made = [&](const Pick &p, Made &made, fb::BundleAsset &asset) {
         if (!made.error.empty()) throw std::runtime_error(made.error);
-        const auto file = archive_for(p.file.location.installChunk, made.data.size()).put(made.data);
+        const auto file = made.as_is ? put_as_is(made) : archive_for(p.file.location.installChunk, made.data.size()).put(made.data);
         asset.sha1 = made.sha1;
         asset.originalSize = made.size;
         made.data = {};
@@ -1681,6 +1748,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // A made TOC chunk into its archive. Throws what making it threw.
     const auto put_made_toc = [&](const fb::TocChunk &c, Made &made) {
         if (!made.error.empty()) throw std::runtime_error(made.error);
+        if (made.as_is) return put_as_is(made);
         const auto file = archive_for(c.location.installChunk, Archive::cas_size(made.data.size())).put_cas(made.data);
         made.data = {};
         return file;
@@ -2609,6 +2677,12 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         mm::log("OrbiSkate: modmerge: patch archive Gen4b/%s/cas_%02u.cas, %llu KiB", a.dir.c_str(),
                 static_cast<unsigned>(a.id.archive), static_cast<unsigned long long>(a.size >> 10));
     }
+    for (const auto &[from, l] : linked)
+        if (l) {
+            used.emplace(l->id.installChunk, l->id.archive);
+            mm::log("OrbiSkate: modmerge: patch archive Gen4b/%s/cas_%02u.cas, linked to %s", l->dir.c_str(),
+                    static_cast<unsigned>(l->id.archive), from.c_str());
+        }
     if (!live.empty()) return true; // the mounted layout.toc already declares them (archive_for) and lists the new ones
     for (const auto &[sb, chunk] : registered) add_superbundle(game.root, sb, chunk);
     write_file(out + "/layout.toc", declare_archives(game, used));

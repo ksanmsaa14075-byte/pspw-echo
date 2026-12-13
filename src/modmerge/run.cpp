@@ -12,7 +12,6 @@
 #include "modmerge/vfs/merge.h"
 #include <algorithm>
 #include <atomic>
-#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -149,6 +148,18 @@ std::vector<std::byte> mm::read_file(const std::string &path, std::uint64_t offs
     return data;
 }
 
+// link(2) is FreeBSD syscall 9, which the game's libkernel does not export (OpenOrbis stubs: only libkernel_sys has it).
+// The game's process may not make one (EPERM); under GoldHEN's jailbreak it does, and both names are one file (console
+// probe, orbiskate.log 2026-12-13). The jailbreak lifts the whole process's sandbox for the call: the game waits for
+// the boot merge, and the merge links only then (vfs/merge.cpp).
+bool mm::hard_link(const std::string &from, const std::string &to) {
+    alignas(8) unsigned char backup[128] = {}; // struct jailbreak_backup (GoldHEN.h), 72 bytes
+    if (sys_sdk_jailbreak(backup) != 0) return false;
+    const int rc = orbis_syscall(9, from.c_str(), to.c_str());
+    sys_sdk_unjailbreak(backup);
+    return rc == 0;
+}
+
 bool mm::file_exists(const std::string &path) {
     std::error_code ec;
     return fs::is_regular_file(path, ec);
@@ -184,7 +195,7 @@ namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
 // In the stamp: bump it when a change to the merge changes what it writes, so the patch is merged again. Neither the build time
 // (every build merged again, 775 s with 4 maps, 2026-11-22) nor RS_VERSION (every plugin update merged again).
-constexpr const char *kStampVersion = "merge 2026-12-13.1";
+constexpr const char *kStampVersion = "merge 2026-12-13.2";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -326,44 +337,9 @@ extern "C" int modmerge_status(char *out, unsigned n) {
 }
 
 namespace {
-// Can the patch hold a mod's own CAS file under a second name (a hard link) instead of a copy? link(2) is FreeBSD
-// syscall 9; the game's libkernel does not export it (OpenOrbis stubs: only libkernel_sys does), so it goes through
-// the SDK's indirect syscall, then once more under GoldHEN's jailbreak if refused. Logs whether the link is made and
-// whether both names are one file (a byte written through one is read through the other).
-// ponytail: a probe, removed once the console has answered.
-void link_probe(const std::string &root) {
-    const auto a = root + "/link_probe.a", b = root + "/link_probe.b";
-    sceKernelUnlink(a.c_str()), sceKernelUnlink(b.c_str());
-    try {
-        write_text(a, "orbiskate link probe\n");
-        int rc = orbis_syscall(9, a.c_str(), b.c_str()), err = rc ? errno : 0, jb_rc = 0, rc2 = 0, err2 = 0;
-        if (rc) {
-            alignas(8) unsigned char backup[128] = {}; // struct jailbreak_backup (GoldHEN.h), 72 bytes
-            jb_rc = sys_sdk_jailbreak(backup);
-            if (jb_rc == 0) {
-                rc2 = orbis_syscall(9, a.c_str(), b.c_str()), err2 = rc2 ? errno : 0;
-                sys_sdk_unjailbreak(backup);
-            }
-        }
-        bool same = false;
-        if (!rc || (!jb_rc && !rc2)) {
-            const int fd = sceKernelOpen(a.c_str(), 1 /* O_WRONLY */, 0);
-            if (fd >= 0) sceKernelWrite(fd, "X", 1), sceKernelClose(fd);
-            const auto back = mm::read_file(b);
-            same = !back.empty() && back[0] == std::byte{'X'};
-        }
-        rs_log("OrbiSkate: modmerge: link probe: link %d (errno %d); jailbroken: %s, link %d (errno %d); same file: %s", rc, err,
-               rc ? (jb_rc ? "refused" : "yes") : "not tried", rc2, err2, same ? "yes" : "no");
-    } catch (const std::exception &e) {
-        rs_log("OrbiSkate: modmerge: link probe: %.160s", e.what());
-    }
-    sceKernelUnlink(a.c_str()), sceKernelUnlink(b.c_str());
-}
-
 void run() {
     const std::string root = kMods, patch = root + "/patch", fresh = root + "/patch.new", stamp_file = root + "/patch.stamp";
     std::error_code ec;
-    link_probe(root);
     try {
         if (!mm::file_exists(root + "/mods.json")) {
             if (fs::exists(patch, ec) || fs::exists(stamp_file, ec)) {

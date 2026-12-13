@@ -151,6 +151,12 @@ bool mm::file_exists(const std::string &path) {
     return !url.empty() && std::system(("curl -sfI '" + url + "' >/dev/null").c_str()) == 0;
 }
 
+bool mm::hard_link(const std::string &from, const std::string &to) { // a mod read over FTP has no local file: refused, copied
+    std::error_code ec;
+    fs::create_hard_link(from, to, ec);
+    return !ec;
+}
+
 void mm::write_file(const std::string &path, std::span<const std::byte> data) {
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
