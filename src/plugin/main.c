@@ -29,6 +29,7 @@
 #include "features/update/update.h"
 #include "features/music/music.h"
 #include "features/render/chunk_guid_guard.h"
+#include "features/world/pool_usage.h"
 #include "features/render/rc2_null_guard.h"
 #include "features/render/rc2_stream_guard.h"
 #include "features/render/resource_lookup_probe.h"
@@ -145,6 +146,7 @@ static int32_t do_plugin_init(void) {
     hook_no_bail();             // no_bail_hooks
     hook_trick_feed();          // trick_feed_hooks
     hook_time_of_day();         // time_of_day_hooks
+    hook_pool_usage();          // observe-only: EntityBus snapshots, for the entity-slot high (pool_usage)
     hook_music_ui();            // music_ui
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
