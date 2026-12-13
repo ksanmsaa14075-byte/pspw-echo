@@ -15,7 +15,9 @@ extern "C" {
 int console_submit(const char *line);
 // Any thread: one line into the scrollback and the on-screen feed, as a command's output (a plugin's console.print).
 void console_print(const char *line);
-// Game thread, every client tick: runs the waiting command.
+// Any thread: 1 if `word` is one of the console's own commands (a plugin's command may not take it).
+int console_builtin(const char *word);
+// Game thread, every client tick: runs the waiting command, else a plugin's (plugins_console).
 void console_tick(void);
 // Any thread: the scrollback, oldest first. Returns how many lines were copied (at most `max`).
 int console_lines(char (*out)[RS_CONSOLE_TEXT], int max);

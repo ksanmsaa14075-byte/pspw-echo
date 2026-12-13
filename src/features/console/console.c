@@ -8,6 +8,7 @@
 
 #include "features/console/console.h"
 #include "features/online/chat.h"
+#include "features/plugins/plugins.h"
 #include "features/overlay/ui.h"
 #include "features/world/time_of_day.h"
 #include "features/render/fps60.h"
@@ -431,6 +432,13 @@ static const Command k_commands[] = {
     {NULL, NULL, NULL, NULL},
 };
 
+int console_builtin(const char *word) {
+    for (const Command *c = k_commands; c->name; c++)
+        if (!strcasecmp(c->name, word))
+            return 1;
+    return 0;
+}
+
 void console_tick(void) {
     if (!__atomic_load_n(&s_waiting, __ATOMIC_ACQUIRE))
         return;
@@ -448,7 +456,7 @@ void console_tick(void) {
     if (c->name) {
         rs_log("OrbiSkate: console: %s", argv[0]);
         c->run(argc, argv);
-    } else
+    } else if (!plugins_console(argc, argv))
         out("error: Unknown command '%s'. Try commands.", argv[0]);
     __atomic_store_n(&s_waiting, 0, __ATOMIC_RELEASE);
 }

@@ -48,6 +48,7 @@ struct Plugin {
     double files_second = 0;                     // the second reskate.files counts its calls in
     int file_calls = 0;
     std::map<std::string, std::vector<double>> recent; // api_game.cpp: when each limited call was made, by kind
+    std::map<std::string, int> commands;          // api_game.cpp: reskate.console.command's names, their function
 };
 
 double now_ms();

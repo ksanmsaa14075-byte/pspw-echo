@@ -5,6 +5,7 @@
 #include "features/plugins/host.h"
 extern "C" {
 #include "core/config.h"
+void rs_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #include "features/console/console.h"
 #include "features/online/chat.h"
 #include "features/online/online.h"
@@ -232,6 +233,37 @@ int api_console_print(lua_State *L) {
     return 0;
 }
 
+// plugin_api.cpp command, plugin_host.cpp claim_command: 1 to 3 lowercase words a console line can start with; the
+// function gets the line's other words as a table (plugins_console). The help and the subcommands are not shown.
+std::map<std::string, Plugin *> g_commands; // a Plugin outlives its VM: g_plugins never frees one
+
+int api_console_command(lua_State *L) {
+    auto &p = plugin_of(L);
+    need(L, p, "console", "reskate.console.command");
+    std::size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    luaL_checkstring(L, 2);
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    const std::string name(text, length);
+    bool valid = !name.empty() && name.size() <= 48 && name.front() != ' ' && name.back() != ' ' &&
+                 name.find("  ") == std::string::npos && std::count(name.begin(), name.end(), ' ') < 3;
+    for (const char c : name) valid = valid && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == ' ');
+    if (!valid) luaL_error(L, "\"%s\" is not a command name: 1 to 3 lowercase words of a-z, 0-9, _ and -", name.c_str());
+    const auto first = name.substr(0, name.find(' '));
+    if (first == "plugin" || console_builtin(first.c_str()))
+        luaL_error(L, "OrbiSkate has a console command \"%s\": pick another name", first.c_str());
+    if (p.commands.contains(name)) luaL_error(L, "the command \"%s\" is registered already", name.c_str());
+    if (p.commands.size() >= 64) luaL_error(L, "more than 64 commands");
+    for (const auto &[taken, owner] : g_commands)
+        if (owner != &p && owner->running && (taken == name || name.starts_with(taken + " ") || taken.starts_with(name + " ")))
+            luaL_error(L, "the plugin %s has the console command \"%s\"", owner->id.c_str(), taken.c_str());
+    lua_pushvalue(L, 3);
+    p.commands[name] = lua_ref(L, -1);
+    lua_pop(L, 1);
+    g_commands[name] = &p;
+    return 0;
+}
+
 int api_chat_send(lua_State *L) {
     auto &p = plugin_of(L);
     need(L, p, "chat.send", "reskate.chat.send");
@@ -354,10 +386,37 @@ void install_game(Plugin &, lua_State *L) {
     add_functions(L, "time", {{"slow", api_time_slow}, {"speed", api_time_speed}});
     add_functions(L, "world", {{"time", api_world_time}, {"set_time", api_world_set_time}});
     add_functions(L, "ui", {{"toast", api_ui_toast}});
-    add_functions(L, "console", {{"print", api_console_print}});
+    add_functions(L, "console", {{"print", api_console_print}, {"command", api_console_command}});
     add_functions(L, "chat", {{"send", api_chat_send}, {"notice", api_chat_notice}});
     install_camera(L);
     add_functions(L, "session", {{"active", api_session_active}, {"is_dedicated", api_session_dedicated}, {"players", api_session_players},
                                  {"me", api_session_me}, {"host", api_session_host}});
 }
 } // namespace plug
+
+// console.c console_tick, game thread: the longest plugin command the line starts with, run; 0 when none is.
+extern "C" int plugins_console(int argc, char **argv) {
+    using namespace plug;
+    for (int count = std::min(argc, 3); count > 0; --count) {
+        std::string name;
+        for (int i = 0; i < count; ++i) name += (i ? " " : "") + lower(argv[i]);
+        const auto found = g_commands.find(name);
+        if (found == g_commands.end()) continue;
+        Plugin &p = *found->second;
+        const auto ref = p.commands.find(name);
+        if (!p.running || !p.L || ref == p.commands.end()) return 0;
+        try {
+            lua_getref(p.L, ref->second);
+            lua_createtable(p.L, argc - count, 0);
+            for (int i = count; i < argc; ++i) {
+                lua_pushstring(p.L, argv[i]);
+                lua_rawseti(p.L, -2, i - count + 1);
+            }
+            call(p, 1, "the command " + name);
+        } catch (const std::exception &e) {
+            rs_log("OrbiSkate: plugins: the command %s: %.200s", name.c_str(), e.what());
+        }
+        return 1;
+    }
+    return 0;
+}
