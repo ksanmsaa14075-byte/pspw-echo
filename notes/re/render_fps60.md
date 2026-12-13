@@ -105,7 +105,8 @@ Console test 2026-10-23 (`41db7ce`, removed since): calling the setter with 60 w
 30 back on its own at each state change, and the flip rate stays at 30-32 a second while the game runs at **half speed**:
 it takes one simulation step a frame, of 1/60 s at 60. So the frames are not paced by the simulation rate; with immediate
 flips the rate moves (30.0-32.0), so no fixed cap either. Deduced: the CPU frame takes ~31-33 ms on the PS4 (Jaguar);
-dynamic resolution and flip mode cannot move it. `fps60_sim`, the setter site and the game-loop addresses were removed.
+dynamic resolution and flip mode cannot move it. `fps60_sim` was removed; the setter site and the game-loop addresses are back
+for slow motion (`skater_api.md`, 2026-12-13).
 
 ## Engine perf overlay probe (`perf_overlay`, off)
 

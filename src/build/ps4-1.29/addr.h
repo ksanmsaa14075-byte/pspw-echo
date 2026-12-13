@@ -369,6 +369,8 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     {"setting_sim_max_fps", 0xb951878ull, 16, {0xd6, 0x3b, 0x93, 0x29, 0x00, 0x00, 0x00, 0x00, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
     {"setting_sim_force_rate", 0xb951890ull, 16, {0xb5, 0x88, 0xd4, 0x34, 0x00, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
     {"setting_sim_time_scale", 0xb9518f0ull, 16, {0x22, 0xcf, 0x54, 0x71, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
+    // GameLoop::set_sim_rate (vtable slot 36; notes/re/render_fps60.md, slow motion notes/re/skater_api.md); bytes read 2026-12-13.
+    {"game_loop_set_sim_rate", 0x14d170ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x56, 0x53, 0x39, 0x77, 0x4c, 0x0f, 0x84, 0xd4, 0x00, 0x00, 0x00, 0x89, 0x77, 0x4c, 0x48, 0x8b, 0x05, 0x5e, 0x11, 0x2c, 0x0c, 0x48, 0x85, 0xc0, 0x74, 0x21, 0x89}},
     // GameRenderSettings dynamic resolution field records {hash, offset}, written by the retired fps60 switch and kept
     // for reference (notes/re/render_fps60.md); bytes read from the IDA database 2026-10-23.
     // RimeSettings (the settings the Rime UI draw path reads, IDA class static init 0x8212bd0), DrawEnable field record {hash, offset 0x4e}
@@ -546,6 +548,14 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
 #define ADDR_POST_PROCESS_SETTINGS_TYPE 0xc96b0e0ull   // GlobalPostProcessSettings TypeInfo (IDA qword_CD6B0E0), 0x360 (notes/re/world_post_processing.md)
 #define ADDR_RIME_SETTINGS_TYPE 0xc9c95d0ull           // RimeSettings TypeInfo (IDA qword_CDC95D0), 0x50 (notes/re/skater_hide_hud.md)
 #define ADDR_SIMULATION_TIME_SETTINGS_TYPE 0xc604ce0ull // SimulationTimeSettings, 0x40 (notes/re/skater_api.md)
+// The game loop (notes/re/render_fps60.md): its constructor stores itself in the global; +0x4c = simulation rate (what
+// set_sim_rate compares), +0x28 = context, whose time component (context + [ADDR_GAME_LOOP_TIME_INDEX]) set_sim_rate
+// uses: present when the byte at +0x140 is set, its data at +0x60.
+#define ADDR_GAME_LOOP 0xc40e1b8ull
+#define ADDR_GAME_LOOP_VTABLE 0xb8056d0ull
+#define ADDR_GAME_LOOP_SIM_RATE 0x4c
+#define ADDR_GAME_LOOP_CONTEXT 0x28
+#define ADDR_GAME_LOOP_TIME_INDEX 0xca45c68ull
 #define ADDR_GAME_RENDER_SETTINGS_TYPE 0xc9650e0ull  // GameRenderSettings, 0x200 (notes/re/render_fps60.md)
 #define ADDR_RENDER_OBJECT 0xc9db5e8ull            // global: object (0x11660 bytes) built from GameRenderSettings (IDA qword_CDDB5E8, notes/re/render_object_watch.md)
 #define ADDR_HANG_WATCHDOG_TRAP 0x1f15318ull       // mov dword [0], 0BAD57411h in the hang report callback (IDA 0x2315318, notes/re/hang_watchdog.md)
@@ -932,6 +942,8 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_STATE_VTABLE_UPDATE 0x18                 // update slot of the owner and of each substate
 #define ADDR_TELEPORT_MANAGER 0xc6261e8ull            // IDA qword_CA261E8, pointer to the TeleportManager
 #define ADDR_CORE_CONTEXT 0x3c0
+#define ADDR_CORE_STEP_INPUT 0x3c8                    // step input (core vtable slot 0 sets it), as PC core_step_input_offset
+#define ADDR_STEP_INPUT_SECONDS 0x20                  // float step length, copied to ADDR_CTX_DT by core slot 6 (notes/re/skater_api.md)
 #define ADDR_CORE_OFFBOARD 0x3a8                      // off-board owner, built by the core constructor
 #define ADDR_CORE_MOVEMENT 0x3b0                      // active movement controller (the owner while off-board)
 #define ADDR_CORE_CAUSES 0x428                        // bail cause collector, its +0x20 is the context

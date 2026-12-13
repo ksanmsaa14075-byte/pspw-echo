@@ -116,7 +116,13 @@ static void unlock(void) { __sync_lock_release(&g_lock); }
 
 // Before the native response, as ReSkate's listeners. Every rig that steps: only the local skater has a physics core
 // (notes/re/multiplayer_00_plan.md); ReSkate also checks the published skater.
+static volatile uint64_t g_core; // the local skater's core, as last seen stepping
+uint64_t rs_physics_local_core(void) { return g_core; }
+
 static void skeleton_hook(uint64_t rig, int wipeout, float dt) {
+    uint64_t core = u64_at(rig + ADDR_RIG_CORE);
+    if (core && core != g_core && readable(core, ADDR_CORE_RIG + 8, NULL, NULL) && u64_at(core + ADDR_CORE_RIG) == rig)
+        g_core = core;
     if (g_wanted) {
         RsPhysicsStep step;
         read_step(rig, wipeout, dt, &step);
@@ -150,4 +156,5 @@ size_t rs_physics_steps_take(RsPhysicsStep *out, size_t most) {
 #else
 void hook_physics_steps(void) {}
 size_t rs_physics_steps_take(RsPhysicsStep *out, size_t most) { (void)out, (void)most; return 0; }
+uint64_t rs_physics_local_core(void) { return 0; }
 #endif

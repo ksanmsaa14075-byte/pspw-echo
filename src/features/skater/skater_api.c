@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // Skater API (skater_api.h). No Bail and noclip forward to their modules; game speed is ReSkate's
-// Extension/Skater/game_speed.cpp reduced to SimulationTime.TimeScale (slow motion), notes/re/skater_api.md.
+// Extension/Skater/game_speed.cpp (slow motion: loop rate, MaxSimFps, TimeScale and the skater's step), notes/re/skater_api.md.
 
 #include "core/common.h"
 #include "features/skater/skater_api.h"
 #include "features/boot/engine_settings.h"
 #include "features/skater/freecam.h"
 #include "features/skater/noclip.h"
+#include "features/skater/physics_steps.h"
 #include <math.h>
 
 int rs_skater_no_bail_ready(void) { return rs_no_bail_hooked(); }
@@ -387,12 +388,41 @@ void rs_skater_teleport_tick(void) { hud_tick(); }
 #endif
 
 #if defined(ADDR_SIMULATION_TIME_SETTINGS_TYPE)
+typedef void (*set_sim_rate_fn)(uint64_t loop, uint32_t rate);
+
+// The game loop, when its set_sim_rate can run (as the retired fps60_sim, notes/re/render_fps60.md); 0 otherwise.
+static uint64_t game_loop(void) {
+    uint64_t loop = 0, vt = 0, ctx = 0, time = 0;
+    if (!read_u64(g_base + ADDR_GAME_LOOP, &loop) || !loop || !read_u64(loop, &vt) || vt != g_base + ADDR_GAME_LOOP_VTABLE ||
+        !read_u64(loop + ADDR_GAME_LOOP_CONTEXT, &ctx) || !ctx)
+        return 0;
+    // set_sim_rate reads [t + 0x60] when the byte at t + 0x140 is set and [0x60] otherwise (IDA 0x54d210..0x54d220)
+    uint64_t t = ctx + *(const volatile uint32_t *)(g_base + ADDR_GAME_LOOP_TIME_INDEX);
+    if (!readable(t + 0x60, 8, NULL, NULL) || !readable(t + 0x140, 1, NULL, NULL) || !*(const volatile uint8_t *)(t + 0x140) ||
+        !read_u64(t + 0x60, &time) || !readable(time, 0x10, NULL, NULL))
+        return 0;
+    return loop;
+}
+
+// The local skater's step length (ReSkate skater_physics::step_length_address), NULL while no core can be reached.
+static volatile float *skater_step(void) {
+    uint64_t core = rs_physics_local_core(), vt = 0, input = 0;
+    if (!core || !read_u64(core, &vt) || (vt != g_base + ADDR_SKATER_CORE_VTABLE && vt != g_base + ADDR_SKATER_CORE_DERIVED_VTABLE) ||
+        !read_u64(core + ADDR_CORE_STEP_INPUT, &input) || !input || !readable(input + ADDR_STEP_INPUT_SECONDS, 4, NULL, NULL))
+        return NULL;
+    return (volatile float *)(input + ADDR_STEP_INPUT_SECONDS);
+}
+
+// ReSkate simulation_time::step_seconds.
+static float step_seconds(uint32_t rate) { return rate ? (float)((double)(1000000000u / rate) * 1e-9) : 0.0f; }
+
 void rs_skater_tick(void) {
     static int state; // 0 unchecked, 1 ready, -1 off
     static uint32_t off_scale, off_fps, off_rate;
     static uint64_t cache;
-    static float found; // the game's own TimeScale while ours holds
-    static int holding;
+    static float found, found_fps; // the game's own TimeScale and MaxSimFps while ours hold
+    static uint32_t base;          // the loop's own rate while ours holds, kept until the skater has its step back
+    static int holding, stepped;
     if (state < 0)
         return;
     if (!state) {
@@ -409,23 +439,52 @@ void rs_skater_tick(void) {
     uint64_t o = settings_object(g_base + ADDR_SIMULATION_TIME_SETTINGS_TYPE, &cache);
     if (!o || !readable(o, 0x40, NULL, NULL))
         return;
-    volatile float *scale = (volatile float *)(o + off_scale);
+    volatile float *scale = (volatile float *)(o + off_scale), *fps = (volatile float *)(o + off_fps);
+    uint64_t loop = game_loop();
+    set_sim_rate_fn set = loop ? (set_sim_rate_fn)checked_function("game_loop_set_sim_rate") : NULL;
+    volatile uint32_t *loop_rate = set ? (volatile uint32_t *)(loop + ADDR_GAME_LOOP_SIM_RATE) : NULL;
     // As ReSkate: no slow motion in a multiplayer session (the clocks of the players would part).
     float speed = online_state() == ONLINE_IN_SESSION ? 1.0f : g_speed;
     if (speed < 1.0f) {
         if (!holding) {
-            found = *scale, holding = 1;
-            rs_log("OrbiSkate: [+%lu ms] game speed: TimeScale %.3f found (object 0x%lx +0x%x)", elapsed_ms(), (double)found,
-                   (unsigned long)o, off_scale);
+            found = *scale, found_fps = *fps, holding = 1;
+            if (!stepped)
+                base = loop_rate ? *loop_rate : 0;
+            rs_log("OrbiSkate: [+%lu ms] game speed: TimeScale %.3f, MaxSimFps %.1f, loop rate %u found (object 0x%lx)", elapsed_ms(),
+                   (double)found, (double)found_fps, base, (unsigned long)o);
+        }
+        // ReSkate game_speed.cpp: as many steps each real second as at full speed, each one shorter; the steps first, then
+        // the clock. The loop takes ForceSimRate only through its setter (render_fps60.md), and puts its own back at state changes.
+        uint32_t rate = base && loop_rate ? (uint32_t)fminf(roundf((float)base / speed), 1200.0f) : 0;
+        if (rate) {
+            if (*loop_rate != rate)
+                set(loop, rate);
+            if (*fps != (float)rate)
+                *fps = (float)rate;
+            volatile float *step = skater_step();
+            if (step) {
+                if (*step != step_seconds(rate))
+                    *step = step_seconds(rate);
+                stepped = 1;
+            }
         }
         if (*scale != found * speed)
             *scale = found * speed;
     } else if (holding) {
-        *scale = found, holding = 0;
-        rs_log("OrbiSkate: [+%lu ms] game speed: TimeScale %.3f back", elapsed_ms(), (double)found);
+        *scale = found, *fps = found_fps, holding = 0;
+        if (base && loop_rate && *loop_rate != base)
+            set(loop, base);
+        rs_log("OrbiSkate: [+%lu ms] game speed: TimeScale %.3f, MaxSimFps %.1f, loop rate %u back", elapsed_ms(), (double)found,
+               (double)found_fps, base);
+    }
+    // The skater's own step back; while no core can be reached (a teleport under way), the next tick tries again.
+    if (!holding && stepped) {
+        volatile float *step = skater_step();
+        if (step)
+            *step = step_seconds(base), stepped = 0;
     }
     g_sim.time_scale = *scale;
-    g_sim.max_sim_fps = *(const volatile float *)(o + off_fps);
+    g_sim.max_sim_fps = *fps;
     g_sim.sim_rate = *(const volatile uint32_t *)(o + off_rate);
     g_sim.ready = 1;
 }

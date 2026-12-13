@@ -25,6 +25,8 @@ typedef struct {
 void hook_physics_steps(void); // cfg physics_steps_hooks
 // Client tick: the steps since the last call (oldest first), at most `most`. The first call starts the recording.
 size_t rs_physics_steps_take(RsPhysicsStep *out, size_t most);
+// The local skater's physics core, as last seen stepping (0 before); may be stale: check its vtable before use.
+uint64_t rs_physics_local_core(void);
 
 #ifdef __cplusplus
 }
