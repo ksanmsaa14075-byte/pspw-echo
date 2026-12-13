@@ -24,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <stdexcept>
 
@@ -144,8 +145,22 @@ std::string read_text(const std::string &path, std::size_t most) {
     return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
 }
 
+// A plugin's line that repeats its previous one is logged at the 2nd, 4th, 8th... time only, with its count: a line
+// logged each tick (Skate3Improved's "throwdown documents refused") filled 77% of the console log and slowed the game.
 void say(const Plugin &p, const char *level, const std::string &text) {
-    rs_log("OrbiSkate: plugin %s: %s%.600s", p.id.c_str(), level, text.c_str());
+    static std::mutex lock;
+    static std::map<const Plugin *, std::pair<std::string, unsigned>> last;
+    std::string line = std::string(level) + text.substr(0, 600);
+    std::lock_guard guard{lock};
+    auto &[previous, repeats] = last[&p];
+    if (line == previous) {
+        if ((++repeats & (repeats + 1)) == 0) // repeats + 1 times, a power of two
+            rs_log("OrbiSkate: plugin %s: %s (%u times)", p.id.c_str(), line.c_str(), repeats + 1);
+        return;
+    }
+    if (repeats & (repeats + 1)) rs_log("OrbiSkate: plugin %s: previous line %u times in all", p.id.c_str(), repeats + 1);
+    previous = std::move(line), repeats = 0;
+    rs_log("OrbiSkate: plugin %s: %s", p.id.c_str(), previous.c_str());
 }
 
 namespace {

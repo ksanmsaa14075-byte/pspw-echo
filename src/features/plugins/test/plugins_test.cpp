@@ -88,7 +88,7 @@ int main() {
     fs::remove_all(m);
     fs::remove_all(RS_PLUGIN_DATA);
     fs::remove(RS_VARIANTS_FILE);
-    put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"},{"name":"Decks"},{"name":"Skins"}]})");
+    put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"},{"name":"Decks"},{"name":"Skins"},{"name":"Loud"}]})");
     put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay","storage","files"]})");
     put(m + "/Good/plugin/util/greet.luau", "return { hello = function(n) return 'hello ' .. n end }");
     put(m + "/Good/plugin/main.lua", R"lua(
@@ -135,6 +135,8 @@ reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end
 )lua");
     put(m + "/Hang/reskate-plugin.json", R"({"api":1,"entry":"main.luau"})");
     put(m + "/Hang/main.luau", "reskate.on('tick', function() while true do end end)");
+    put(m + "/Loud/reskate-plugin.json", R"({"api":1,"entry":"main.luau","permissions":["console"]})");
+    put(m + "/Loud/main.luau", "reskate.on('tick', function() reskate.log('same', 'warn') end)");
     put(m + "/Bad/reskate-plugin.json", R"({"api":2,"entry":"main.lua"})");
     put(m + "/Off/reskate-plugin.json", R"({"api":1,"entry":"main.lua"})");
     put(m + "/Off/main.lua", "print('must not run')");
@@ -179,6 +181,8 @@ reskate.log("variants ok")
     assert(has("plugin Good: in Levels/Park Levels/Park"));
     assert(has("plugin Good: leaving Levels/Park"));
     assert(has("plugin Good: in Levels/Other Levels/Other"));
+    // the same line each tick (3 ticks once loaded): logged the 1st and 2nd time, not the 3rd (4th, 8th... next)
+    assert(has("plugin Loud: warn: same\n") && has("plugin Loud: warn: same (2 times)\n") && !has("(3 times)"));
     assert(has("plugin Decks: variants ok") && !has("plugin Skins") && g_applies == 1);
     const auto load = mm::vfs::with_variants(m, {"Good", "Decks", "Other", "Plain"});
     assert((load == std::vector<std::string>{"Decks/Decks/standard", "Good", "Decks", "Plain"}));
