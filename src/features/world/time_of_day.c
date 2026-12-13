@@ -20,6 +20,7 @@
 
 #include "core/common.h"
 #include "features/world/time_of_day.h"
+#include "core/crash.h"
 
 #if defined(ADDR_SUBWORLD_REFERENCE_VTABLE)
 
@@ -28,7 +29,9 @@
 #define TOD_STREAM_TIMEOUT_MS 30000ul
 #define TOD_EVENT_LOAD 0xd27bc17eu
 #define TOD_EVENT_UNLOAD 0x21f3f677u
-#define TOD_BUNDLE_LOGS 48u
+#define TOD_BUNDLE_LOGS 1024u // every reference of a few dozen level loads: the Skate3Improved crash follows a late one
+#define TOD_EVENT_LOAD_ASYNC 0xce6d3f44u // the handler's other load event (it sets flag 4)
+#define TOD_EVENT_LOGS 256u
 
 typedef struct {
     uint64_t entity, data;
@@ -49,8 +52,8 @@ typedef uint64_t (*ctor_fn)(uint64_t entity, uint64_t info, uint64_t data);
 typedef void (*dtor_fn)(uint64_t entity);
 typedef void (*event_fn)(uint64_t entity, const TodEvent *event);
 
-static Detour g_ctor_detour, g_dtor_detour;
-static volatile int g_ctor_hooked, g_dtor_hooked, g_ready;
+static Detour g_ctor_detour, g_dtor_detour, g_event_detour;
+static volatile int g_ctor_hooked, g_dtor_hooked, g_event_hooked, g_ready;
 static TodNode g_nodes[TOD_NODES];
 static volatile int g_lock;
 static OrbisPthread volatile g_owner;
@@ -151,6 +154,25 @@ static void dtor_hook(uint64_t entity) {
     ((dtor_fn)g_dtor_detour.StubPtr)(entity);
 }
 
+// Pass-through: logs who sends a load or unload event to a reference (the frame chain), for a level that loads another's
+// layers late (Skate3Improved gets San Van's time-of-day references 50 s in, then crashes). Our own events go to the stub.
+static void event_hook(uint64_t entity, const TodEvent *event) {
+    static volatile unsigned logs;
+    uint32_t id = event ? event->id : 0;
+    if ((id == TOD_EVENT_LOAD || id == TOD_EVENT_LOAD_ASYNC || id == TOD_EVENT_UNLOAD) &&
+        __sync_fetch_and_add(&logs, 1) < TOD_EVENT_LOGS) {
+        uint64_t data = readable(entity + ADDR_SUBWORLD_DATA, 8, NULL, NULL) ? q64(entity + ADDR_SUBWORLD_DATA) : 0;
+        uint64_t name = data && readable(data + ADDR_SUBWORLD_DATA_BUNDLE, 8, NULL, NULL) ? q64(data + ADDR_SUBWORLD_DATA_BUNDLE) : 0;
+        char bundle[128] = "", line[512];
+        read_cstr(name, bundle, sizeof(bundle));
+        int n = snprintf(line, sizeof(line), "OrbiSkate: [+%lu ms] time_of_day: event 0x%08x to '%s' (0x%lx) | calls",
+                         elapsed_ms(), id, bundle, (unsigned long)entity);
+        walk_frames(line, sizeof(line), n, (uint64_t)__builtin_frame_address(0));
+        rs_log("%s", line);
+    }
+    ((event_fn)g_event_detour.StubPtr)(entity, event);
+}
+
 void hook_time_of_day(void) {
     // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; push rax  (14 bytes, no RIP use)
     static const uint8_t dtor_displaced[14] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x50};
@@ -184,7 +206,12 @@ void hook_time_of_day(void) {
         g_status = "Hook install failed.";
         return; // the destructor hook alone only forwards
     }
-    g_event = (event_fn)handler;
+    // push rbp; mov rbp,rsp; push r15; push r14; push r13; push r12; push rbx; sub rsp,0x28  (17 bytes, no RIP use)
+    static const uint8_t event_displaced[17] = {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41,
+                                                0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x28};
+    install_logging_hook("time_of_day_hooks", "subworld_event", &g_event_detour, (void *)event_hook, event_displaced,
+                         sizeof(event_displaced), &g_event_hooked);
+    g_event = g_event_hooked ? (event_fn)g_event_detour.StubPtr : (event_fn)handler;
     g_ready = 1;
     g_status = "Load a level to change its time of day.";
 }

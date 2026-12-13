@@ -32,7 +32,7 @@ static int where(char *out, size_t n, uint64_t p) {
 
 // Walk a frame-pointer chain from rbp, appending each return address with where(). Shared by the crash dump and the
 // hang probe. Stops at a non-ascending rbp or an unreadable frame.
-static int walk_frames(char *out, size_t cap, int n, uint64_t rbp) {
+int walk_frames(char *out, size_t cap, int n, uint64_t rbp) {
     for (int depth = 0; depth < 16 && rbp && n < (int)cap - 24 && readable(rbp, 16, NULL, NULL); depth++) {
         n += where(out + n, cap - n, ((const uint64_t *)rbp)[1]);
         uint64_t next = ((const uint64_t *)rbp)[0];
