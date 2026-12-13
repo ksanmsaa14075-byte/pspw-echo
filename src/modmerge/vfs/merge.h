@@ -27,7 +27,12 @@ namespace fb = dingosdk::frostbite;
 struct NeedsRestart : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
-bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live = {});
+//
+// Boot merge with `reuse` (the last patch, which `version` made): a custom map whose mod, and the game EBX edits and
+// scripts it takes from the other mods, read the same as then is moved from it as written (its TOC, the archives only it
+// uses, its record under maps/), not made again.
+bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live = {},
+           const std::string &reuse = {}, const std::string &version = {});
 
 // What decides whether the last merge still holds: the plugin version, mods.json and every mod file's path, size and
 // time. Throws when mods.json cannot be read.

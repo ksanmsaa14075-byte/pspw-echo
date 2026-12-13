@@ -30,6 +30,8 @@ IoTimes io_times();
 // Gives the file `from` the second name `to`, on the same file system (a hard link); false when that is refused. The
 // merge thread only; never throws.
 bool hard_link(const std::string &from, const std::string &to);
+// Moves the file `from` to `to`, on the same file system; false when that is refused. Never throws.
+bool rename_file(const std::string &from, const std::string &to);
 // Removes a file or a folder tree; logs what stays. Never throws.
 void remove_tree(const std::string &path);
 // The merge's step, for the plugin's toast (modmerge_status): "Merging <what>...". Any thread may read it.

@@ -216,6 +216,7 @@ struct Archive {
     fb::CasIdentifier id;
     std::string dir, path;
     std::uint64_t size{};
+    std::string owner; // the custom map (its TOC under Gen4b) that alone uses it, so that it can be reused; empty: shared
     fb::BundleFileInfo put(std::span<const std::byte> stored) {
         if (size + stored.size() > 0xFFFFFFFFu) throw std::runtime_error("patch archive over 4 GiB");
         append_file(path, stored);
@@ -1113,31 +1114,42 @@ fb::Sha1 sha1(std::span<const std::byte> bytes) {
     return out;
 }
 
-std::string stamp(const std::string &mods, const char *version) {
-    std::string s = std::string(version) + "\n" + read_text(mods + "/mods.json") + "\n";
-    for (const auto &name : with_variants(mods, enabled_mods(read_text(mods + "/mods.json")))) {
-        std::error_code ec;
-        std::vector<std::string> lines;
-        for (fs::recursive_directory_iterator it(mods + "/" + name, ec), end; it != end && !ec; it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            const auto size = it->file_size(ec);
-            const auto time = it->last_write_time(ec).time_since_epoch().count();
-            lines.push_back(it->path().string() + " " + std::to_string(size) + " " + std::to_string(static_cast<long long>(time)));
-        }
-        std::sort(lines.begin(), lines.end());
-        for (const auto &l : lines) s += l + "\n";
+// A folder's files, a line each (path, size, time), sorted.
+static std::string file_lines(const std::string &dir) {
+    std::error_code ec;
+    std::vector<std::string> lines;
+    for (fs::recursive_directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const auto size = it->file_size(ec);
+        const auto time = it->last_write_time(ec).time_since_epoch().count();
+        lines.push_back(it->path().string() + " " + std::to_string(size) + " " + std::to_string(static_cast<long long>(time)));
     }
-    const auto d = sha1({reinterpret_cast<const std::byte *>(s.data()), s.size()});
+    std::sort(lines.begin(), lines.end());
+    std::string s;
+    for (const auto &l : lines) s += l + "\n";
+    return s;
+}
+
+// The sha1 of `bytes`, in hex.
+static std::string sha1_hex(std::span<const std::byte> bytes) {
     std::string hex;
-    for (auto b : d.bytes) {
+    for (auto b : sha1(bytes).bytes) {
         char x[3];
         std::snprintf(x, sizeof x, "%02x", static_cast<unsigned>(b));
         hex += x;
     }
     return hex;
 }
+static std::string sha1_hex(const std::string &text) { return sha1_hex({reinterpret_cast<const std::byte *>(text.data()), text.size()}); }
 
-bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live) {
+std::string stamp(const std::string &mods, const char *version) {
+    std::string s = std::string(version) + "\n" + read_text(mods + "/mods.json") + "\n";
+    for (const auto &name : with_variants(mods, enabled_mods(read_text(mods + "/mods.json")))) s += file_lines(mods + "/" + name);
+    return sha1_hex(s);
+}
+
+bool merge(const std::string &data, const std::string &mods, const std::string &out, const std::string &live,
+           const std::string &reuse, const std::string &version) {
     struct Close {
         ~Close() { mm::close_files(); }
     } close; // the merge's files, open since its reads and writes
@@ -1168,6 +1180,13 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         mod->store = Store{win32, &mod->layout, &game};
         list.push_back(std::move(mod));
     }
+    // A mod's files as the stamp reads them, hashed: what a custom map is reused by (reuse).
+    std::vector<std::string> mod_keys(list.size());
+    const auto mod_key = [&](std::size_t m) -> const std::string & {
+        if (mod_keys[m].empty()) mod_keys[m] = sha1_hex(file_lines(mods + "/" + list[m]->name));
+        return mod_keys[m];
+    };
+    const auto game_key = sha1_hex(game.buffer);
     // The maps the mods add to the level selection (reskate-levels.json, beside the mod's package).
     std::vector<Level> levels;
     // The mods that add maps. As in ReSkate (mod_merge_overrides.cpp, "A map's edits to the game's assets serve its own
@@ -1469,8 +1488,13 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     // A full archive gives way to the next one: the game's own cas files stop at 1 GiB, and the uncompressed blocks of
     // a big map went past the 4 GiB a file offset holds (Skate3Improved, 6205 files left out, 2026-11-23).
     constexpr std::uint64_t archiveCap = 1ull << 30;
-    std::map<std::uint32_t, Archive> archives; // the one each install chunk fills
+    std::map<std::pair<std::string, std::uint32_t>, Archive> archives; // the one each (owner, install chunk) fills
     std::vector<Archive> full;
+    // The custom map being written, in a boot merge: its own archives (Archive::owner), the mods' files it links
+    // (link_of) and the name keys of the game EBX and scripts it looks up in the other mods' (carry_ebx, carry_script).
+    std::string owner;
+    std::set<std::string> map_links;
+    std::vector<std::uint64_t> looked;
     // A mod's cas file the patch holds under a second name (link_of): the mod's path -> the patch archive, none when the
     // link was refused.
     struct Linked {
@@ -1478,31 +1502,32 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         std::string dir;
     };
     std::map<std::string, std::optional<Linked>> linked;
+    // Whether Data or the patch uses archive `index` of package folder `dir` (every install chunk the folder holds
+    // shares its cas numbers).
+    const auto taken = [&](const std::string &dir, std::uint16_t index) {
+        for (const auto &[c, archives_of] : game.declared)
+            if (game.dirs.contains(c) && game.dirs.at(c) == dir && archives_of.contains(index)) return true;
+        for (const auto &[c, a] : archives)
+            if (a.dir == dir && a.id.archive == index) return true;
+        for (const auto &a : full)
+            if (a.dir == dir && a.id.archive == index) return true;
+        for (const auto &[from, l] : linked)
+            if (l && l->dir == dir && l->id.archive == index) return true;
+        if (file_exists(cas_path(data + "/Gen4b", dir, index))) return true;
+        // A live merge appends to the mounted patch's archives, never to a mod's file the boot merge linked there.
+        std::error_code ec;
+        return !live.empty() && fs::hard_link_count(cas_path(live + "/Gen4b", dir, index), ec) > 1 && !ec;
+    };
     // The lowest archive number of package folder `dir` that neither Data nor the patch uses.
     const auto free_index = [&](const std::string &dir) {
-        std::set<std::uint16_t> taken; // every install chunk the folder holds shares its cas numbers
-        for (const auto &[c, archives_of] : game.declared)
-            if (game.dirs.contains(c) && game.dirs.at(c) == dir) taken.insert(archives_of.begin(), archives_of.end());
-        for (const auto &[c, a] : archives)
-            if (a.dir == dir) taken.insert(a.id.archive);
-        for (const auto &a : full)
-            if (a.dir == dir) taken.insert(a.id.archive);
-        for (const auto &[from, l] : linked)
-            if (l && l->dir == dir) taken.insert(l->id.archive);
-        // A live merge appends to the mounted patch's archives, never to a mod's file the boot merge linked there.
-        const auto mod_file = [&](std::uint16_t index) {
-            std::error_code ec;
-            const auto n = fs::hard_link_count(cas_path(live + "/Gen4b", dir, index), ec);
-            return !ec && n > 1;
-        };
         std::uint16_t index = 1;
-        while (taken.contains(index) || file_exists(cas_path(data + "/Gen4b", dir, index)) || (!live.empty() && mod_file(index)))
+        while (taken(dir, index))
             if (++index == 0) throw std::runtime_error("no free archive in " + dir);
         return index;
     };
     // The archive that takes `need` more bytes for install chunk `chunk`.
     const auto archive_for = [&](std::uint32_t chunk, std::uint64_t need) -> Archive & {
-        auto found = archives.find(chunk);
+        auto found = archives.find({owner, chunk});
         if (found != archives.end()) {
             if (!found->second.size || found->second.size + need <= archiveCap) return found->second;
             full.push_back(std::move(found->second));
@@ -1523,7 +1548,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         }
         make_dirs(root + "/Gen4b/" + dir->second);
         const auto path = cas_path(root + "/Gen4b", dir->second, index);
-        return archives.emplace(chunk, Archive{{true, chunk, index}, dir->second, path, size}).first->second;
+        return archives.emplace(std::pair{owner, chunk}, Archive{{true, chunk, index}, dir->second, path, size, owner}).first->second;
     };
     // A mod's file as it stores it, a boot merge's patch archive being the mod's cas file under a second name (one
     // file on disk for both); none when the link is refused or in a live merge, which must not lift the sandbox while
@@ -1532,6 +1557,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     const auto link_of = [&](const Made &made) -> std::optional<fb::BundleFileInfo> {
         if (!live.empty()) return std::nullopt;
         const auto from = list[made.mod]->store.path(made.from);
+        if (!owner.empty()) map_links.insert(from);
         auto [l, fresh] = linked.try_emplace(from);
         if (fresh) {
             const auto chunk = made.from.location.installChunk;
@@ -1630,9 +1656,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     std::size_t carried_count = 0;
     const auto carry_ebx = [&](fb::BundleAsset &asset, const fb::BundleFileInfo &file) -> const fb::BundleFileInfo * {
         const auto key = lower(asset.name);
+        looked.push_back(gix::name_key(key));
         const auto e = game_edits.find(key);
         if (e == game_edits.end()) return nullptr;
-        auto [c, fresh_copy] = carried_ebx.try_emplace(key);
+        auto [c, fresh_copy] = carried_ebx.try_emplace(owner + "\n" + key); // in each map's own archives
         if (fresh_copy) try {
             if (const auto merged = merge_edits(asset.name, file, e->second, nullptr)) {
                 const auto stored = fb::encode_cas(*merged);
@@ -1786,7 +1813,159 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     };
     std::string index, index_error; // the game index, built at the first custom map
     std::vector<std::pair<std::string, std::string>> registered; // PS4 superbundle name, install chunk name
+
+    // A boot merge keeps a record of each custom map it writes under maps/, by which the next one reuses it (merge.h):
+    // <name>.txt: "key <hex>" (the merge, the game, the mod's files, the TOC), "deps <hex>" (map_deps), then its own
+    // archives ("archive <install chunk> <index> <folder>") and the mods' files it links ("link <install chunk> <index>
+    // <folder> <mod's file>"); <name>.keys: the name keys it looked up (looked), sorted; <name>.guids: its own EBX.
+    // ponytail: a reused map adds nothing to pc_textures and whole, which only a map mod's edit to a game superbundle
+    // that names the map's own texture would miss; and what carry_ebx's merge_edits reads of dropped is not in deps.
+    const auto record_name = [](std::string stem) {
+        std::replace(stem.begin(), stem.end(), '/', '_');
+        return lower(stem);
+    };
+    const auto map_key = [&](std::size_t m, const std::string &rel) {
+        return sha1_hex(version + "\n" + game_key + "\n" + list[m]->name + "\n" + mod_key(m) + "\n" + rel);
+    };
+    // What a map takes of the other mods as they are now: the edits of each game EBX it looks up, each script it would take.
+    const auto map_deps = [&](const std::vector<std::uint64_t> &keys) {
+        const auto looked_up = [&](const std::string &name) {
+            return std::binary_search(keys.begin(), keys.end(), static_cast<std::uint64_t>(gix::name_key(name)));
+        };
+        std::string text;
+        for (const auto &[name, edits] : game_edits)
+            if (looked_up(name)) {
+                text += "ebx " + name + "\n";
+                for (const auto &e : edits) text += list[e.mod]->name + " " + mod_key(e.mod) + "\n";
+            }
+        for (const auto &[name, p] : scripts)
+            if (looked_up(name)) text += "script " + name + " " + list[p.mod]->name + " " + mod_key(p.mod) + "\n";
+        return sha1_hex(text);
+    };
+    const auto as_bytes = [](const void *p, std::size_t n) { return std::span{static_cast<const std::byte *>(p), n}; };
+    const auto write_record = [&](std::size_t m, const std::string &rel, const std::set<fb::Guid> &guids) {
+        std::sort(looked.begin(), looked.end());
+        looked.erase(std::unique(looked.begin(), looked.end()), looked.end());
+        std::string text = "key " + map_key(m, rel) + "\ndeps " + map_deps(looked) + "\n";
+        const auto line = [&](const char *what, const fb::CasIdentifier &id, const std::string &dir) {
+            return std::string(what) + " " + std::to_string(id.installChunk) + " " + std::to_string(id.archive) + " " + dir;
+        };
+        for (const auto &[k, a] : archives)
+            if (k.first == owner) text += line("archive", a.id, a.dir) + "\n";
+        for (const auto &a : full)
+            if (a.owner == owner) text += line("archive", a.id, a.dir) + "\n";
+        for (const auto &from : map_links)
+            if (const auto &l = linked.at(from)) text += line("link", l->id, l->dir) + " " + from + "\n";
+        Bytes g;
+        for (const auto &guid : guids) g.insert(g.end(), guid.bytes.begin(), guid.bytes.end());
+        const auto at = out + "/maps/" + owner;
+        make_dirs(out + "/maps");
+        write_file(at + ".keys", as_bytes(looked.data(), looked.size() * sizeof looked[0]));
+        write_file(at + ".guids", g);
+        write_file(at + ".txt", as_bytes(text.data(), text.size())); // last: no .txt, no record
+    };
+    // Each map whose record reads as now: its archives and links moved from the last patch at their numbers, its TOC read.
+    std::set<std::size_t> reused;
+    for (std::size_t i = 0; live.empty() && !reuse.empty() && i < fresh.size(); ++i) {
+        const auto &[m, rel] = fresh[i];
+        const auto &mod = *list[m];
+        const auto stem = rel.substr(0, rel.size() - 4);
+        const auto name = record_name(stem), from = reuse + "/maps/" + name;
+        if (!file_exists(from + ".txt")) continue;
+        bool moving = false;
+        try {
+            const auto text = read_text(from + ".txt");
+            std::vector<std::string> lines;
+            for (std::size_t at = 0, end; at < text.size(); at = end + 1) {
+                end = text.find('\n', at);
+                if (end == std::string::npos) end = text.size();
+                lines.push_back(text.substr(at, end - at));
+            }
+            if (lines.size() < 2 || lines[0] != "key " + map_key(m, rel)) {
+                mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: changed since the last merge", mod.name.c_str(), rel.c_str());
+                continue;
+            }
+            const auto raw_keys = read_file(from + ".keys");
+            std::vector<std::uint64_t> keys(raw_keys.size() / sizeof(std::uint64_t));
+            std::memcpy(keys.data(), raw_keys.data(), keys.size() * sizeof keys[0]);
+            if (lines[1] != "deps " + map_deps(keys)) {
+                mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: the other mods' EBX or scripts it takes changed",
+                        mod.name.c_str(), rel.c_str());
+                continue;
+            }
+            struct File {
+                bool link;
+                fb::CasIdentifier id;
+                std::string dir, from;
+            };
+            std::vector<File> files;
+            for (std::size_t k = 2; k < lines.size(); ++k) {
+                const auto &l = lines[k];
+                if (l.empty()) continue;
+                File f{l.starts_with("link "), {true, 0, 0}, {}, {}};
+                unsigned long chunk = 0, archive = 0;
+                int used = 0;
+                if (!(l.starts_with("archive ") || f.link) ||
+                    std::sscanf(l.c_str() + (f.link ? 5 : 8), "%lu %lu %n", &chunk, &archive, &used) != 2 || archive == 0 || archive > 0xFFFF)
+                    throw std::runtime_error("unreadable record line: " + l);
+                f.id = {true, static_cast<std::uint32_t>(chunk), static_cast<std::uint16_t>(archive)};
+                const auto rest = l.substr((f.link ? 5 : 8) + static_cast<std::size_t>(used));
+                const auto sep = f.link ? rest.find(' ') : std::string::npos;
+                f.dir = rest.substr(0, sep);
+                if (f.link) f.from = rest.substr(sep + 1);
+                if (sep == std::string::npos && f.link) throw std::runtime_error("unreadable record line: " + l);
+                if (!game.dirs.contains(f.id.installChunk) || game.dirs.at(f.id.installChunk) != f.dir)
+                    throw std::runtime_error("install chunk " + std::to_string(chunk) + " is not in " + f.dir);
+                const auto had = f.link && linked.contains(f.from); // another reused map's link too
+                if (had && (!linked.at(f.from) || linked.at(f.from)->dir != f.dir || linked.at(f.from)->id.archive != f.id.archive))
+                    throw std::runtime_error(f.from + " is linked elsewhere");
+                if (had) continue;
+                if (!file_exists(cas_path(reuse + "/Gen4b", f.dir, f.id.archive))) throw std::runtime_error("cas file gone");
+                if (taken(f.dir, f.id.archive)) throw std::runtime_error("its cas_" + std::to_string(archive) + " is taken");
+                files.push_back(std::move(f));
+            }
+            auto toc = read_file(reuse + "/Gen4b/" + rel);
+            const auto doc = fb::read_toc(toc);
+            fb::verify_toc(doc);
+            const auto raw_guids = read_file(from + ".guids");
+
+            moving = true; // from here on a failure fails the merge: the last patch lost files
+            make_dirs(out + "/maps");
+            const auto move = [&](const std::string &a, const std::string &b) {
+                if (!mm::rename_file(a, b)) throw std::runtime_error("cannot move " + a + " to " + b);
+            };
+            for (const auto &f : files) {
+                make_dirs(out + "/Gen4b/" + f.dir);
+                const auto path = cas_path(out + "/Gen4b", f.dir, f.id.archive);
+                move(cas_path(reuse + "/Gen4b", f.dir, f.id.archive), path);
+                if (f.link) linked[f.from] = Linked{f.id, f.dir};
+                else full.push_back(Archive{f.id, f.dir, path, gix::file_size(path), name});
+            }
+            for (const char *ext : {".keys", ".guids", ".txt"}) move(from + ext, out + "/maps/" + name + ext);
+            const auto missing = "/not_on_ps4/" + stem.substr(stem.rfind('/') + 1) + ".txt";
+            if (file_exists(reuse + missing)) make_dirs(out + "/not_on_ps4"), mm::rename_file(reuse + missing, out + missing);
+            bundle_names[rel].clear();
+            for (const auto &b : doc.bundles) bundle_names[rel].push_back(b.name);
+            toc_bytes[rel] = std::move(toc);
+            touched.insert(rel);
+            missing_superbundles.erase(lower(stem));
+            for (std::size_t at = 0; at + 16 <= raw_guids.size(); at += 16) {
+                fb::Guid g;
+                std::memcpy(g.bytes.data(), raw_guids.data() + at, 16);
+                added.insert(g);
+            }
+            registered.emplace_back("Gen4b/" + stem, install_chunk_of(mod.layout.root, stem));
+            reused.insert(i);
+            mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s taken from the last merge (%zu files)", mod.name.c_str(),
+                    rel.c_str(), files.size());
+        } catch (const std::exception &e) {
+            if (moving) throw;
+            mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: its last merge not reused: %.160s", mod.name.c_str(),
+                    rel.c_str(), e.what());
+        }
+    }
     for (std::size_t i = 0; i < fresh.size(); ++i) {
+        if (reused.contains(i)) continue;
         // One scan of the game's superbundles per map: a single scan for all of them held what every map takes of
         // the game at once, 76 MiB with 4 maps, and every map then ran out of the merge heap (2026-11-22).
         const auto &[m, rel] = fresh[i];
@@ -1794,6 +1973,13 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         const auto stem = rel.substr(0, rel.size() - 4);
         const auto sb = "Gen4b/" + stem;
         mm::progress("map:" + mod.name, i + 1, fresh.size());
+        // A boot merge writes each map to archives of its own, which the next one can reuse (write_record).
+        owner = live.empty() ? record_name(stem) : std::string{};
+        looked.clear(), map_links.clear();
+        struct Unown {
+            std::string &o;
+            ~Unown() { o.clear(); }
+        } unown{owner};
         // Seconds since the map's start, in its log lines: which of the game scan and the build takes the minutes.
         const auto t0 = std::chrono::steady_clock::now();
         const auto secs = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
@@ -2038,6 +2224,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                 const auto res_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + k]; };
                 // The game's script a mod changes, listed by this bundle: the mod's version (see scripts); false keeps the game's.
                 const auto carry_script = [&](fb::BundleAsset &asset) {
+                    if (asset.resourceType == luaScriptType) looked.push_back(gix::name_key(asset.name));
                     const auto s = asset.resourceType == luaScriptType ? scripts.find(lower(asset.name)) : scripts.end();
                     if (s == scripts.end() || s->second.asset.resourceId != asset.resourceId) return false;
                     try {
@@ -2316,6 +2503,11 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             missing_superbundles.erase(lower(stem));
             added.insert(own_guids.begin(), own_guids.end());
             registered.emplace_back(sb, install_chunk_of(mod.layout.root, stem));
+            if (!owner.empty()) try {
+                write_record(m, rel, own_guids);
+            } catch (const std::exception &e) {
+                mm::log("OrbiSkate: modmerge: %s: no record for the next merge: %.160s", sb.c_str(), e.what());
+            }
             mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %zu bundles; its own %zu EBX, %zu resources, %zu chunks "
                     "(%zu of them another bundle's copy) and %zu TOC chunks (%zu of them its bundle chunks'); the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
                     "PS4): %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; done at %.1f s", mod.name.c_str(), sb.c_str(),

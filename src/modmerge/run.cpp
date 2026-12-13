@@ -160,6 +160,11 @@ bool mm::hard_link(const std::string &from, const std::string &to) {
     return rc == 0;
 }
 
+bool mm::rename_file(const std::string &from, const std::string &to) {
+    forget(from), forget(to);
+    return sceKernelRename(from.c_str(), to.c_str()) == 0;
+}
+
 bool mm::file_exists(const std::string &path) {
     std::error_code ec;
     return fs::is_regular_file(path, ec);
@@ -195,7 +200,7 @@ namespace {
 constexpr const char *kMods = "/data/OrbiSkate/mods";
 // In the stamp: bump it when a change to the merge changes what it writes, so the patch is merged again. Neither the build time
 // (every build merged again, 775 s with 4 maps, 2026-11-22) nor RS_VERSION (every plugin update merged again).
-constexpr const char *kStampVersion = "merge 2026-12-13.2";
+constexpr const char *kStampVersion = "merge 2026-12-13.3";
 
 // SceLibcMallocManagedSize (SDK): u16 size, u16 version 1, u32 reserved, then max/current system, max/current in use.
 void log_memory() {
@@ -368,7 +373,7 @@ void run() {
         mm::remove_tree(fresh);
         fs::create_directories(fresh);
         const unsigned long start = sceKernelGetProcessTime();
-        const bool changed = mm::vfs::merge("/app0/Data", root, fresh);
+        const bool changed = mm::vfs::merge("/app0/Data", root, fresh, {}, patch, kStampVersion);
         mm::remove_tree(patch);
         if (!changed)
             mm::remove_tree(fresh);

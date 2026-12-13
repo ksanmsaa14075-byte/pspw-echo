@@ -5,6 +5,7 @@
 // the console. Oodle is ooz's (tools/ooz/libooz.so). The patch written to `out` is then read back: every bundle that
 // points into a patch archive must have its manifest there, each entry's sha1 that of its stored bytes, and each
 // merged EBX must read.
+// REUSE=<an earlier OUT> (environment) moves the custom maps that read the same from there.
 // DATA=<dir> reads the game's files from a local copy instead (layout.toc and Gen4b/ TOCs; what it lacks, such as
 // the cas files, fails to read).
 //   make modmerge-merge-test MIRROR=<dir> OUT=<empty dir> [PS4_IP=...] [DATA=<dir>]
@@ -157,6 +158,12 @@ bool mm::hard_link(const std::string &from, const std::string &to) { // a mod re
     return !ec;
 }
 
+bool mm::rename_file(const std::string &from, const std::string &to) {
+    std::error_code ec;
+    fs::rename(from, to, ec);
+    return !ec;
+}
+
 void mm::write_file(const std::string &path, std::span<const std::byte> data) {
     std::ofstream out(path, std::ios::binary);
     out.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
@@ -297,7 +304,10 @@ int main(int argc, char **argv) {
     try {
         std::printf("stamp %s\n", mm::vfs::stamp(g_mirror, "host").c_str());
         const auto t0 = std::chrono::steady_clock::now();
-        if (!mm::vfs::merge(argc > 4 ? argv[4] : "/app0/Data", g_mirror, argv[2])) return std::puts("nothing merged"), 0;
+        // REUSE=<an earlier OUT>: its custom maps are moved from there when they read the same (merge.h `reuse`).
+        const char *reuse = std::getenv("REUSE");
+        if (!mm::vfs::merge(argc > 4 ? argv[4] : "/app0/Data", g_mirror, argv[2], {}, reuse ? reuse : "", "host"))
+            return std::puts("nothing merged"), 0;
         std::printf("merge in %.1f s\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
         return check(argv[2]) != 0;
     } catch (const std::exception &e) {
