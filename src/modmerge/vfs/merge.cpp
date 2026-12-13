@@ -1823,19 +1823,30 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     "of the %zu chunks it lists of the game's (%zu PS4 TOCs or bundles unreadable), read in %.1f s", mod.name.c_str(),
                     rel.c_str(), base_ebx.size(), ebx_names.size(), base_res.size(), res_names.size(),
                     base_chunks.size() + base_toc.size(), want_chunks.size(), taken.unread, secs());
+            // What the PS4 game has not goes to <out>/not_on_ps4/<map>.txt in one write: a log line each (about 2150
+            // per map, 1932 of them the same ANT definitions) cost about 19 s per map (orbiskate.log 2026-12-13).
+            std::string missing;
+            std::size_t missing_ebx = 0, missing_res = 0, missing_chunks = 0;
             for (auto [key, name] : ebx_names)
-                if (base_of(base_ebx, name) == base_ebx.end())
-                    mm::log("OrbiSkate: modmerge: %s: not on PS4: EBX %s", mod.name.c_str(), name.c_str());
+                if (base_of(base_ebx, name) == base_ebx.end()) missing += "EBX " + name + "\n", ++missing_ebx;
             for (auto [key, r] : res_names) // a PC depot the map phase swaps for its PS4 one (depot_prefix) is not lost
                 if (base_of(base_res, r.first) == base_res.end() &&
-                    !(r.second == shaderBlockDepotType && taken.depots.contains(depot_prefix(gen4b_name(r.first)))))
-                    mm::log("OrbiSkate: modmerge: %s: not on PS4: resource %s (type %08X)", mod.name.c_str(), r.first.c_str(),
-                            static_cast<unsigned>(r.second));
-            // ponytail: chunk guids only (no name in a bundle), 200 per map at most; raise it if a map misses more.
-            std::size_t missing_chunks = 0;
+                    !(r.second == shaderBlockDepotType && taken.depots.contains(depot_prefix(gen4b_name(r.first))))) {
+                    char type[24];
+                    std::snprintf(type, sizeof type, " (type %08X)\n", static_cast<unsigned>(r.second));
+                    missing += "resource " + r.first + type, ++missing_res;
+                }
             for (const auto &g : want_chunks)
-                if (!base_chunks.contains(g) && !base_toc.contains(g) && missing_chunks++ < 200)
-                    mm::log("OrbiSkate: modmerge: %s: not on PS4: chunk %s", mod.name.c_str(), g.string().c_str());
+                if (!base_chunks.contains(g) && !base_toc.contains(g)) missing += "chunk " + g.string() + "\n", ++missing_chunks;
+            const auto missing_file = out + "/not_on_ps4/" + stem.substr(stem.rfind('/') + 1) + ".txt";
+            try {
+                make_dirs(out + "/not_on_ps4");
+                write_file(missing_file, {reinterpret_cast<const std::byte *>(missing.data()), missing.size()});
+            } catch (const std::exception &e) {
+                mm::log("OrbiSkate: modmerge: %s: %.160s", mod.name.c_str(), e.what());
+            }
+            mm::log("OrbiSkate: modmerge: %s: not on PS4: %zu EBX, %zu resources, %zu chunks, listed in %s", mod.name.c_str(),
+                    missing_ebx, missing_res, missing_chunks, missing_file.c_str());
             want_ebx.clear(), want_res.clear(), want_chunks.clear();
             ebx_names.clear(), res_names.clear();
             log_heap("after the game's files of the map", toc_bytes);
