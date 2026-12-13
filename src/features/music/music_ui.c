@@ -516,10 +516,15 @@ static int publish_catalog(uint64_t manager, const Catalog *c, publish_list_fn s
     Shared *items = calloc(total ? total : 1, sizeof(Shared));
     uint8_t *wire = malloc(wire_cap);
     int ok = items && wire;
-    for (int p = 0; ok && p < c->playlist_count; p++, built++) {
+    // Published in screen order: the local files' playlist, the mods' (before the game's, as ReSkate), then the rest.
+    for (int rank = 0; rank < 3; rank++)
+    for (int p = 0; ok && p < c->playlist_count; p++) {
+        const char *id = c->playlists[p].id;
+        if ((p == 0 && !strcmp(id, RS_LOCAL_PLAYLIST) ? 0 : !strncmp(id, "mod:", 4) ? 1 : 2) != rank)
+            continue;
         Buf b = {wire, 0, wire_cap, 1};
         size_t len = playlist_wire(&b, c, p);
-        ok = len && make_dto(1, wire, len, &items[built]);
+        ok = len && make_dto(1, wire, len, &items[built++]);
         if (!ok)
             rs_log("OrbiSkate: music_ui: playlist '%s' not built (wire %zu byte(s))", c->playlists[p].id, len);
     }
