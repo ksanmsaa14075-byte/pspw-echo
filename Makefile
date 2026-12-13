@@ -44,7 +44,7 @@ MM_SRC   := $(wildcard src/modmerge/*.cpp src/modmerge/resource/*.cpp src/modmer
 OBJS     += $(patsubst src/%.cpp,$(OBJDIR)/%.o,$(MM_SRC))
 # The readers of a mod's own files (music playlists, Luau plugins): C++ with the merge's runtime (MMFLAGS).
 # plugins/: the host and the API modules the host test also builds (PLUGIN_HOST), then api_game (the game, console only).
-PLUGIN_HOST := plugins/plugins plugins/api_stubs plugins/api_data
+PLUGIN_HOST := plugins/plugins plugins/api_stubs plugins/api_data plugins/api_menu
 FEAT_MM  := $(patsubst %,$(OBJDIR)/features/%.o,mods/enabled music/mod_music $(PLUGIN_HOST) plugins/api_game plugins/api_camera plugins/api_hud plugins/api_audio)
 OBJS     += $(FEAT_MM)
 # reskate.audio's WAVE decoder, ReSkate's own (Extension/Plugins/plugin_wave.cpp), built from the submodule.

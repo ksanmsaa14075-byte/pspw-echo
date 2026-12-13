@@ -77,6 +77,7 @@ int scePthreadCreate(void **thread, void **, void *(*fn)(void *), void *arg, con
 int scePthreadJoin(void *thread, void **ret) { return pthread_join(reinterpret_cast<pthread_t>(thread), ret); }
 void plugins_tick(void);
 }
+#include "features/plugins/plugins.h"
 
 static void put(const std::string &path, const std::string &text) {
     fs::create_directories(fs::path(path).parent_path());
@@ -89,7 +90,7 @@ int main() {
     fs::remove_all(RS_PLUGIN_DATA);
     fs::remove(RS_VARIANTS_FILE);
     put(m + "/mods.json", R"({"schema":1,"mods":[{"name":"Good","enabled":true},{"name":"Hang"},{"name":"Bad"},{"name":"Off","enabled":false},{"name":"Typo"},{"name":"Decks"},{"name":"Skins"},{"name":"Loud"}]})");
-    put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay","storage","files"]})");
+    put(m + "/Good/reskate-plugin.json", R"({"api":1,"entry":"plugin/main.lua","permissions":["console","overlay","storage","files","menu"]})");
     put(m + "/Good/plugin/util/greet.luau", "return { hello = function(n) return 'hello ' .. n end }");
     put(m + "/Good/plugin/main.lua", R"lua(
 local greet = require("util/greet")
@@ -132,6 +133,14 @@ assert(none == nil and why == "not found")
 assert(not pcall(reskate.files.read, "../escape") and not pcall(reskate.files.read, "x:y"))
 reskate.on("level_loaded", function(name) reskate.log("in " .. name .. " " .. reskate.level.current().name) end)
 reskate.on("level_unloading", function(name) reskate.log("leaving " .. name) end)
+local on = false
+reskate.menu.page("Good page", function(ui)
+    ui:card("CARD", "sub")
+    on = ui:toggle("on", "Switch", on, "help")
+    if ui:button("go", "Go") then reskate.log("pressed, on " .. tostring(on)) end
+    assert(ui:slider("s", "Slider", 3, 0, 5) == 3 and ui:tabs("t", {"a", "b"}) == 1)
+end)
+assert(not pcall(reskate.menu.page, "Again", function() end))
 )lua");
     put(m + "/Hang/reskate-plugin.json", R"({"api":1,"entry":"main.luau"})");
     put(m + "/Hang/main.luau", "reskate.on('tick', function() while true do end end)");
@@ -165,7 +174,21 @@ reskate.log("variants ok")
         g_level = i == 2 ? "Levels/Park" : i == 3 ? "Levels/Other" : "";
         plugins_tick();
     }
+    // The page: asked, built on the next tick; a toggle switched and a button pressed there reach the run after.
+    int plugin[4];
+    char titles[4][32];
+    assert(plugins_pages(plugin, titles, 4) == 1 && !std::strcmp(titles[0], "Good page"));
+    RsPageWidget w[RS_PAGE_WIDGETS];
+    assert(plugins_page(plugin[0], w, RS_PAGE_WIDGETS) == -1);
+    plugins_tick();
+    assert(plugins_page(plugin[0], w, RS_PAGE_WIDGETS) == 3 && w[0].kind == RS_PW_CARD && !std::strcmp(w[0].help, "sub"));
+    assert(w[1].kind == RS_PW_TOGGLE && !w[1].on && !std::strcmp(w[1].id, "on") && w[2].kind == RS_PW_BUTTON);
+    plugins_page_act("on", 1);
+    plugins_page_act("go", 1);
+    plugins_tick();
+    assert(plugins_page(plugin[0], w, RS_PAGE_WIDGETS) == 3 && w[1].on);
     const auto has = [](const char *s) { return g_log.find(s) != std::string::npos; };
+    assert(has("plugin Good: pressed, on true") && has("plugin Good: warn: ui:slider is not shown on OrbiSkate (PS4) yet"));
     assert(has("plugin Good: hello Good\t1\ttick"));
     assert(has("plugin Good: on load"));
     assert(has("plugin Good: warn: the draw event is not in OrbiSkate yet"));

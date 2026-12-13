@@ -30,6 +30,7 @@ extern "C" {
 #include "features/multiplayer/voice.h"
 #include "features/music/music.h"
 #include "features/mods/live.h"
+#include "features/plugins/plugins.h"
 #include "features/multiplayer/remote_collision.h"
 #include "features/skater/first_person.h"
 #include "features/skater/skater_api.h"
@@ -2542,6 +2543,52 @@ static void draw_addons_page(void) {
 
 // The launcher's mod manager in game (features/mods/live.h): the mods in /data/OrbiSkate/mods/ in mods.json's order, the
 // catalog it installs from, and the live merge. Disk and network run on the mods' own threads; the page keeps copies.
+// A plugin's page (reskate.menu.page): its widgets as its function last made them, the ones before its first card in a
+// card of the page's title. A toggle switched or a button pressed goes back to the plugin's next run.
+static void draw_plugin_page(int plugin, const char *title) {
+    static RsPageWidget w[RS_PAGE_WIDGETS]; // ~40 KB: not on the overlay thread's stack; s_hint points into it
+    const int count = plugins_page(plugin, w, RS_PAGE_WIDGETS);
+    ImGui::PushID(plugin);
+    bool open = false;
+    for (int i = 0; i < count; i++) {
+        const RsPageWidget &x = w[i];
+        if (open && x.kind == RS_PW_CARD)
+            end_card();
+        if (x.kind == RS_PW_CARD || !open)
+            begin_card(x.kind == RS_PW_CARD ? x.text : title, x.kind == RS_PW_CARD ? x.help : nullptr), open = true;
+        ImGui::PushID(i);
+        switch (x.kind) {
+        case RS_PW_HEADING: heading(x.text); break;
+        case RS_PW_LABEL:
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(x.text);
+            ImGui::PopTextWrapPos();
+            break;
+        case RS_PW_SEPARATOR: ImGui::Separator(); break;
+        case RS_PW_NOTE: note(x.text); break;
+        case RS_PW_WARN: warn(x.text); break;
+        case RS_PW_INFO: info_row(x.text, x.help); break;
+        case RS_PW_TOGGLE: {
+            bool on = x.on;
+            if (toggle_row(x.text, x.help, on))
+                plugins_page_act(x.id, on);
+            break;
+        }
+        case RS_PW_BUTTON:
+            if (primary_button(x.text))
+                plugins_page_act(x.id, 1);
+            break;
+        }
+        ImGui::PopID();
+    }
+    if (!open) {
+        begin_card(title, nullptr);
+        note(count < 0 ? "Building the page..." : "The page is empty.");
+    }
+    end_card();
+    ImGui::PopID();
+}
+
 static void draw_mods_page(void) {
     static ModsRow rows[64];
     static int row_count = -1, row_sel;
@@ -2560,8 +2607,8 @@ static void draw_mods_page(void) {
     char message[200];
     mods_message(message, sizeof(message));
 
-    static const char *const k_tabs[] = {"INSTALLED", "GET MODS"};
-    const int tab = category_tabs(k_tabs, 2);
+    static const char *const k_tabs[] = {"INSTALLED", "GET MODS", "PLUGINS"};
+    const int tab = category_tabs(k_tabs, 3);
     if (tab == 0) {
         begin_card("INSTALLED MODS", "Top of the list wins when two mods change the same file");
         if (row_count <= 0)
@@ -2678,6 +2725,28 @@ static void draw_mods_page(void) {
             }
         }
         end_card();
+    }
+    if (tab == 2) {
+        static int shown = -1;
+        int plugin[16], at = -1;
+        char titles[16][32];
+        const int pages = plugins_pages(plugin, titles, 16);
+        begin_card("PLUGIN PAGES", "Settings of the running Luau plugins");
+        if (!pages)
+            note("No running plugin has a page.");
+        for (int i = 0; i < pages; i++) {
+            char id[16];
+            snprintf(id, sizeof(id), "##page-%d", i);
+            if (list_row(id, titles[i], "", plugin[i] == shown, true))
+                shown = plugin[i];
+            if (plugin[i] == shown)
+                at = i;
+        }
+        end_card();
+        if (at < 0 && pages)
+            shown = plugin[0], at = 0;
+        if (at >= 0)
+            draw_plugin_page(shown, titles[at]);
     }
     end_tabs();
 }

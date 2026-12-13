@@ -604,6 +604,7 @@ void install(Plugin &p, lua_State *L) {
     add_functions(L, "time", {{"now", api_now}, {"after", api_after}, {"every", api_every}, {"cancel", api_cancel}});
     add_functions(L, "level", {{"current", api_level}});
     install_data(L);
+    install_menu(p, L);
     install_game(p, L);
     install_audio(L);
     lock(L, 2);
@@ -751,6 +752,7 @@ extern "C" void plugins_tick(void) {
             if (p->running) tick(*p, dt);
             if (save) save_storage(*p);
         }
+        menu_tick(g_plugins);
         close_stopped();
     } catch (const std::exception &e) {
         rs_log("OrbiSkate: plugins: %.200s, plugins stopped", e.what());

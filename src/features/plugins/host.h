@@ -7,6 +7,7 @@
 #include "rapidjson/document.h"
 #include <initializer_list>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -49,6 +50,8 @@ struct Plugin {
     int file_calls = 0;
     std::map<std::string, std::vector<double>> recent; // api_game.cpp: when each limited call was made, by kind
     std::map<std::string, int> commands;          // api_game.cpp: reskate.console.command's names, their function
+    int page = 0, ui = 0;                         // api_menu.cpp: reskate.menu.page's function, the `ui` table it gets
+    std::string page_title;
 };
 
 double now_ms();
@@ -93,6 +96,8 @@ int open_table(lua_State *L, const std::string &table); // reskate[table] pushed
 // then what OrbiSkate has, which replaces it.
 void install_stubs(lua_State *L);
 void install_data(lua_State *L);            // api_data.cpp: json, hash, storage, package, files
+void install_menu(Plugin &p, lua_State *L); // api_menu.cpp: menu.page and its `ui` table
+void menu_tick(const std::vector<std::unique_ptr<Plugin>> &plugins); // api_menu.cpp: the page the menu shows, run
 void install_game(Plugin &p, lua_State *L); // api_game.cpp: what needs the game (the host test has its own)
 void install_camera(lua_State *L);          // api_camera.cpp: reskate.camera, from install_game
 void camera_tick();                         // api_camera.cpp: from game_tick
