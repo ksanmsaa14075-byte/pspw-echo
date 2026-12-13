@@ -319,6 +319,7 @@ void mm::progress(const std::string &what, std::size_t index, std::size_t total)
     if (!g_notify || !g_notified.insert(what).second) return;
     if (what == "the patch") std::snprintf(text, sizeof text, "Writing the mod patch");
     else if (what == "the game index") std::snprintf(text, sizeof text, "Custom maps\nIndexing the game's files (once)");
+    else if (what == "maps kept") std::snprintf(text, sizeof text, "Custom maps\n%zu of %zu kept from the last merge", index, total);
     else if (what.rfind("map:", 0) == 0)
         std::snprintf(text, sizeof text, "Building custom map %zu/%zu\n%.70s", index, total, display_name(what.substr(4)).c_str());
     else if (total) std::snprintf(text, sizeof text, "Merging mod %zu/%zu\n%.75s", index, total, display_name(what).c_str());

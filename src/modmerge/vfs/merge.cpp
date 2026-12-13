@@ -1457,9 +1457,10 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
     mm::log("OrbiSkate: modmerge: left out: %zu bundles the PS4 game does not have; %zu EBX added to the PS4 bundles",
             total.added_bundles, added.size());
 
-    // The game's own copy of each EBX a target borrows: the first PS4 bundle of the superbundle that lists it.
-    // ponytail: a name the PS4 game has not (a PC-only file) reads every manifest of the superbundle; index the game's
-    // EBX names once if the merge grows slow.
+    // The game's own copy of each EBX a target borrows: the first PS4 bundle of the superbundle that lists it. Which
+    // bundle that is comes from <mods>/gameebx/<sha1 of the TOC>.bin, every EBX name of the superbundle with its first
+    // bundle, read once: most names the mods list are PC-only, and missing them read every manifest of the superbundle
+    // at each merge (bam_levelroot 18 s, items 18 s, 2026-12-13).
     std::map<std::string, std::map<std::size_t, std::pair<fb::BundleAsset, fb::BundleFileInfo>>> donors;
     for (const auto &[rel, bundles] : targets) {
         std::set<std::size_t> wanted;
@@ -1467,19 +1468,55 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
         if (wanted.empty()) continue;
         auto &found = donors[rel];
         const auto doc = fb::read_toc(toc_bytes[rel]);
-        for (std::size_t i = 0; i < doc.bundles.size() && found.size() < wanted.size(); ++i) {
-            try {
-                const auto region = fb::read_bundle_region(doc.bundles[i].region);
-                const auto manifest = region_manifest(region, base);
-                check_files(region, manifest);
-                const auto at = first_file(region);
-                for (std::size_t k = 0; k < manifest.ebx.size(); ++k) {
-                    const auto h = std::hash<std::string>{}(lower(manifest.ebx[k].name));
-                    if (wanted.contains(h) && !found.contains(h)) found.emplace(h, std::pair{manifest.ebx[k], region.files[at + k]});
+        // Bundle i's EBX, with their files; throws when it does not read.
+        const auto each_ebx = [&](std::size_t i, const auto &fn) {
+            const auto region = fb::read_bundle_region(doc.bundles[i].region);
+            const auto manifest = region_manifest(region, base);
+            check_files(region, manifest);
+            for (std::size_t k = 0; k < manifest.ebx.size(); ++k) fn(manifest.ebx[k], region.files[first_file(region) + k]);
+        };
+        struct Rec {
+            std::uint64_t key, bundle;
+        };
+        const std::uint64_t tag = gix::name_key("OrbiSkate game EBX 1"); // the name hash, and this record
+        const auto path = mods + "/gameebx/" + sha1_hex(toc_bytes[rel]) + ".bin";
+        std::vector<Rec> index;
+        if (file_exists(path)) {
+            const auto raw = read_file(path);
+            if (raw.size() >= sizeof(Rec) && raw.size() % sizeof(Rec) == 0) {
+                index.resize(raw.size() / sizeof(Rec));
+                std::memcpy(index.data(), raw.data(), raw.size());
+            }
+            if (index.empty() || index[0].key != tag || index[0].bundle != index.size() - 1) index.clear();
+            else index.erase(index.begin());
+        }
+        if (index.empty()) {
+            for (std::size_t i = 0; i < doc.bundles.size(); ++i) try {
+                    each_ebx(i, [&](const fb::BundleAsset &a, const fb::BundleFileInfo &) { index.push_back({gix::name_key(a.name), i}); });
+                } catch (const std::exception &) {
                 }
+            std::stable_sort(index.begin(), index.end(), [](const Rec &a, const Rec &b) { return a.key < b.key; });
+            index.erase(std::unique(index.begin(), index.end(), [](const Rec &a, const Rec &b) { return a.key == b.key; }), index.end());
+            index.insert(index.begin(), Rec{tag, index.size()});
+            make_dirs(mods + "/gameebx");
+            write_file(path + ".tmp", std::span{reinterpret_cast<const std::byte *>(index.data()), index.size() * sizeof(Rec)});
+            if (!mm::rename_file(path + ".tmp", path)) mm::log("OrbiSkate: modmerge: %s: its EBX index not kept", rel.c_str());
+            index.erase(index.begin());
+            mm::log("OrbiSkate: modmerge: %s: EBX index of its %zu bundles written (%zu names)", rel.c_str(), doc.bundles.size(),
+                    index.size());
+        }
+        std::set<std::uint64_t> from;
+        for (const auto h : wanted) {
+            const auto r = std::lower_bound(index.begin(), index.end(), h, [](const Rec &a, std::uint64_t k) { return a.key < k; });
+            if (r != index.end() && r->key == h) from.insert(r->bundle);
+        }
+        for (const auto i : from) try {
+                each_ebx(i, [&](const fb::BundleAsset &a, const fb::BundleFileInfo &f) {
+                    const auto h = gix::name_key(a.name);
+                    if (wanted.contains(h) && !found.contains(h)) found.emplace(h, std::pair{a, f});
+                });
             } catch (const std::exception &) {
             }
-        }
         mm::log("OrbiSkate: modmerge: %s: %zu of the %zu game EBX the mods list in bundles that lack them found in other "
                 "PS4 bundles", rel.c_str(), found.size(), wanted.size());
     }
@@ -1964,6 +2001,7 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     rel.c_str(), e.what());
         }
     }
+    if (!reused.empty()) mm::progress("maps kept", reused.size(), fresh.size());
     for (std::size_t i = 0; i < fresh.size(); ++i) {
         if (reused.contains(i)) continue;
         // One scan of the game's superbundles per map: a single scan for all of them held what every map takes of
