@@ -1848,6 +1848,13 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             // (Skate3Improved: 39817 TOC chunks, 593 s on the console after its bundles, 2026-11-23).
             std::map<fb::Guid, std::pair<fb::BundleFileInfo, fb::BundleFileInfo>> shared;
             std::size_t reused = 0;
+            // A bundle chunk another of its bundles already wrote, by what it is made from (a whole texture: its guid; else
+            // its source and logicalOffset): that copy, its manifest entry, and whether it is whole. Each is made and
+            // written once (Republique: 7.0 of its 8.0 GiB were the same whole textures again, one per bundle, 2026-12-13).
+            using CopyKey = std::tuple<fb::Guid, fb::CasIdentifier, std::uint32_t, std::uint32_t, std::uint32_t>;
+            struct Copy { fb::BundleFileInfo file; fb::BundleAsset asset; bool whole; };
+            std::map<CopyKey, Copy> copies;
+            std::size_t again = 0;
             std::set<std::size_t> defs_out; // the ANT definitions its bundles list, by name key
             for (const auto &b : toc.bundles) {
                 std::size_t pc_defs = 0; // the PC ANT definitions this bundle lists that the PS4 game has not
@@ -2064,15 +2071,50 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                     throw std::runtime_error("bundle " + b.name + " has chunks and no chunkMetadata");
                 std::set<fb::Guid> have;
                 const auto chunk_file = [&](std::size_t k) -> const fb::BundleFileInfo & { return region.files[at + ne + nr + k]; };
+                const auto copy_key = [&](std::size_t k) {
+                    const auto &a = manifest.chunks[k];
+                    if (whole.contains({m, a.guid})) return CopyKey{a.guid, {}, 0, 0, 0};
+                    const auto &f = chunk_file(k);
+                    return CopyKey{a.guid, f.location, f.offset, f.size, a.logicalOffset};
+                };
+                // The chunks not made here: an earlier bundle, or an earlier entry of this one, makes the same.
+                std::vector<char> copied(manifest.chunks.size());
+                {
+                    std::set<CopyKey> here;
+                    for (std::size_t k = 0; k < copied.size(); ++k)
+                        if (chunk_file(k).location.patch) {
+                            const auto key = copy_key(k);
+                            copied[k] = copies.contains(key) || !here.insert(key).second;
+                        }
+                }
+                const auto first_mip_zero = [](ndb::Node &entry) {
+                    auto *e = entry.field("meta");
+                    if (auto *mip = e ? e->field("firstMip") : nullptr) mip->owned.assign(4, 0);
+                };
                 in_order(
                     manifest.chunks.size(),
-                    [&](std::size_t k) { return chunk_file(k).location.patch ? bundle_chunk_cost(m, manifest.chunks[k], chunk_file(k)) : 0; },
+                    [&](std::size_t k) {
+                        return chunk_file(k).location.patch && !copied[k] ? bundle_chunk_cost(m, manifest.chunks[k], chunk_file(k)) : 0;
+                    },
                     [&](std::size_t k, Made &out) {
-                        if (chunk_file(k).location.patch) make_chunk({m, manifest.chunks[k], chunk_file(k), k, {}}, false, out);
+                        if (chunk_file(k).location.patch && !copied[k])
+                            make_chunk({m, manifest.chunks[k], chunk_file(k), k, {}}, false, out);
                     },
                     [&](std::size_t k, Made &made) {
                         const auto &file = chunk_file(k);
                         const auto &g = manifest.chunks[k].guid;
+                        if (file.location.patch && copied[k]) {
+                            const auto c = copies.find(copy_key(k));
+                            if (c == copies.end()) return; // its first copy was left out, logged there
+                            auto entry = std::move(meta.children[k]);
+                            if (c->second.whole) first_mip_zero(entry);
+                            C.push_back(c->second.file);
+                            out_manifest.chunks.push_back(c->second.asset);
+                            out_meta.children.push_back(std::move(entry));
+                            have.insert(g);
+                            ++mine.chunks, ++again;
+                            return;
+                        }
                         if (file.location.patch) {
                             try {
                                 const Pick p{m, manifest.chunks[k], file, k, {}};
@@ -2084,10 +2126,8 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
                                     shared.emplace(g, std::pair{fb::BundleFileInfo{w.location, w.offset, w.size}, C.back()});
                                 } else if (p.asset.logicalOffset == 0)
                                     shared.emplace(g, std::pair{file, C.back()});
-                                if (made.whole) {
-                                    auto *e = entry.field("meta");
-                                    if (auto *mip = e ? e->field("firstMip") : nullptr) mip->owned.assign(4, 0);
-                                }
+                                if (made.whole) first_mip_zero(entry);
+                                copies.emplace(copy_key(k), Copy{C.back(), asset, made.whole});
                                 out_manifest.chunks.push_back(std::move(asset));
                                 out_meta.children.push_back(std::move(entry));
                                 have.insert(g);
@@ -2198,9 +2238,9 @@ bool merge(const std::string &data, const std::string &mods, const std::string &
             added.insert(own_guids.begin(), own_guids.end());
             registered.emplace_back(sb, install_chunk_of(mod.layout.root, stem));
             mm::log("OrbiSkate: modmerge: mod %s: new superbundle %s: %zu bundles; its own %zu EBX, %zu resources, %zu chunks "
-                    "and %zu TOC chunks (%zu of them its bundle chunks'); the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
+                    "(%zu of them another bundle's copy) and %zu TOC chunks (%zu of them its bundle chunks'); the game's %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; left out (not on "
                     "PS4): %zu EBX, %zu resources, %zu chunks and %zu TOC chunks; done at %.1f s", mod.name.c_str(), sb.c_str(),
-                    mine.bundles, mine.ebx, mine.resources, mine.chunks, mine.toc_chunks, reused, theirs.ebx, theirs.resources,
+                    mine.bundles, mine.ebx, mine.resources, mine.chunks, again, mine.toc_chunks, reused, theirs.ebx, theirs.resources,
                     theirs.chunks, theirs.toc_chunks, lost.ebx, lost.resources, lost.chunks, lost.toc_chunks, secs());
         } catch (const NeedsRestart &) {
             throw;
