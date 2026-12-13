@@ -103,6 +103,9 @@ static struct {
     // Entity-slot high (features/world/pool_usage.c): logs how full the game's 131,072 EntityBus slots get per level (the
     // Skate3Improved crash). Observe-only, one snapshot read per tick.
     {"pool_usage", 1},
+    // Load-time reads (features/mods/io_profile.c): MB read from the game's package and from /data while a level loads,
+    // and the most-read files. Observe-only, an fstat per read request.
+    {"io_profile", 1},
     {"speed_hud_imperial", 0}, // the speed HUD in mph and ft instead of km/h and m
     {"speed_hud", 0}, // speed, air time and height in the top-left corner, menu closed (SANDBOX > MAP & HUD)
     {"perf_hud", 0}, // client update and frame timing in the top-left corner, menu closed (SETTINGS > PERFORMANCE)

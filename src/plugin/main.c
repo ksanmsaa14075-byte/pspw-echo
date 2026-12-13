@@ -30,6 +30,7 @@
 #include "features/music/music.h"
 #include "features/render/chunk_guid_guard.h"
 #include "features/world/pool_usage.h"
+#include "features/mods/io_profile.h"
 #include "features/render/rc2_null_guard.h"
 #include "features/render/rc2_stream_guard.h"
 #include "features/render/resource_lookup_probe.h"
@@ -151,6 +152,7 @@ static int32_t do_plugin_init(void) {
     hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
     hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
     hook_mods_layer_prefix();   // Patch layer in /mods/patch/ (mods_layer)
+    hook_io_profile();          // observe-only: what each level load reads, game package vs /data (io_profile)
     hook_morph_pool();          // morph_pool: before the engine init builds the DingoMorph heaps
     hook_mods_layer_trace();    // observe-only: the game's file-exists tests under /LCU (mods_layer)
     hook_export_trace();        // observe-only: the files a replay export opens, writes, unlinks (trace_export)

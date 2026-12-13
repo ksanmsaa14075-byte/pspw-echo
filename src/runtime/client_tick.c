@@ -15,6 +15,7 @@
 #include "features/skater/skater_api.h"
 #include "features/world/time_of_day.h"
 #include "features/world/pool_usage.h"
+#include "features/mods/io_profile.h"
 
 volatile uint64_t g_client; // set by the client_tick hook (game thread), read by the watcher
 volatile int g_world_ready;
@@ -109,6 +110,7 @@ static void on_client_tick(uint64_t client) {
     nametags_tick(client); // after the camera code: the view it projects with is final
     time_of_day_tick();
     pool_usage_tick();
+    io_profile_tick();
     music_ui_tick();
     plugins_tick();
     park_rotation_tick();
