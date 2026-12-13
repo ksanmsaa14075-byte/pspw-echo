@@ -95,6 +95,7 @@
 #include "features/skater/first_person.h"
 #include "features/skater/noclip.h"
 #include "features/skater/no_bail.h"
+#include "features/skater/physics_steps.h"
 #include "features/skater/skater_api.h"
 #include "features/skater/score_hud.h"
 #include "features/skater/speed_hud.h"

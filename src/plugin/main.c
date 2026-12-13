@@ -145,6 +145,7 @@ static int32_t do_plugin_init(void) {
     hook_load_screen_exit();    // observe-only, probe_load_screen_exit
     hook_noclip();              // noclip_hooks
     hook_no_bail();             // no_bail_hooks
+    hook_physics_steps();       // physics_steps_hooks: plugins' physics_step
     hook_trick_feed();          // trick_feed_hooks
     hook_time_of_day();         // time_of_day_hooks
     hook_pool_usage();          // observe-only: EntityBus snapshots, for the entity-slot high (pool_usage)

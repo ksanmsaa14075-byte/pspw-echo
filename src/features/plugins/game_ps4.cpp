@@ -13,6 +13,7 @@
 #include "Extension/Plugins/plugin_game.h"
 #include "Extension/Plugins/plugin_wave.h"
 #include "Extension/Skater/motor_synth.h"
+#include "Engine/Game/Skater/skater_body.h"
 extern "C" {
 #include "core/config.h"
 #include "features/multiplayer/spectate.h"
@@ -23,6 +24,7 @@ extern "C" {
 #include "features/profile/hub.h"
 #include "features/skater/freecam.h"
 #include "features/skater/hud_corner.h"
+#include "features/skater/physics_steps.h"
 #include "features/skater/score_hud.h"
 #include "features/skater/skater_api.h"
 #include "features/world/time_of_day.h"
@@ -44,6 +46,7 @@ int scePthreadYield(void);
 #include <set>
 
 namespace dp = dingosdk::plugins;
+static_assert(RS_STEP_BODIES == dingosdk::skater_body::count);
 
 namespace {
 // --- sounds (plugin_sound.cpp) ---------------------------------------------------------------------------------------
@@ -209,6 +212,26 @@ public:
     std::optional<std::uint32_t> physics_state() override {
         const auto state = rs_skater_physics_state();
         return state ? std::optional<std::uint32_t>(state) : std::nullopt;
+    }
+    // The skeleton response hook's steps (features/skater/physics_steps.c), as RealGame::take_physics_steps: touching bodies only.
+    std::vector<dp::PhysicsStep> take_physics_steps() override {
+        static RsPhysicsStep steps[64];
+        std::vector<dp::PhysicsStep> out;
+        const std::size_t n = rs_physics_steps_take(steps, std::size(steps));
+        for (std::size_t k = 0; k < n; ++k) {
+            const auto &s = steps[k];
+            dp::PhysicsStep step{s.at, s.seconds, s.wipeout != 0, s.airborne != 0};
+            if (s.has_ragdoll) step.ragdoll = s.ragdoll != 0;
+            if (s.has_velocity) step.velocity = dp::Vec3{s.velocity[0], s.velocity[1], s.velocity[2]}, step.spin = s.spin;
+            if (s.has_state) step.state = s.state;
+            for (std::size_t i = 1; i < dingosdk::skater_body::count; ++i) {
+                const auto &b = s.bodies[i];
+                if (b.touching)
+                    step.bodies.push_back({dingosdk::skater_body::names[i], b.impact, b.slide, b.board != 0, b.vehicle != 0, b.world != 0});
+            }
+            out.push_back(std::move(step));
+        }
+        return out;
     }
     // ReSkate's three boosts are OrbiSkate's boosts of the skater off the board, at the SKATER page's strengths.
     std::string control(std::string_view action) override {

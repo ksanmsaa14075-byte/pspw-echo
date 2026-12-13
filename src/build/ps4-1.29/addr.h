@@ -271,6 +271,9 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     // Tail of the inlined skater_motion `(rig)`: every off-board substate writes the target at rig+0x4720 then calls it (IDA sub_8654750,
     // 10 callers); noclip rewrites the target translation there, as ReSkate's skater_motion hook (notes/re/skater_noclip.md, 2026-10-27).
     {"skater_motion_apply", 0x8254750ull, 32, {0x48, 0x8b, 0x07, 0xc5, 0xf8, 0x10, 0x87, 0x50, 0x47, 0x00, 0x00, 0xc5, 0xf8, 0x5c, 0x87, 0x70, 0x58, 0x00, 0x00, 0xc5, 0xe8, 0x57, 0xd2, 0xc5, 0xc0, 0x57, 0xff, 0xc4, 0xe2, 0x79, 0x18, 0x88}},
+    // Skeleton response `(rig, bool wipeout, float dt)` the skater core step tail-jumps to after the rig's contacts (IDA rs_bail_skeleton
+    // 0x8650520, PC no_bail bail_skeleton_contract 0x4777eb0); plugins' physics_step (notes/re/skater_body_contacts.md), read 2026-12-13.
+    {"bail_skeleton", 0x8250520ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x53, 0x48, 0x81, 0xec, 0x88, 0x01, 0x00, 0x00, 0x4c, 0x8b, 0x35, 0xf9, 0x54, 0xbf, 0x03, 0x48, 0x89, 0xfb, 0x85, 0xf6, 0x49, 0x8b, 0x06, 0x48}},
     // Physics state selector `uint32(selector, current)` (notes/re/skater_no_bail.md), bytes read from the IDA database 2026-10-21.
     {"choose_physics_state", 0x82d40a0ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0xc8, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x75, 0x19, 0xb7, 0x03, 0x89, 0xf2, 0x48, 0x8b, 0x00}},
     // Game import stub of sceVideoOutRegisterBuffers (`jmp [rip+rel32]`, notes/re/overlay_00_plan.md); bytes read from the IDA database 2026-10-21.
@@ -959,6 +962,31 @@ static const __attribute__((unused)) uint8_t ADDR_REQUEST_BASELINE_CODE_BYTES[13
 #define ADDR_BOARD_BODY_COUNT 9
 #define ADDR_BODY_HEIGHT 0x54
 #define ADDR_BODY_TRANSFORM 0x20                      // rows right, up, forward, position (skater_noclip.md; Revert Boost reads the forward row)
+// Plugins' physics_step (notes/re/skater_body_contacts.md, 2026-12-13): the rig's contact struct [[rig+0x2f10]+0x1040] that
+// rs_rig_process_contacts (IDA 0x864d610) fills each step, 24 records of 0x70 at +0x5e0, same layout as PC (ReSkate skater_body.h).
+#define ADDR_CONTACTS 0x1040                          // rig physics -> contact struct
+#define ADDR_CONTACT_TOUCHING 0x340                   // byte per body
+#define ADDR_CONTACT_RECORDS 0x5e0
+#define ADDR_CONTACT_RECORD_SIZE 0x70
+#define ADDR_CONTACT_PEAK 0x50                        // float, ordinary contacts
+#define ADDR_CONTACT_TRACKED_PEAK 0x54                // float, near a tracked point
+#define ADDR_CONTACT_SLIDE 0x20                       // float[4]
+#define ADDR_CONTACT_TRACKED 0x10                     // from an ordinary field to its tracked one
+#define ADDR_CONTACT_HIT_VEHICLE 0x60                 // bytes
+#define ADDR_CONTACT_HIT_KIND_11 0x61
+#define ADDR_CONTACT_HIT_KIND_5 0x62
+#define ADDR_CONTACT_HIT_WORLD 0x63
+#define ADDR_CONTACT_HIT_BOARD 0x64
+#define ADDR_CTX_PHYSICS_STATE 0x1404                 // u32 (PC 0x1414), read by rs_skater_core_step at IDA 0x86314da
+#define ADDR_PHYSICS_STATE_OFFBOARD 504
+// Core vtable slot +0xb0 (IDA 0xc793b0) returns [core+0x3b8], the trick state; its +0x78 the offboard flags the three ragdoll
+// substates raise (IDA 0x8684b30, 0x86809e0, 0x8685da0: word [+0x18c] = 1) and in the air copied at +0x180 (as PC).
+#define ADDR_CORE_TRICK_STATE 0x3b8
+#define ADDR_TRICK_OFFBOARD_FLAGS 0x78
+#define ADDR_OFFBOARD_FLAG_RAGDOLL 0x18c
+#define ADDR_OFFBOARD_FLAG_AIR 0x180
+#define ADDR_RIG_PELVIS_BODY 23
+#define ADDR_BODY_SPIN 0x90                           // float[3], flag 0x20 (IDA 0x8623890 zeroes +0x70 and +0x90, or [+0x60], 0x28)
 // Motion target apply (site skater_motion_apply, notes/re/skater_noclip.md 2026-10-27): rig+0x4760..0x479f the inverse rows the substate
 // writes with the target (translation row +0x4790 = -(t.x*row0 + t.y*row1 + t.z*row2)), rig+0x5870 the last applied target translation.
 // Skater root position as Falling reads it for its target: context +0x7c0 when bit 0 of u32 context+0x9c0 is set, else context +0x8e0.
