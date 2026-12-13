@@ -95,10 +95,6 @@ static struct {
     // Hang backtrace probe (src/core/crash.c): at the hang watchdog trap, signals the suspect thread so it logs its own
     // live backtrace (the real wait site). Diagnostic, off by default. Arm with `set hang_probe 1` in the dev console.
     {"hang_probe", 0},
-    // Stream-node probe (features/render/stream_node_probe.c): counts how often each texture streaming node is reprocessed
-    // (rs_stream_texture_node). At the hang watchdog trap, crash.c dumps the highest counts: a node reprocessed without end
-    // (a resource that never becomes resident) is the stream livelock. Diagnostic, off by default. Arm with `set stream_probe 1`.
-    {"stream_probe", 0},
     // Chunk-GUID lookup guard (features/render/chunk_guid_guard.c): rs_chunk_guid_lookup's probe has no not-found exit, so a
     // chunk GUID dropped from the PS4 build spins (hang) or faults on a garbage resolver result (segfault e+0x7cd4d59, both
     // via the texture stream path). The guard bounds the probe and returns the empty sentinel (0) for an absent GUID, logging

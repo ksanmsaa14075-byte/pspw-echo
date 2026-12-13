@@ -53,3 +53,10 @@ son chunk manquant comme la récupération de chunks de texture/MeshSet existant
 
 Rien n'est encore testé : la sonde est posée mais `stream_probe` est à 0 par défaut. `à vérifier` tant que je n'ai
 pas le log d'un blocage sonde armée.
+
+## Retrait (2026-12-13)
+
+Sonde supprimée du plugin (`stream_node_probe.c`, clé `stream_probe`, entrée `stream_texture_node` de `addr.h`). Le
+blocage qu'elle devait nommer est réglé par `chunk_guid_guard` (validé console le 2026-11-28). Restée armée dans
+menu.ini, elle coûtait 2 `readable()` (appels système) par nœud traité : sur San Van, 21 mises à jour client par
+seconde au lieu de 30 (HUD de perf), 30/s une fois désarmée. Adresse et octets ci-dessus gardés pour mémoire.

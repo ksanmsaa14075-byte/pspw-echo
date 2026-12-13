@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/common.h"
-#include "features/render/stream_node_probe.h"
 
 #include <signal.h>
 
@@ -146,11 +145,9 @@ static void hang_suspect(uint64_t rip, uint64_t rbp) {
             rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx '%.32s' (pthread 0x%lx)", (unsigned long)id,
                    (const char *)t + 0x54, (unsigned long)pt);
             hang_probe_capture(pt);
-            stream_probe_dump(); // names the texture node reprocessed without end, if stream_probe is armed
             return;
         }
     rs_log("OrbiSkate: crash: hang watchdog, suspect thread 0x%lx (not in the game's thread table)", (unsigned long)id);
-    stream_probe_dump();
 }
 #else
 void hang_probe_start(void) {}

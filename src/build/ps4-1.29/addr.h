@@ -414,12 +414,6 @@ static const __attribute__((unused)) AddrSite ADDR_SITES[] = {
     // absent), the lookup whose unchecked NULL faults in sub_7974E20; probed read-only by resource_lookup_probe;
     // notes/re/render_resource_lookup.md; bytes read from the IDA database 2026-11-26.
     {"render_resource_lookup", 0x740e0b0ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x83, 0xec, 0x28, 0x0f, 0xb6, 0x16, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xfd, 0x84, 0xd2, 0x74, 0x42, 0xb9, 0x05}},
-    // Texture streaming-node processor (IDA 0x78b5410, rs_stream_texture_node): a1=stream manager, a2=node index; node at
-    // a1+88*a2+164968, resource ptr at node+16 (164984), returns 0 when not resident (the node is reprocessed). The render
-    // stream livelock reprocesses one such node without end; stream_node_probe counts per resource and crash.c dumps the top
-    // at the hang watchdog trap. Prologue ends at byte 20 (sub rsp,0x88); the 48 8b 05 that follows is RIP-relative.
-    // notes/re/render_stream_texture_node.md; bytes read from the IDA database 2026-11-27.
-    {"stream_texture_node", 0x74b5410ull, 32, {0x55, 0x48, 0x89, 0xe5, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x53, 0x48, 0x81, 0xec, 0x88, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x05, 0x05, 0x06, 0x99, 0x04, 0x4c, 0x89, 0x85, 0x58, 0xff}},
     // Chunk-GUID hash lookup in the stream manager (IDA 0x7cd4c70, rs_chunk_guid_lookup): a2 points at a 16-byte GUID
     // (a2[0..3]); v5 = *(a1+32*HIWORD(a3)+984)&~3; it open-addresses a WORD index table at v5+4600, resolving each slot
     // through the resolver vfunc at +0xC8 of *(v5+2248) and comparing the 4 dwords. The while(1) has no not-found exit, so
