@@ -441,3 +441,79 @@ static void act(const char *id, int on, float value) {
 
 extern "C" void plugins_page_act(const char *id, int on) { act(id, on, 0); }
 extern "C" void plugins_page_set(const char *id, float value) { act(id, 0, value); }
+
+// The game's pictures (draw_game_image on PC) are not read on the console yet: the bars and tiles become their colour's rectangle,
+// the stat icons a dot, the THRASHER logo its name; the rest is left out.
+// ponytail: stand-ins, the real pictures once the game's UI textures are found (features/assets/game_textures.c reads the map ones).
+static bool game_image_stand_in(const ui::Shape &s, RsShape &o) {
+    const auto &p = s.points;
+    if (p.size() < 2) return false;
+    o.x0 = p[0][0], o.y0 = p[0][1], o.x1 = p[1][0], o.y1 = p[1][1];
+    const std::string_view name = s.text;
+    if (name == "brush_bar" || name == "rough_tile" || name == "streak" || name == "loading_board") {
+        o.kind = RS_SH_RECT, o.fill = 1;
+        return true;
+    }
+    if (name == "thrasher") {
+        o.kind = RS_SH_TEXT, o.font = 3, o.align = 1, o.size = (o.y1 - o.y0) * 0.6f;
+        o.x0 = (o.x0 + o.x1) * 0.5f, o.y0 += (o.y1 - o.y0 - o.size) * 0.5f;
+        std::snprintf(o.text, sizeof(o.text), "THRASHER");
+        return true;
+    }
+    if (name == "scratches") return false; // a texture over a tile: nothing to stand in for
+    o.kind = RS_SH_CIRCLE, o.fill = 1;      // the icons
+    const float w = o.x1 - o.x0, h = o.y1 - o.y0;
+    o.x0 += w * 0.5f, o.y0 += h * 0.5f, o.x1 = (w < h ? w : h) * 0.35f;
+    return true;
+}
+
+extern "C" int plugins_shapes(RsShape *out, int most) {
+    const auto layers = ui::latest_layers();
+    if (!layers) return 0;
+    using K = ui::Shape::Kind;
+    int n = 0;
+    for (const auto &layer : *layers)
+        for (const auto &s : layer.shapes) {
+            if (n >= most) return n;
+            RsShape &o = out[n];
+            std::memset(&o, 0, sizeof(o));
+            o.colour = s.style.colour, o.fill = s.style.fill, o.align = s.style.align, o.font = s.style.font, o.shadow = s.style.shadow;
+            o.thickness = s.style.thickness, o.rounding = s.style.rounding, o.size = s.style.size, o.wrap = s.style.wrap;
+            const auto &p = s.points;
+            bool keep = false;
+            switch (s.kind) {
+            case K::rect:
+            case K::rough_rect:
+            case K::clip:
+            case K::line:
+                if (p.size() < 2) break;
+                o.kind = s.kind == K::line ? RS_SH_LINE : s.kind == K::clip ? RS_SH_CLIP : RS_SH_RECT;
+                o.fill = s.kind == K::rough_rect ? 1 : o.fill;
+                o.x0 = p[0][0], o.y0 = p[0][1], o.x1 = p[1][0], o.y1 = p[1][1];
+                keep = true;
+                break;
+            case K::unclip: o.kind = RS_SH_UNCLIP, keep = true; break;
+            case K::circle:
+                if (p.empty()) break;
+                o.kind = RS_SH_CIRCLE, o.x0 = p[0][0], o.y0 = p[0][1], o.x1 = s.radius;
+                keep = true;
+                break;
+            case K::text:
+                if (p.empty()) break;
+                o.kind = RS_SH_TEXT, o.x0 = p[0][0], o.y0 = p[0][1];
+                std::snprintf(o.text, sizeof(o.text), "%s", s.text.c_str());
+                keep = true;
+                break;
+            case K::gradient:
+                if (p.size() < 2 || s.colours.size() != 4) break;
+                o.kind = RS_SH_GRADIENT, o.x0 = p[0][0], o.y0 = p[0][1], o.x1 = p[1][0], o.y1 = p[1][1];
+                std::memcpy(o.colours, s.colours.data(), sizeof(o.colours));
+                keep = true;
+                break;
+            case K::game_image: keep = game_image_stand_in(s, o); break;
+            default: break; // world shapes, pictures, the x-ray, meshes: not drawn by this overlay yet
+            }
+            n += keep;
+        }
+    return n;
+}

@@ -731,6 +731,39 @@ static void draw_chat(uint8_t *buf, int lift) {
     }
 }
 
+// ---- the plugins' screen shapes (features/plugins/host_ps4.cpp, ReSkate's layers), menu closed: Hall of Meat's card ----
+#define RS_LAYER_SHAPES 256
+typedef struct {
+    uint32_t px[RS_LAYER_W * RS_LAYER_H];
+    int x, y, w, h; // its place on a 1080-line screen and its drawn part
+} layer_sheet;
+static layer_sheet g_layer_sheets[2];
+static layer_sheet *volatile g_layer_front;
+
+// Ui thread, menu closed: drawn again when the shapes change.
+static void layers_ui(void) {
+    static RsShape shapes[RS_LAYER_SHAPES], shown[RS_LAYER_SHAPES];
+    static int shown_n = -1;
+    const int n = plugins_shapes(shapes, RS_LAYER_SHAPES);
+    if (n == shown_n && memcmp(shapes, shown, (size_t)n * sizeof(RsShape)) == 0) // plugins_shapes zeroes each one first
+        return;
+    shown_n = n;
+    memcpy(shown, shapes, (size_t)n * sizeof(RsShape));
+    // ponytail: two sheets and no handshake, as the nametags
+    layer_sheet *back = g_layer_front == &g_layer_sheets[0] ? &g_layer_sheets[1] : &g_layer_sheets[0];
+    const int drawn = n && rs_ui_shapes(shapes, n, back->px, &back->x, &back->y, &back->w, &back->h);
+    __atomic_store_n(&g_layer_front, drawn ? back : (layer_sheet *)NULL, __ATOMIC_RELEASE);
+}
+
+// Overlay thread, after a flip.
+static void draw_layers(uint8_t *buf) {
+    const layer_sheet *sh = __atomic_load_n(&g_layer_front, __ATOMIC_ACQUIRE);
+    if (!buf || !sh || overlay_menu_open() || rs_hub_pause_menu_open() || !g_world_ready || !g_layout.valid || !format_handled())
+        return;
+    tag_tiles();
+    write_sheet(buf, sh->px, RS_LAYER_W, sheet_px(sh->x), sheet_px(sh->y), sh->w, sh->h);
+}
+
 // ---- speed and air HUD (features/skater/speed_hud.c) and performance HUD (rs_perf, runtime/client_tick.c), menu closed ----
 // The nametags' renderer (rs_ui_labels, "value\tlabel" pills), its first RS_HUD_ROWS rows kept in two sheets of their own, written
 // at the top left.
@@ -1324,6 +1357,7 @@ static void *ui_thread(void *arg) {
                 chat_ui();
                 toast_ui();
                 hud_ui();
+                layers_ui();
                 page_ui();
             }
             sceKernelUsleep((g_page_wanted ? 8 : 20) * 1000); // a pause page answers the pad as fast as the menu
@@ -1937,6 +1971,7 @@ static void *overlay_thread(void *arg) {
                 gpu_update(flips);
             else if (!g_gpu_mem_ok) // gpu_overlay on but not hooked (yet): draw nothing, the CPU copy of 1080x720 into video memory tears badly
                 draw_ui(g_buffers[cur]);
+            draw_layers(g_buffers[cur]); // the plugins' drawing, under the tags and the chat
             draw_tags(g_buffers[cur]); // a few thousand pixels, menu closed only
             const int lift = draw_toast(g_buffers[cur]); // the merge toast at the bottom right, the chat above it
             draw_chat(g_buffers[cur], lift ? lift + sheet_px(4) : 0); // the same, at the bottom right

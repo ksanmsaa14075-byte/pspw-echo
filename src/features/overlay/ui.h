@@ -39,6 +39,13 @@ const uint32_t *rs_ui_chat(const char *const *text, const uint32_t *colours, con
 // The merge toast (features/mods/live.h, "Merging <mod>..."): `text` in white on a filled rectangle of the menu's blue, at the left
 // of an RS_CHAT_W x *h image (RS_CHAT_H_MAX lines at most). *w its width in pixels. Same thread as rs_ui_frame.
 const uint32_t *rs_ui_toast(const char *text, int *w, int *h);
+// The plugins' screen shapes (plugins_shapes, in 1080-line pixels) into `dst`, an RS_LAYER_W x RS_LAYER_H image transparent where
+// nothing is drawn, cut to their bounds: its top left is (*x, *y) on the 1080-line screen and *w x *h of it is drawn. 0: nothing.
+// A shape under half opaque is left out: the overlay writes pixels without reading the screen (a tint over it would come out solid).
+#define RS_LAYER_W 512
+#define RS_LAYER_H 768
+struct RsShape;
+int rs_ui_shapes(const struct RsShape *s, int n, uint32_t *dst, int *x, int *y, int *w, int *h);
 
 // A page of the game's pause menu, Multiplayer (slot 0), Mod Options (1) or Mod Manager (2), drawn under the game's own title the way
 // ReSkate's overlay draws it (hub_page.cpp): an RS_PAGE_W x RS_PAGE_H image that starts RS_PAGE_Y lines down a 1080-line screen,

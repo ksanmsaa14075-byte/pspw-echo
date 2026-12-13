@@ -11,6 +11,7 @@ extern "C" {
 #include "features/debug_ui/controller.h"
 #include "features/debug_ui/menu.h"
 #include "features/debug_ui/skate_theme.h" // Ex's skate. colours, header-only
+#include "features/plugins/plugins.h"         // RsShape
 #include "imgui.h"
 
 #include <math.h>
@@ -391,6 +392,102 @@ extern "C" const uint32_t *rs_ui_toast(const char *text, int *w, int *h) {
     return g_toast;
 }
 
+// ReSkate's plugin_overlay.cpp draw_plugins, for the shapes the overlay can show, at k = 1 (the plugins draw at 1080 lines).
+extern "C" int rs_ui_shapes(const RsShape *s, int n, uint32_t *dst, int *x, int *y, int *w, int *h) {
+    ensure_ready();
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1920.f, 1080.f);
+    io.DeltaTime = 1.f / 60.f;
+    ImGui::NewFrame();
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    ImFont *bold = debug_ui_menu_font_bold() ? debug_ui_menu_font_bold() : ImGui::GetFont();
+    ImFont *body = debug_ui_menu_font_body() ? debug_ui_menu_font_body() : bold;
+    ImFont *title = debug_ui_menu_font_title() ? debug_ui_menu_font_title() : bold;
+    auto solid = [](uint32_t c) { return (c >> 24) >= 128; };
+    int clips = 0;
+    for (int i = 0; i < n; i++) {
+        const RsShape &e = s[i];
+        const ImVec2 a(e.x0, e.y0), b(e.x1, e.y1);
+        if (e.kind == RS_SH_CLIP) {
+            if (clips < 16)
+                dl->PushClipRect(a, b, true), clips++;
+            continue;
+        }
+        if (e.kind == RS_SH_UNCLIP) {
+            if (clips > 0)
+                dl->PopClipRect(), clips--;
+            continue;
+        }
+        if (e.kind == RS_SH_GRADIENT) {
+            if (solid(e.colours[0]) && solid(e.colours[1]) && solid(e.colours[2]) && solid(e.colours[3]))
+                dl->AddRectFilledMultiColor(a, b, e.colours[0], e.colours[1], e.colours[2], e.colours[3]);
+            continue;
+        }
+        if (!solid(e.colour))
+            continue;
+        switch (e.kind) {
+        case RS_SH_RECT:
+            if (e.fill)
+                dl->AddRectFilled(a, b, e.colour, e.rounding);
+            else
+                dl->AddRect(a, b, e.colour, e.rounding, 0, e.thickness);
+            break;
+        case RS_SH_LINE: dl->AddLine(a, b, e.colour, e.thickness); break;
+        case RS_SH_CIRCLE:
+            if (e.x1 <= 0.f)
+                break;
+            if (e.fill)
+                dl->AddCircleFilled(a, e.x1, e.colour);
+            else
+                dl->AddCircle(a, e.x1, e.colour, 0, e.thickness);
+            break;
+        case RS_SH_TEXT: {
+            // fonts: 0 bold, 1 body, 2 heading (the bold one here), 3 title, 4 title_large; a plugin's own: body
+            ImFont *font = e.font == 1 || e.font >= 5 ? body : e.font >= 3 ? title : bold;
+            const uint32_t shade = IM_COL32(0, 0, 0, (uint32_t)((float)(e.colour >> 24) * 0.75f));
+            const float off = e.size * 0.06f > 1.f ? e.size * 0.06f : 1.f;
+            ImVec2 at = a;
+            if (e.wrap <= 0.f) {
+                const float tw = font->CalcTextSizeA(e.size, FLT_MAX, 0.f, e.text).x;
+                at.x -= e.align == 1 ? tw * 0.5f : e.align == 2 ? tw : 0.f;
+            }
+            if (e.shadow)
+                dl->AddText(font, e.size, ImVec2(at.x + off, at.y + off), shade, e.text, nullptr, e.wrap);
+            dl->AddText(font, e.size, at, e.colour, e.text, nullptr, e.wrap);
+            break;
+        }
+        }
+    }
+    while (clips-- > 0)
+        dl->PopClipRect();
+    ImGui::Render();
+    ImDrawData *dd = ImGui::GetDrawData();
+    // The drawing's bounds on the screen, then the drawing moved to the image's top left.
+    float bx0 = 1920.f, by0 = 1080.f, bx1 = 0.f, by1 = 0.f;
+    for (int l = 0; l < dd->CmdListsCount; l++)
+        for (const ImDrawVert &v : dd->CmdLists[l]->VtxBuffer) {
+            bx0 = v.pos.x < bx0 ? v.pos.x : bx0, by0 = v.pos.y < by0 ? v.pos.y : by0;
+            bx1 = v.pos.x > bx1 ? v.pos.x : bx1, by1 = v.pos.y > by1 ? v.pos.y : by1;
+        }
+    *x = clampi((int)bx0, 0, 1920), *y = clampi((int)by0, 0, 1080);
+    // ponytail: a drawing past RS_LAYER_W x RS_LAYER_H is cut at its right and bottom; a bigger sheet if a plugin needs it
+    *w = clampi(ceil_i(bx1) - *x, 0, RS_LAYER_W), *h = clampi(ceil_i(by1) - *y, 0, RS_LAYER_H);
+    if (*w <= 0 || *h <= 0)
+        return 0;
+    const ImVec2 shift((float)*x, (float)*y);
+    for (int l = 0; l < dd->CmdListsCount; l++) {
+        ImDrawList *list = dd->CmdLists[l];
+        for (ImDrawVert &v : list->VtxBuffer)
+            v.pos.x -= shift.x, v.pos.y -= shift.y;
+        for (ImDrawCmd &c : list->CmdBuffer)
+            c.ClipRect.x -= shift.x, c.ClipRect.y -= shift.y, c.ClipRect.z -= shift.x, c.ClipRect.w -= shift.y;
+    }
+    memset(dst, 0, (size_t)RS_LAYER_W * (size_t)*h * sizeof(uint32_t));
+    g_dst = dst, g_dst_w = RS_LAYER_W, g_dst_h = *h; // the stride
+    render(dd);
+    g_dst = g_stage, g_dst_w = RS_UI_W, g_dst_h = RS_UI_H;
+    return 1;
+}
 
 // ---- pause-menu pages (Multiplayer, Mod Options, Mod Manager) ----
 // ReSkate's layout (Extension/UI/Overlay/hub_page.cpp): the game keeps the frame (top bar, title, Back), this is drawn under the title:

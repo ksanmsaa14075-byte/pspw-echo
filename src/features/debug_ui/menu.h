@@ -21,4 +21,5 @@ struct ImFont;
 // The menu's fonts (NULL before debug_ui_menu_load_fonts): ReSkate's s.menu.bold / s.menu.body.
 ImFont *debug_ui_menu_font_bold();
 ImFont *debug_ui_menu_font_body();
+ImFont *debug_ui_menu_font_title(); // the brush font (s.menu.title)
 #endif

@@ -142,6 +142,7 @@ extern "C" void debug_ui_menu_load_fonts(void) {
 
 ImFont *debug_ui_menu_font_bold() { return s_bold; }
 ImFont *debug_ui_menu_font_body() { return s_body; }
+ImFont *debug_ui_menu_font_title() { return s_title; }
 
 // ReSkate's full screen grows everything with the screen (x1.3 at 1080 lines); this image is RS_UI_H lines tall.
 static float px(float value) { return value * s_ui; }
