@@ -28,7 +28,6 @@ jobs:
           export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
           export PATH=$PATH:/opt/ps4-payload-sdk/bin
           
-          cd orbiskate
           make clean || true
           make
 
@@ -37,6 +36,6 @@ jobs:
         with:
           name: orbiskate-plugin
           path: |
-            orbiskate/**/*.prx
-            orbiskate/**/*.bin
-            orbiskate/**/*.elf
+            **/*.prx
+            **/*.bin
+            **/*.elf
