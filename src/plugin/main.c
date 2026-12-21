@@ -34,8 +34,6 @@ attr_public const char *g_pluginDesc = "OrbiSkate";
 attr_public const char *g_pluginAuth = "OrbiSkate contributors";
 attr_public uint32_t g_pluginVersion = RS_VERSION_HEX;
 
-// The icon server (plugin/logo.c) has to be up before the first toast: ShellUI fetches the icon itself. rs_notify falls
-// back to the public icon when the server could not start, so a toast always carries an icon URL.
 static void notify_loaded(void) {
     logo_start();
     rs_notify("OrbiSkate " RS_VERSION "\nMade by interverti and Ex");
@@ -46,32 +44,33 @@ static void notify_loaded(void) {
 }
 
 // ==== ECHO ESP (Memory Read) ====
-// Offsets من SDK
-#define GOBJECTS_OFFSET 0x4BA7768
-#define GWORLD_OFFSET   0x4CA8F40
+// Offsets من SDK (PC offsets - تحتاج إضافة g_base على PS4)
+#define GWORLD_OFFSET        0x4CA8F40
 #define OWNING_GAME_INSTANCE 0x0190
-#define LOCAL_PLAYERS 0x0038
-#define PLAYER_CONTROLLER 0x0030
-#define ACKNOWLEDGED_PAWN 0x0388
-#define ROOT_COMPONENT 0x0158
-#define RELATIVE_LOCATION 0x015C
+#define LOCAL_PLAYERS        0x0038
+#define PLAYER_CONTROLLER    0x0030
+#define ACKNOWLEDGED_PAWN    0x0388
+#define ROOT_COMPONENT       0x0158
+#define RELATIVE_LOCATION    0x015C
 
 static uint64_t read_ptr_echo(uint64_t addr) {
     uint64_t val = 0;
-    if (!read_u64(addr, &val)) return 0;
+    if (!read_u64((uintptr_t)addr, &val)) return 0;
     return val;
 }
 
 static float read_float_echo(uint64_t addr) {
     float val = 0.0f;
-    uint32_t raw = 0;
-    if (!read_u32(addr, &raw)) return 0.0f;
+    uint64_t raw64 = 0;
+    if (!read_u64((uintptr_t)addr, &raw64)) return 0.0f;
+    uint32_t raw = (uint32_t)(raw64 & 0xFFFFFFFFULL);
     memcpy(&val, &raw, 4);
     return val;
 }
 
 void print_echo_player_pos(void) {
-    uint64_t gworld = read_ptr_echo(GWORLD_OFFSET);
+    uint64_t base = (uint64_t)g_base; // base address of main module
+    uint64_t gworld = read_ptr_echo(base + GWORLD_OFFSET);
     if (!gworld) { rs_log("[Echo] GWorld is null"); return; }
 
     uint64_t game_instance = read_ptr_echo(gworld + OWNING_GAME_INSTANCE);
@@ -208,9 +207,8 @@ static int32_t do_plugin_init(void) {
     }
     rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
-    // Reached only if the module was found, the signature matched and the read worked.
     notify_loaded();
-    print_echo_player_pos(); // نطبع إحداثيات اللاعب
+    print_echo_player_pos();
 
     return 0;
 }
@@ -223,7 +221,7 @@ int32_t attr_public attr_entry plugin_start(int32_t argc, const char *argv[]) {
     return do_plugin_init();
 }
 
-int32_t attr_public attr_module_hidden module_start(int64_t argc, const void *args) {
+int32_t attr_public module_start(int64_t argc, const void *args) {
     return 0;
 }
 
