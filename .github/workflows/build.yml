@@ -9,25 +9,22 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
+      - name: Checkout repo (with submodules)
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang-18 lld-18 make cmake git
+          sudo apt-get install -y build-essential clang-18 lld-18 make cmake git wget curl python3 unzip
 
-      - name: Setup PS4 SDK
+      - name: Setup PS4 Toolchain (OpenOrbis + opengnm)
         run: |
-          git clone https://github.com/ps4-payload-dev/sdk.git /opt/sdk
-          cd /opt/sdk
-          make DESTDIR=/opt/ps4-payload-sdk install
+          bash scripts/ci/setup-toolchain.sh
 
       - name: Build OrbiSkate
         run: |
-          export PS4_PAYLOAD_SDK=/opt/ps4-payload-sdk
-          export PATH=$PATH:/opt/ps4-payload-sdk/bin
-          
           make clean || true
           make
 
@@ -36,6 +33,6 @@ jobs:
         with:
           name: orbiskate-plugin
           path: |
-            **/*.prx
-            **/*.bin
-            **/*.elf
+            build/**/*.prx
+            build/**/*.elf
+            build/**/*.oelf
