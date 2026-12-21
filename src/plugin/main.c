@@ -1,18 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//
 // OrbiSkate - GoldHEN plugin porting ReSkate (https://github.com/Dingo-Shenanigans/ReSkate) to skate. on PS4.
 // Fan project, not affiliated with or endorsed by Electronic Arts or Full Circle.
-//
-// This program is free software: you can redistribute it and/or modify it under the terms of the
-// GNU General Public License as published by the Free Software Foundation, either version 3 of the
-// License, or (at your option) any later version. This program is distributed in the hope that it
-// will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
-// FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-// You should have received a copy of the GNU General Public License along with this program.
-// If not, see <https://www.gnu.org/licenses/>.
+
 #define attr_public __attribute__((visibility("default")))
-// The loader calls module_start with a stack that is not 16-byte aligned (crash run 2026-10-18: movaps at
-// rs_thread_start+0x20, rbp-0x60 = 0x87998): realign it on entry, before any SSE spill or zeroing.
 #define attr_entry __attribute__((force_align_arg_pointer))
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 
@@ -55,6 +45,57 @@ static void notify_loaded(void) {
     rs_notify(text);
 }
 
+// ==== ECHO ESP (Memory Read) ====
+// Offsets من SDK
+#define GOBJECTS_OFFSET 0x4BA7768
+#define GWORLD_OFFSET   0x4CA8F40
+#define OWNING_GAME_INSTANCE 0x0190
+#define LOCAL_PLAYERS 0x0038
+#define PLAYER_CONTROLLER 0x0030
+#define ACKNOWLEDGED_PAWN 0x0388
+#define ROOT_COMPONENT 0x0158
+#define RELATIVE_LOCATION 0x015C
+
+static uint64_t read_ptr_echo(uint64_t addr) {
+    uint64_t val = 0;
+    if (!read_u64(addr, &val)) return 0;
+    return val;
+}
+
+static float read_float_echo(uint64_t addr) {
+    float val = 0.0f;
+    uint32_t raw = 0;
+    if (!read_u32(addr, &raw)) return 0.0f;
+    memcpy(&val, &raw, 4);
+    return val;
+}
+
+void print_echo_player_pos(void) {
+    uint64_t gworld = read_ptr_echo(GWORLD_OFFSET);
+    if (!gworld) { rs_log("[Echo] GWorld is null"); return; }
+
+    uint64_t game_instance = read_ptr_echo(gworld + OWNING_GAME_INSTANCE);
+    if (!game_instance) return;
+
+    uint64_t local_players = read_ptr_echo(game_instance + LOCAL_PLAYERS);
+    if (!local_players) return;
+
+    uint64_t player_controller = read_ptr_echo(local_players + PLAYER_CONTROLLER);
+    if (!player_controller) return;
+
+    uint64_t pawn = read_ptr_echo(player_controller + ACKNOWLEDGED_PAWN);
+    if (!pawn) return;
+
+    uint64_t root_comp = read_ptr_echo(pawn + ROOT_COMPONENT);
+    if (!root_comp) return;
+
+    float x = read_float_echo(root_comp + RELATIVE_LOCATION);
+    float y = read_float_echo(root_comp + RELATIVE_LOCATION + 4);
+    float z = read_float_echo(root_comp + RELATIVE_LOCATION + 8);
+
+    rs_log("[Echo] Player Pos: X=%.2f Y=%.2f Z=%.2f", x, y, z);
+}
+
 static volatile int g_plugin_inited = 0;
 
 static int32_t do_plugin_init(void) {
@@ -65,7 +106,6 @@ static int32_t do_plugin_init(void) {
     rs_log_reset();
     rs_log("OrbiSkate %s loaded (init called), plugin built %s %s", RS_VERSION, __DATE__, __TIME__);
 
-    // Read-only on the game: no hook, no memory write.
     if (!find_main_module()) {
         rs_log("OrbiSkate: main module not found");
         return 0;
@@ -90,37 +130,33 @@ static int32_t do_plugin_init(void) {
 #else
     rs_log("OrbiSkate: build 1.29 détectée (signature OK)");
 #endif
-    modmerge_init(); // C++ global constructors of the merge code, before anything uses it
+    modmerge_init();
     modmerge_selftest();
     load_config();
-    // File I/O only, on its own thread: never touches the game.
     if (cfg_enabled("save_db") && !save_db_start((cfg_enabled("local_challenges") ? SAVE_DB_LOAD_CHALLENGES : 0) |
                                                     (cfg_enabled("local_cosmetics") ? SAVE_DB_LOAD_COSMETICS : 0)))
         rs_log("OrbiSkate: save db: scePthreadCreate failed");
-    // Update of the plugin itself (features/update/): file I/O and HTTP on its own thread, no game call. Returns at once.
     if (!update_start())
         rs_log("OrbiSkate: update: scePthreadCreate failed");
-    // Discord status (features/discord/): HTTP on its own thread, idle until the console is linked. No game call.
     if (!discord_start())
         rs_log("OrbiSkate: discord: scePthreadCreate failed");
-    mods_probe_start(); // file I/O only, own thread
-    // Online (phase 2, backend/) is not started here: the first session request from the menu starts it.
+    mods_probe_start();
     verify_sites();
-    patch_ea_block(); // before any DirtySock name lookup
+    patch_ea_block();
     patch_np_account_id();
     patch_login_manager();
     patch_flow();
     patch_readiness();
-    patch_async_prepare(); // checks the function's first 32 bytes, before the hook below displaces 20 of them (run 451)
+    patch_async_prepare();
     hook_async_prepare();
     hook_menu_expression();
     hook_menu_execute();
     hook_client_update();
     hook_expressions();
-    patch_trigger_natives(); // after hook_expressions: needs the running-expression record
-    hook_throwdown_probe();  // log only (throwdown_probe), same need
-    patch_board_wear();      // same
-    hook_objects();          // same (Flow records)
+    patch_trigger_natives();
+    hook_throwdown_probe();
+    patch_board_wear();
+    hook_objects();
     hook_placements();
     hook_play_event_send();
     hook_user_value_save();
@@ -133,37 +169,37 @@ static int32_t do_plugin_init(void) {
     hook_has_entitlement();
     hook_hub();
     hook_travel();
-    load_screen_probe_start(); // log only
+    load_screen_probe_start();
     hook_bus_stops();
     hook_challenge_requests();
     crash_watch();
-    hang_probe_start(); // cfg hang_probe (off): logs GameSimulationLoop's backtrace when the sim thread stalls
+    hang_probe_start();
     hook_register_onboarding();
-    hook_multiplayer_probe(); // observe-only, notes/re/multiplayer_00_plan.md S0
-    hook_remote_board();      // remote boards' bones, notes/re/multiplayer_board_render_pose.md
-    hook_local_level_request(); // after hook_client_update, which checks the original bytes of local_level_request
-    hook_load_screen_exit();    // observe-only, probe_load_screen_exit
-    hook_noclip();              // noclip_hooks
-    hook_no_bail();             // no_bail_hooks
-    hook_physics_steps();       // physics_steps_hooks: plugins' physics_step
-    hook_trick_feed();          // trick_feed_hooks
-    hook_time_of_day();         // time_of_day_hooks
-    hook_pool_usage();          // observe-only: EntityBus snapshots, for the entity-slot high (pool_usage)
-    hook_music_ui();            // music_ui
-    hook_overlay();             // overlay_probe, stage 1 of the SDK-free overlay
-    hook_replay_drafts();       // observe-only: the catalogue's VFS mkdir (replay_drafts)
-    hook_mods_layer_prefix();   // Patch layer in /mods/patch/ (mods_layer)
-    hook_io_profile();          // observe-only: what each level load reads, game package vs /data (io_profile)
-    hook_morph_pool();          // morph_pool: before the engine init builds the DingoMorph heaps
-    hook_mods_layer_trace();    // observe-only: the game's file-exists tests under /LCU (mods_layer)
-    hook_export_trace();        // observe-only: the files a replay export opens, writes, unlinks (trace_export)
-    hook_key_smooth();          // key_smooth: free camera replay keys smoothed at their rebuild
-    hook_stretch();             // stretch_hooks: view aspect for the stretched resolution
-    hook_rc2_null_guard();      // rc2_null_guard: a NULL bindless descriptor zeroed at the end-of-frame copy
-    hook_rc2_stream_guard();    // rc2_stream_guard: vertex streams a program reads past its packet replayed empty
-    hook_resource_lookup_probe(); // observe-only: names the render resource Skate3Improved's crash caller cannot find
-    hook_chunk_guid_guard();    // chunk_guid_guard: bound the chunk-GUID lookup so a dropped chunk returns not-found, not crash/hang
-    hook_coop_net_probe();      // observe-only: rs_send_networked_event (coop_probe)
+    hook_multiplayer_probe();
+    hook_remote_board();
+    hook_local_level_request();
+    hook_load_screen_exit();
+    hook_noclip();
+    hook_no_bail();
+    hook_physics_steps();
+    hook_trick_feed();
+    hook_time_of_day();
+    hook_pool_usage();
+    hook_music_ui();
+    hook_overlay();
+    hook_replay_drafts();
+    hook_mods_layer_prefix();
+    hook_io_profile();
+    hook_morph_pool();
+    hook_mods_layer_trace();
+    hook_export_trace();
+    hook_key_smooth();
+    hook_stretch();
+    hook_rc2_null_guard();
+    hook_rc2_stream_guard();
+    hook_resource_lookup_probe();
+    hook_chunk_guid_guard();
+    hook_coop_net_probe();
 
     uint64_t backend_services = 0;
     if (!read_u64(g_base + ADDR_ENGINE_BACKEND_SERVICES, &backend_services)) {
@@ -173,7 +209,8 @@ static int32_t do_plugin_init(void) {
     rs_log("OrbiSkate: backend_services = 0x%lx", (unsigned long)backend_services);
 
     // Reached only if the module was found, the signature matched and the read worked.
-    notify_loaded(); // starts the icon server first, then queues the two toasts
+    notify_loaded();
+    print_echo_player_pos(); // نطبع إحداثيات اللاعب
 
     return 0;
 }
@@ -186,10 +223,7 @@ int32_t attr_public attr_entry plugin_start(int32_t argc, const char *argv[]) {
     return do_plugin_init();
 }
 
-// Nothing here: module_start runs while the loader is still loading this module (klog: "OrbiSkate loaded" before
-// "[GoldHEN] Loaded Plugin"). Starting the save thread and hooking from there froze the whole process about one start in
-// two (2026-10-18). GoldHEN calls plugin_load once the module is loaded.
-int32_t attr_public module_start(int64_t argc, const void *args) {
+int32_t attr_public attr_module_hidden module_start(int64_t argc, const void *args) {
     return 0;
 }
 
