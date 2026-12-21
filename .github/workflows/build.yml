@@ -18,7 +18,14 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential clang-18 lld-18 make cmake git wget curl python3 unzip
+          sudo apt-get install -y build-essential clang-18 lld lld-18 make cmake git wget curl python3 unzip
+
+      - name: Fix ld.lld symlink
+        run: |
+          if ! command -v ld.lld >/dev/null 2>&1; then
+            sudo ln -sf /usr/bin/ld.lld-18 /usr/bin/ld.lld
+          fi
+          ld.lld --version
 
       - name: Update ReSkate submodule to latest
         run: |
@@ -36,6 +43,24 @@ jobs:
       - name: Setup PS4 Toolchain (OpenOrbis + opengnm)
         run: |
           bash scripts/ci/setup-toolchain.sh
+
+      - name: Fix create-fself location
+        run: |
+          TC=$(pwd)/tools/openorbis-0.5.4/OpenOrbis/PS4Toolchain
+          echo "Toolchain: $TC"
+          ls -la "$TC/bin/" || true
+          if [ ! -f "$TC/bin/linux/create-fself" ]; then
+            FOUND=$(find "$TC" -name "create-fself" 2>/dev/null | head -n 1)
+            echo "Found create-fself at: $FOUND"
+            if [ -n "$FOUND" ]; then
+              mkdir -p "$TC/bin/linux"
+              ln -sf "$FOUND" "$TC/bin/linux/create-fself"
+            else
+              echo "ERROR: create-fself not found anywhere!"
+              exit 1
+            fi
+          fi
+          "$TC/bin/linux/create-fself" --help || true
 
       - name: Build OrbiSkate
         run: |
