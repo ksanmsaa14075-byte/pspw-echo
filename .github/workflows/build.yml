@@ -19,6 +19,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential clang-18 lld-18 make cmake git wget curl python3 unzip
 
+      - name: Clean old tools dir
+        run: |
+          # نحذف goldhen-plugins-sdk اللي رفعناه يدوياً عشان السكربت ينزله صح
+          rm -rf tools/goldhen-plugins-sdk
+
       - name: Setup PS4 Toolchain (OpenOrbis + opengnm)
         run: |
           bash scripts/ci/setup-toolchain.sh
